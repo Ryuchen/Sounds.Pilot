@@ -1,7 +1,7 @@
 import { RecordSection as FormSection } from "./OrderRecordVisual"
 import { coinText, coinUnit, COIN_UNIT, HUNDREDTH_COIN_UNIT, orderRefundRemaining, parseCoinAmount, refundRoundingText, type CoinUnitsPerCoin } from "@pilot/shared"
 import { useEffect, useRef, useState } from "react"
-import { getSession } from "@pilot/shared"
+import { ApiError, getSession } from "@pilot/shared"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -13,6 +13,7 @@ import {
   MutationDialog,
   type Row,
 } from "@/components/business"
+import { refundPlanChanged } from "@/lib/reviews"
 import { request, requestId } from "@/api/request"
 import { amountToCoinNumber, amountToPilotCoin, pilotCoinToAmount } from "@/lib/format"
 import { giftWalletRefundQuote, pendingMixedRefund, reviewedMixedRefund } from "@/lib/mixed-refund-review"
@@ -171,18 +172,22 @@ export default function RefundDialog({
       if (initialize && !wholeCoinRefund && response.coin_units_per_coin !== HUNDREDTH_COIN_UNIT && response.refund_amount != null)
         setAmount(String(amountToCoinNumber(response.refund_amount)))
       setQuote(response)
-    } catch (cause: any) {
+    } catch (cause) {
       if (!current(id)) return
-      const code = cause.errorCode || cause.body?.errorCode
+      if (!(cause instanceof ApiError)) {
+        setError(cause instanceof Error ? cause.message : "试算未完成，请核对输入后重试。")
+        return
+      }
+      const code = cause.errorCode ?? ""
       if (!initialize && segmentMode && code === "WALLET_UNIT_CHANGED") {
         void preview(true)
       } else if (code === "SEGMENT_SETTLEMENT_REFUND_REVIEW") {
         try {
           const units = segmentRefundPreviewUnits(cause.data)
-          if (units === null) throw new Error("逐段试算的金额单位待核对，请重新读取订单。")
+          if (units === null) throw new Error("逐段试算的金额单位待核对，请重新读取订单。", { cause })
           const initialAmount = remaining == null ? null : Math.floor(amountToCoinNumber(remaining, refundUnits))
           if (!amount.trim() && (initialAmount == null || !Number.isSafeInteger(initialAmount) || initialAmount <= 0))
-            throw new Error("剩余可退金额待核对，请重新读取订单。")
+            throw new Error("剩余可退金额待核对，请重新读取订单。", { cause })
           const input = amount.trim() ? amount : String(initialAmount)
           if (segmentUnits !== units) {
             setSegmentCandidates([])
@@ -191,7 +196,7 @@ export default function RefundDialog({
           setAmount(input)
           const data = await readSegmentPreview(input, units, affected ?? undefined)
           if (current(id)) applySegmentPreview(data)
-        } catch (nested: any) { if (current(id)) setError(nested.message || "逐段退款核对暂不可用。") }
+        } catch (nested) { if (current(id)) setError(nested instanceof Error && nested.message || "逐段退款核对暂不可用。") }
       } else
       if (
         initialize && !preciseGiftOrder &&
@@ -225,9 +230,9 @@ export default function RefundDialog({
             setNegotiated(data.map((row) => ({ ...row, input: "" })))
             setError("原始流水不完整，需要逐项核对各方承担金额后协商退款。")
           }
-        } catch (nested: any) {
+        } catch (nested) {
           if (current(id))
-            setError(nested.message || "核账信息读取失败，请刷新订单重试。")
+            setError(nested instanceof Error && nested.message || "核账信息读取失败，请刷新订单重试。")
         }
       } else setError(cause.message || "试算未完成，请核对输入后重试。")
     } finally {
@@ -340,7 +345,7 @@ export default function RefundDialog({
             subsidy ? "已协商终止，请核对报酬结算状态" : "退款已完成"
           )
           onSaved()
-        } catch (cause: any) {
+        } catch (cause) {
           setQuote(null)
           setReviewed(false)
           if (reviewWalletCredit) {
@@ -349,7 +354,10 @@ export default function RefundDialog({
             if (!original) { invalidate(); void preview(true) }
             throw cause
           }
-          if (
+          if (refundPlanChanged(`/admin${target}`, cause)) {
+            invalidate()
+          } else if (
+            !(cause instanceof ApiError) ||
             !cause.status ||
             cause.status >= 500 ||
             [408, 409].includes(cause.status)

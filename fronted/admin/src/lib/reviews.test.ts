@@ -760,3 +760,29 @@ for (const units of [10, 100] as const) void test(`store top-up recovers the ori
     globalThis.fetch = fetchBefore
   }
 })
+
+void test("普通退款仅在明确拒绝过期试算时允许重新试算", async () => {
+  Object.defineProperties(globalThis, {
+    window: { value: new EventTarget(), configurable: true },
+    location: { value: new URL("https://admin.esports.club/"), configurable: true },
+    localStorage: { value: storage(), configurable: true },
+    sessionStorage: { value: storage(), configurable: true },
+  })
+  const { ApiError, persistSession } = await import("@pilot/shared")
+  const { pendingReviews, trackReview } = await import("./reviews.ts")
+  persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 39 } })
+  const descriptor = { description: "订单退款", path: "/orders" }
+  for (const [index, [status, errorCode]] of ([
+    [409, "REFUND_PLAN_CHANGED"], [409, "REFUND_REQUEST_CONFLICT"], [409, "CONFLICT"],
+    [408, "TIMEOUT"], [503, "REFUND_PLAN_CHANGED"], [0, "NETWORK"],
+  ] as const).entries()) {
+    const path = `/admin/orders/${index + 1}/refund/`
+    const error = new ApiError("未完成", status, { errorCode })
+    await assert.rejects(trackReview(path, descriptor, "first", async () => { throw error }), /未完成/)
+    const canRetry = status === 409 && errorCode === "REFUND_PLAN_CHANGED"
+    assert.equal(pendingReviews().some(item => item.key === path), !canRetry)
+    if (!canRetry) {
+      await assert.rejects(trackReview(path, descriptor, "next", async () => assert.fail("不得重提")), /待核对/)
+    }
+  }
+})

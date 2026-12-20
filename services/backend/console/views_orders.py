@@ -281,7 +281,6 @@ from wallet.refund_recovery_order import enabled as recovery_enabled
 from wallet.refund_recovery_order import reserve_many
 from wallet.services import DERIVED_KEY_PREFIX
 from wallet.services import normalize_request_id
-from wallet.store_card_payment import is_card_principal_order
 
 User = get_user_model()
 
@@ -3249,7 +3248,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 return error_response(409, exc.code, str(exc))
             conflict = exc.code in ("REFUND_PLAN_CHANGED", "REFUND_REQUEST_CONFLICT")
             return error_response(
-                       409 if conflict and is_card_principal_order(order) else 200,
+                       409 if conflict else 200,
                        exc.code,
                        str(exc),
                        data=exc.data,

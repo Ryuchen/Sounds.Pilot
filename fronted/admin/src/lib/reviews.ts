@@ -50,9 +50,15 @@ function storedReviews(store: string, owner: string | number) {
             !matches.has(review.key) && localStorage.getItem(acknowledgedKey(store, owner, review.key)) !== review.startedAt)
           matches.set(review.key, { storage, review: { key: review.key, startedAt: review.startedAt,
             description: "旧操作记录待核对", path: depositRefundPath.test(review.key) ? "/escorts" : "/", unattributed: true } })
-      } catch {}
+      } catch {
+        // 单条记录无法解析时，继续核对其他请求，保留原记录。
+        continue
+      }
     }
-  } catch {}
+  } catch {
+    // 浏览器可能在遍历期间限制存储访问，返回已读到的记录。
+    return matches
+  }
   return matches
 }
 export function pendingReviews(): PendingReview[] {
@@ -251,6 +257,11 @@ export function reviewDescriptor(
   }
   return null
 }
+export function refundPlanChanged(path: string, cause: unknown) {
+  return /^\/admin\/orders\/\d+\/refund\/$/.test(path) &&
+    cause instanceof ApiError && cause.status === 409 && cause.errorCode === "REFUND_PLAN_CHANGED"
+}
+
 export async function trackReview<T>(
   key: string,
   descriptor: { description: string; path: string },
@@ -284,14 +295,16 @@ export async function trackReview<T>(
     const result = await run()
     clearOwnReview()
     return result
-  } catch (cause: any) {
-    const status = cause.status >= 400 ? cause.status : cause.code
+  } catch (cause) {
+    if (!cause || typeof cause !== "object") throw cause
+    const status = "status" in cause && typeof cause.status === "number" && cause.status >= 400
+      ? cause.status : "code" in cause && typeof cause.code === "number" ? cause.code : 0
     const refusedConfig = cause instanceof ApiError && walletConfigPath.test(key) && (
       (status === 409 && ["WALLET_UNIT_CHANGED", "CONFIG_CHANGED", "WITHDRAW_CONFIG_CHANGED"].includes(cause.errorCode ?? "")) ||
       (status === 503 && cause.errorCode === "WALLET_BOOK_WRITE_PAUSED")
     )
     if (
-      !resume && (refusedConfig ||
+      !resume && (refusedConfig || refundPlanChanged(key, cause) ||
         (Number.isInteger(status) && status >= 400 && status < 500 && ![408, 409, 429].includes(status)))
     )
       clearOwnReview()

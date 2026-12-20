@@ -183,8 +183,14 @@ class WalletSplitTests(APITransactionTestCase):
                 payload = dict(**amount, reason='核对原服务', client_request_id=key, plan_token=preview['plan_token'])
                 wrong = {**payload, 'client_request_id': 'wrong'}
                 self.assertNotEqual(self.client.post(base + 'refund/', wrong, format='json').data['code'], 0)
+                stale = self.client.post(base + 'refund/', {**payload, 'plan_token': 'expired'}, format='json')
+                self.assertEqual((stale.status_code, stale.data.get('errorCode')), (409, 'REFUND_PLAN_CHANGED'), stale.data)
+                self.assertFalse(order.refund_records.filter(client_request_id=key).exists())
                 self.ok(self.client.post(base + 'refund/', payload, format='json'))
                 self.ok(self.client.post(base + 'refund/', payload, format='json'))
+                conflict = self.client.post(base + 'refund/', {**payload, 'reason': '变更原因'}, format='json')
+                self.assertEqual((conflict.status_code, conflict.data.get('errorCode')),
+                                 (409, 'REFUND_REQUEST_CONFLICT'), conflict.data)
                 approval.adjustment.wallet.refresh_from_db()
                 self.assertEqual(approval.adjustment.wallet.balance, balance)
                 refund = order.refund_records.get(client_request_id=key)

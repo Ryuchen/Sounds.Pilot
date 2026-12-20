@@ -2037,7 +2037,7 @@ class MaturedSettlementRealTest(APITestCase):
         self.service.commission_rate = 19
         self.service.save(update_fields=['commission_rate'])
         repeated = self.client.post('/api/orders/create/', payload, format='json')
-        self.assertEqual((repeated.status_code, repeated.data['errorCode']), (200, 'FUND_ALREADY_PROCESSED'))
+        self.assertEqual((repeated.status_code, repeated.data['errorCode']), (409, 'FUND_ALREADY_PROCESSED'))
         self.assertEqual(repeated.data['fundResult']['data'], result)
         role = self.admin.admin_membership.roles.first()
         role.permissions = [*role.permissions, 'player_dashboard:view']
@@ -2290,7 +2290,7 @@ class MaturedSettlementRealTest(APITestCase):
                 verify(*args)
                 SystemConfig.objects.filter(key=TYPE_KEY).update(value='FIXED')
 
-            with patch('orders.paid_service_scope.verify', side_effect=change_rule_before_checkout_lock):
+            with patch('orders.views.verify_paid_scope', side_effect=change_rule_before_checkout_lock):
                 changed = self.client.post('/api/orders/create/', payload, format='json')
             self.assertEqual((changed.status_code, changed.data['errorCode']), (409, 'COMMISSION_CHANGED'), changed.data)
             mixed = self.client.post('/api/orders/create/', {**payload, 'gift_balance_amount': 100}, format='json')
@@ -2317,7 +2317,7 @@ class MaturedSettlementRealTest(APITestCase):
         else:
             SystemConfig.objects.filter(key=FIXED_KEY).update(value='99')
         replay = self.client.post('/api/orders/create/', payload, format='json')
-        self.assertEqual((replay.status_code, replay.data['errorCode']), (200, 'FUND_ALREADY_PROCESSED'), replay.data)
+        self.assertEqual((replay.status_code, replay.data['errorCode']), (409, 'FUND_ALREADY_PROCESSED'), replay.data)
         self.assertEqual(replay.data['fundResult']['data'], result)
         self.finish(order)
         self.login(self.admin)

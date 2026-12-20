@@ -10,6 +10,7 @@ from engagement.models import ClubContent
 from orders.catalog import skill_service_q
 from common.params import truthy
 from users.models import BossType, EscortLevel, EscortProfile, CustomUser
+from users.recruitment_eligibility import roster_recruitment_errors
 from .models import AdminRole
 from .pagination import ConsolePagination
 from .permissions import IsConsoleUser, get_account_permissions
@@ -102,7 +103,12 @@ class FormOptionsView(APIView):
                 dispatch_active_count=Coalesce(Subquery(active, output_field=IntegerField()), 0),
             ).filter(dispatch_active_count__lt=current_capacity_limit())
             rules_enabled = club_income_rules_enabled()
-            qs=[p for p in qs if not p.order_acceptance_error(service, club_rules_enabled=rules_enabled, provider_gender=provider_gender)]
+            profiles = list(qs)
+            recruitment_errors = roster_recruitment_errors([p.account for p in profiles])
+            qs = [p for p in profiles if not p.order_acceptance_error(
+                service, club_rules_enabled=rules_enabled, provider_gender=provider_gender,
+                roster_recruitment_error=recruitment_errors[p.account_id],
+            )]
         pagination = ConsolePagination()
         page = pagination.paginate_queryset(qs, request, view=self)
         if resource == 'users':

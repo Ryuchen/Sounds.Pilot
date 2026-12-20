@@ -21,7 +21,7 @@ from common.logging_utils import (
 
 def _make_record(msg='hello', **extra):
     record = logging.LogRecord(
-        name='xa.money', level=logging.INFO, pathname=__file__,
+        name='pilot.money', level=logging.INFO, pathname=__file__,
         lineno=42, msg=msg, args=(), exc_info=None, func='test_func',
     )
     for key, value in extra.items():
@@ -51,14 +51,14 @@ class JsonLogFormatterTest(SimpleTestCase):
         for key in ('ts', 'level', 'logger', 'module', 'message'):
             self.assertIn(key, payload)
         self.assertEqual(payload['level'], 'INFO')
-        self.assertEqual(payload['logger'], 'xa.money')
+        self.assertEqual(payload['logger'], 'pilot.money')
         self.assertEqual(payload['message'], 'boom')
 
     def test_business_fields_promoted_to_top_level(self):
         payload = json.loads(self.formatter.format(_make_record(
             event='withdraw.submit',
             account_id=7,
-            order_no='XA202601010001',
+            order_no='PILOT202601010001',
             tx_type='WITHDRAW',
             amount=-5000,
             balance_before=9000,
@@ -67,7 +67,7 @@ class JsonLogFormatterTest(SimpleTestCase):
         )))
         self.assertEqual(payload['event'], 'withdraw.submit')
         self.assertEqual(payload['account_id'], 7)
-        self.assertEqual(payload['order_no'], 'XA202601010001')
+        self.assertEqual(payload['order_no'], 'PILOT202601010001')
         self.assertEqual(payload['amount'], -5000)
         self.assertEqual(payload['balance_before'], 9000)
         self.assertEqual(payload['balance_after'], 4000)

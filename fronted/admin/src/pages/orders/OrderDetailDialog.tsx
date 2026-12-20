@@ -1,4 +1,4 @@
-import { coinUnit, OrderJourney, OrderSyncBar } from "@xa/shared"
+import { coinUnit, OrderJourney, OrderSyncBar } from "@pilot/shared"
 import { toast } from "sonner"
 import { request, type PageResult } from "@/api/request"
 import { AdminPageSkeleton } from "@/components/AdminPageSkeleton"
@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog"
 import { Copy, RefreshCw } from "@/components/ui/icons"
 import { useAdminAuth } from "@/lib/auth"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { RecordSection as FormSection } from "../OrderRecordVisual"
 import { OrderAftersaleAndLogSections } from "./OrderAftersaleAndLogSections"
 import { OrderDetailAside } from "./OrderDetailAside"
@@ -122,7 +122,7 @@ export function OrderDetail({
                 <div className="admin-order-hero-amount">
                   <p>服务成交金额</p>
                   <strong>
-                    {amountToXaCoin(row.amount, row.coin_units_per_coin)}
+                    {amountToPilotCoin(row.amount, row.coin_units_per_coin)}
                     <small>{coinUnit()}</small>
                   </strong>
                   <p>已计优惠，未扣退款</p>

@@ -16,7 +16,7 @@ from wallet.models import Transaction
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '退款/取消通知须正式付款来源快照（DefaultPaymentPointsSnapshot），与原始裸单流水计数断言冲突，属正式资金链深水区（18-盘点订单售后资金组合）；最终联调启用')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
 class ConsoleRefundNotificationTest(APITransactionTestCase):

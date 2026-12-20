@@ -44,7 +44,7 @@ def _store(name, alias, host):
     with store_context(store):
         for pk, role in ((BOSS, 'BOSS'), (OTHER_BOSS, 'BOSS'), (AUTHOR, 'PROVIDER'), (REVIEWER, 'STAFF')):
             ClubAccount.objects.create_account(
-                pk=pk, username=f'{name}-{pk}', account_no=f'XA{pk:06d}', account_type=role,
+                pk=pk, username=f'{name}-{pk}', account_no=f'PILOT{pk:06d}', account_type=role,
             )
     return store
 

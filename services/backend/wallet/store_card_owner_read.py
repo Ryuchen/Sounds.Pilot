@@ -8,15 +8,15 @@ from rest_framework_simplejwt.tokens import AccessToken
 
 from club_accounts.models import ClubAccount
 from club_accounts.tokens import account_for_claims
-from console.payroll_refund_performance import _card_refund_time, verified_card_refund_posting
-from orders.models import NegotiationExecution, Order, OrderStatusLog
+from orders.store_card_evidence import verified_card_refund_posting
+from orders.models import NegotiationExecution, Order
 from stores.context import current_store
 from stores.db import connection, transaction
 from wallet.book_snapshot import read_wallet_book
 from wallet.models import BossCard
 from wallet.money import COIN_HUNDREDTHS
 from wallet.store_card_history import checked_store_card_receipts
-from wallet.store_card_payment import verified_original_card_payment, verify_order_card_return
+from wallet.store_card_payment import verified_original_card_payment
 
 
 def _owner_for_history(token):
@@ -53,20 +53,8 @@ def _checked_history_payment(order):
 
 
 def _checked_history_return(order, refund):
-    if order.payment_status == Order.PaymentStatus.REFUNDED:
-        # A pre-start return predates the negotiation card link.
-        returned = verify_order_card_return(refund, order)
-        approval_times = list(order.status_logs.filter(
-            action=OrderStatusLog.Action.REFUND, from_status=Order.Status.GRABBED, to_status=Order.Status.CANCELLED,
-            operator_id=refund.operator_id, operator_account_id=refund.operator_account_id, reason=refund.reason,
-        ).values_list('created_at', flat=True)[:2])
-        if not refund.operator_account_id or len(approval_times) != 1:
-            raise ValueError('店存卡原退款经办待核对')
-        _card_refund_time(refund, returned.payment.created_at, approval_times[0])
-        return returned
-    # Older schemas support full pre-start returns without the negotiation card link.
-    # A card negotiation is the only supported execution without a wallet transaction.
-    if not NegotiationExecution.objects.filter(refund=refund, customer_transaction__isnull=True).exists():
+    if (order.payment_status != Order.PaymentStatus.REFUNDED
+            and not NegotiationExecution.objects.filter(refund=refund, customer_transaction__isnull=True).exists()):
         raise ValueError('店存卡原协商返款待核对')
     return verified_card_refund_posting(refund, lock=False)[1]
 

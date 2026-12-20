@@ -68,7 +68,7 @@ class Command(BaseCommand):
                     from stores.dynamic_database import discover_store_connection
                     discover_store_connection(store)
                 if alias not in configured_database_aliases() and not (store and alias == 'default'):
-                    raise CommandError('请先通过 XA_STORE_DATABASES 配置该门店独立数据库别名')
+                    raise CommandError('请先通过 PILOT_STORE_DATABASES 配置该门店独立数据库别名')
                 if Store.objects.exclude(slug=slug).filter(database_alias=alias).exists():
                     raise CommandError('该数据库已归属其他门店')
                 if store is None or store.initialized_at is None:

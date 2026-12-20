@@ -11,9 +11,9 @@ def install_store_databases(databases, raw):
     try:
         configured = json.loads(raw or '{}')
     except (TypeError, ValueError) as exc:
-        raise ImproperlyConfigured('XA_STORE_DATABASES must be a JSON object') from exc
+        raise ImproperlyConfigured('PILOT_STORE_DATABASES must be a JSON object') from exc
     if not isinstance(configured, dict):
-        raise ImproperlyConfigured('XA_STORE_DATABASES must be a JSON object')
+        raise ImproperlyConfigured('PILOT_STORE_DATABASES must be a JSON object')
     names = set()
     for alias, config in databases.items():
         name = str(config.get('NAME', ''))

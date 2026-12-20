@@ -14,7 +14,7 @@ from orders.tests.factories import make_boss_type, make_console_user, make_promo
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_DISCOUNT_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_DISCOUNT_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=True)
 class DispatchDiscountBrowserTest(LiveServerTestCase):

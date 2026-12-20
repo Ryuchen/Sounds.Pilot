@@ -45,7 +45,7 @@ class ProviderIncomeReleaseWorkerTest(TransactionTestCase):
         beat_name = 'release-provider-income'
         spec = settings.CELERY_BEAT_SCHEDULE[beat_name]
         self.assertEqual(spec['task'], release_due_provider_income.name)
-        queue = f'xa-income-release-{uuid4().hex}'
+        queue = f'pilot-income-release-{uuid4().hex}'
         app = TestApp(
             name=queue, task_cls='stores.tasks:StoreTask', include=['wallet.tasks'],
             config={'task_default_queue': queue, 'worker_enable_remote_control': False},

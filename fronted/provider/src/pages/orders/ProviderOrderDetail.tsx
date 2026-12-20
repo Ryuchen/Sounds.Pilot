@@ -10,7 +10,7 @@ import {
   providerOrderPresentation,
   useCurrentStore,
   useSession,
-} from "@xa/shared"
+} from "@pilot/shared"
 import {
   AlertCircle,
   ClipboardCheck,
@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/dialog"
 import { DetailGrid, Notice, Status } from "@/components/provider-ui"
 import { api, client, date, money, useLoad } from "@/lib/provider"
-import { Skeleton } from "@xa/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 import { OrderParticipationSegmentsSection } from "./OrderFulfillmentEvidence"
 import { OrderGamePoster } from "./OrderGamePoster"
 import {

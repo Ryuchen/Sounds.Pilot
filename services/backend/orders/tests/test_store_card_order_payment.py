@@ -63,7 +63,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         self.configure(threshold=600_000)
         self.sale = self.seed_opening(self.store, bank=True, price_rate=100)
         with store_context(self.store):
-            self.opening = self.credit(self.sale, 'xa-card-service-original-opening')
+            self.opening = self.credit(self.sale, 'pilot-card-service-original-opening')
             self.card = self.opening.receipt.card
             self.buyer = make_user(username=self.sale.boss.username)
             self.account = get_or_create_account_for_legacy_user(self.buyer)
@@ -72,7 +72,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             self.wallet.balance = 7000
             self.wallet.save(update_fields=['balance'])
             self.wallet_lot = PointFundingLot.objects.create(
-                account=self.account, source_key='xa-control-prepaid', kind='PREPAID', remaining=7000,
+                account=self.account, source_key='pilot-control-prepaid', kind='PREPAID', remaining=7000,
             )
             self.service = make_service(pk=11, price=1000, service_type='COMPANION', provider_kind='COMPANION',
                                         commission_override=True, commission_rate=20)
@@ -87,7 +87,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         return {
             'service_id': self.service.pk, 'provider_id': self.provider.pk, 'dispatch_mode': 'BOSS_SELECT',
             'game_rounds': 1, 'expected_amount': 1000, 'coin_units_per_coin': 10,
-            'client_request_id': 'xa-card-service-order-a', 'card_id': self.card.pk,
+            'client_request_id': 'pilot-card-service-order-a', 'card_id': self.card.pk,
         } | overrides
 
     def boss_http(self, *, store=None, bearer=None):
@@ -106,8 +106,8 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
     def open_neighbor_card(self):
         with store_context(self.store):
             neighbor = self.seed_bank_payment(self.sale.clerk, self.sale.registrar, self.account, self.sale.tier,
-                                              'XA-CARD-SERVICE-NEIGHBOR', OPENING_FEN)
-            return self.credit(neighbor, 'xa-card-service-other-opening').receipt.card
+                                              'PILOT-CARD-SERVICE-NEIGHBOR', OPENING_FEN)
+            return self.credit(neighbor, 'pilot-card-service-other-opening').receipt.card
 
     def card_paid_order(self):
         response = self.pay()
@@ -172,22 +172,23 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
     @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
                        PAYROLL_REFUND_ACCOUNTING_ENABLED=True,
                        ORDER_SETTLEMENT_MODE="REPORT_APPROVAL", REQUIRE_ORDER_EVIDENCE_IMAGES=True)
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_completed_service_first_negotiated_partial_return(self):
         from orders.models import NegotiationExecution
 
         change_feature(self.token, tier="BASIC", feature="VIP_GROWTH", mode="FULL")
         first_store = self.store
-        first_run = self.assert_card_partial_return()
+        first_run = self.assert_card_partial_return(check_owner_history=True)
         with patch.object(self, "store", self.make_store("xinan", "store_b")):
             self.prepare_card_order_owner()
-            second_run = self.assert_card_partial_return()
+            second_run = self.assert_card_partial_return(check_owner_history=True)
             self.assertEqual(self.boss_http(store=first_store).get(
                 f'/api/wallet/store-cards/{self.card.pk}/').status_code, 401)
         self.assertEqual(first_run, second_run)
         with store_context(first_store):
             self.assertEqual(NegotiationExecution.objects.count(), 1)
 
-    def assert_card_partial_return(self):
+    def assert_card_partial_return(self, *, check_owner_history=False):
         from engagement.confirmation import aftersale_deadline, process_order
         from engagement.services import completed_consumption
         from orders.models import NegotiationExecution
@@ -343,6 +344,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                 process_order(order.pk)
                 self.assertFalse(process_order(order.pk))
             self.assertCountEqual(order.transactions.values_list("tx_type", "amount"), [("INCOME", 600), ("SHOP_INCOME", 200)])
+            self.assert_card_fee(order, 10000, 8000, 80)
             credit = order.transactions.get(tx_type="INCOME")
             with self.assertRaises(IntegrityError), transaction.atomic():
                 NegotiationExecution.objects.filter(pk=receipt.pk).update(customer_transaction=credit)
@@ -361,7 +363,9 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                   f"net_sale={confirmation.amount - confirmation.refunded_amount} license={decision.outcome}")
         with override_settings(NEGOTIATION_REFUND_EXECUTION_ENABLED=False):
             self.assertEqual(staff.get(execution_url, request).data["data"], posted.data["data"])
-            self.assert_owner_card_history(order, neighbor)
+            if check_owner_history:
+                # History comparison places three additional orders, outside the single-order ROI sample.
+                self.assert_owner_card_history(order, neighbor)
         return order.pk, case_id, proposal_id, returned.payment.card_id
 
     def assert_owner_card_history(self, order, neighbor):
@@ -566,6 +570,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
 
     @override_settings(PRESTART_HANDOFF_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_original_price_card_pays_only_confirmed_replacement_in_each_store(self):
         original_store = self.store
         for store in (original_store, self.make_store('xinan', 'store_b')):
@@ -679,6 +684,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             self.assertEqual(order.funding_benefits_resolved_at, deadline)
             self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
             self.assertFalse(LicenseRefundVipDecision.objects.filter(order=order).exists())
+            self.assert_card_fee(order, 10000, 10000, 100)
             self.assertEqual(order.funding_confirmation, initial_confirmation)
             self.assertEqual(debit.request.response, initial_result)
             self.assertEqual(self.card.principal_hundredths, OPENING_FEN * 10 - 10_000)
@@ -738,6 +744,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         replay = self.pay()
         self.assertEqual(replay.data.get('fundResult'), receipt_before['response'], replay.data)
 
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
     def test_staff_prestart_full_refund_restores_only_the_paid_card_once(self):
         from orders.models import OrderStatusLog
 
@@ -745,7 +752,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         neighbor = self.open_neighbor_card()
         staff = self.staff_http(['order:view', 'order:refund'])
         url = f'/api/admin/orders/{order.pk}/refund/'
-        data = {'reason': '隔离验收开工前全退', 'client_request_id': 'xa-card-service-prestart-refund'}
+        data = {'reason': '隔离验收开工前全退', 'client_request_id': 'pilot-card-service-prestart-refund'}
         denied = self.staff_http(['order:view']).post(url, data, format='json')
         self.assertIn(denied.status_code, (401, 403), denied.data)
         boss = APIClient(HTTP_HOST='sl.esports.club', HTTP_AUTHORIZATION=self.bearer)
@@ -762,7 +769,8 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         first = staff.post(url, data, format='json')
         self.assertEqual((first.status_code, first.data['code']), (200, 0), first.data)
         with store_context(self.store):
-            reversal = self.record_reversal(self.sale, 'XA-CARD-SERVICE-REFUNDED-THEN-BANK-REVERSED')
+            self.assert_card_fee(order, 10000, 0, 0)
+            reversal = self.record_reversal(self.sale, 'PILOT-CARD-SERVICE-REFUNDED-THEN-BANK-REVERSED')
             verify_store_card_bank_reversal(self.sale.clerk, **self.confirm_fields(reversal))
             self.sale.proof.refresh_from_db()
             self.assertEqual(self.sale.proof.status, 'REVERSED')
@@ -840,10 +848,10 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
     def test_new_refund_with_reversed_opening_waits_for_finance_and_keeps_history(self):
         order = self.card_paid_order()
         with store_context(self.store):
-            self.record_reversal(self.sale, 'XA-CARD-SERVICE-HOLD-BEFORE-REFUND', paid_fen=100)
+            self.record_reversal(self.sale, 'PILOT-CARD-SERVICE-HOLD-BEFORE-REFUND', paid_fen=100)
         staff = self.staff_http(['order:view', 'order:refund'])
         denied = staff.post(f'/api/admin/orders/{order.pk}/refund/', {
-            'reason': '隔离验收冲正后返款待核', 'client_request_id': 'xa-card-service-held-refund',
+            'reason': '隔离验收冲正后返款待核', 'client_request_id': 'pilot-card-service-held-refund',
         }, format='json')
         self.assertEqual((denied.status_code, denied.data['errorCode']), (409, 'REFUND_RECEIPT_REVIEW'), denied.data)
         self.assertIn('银行冲正待财务核对', denied.data['msg'])
@@ -904,7 +912,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         order = self.card_paid_order()
         staff = self.staff_http(['order:view', 'order:refund'])
         url = f'/api/admin/orders/{order.pk}/refund/'
-        data = {'reason': '隔离验收返款回滚', 'client_request_id': 'xa-card-service-refund-rollback'}
+        data = {'reason': '隔离验收返款回滚', 'client_request_id': 'pilot-card-service-refund-rollback'}
         with patch('orders.refunds.schedule_refund_notices', side_effect=RuntimeError('isolated refund failure')):
             with self.assertRaisesRegex(RuntimeError, 'isolated refund failure'):
                 staff.post(url, data, format='json')
@@ -917,7 +925,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             self.assertFalse(StoreCardOrderReturn.objects.exists())
         retried = staff.post(url, data, format='json')
         self.assertEqual(retried.data['code'], 0, retried.data)
-        next_sale = self.pay(client_request_id='xa-card-service-use-returned-principal')
+        next_sale = self.pay(client_request_id='pilot-card-service-use-returned-principal')
         self.assertEqual(next_sale.data['code'], 0, next_sale.data)
         with store_context(self.store):
             self.assertEqual((StoreCardOrderPayment.objects.count(), StoreCardOrderReturn.objects.count()), (2, 1))
@@ -931,7 +939,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             IdempotencyKey.objects.filter(pk=order.store_card_payment.request_id).update(response=None)
         staff = self.staff_http(['order:view', 'order:refund'])
         denied = staff.post(f'/api/admin/orders/{order.pk}/refund/', {
-            'reason': '隔离验收原扣凭证不完整', 'client_request_id': 'xa-card-service-unverified-refund',
+            'reason': '隔离验收原扣凭证不完整', 'client_request_id': 'pilot-card-service-unverified-refund',
         }, format='json')
         self.assertEqual((denied.status_code, denied.data['errorCode']), (409, 'REFUND_RECEIPT_REVIEW'), denied.data)
         with store_context(self.store):
@@ -947,9 +955,9 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         order = self.card_paid_order()
         staff = self.staff_http(['order:view', 'order:refund'])
         opening_key = self.opening.request.request_id
-        renewal_key = 'xa-card-renewal-replay-during-refund'
+        renewal_key = 'pilot-card-renewal-replay-during-refund'
         with store_context(self.store):
-            renewal = self.seed_renewal(self.sale, self.card, 'XA-CARD-REPLAY-RENEWAL', 5000)
+            renewal = self.seed_renewal(self.sale, self.card, 'PILOT-CARD-REPLAY-RENEWAL', 5000)
             renewed = self.credit(renewal, renewal_key)
             calls = [(self.credit_request(sale, key), credit.pk, credit.receipt_id)
                      for sale, key, credit in ((self.sale, opening_key, self.opening), (renewal, renewal_key, renewed))]
@@ -964,7 +972,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
 
         def refund():
             return staff.post(f'/api/admin/orders/{order.pk}/refund/', {
-                'reason': '核对同号入账与原卡全退', 'client_request_id': 'xa-card-refund-during-read',
+                'reason': '核对同号入账与原卡全退', 'client_request_id': 'pilot-card-refund-during-read',
             }, format='json')
 
         with patch('wallet.store_card_payment.lock_existing_order_card', side_effect=pause_after_original_locks):
@@ -1001,11 +1009,11 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         order = self.card_paid_order()
         with store_context(self.store):
             if renewal:
-                sale = self.seed_renewal(self.sale, self.card, 'XA-CARD-UNCOMMITTED-RENEWAL', 5000)
+                sale = self.seed_renewal(self.sale, self.card, 'PILOT-CARD-UNCOMMITTED-RENEWAL', 5000)
             else:
                 sale = self.seed_bank_payment(self.sale.clerk, self.sale.registrar, self.account, self.sale.tier,
-                                              'XA-CARD-UNCOMMITTED-OPENING', OPENING_FEN)
-        bank_calls = [self.credit_request(sale, 'xa-card-new-credit-race') for _ in range(2)]
+                                              'PILOT-CARD-UNCOMMITTED-OPENING', OPENING_FEN)
+        bank_calls = [self.credit_request(sale, 'pilot-card-new-credit-race') for _ in range(2)]
         staff = self.staff_http(['order:view', 'order:refund'])
         posted, release, directory_wait, money_wait = Event(), Event(), Event(), Event()
 
@@ -1025,7 +1033,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
 
         def refund():
             return staff.post(f'/api/admin/orders/{order.pk}/refund/', {
-                'reason': '核对续充期间的原卡全退', 'client_request_id': 'xa-card-original-after-renewal',
+                'reason': '核对续充期间的原卡全退', 'client_request_id': 'pilot-card-original-after-renewal',
             }, format='json')
 
         with patch('wallet.store_card_funding._write_credit', side_effect=pause_after_credit):
@@ -1065,8 +1073,8 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
     @skipUnless(connections['default'].vendor == 'mysql', 'requires physical tenant bank row locks')
     def test_waiting_refund_rechecks_posted_renewal_reversal_under_original_bank_lock(self):
         with store_context(self.store):
-            renewal = self.seed_renewal(self.sale, self.card, 'XA-CARD-SERVICE-REFUND-RACE-RENEWAL', 5000)
-            self.credit(renewal, 'xa-card-service-refund-race-renewal')
+            renewal = self.seed_renewal(self.sale, self.card, 'PILOT-CARD-SERVICE-REFUND-RACE-RENEWAL', 5000)
+            self.credit(renewal, 'pilot-card-service-refund-race-renewal')
         order = self.card_paid_order()
         staff = self.staff_http(['order:view', 'order:refund'])
         waiting_on_original = Event()
@@ -1080,7 +1088,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             try:
                 with connections[self.store.database_alias].execute_wrapper(watch_bank_lock):
                     return staff.post(f'/api/admin/orders/{order.pk}/refund/', {
-                        'reason': '隔离验收等锁后冲正', 'client_request_id': 'xa-card-service-refund-bank-race',
+                        'reason': '隔离验收等锁后冲正', 'client_request_id': 'pilot-card-service-refund-bank-race',
                     }, format='json')
             finally:
                 connections['default'].close()
@@ -1093,7 +1101,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                 self.assertTrue(waiting_on_original.wait(5))
                 with self.assertRaises(FutureTimeoutError):
                     waiting.result(timeout=0.1)
-                self.record_reversal(renewal, 'XA-CARD-SERVICE-REFUND-RACE-REVERSAL', paid_fen=100)
+                self.record_reversal(renewal, 'PILOT-CARD-SERVICE-REFUND-RACE-REVERSAL', paid_fen=100)
             denied = waiting.result(timeout=10)
         self.assertEqual((denied.status_code, denied.data['errorCode']), (409, 'REFUND_RECEIPT_REVIEW'), denied.data)
         with store_context(self.store):
@@ -1118,7 +1126,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                                              'amount': 10_000, 'coin_units_per_coin': 100,
                                              'receipt_id': result['payment']['receipt_id']})
         with store_context(self.store):
-            self.record_reversal(self.sale, 'XA-CARD-SERVICE-AFTER-PAYMENT', paid_fen=100)
+            self.record_reversal(self.sale, 'PILOT-CARD-SERVICE-AFTER-PAYMENT', paid_fen=100)
         with self.settings(PREPAID_CARD_ENABLED=False):
             duplicate = self.pay()
         self.assertEqual(duplicate.data['errorCode'], 'FUND_ALREADY_PROCESSED')
@@ -1163,12 +1171,12 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
 
     def test_pending_reversal_of_posted_renewal_blocks_only_original_card(self):
         with store_context(self.store):
-            renewal = self.seed_renewal(self.sale, self.card, 'XA-CARD-SERVICE-RENEWAL', 5000)
-            self.credit(renewal, 'xa-card-service-renewal')
+            renewal = self.seed_renewal(self.sale, self.card, 'PILOT-CARD-SERVICE-RENEWAL', 5000)
+            self.credit(renewal, 'pilot-card-service-renewal')
             neighbor = self.seed_bank_payment(self.sale.clerk, self.sale.registrar, self.account, self.sale.tier,
-                                              'XA-CARD-SERVICE-NEIGHBOR', OPENING_FEN)
-            other_card = self.credit(neighbor, 'xa-card-service-other-opening').receipt.card
-            reversal = self.record_reversal(renewal, 'XA-CARD-SERVICE-REVERSAL', paid_fen=100)
+                                              'PILOT-CARD-SERVICE-NEIGHBOR', OPENING_FEN)
+            other_card = self.credit(neighbor, 'pilot-card-service-other-opening').receipt.card
+            reversal = self.record_reversal(renewal, 'PILOT-CARD-SERVICE-REVERSAL', paid_fen=100)
         self.assertEqual(reversal.version, 1)
         denied = self.pay()
         self.assertEqual(denied.status_code, 409, denied.data)
@@ -1308,7 +1316,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         denied = self.pay()
         self.assertEqual((denied.status_code, denied.data['errorCode']), (409, 'FUND_RESULT_UNAVAILABLE'), denied.data)
         self.assertNotIn('fundResult', denied.data)
-        second = self.pay(client_request_id='xa-card-unmatched-earlier-debit')
+        second = self.pay(client_request_id='pilot-card-unmatched-earlier-debit')
         self.assertEqual(second.status_code, 409, second.data)
         self.assertIn('本金流水与余额不一致', second.data['msg'])
         with store_context(self.store):
@@ -1319,8 +1327,8 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
 
     def test_renewal_with_missing_success_result_cannot_fund_new_checkout(self):
         with store_context(self.store):
-            renewal = self.seed_renewal(self.sale, self.card, 'XA-CARD-UNVERIFIED-RENEWAL-RECEIPT', 5000)
-            credit = self.credit(renewal, 'xa-card-review-renewal-result')
+            renewal = self.seed_renewal(self.sale, self.card, 'PILOT-CARD-UNVERIFIED-RENEWAL-RECEIPT', 5000)
+            credit = self.credit(renewal, 'pilot-card-review-renewal-result')
             IdempotencyKey.objects.filter(pk=credit.request_id).update(response=None)
         result = self.pay()
         self.assertEqual(result.status_code, 409, result.data)
@@ -1344,8 +1352,8 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                                               expected_version=draft.version, decision='APPROVED', reason='隔离验收')
             tier = set_store_card_tier_enabled(self.sale.clerk, approved, expected_version=approved.version, enabled=True)
             discounted = self.seed_bank_payment(self.sale.clerk, self.sale.registrar, self.account, tier,
-                                                 'XA-CARD-SERVICE-DISCOUNTED', OPENING_FEN)
-            other_card = self.credit(discounted, 'xa-card-service-unavailable').receipt.card
+                                                 'PILOT-CARD-SERVICE-DISCOUNTED', OPENING_FEN)
+            other_card = self.credit(discounted, 'pilot-card-service-unavailable').receipt.card
             self.service.allows_discount_coupons = True
             self.service.save(update_fields=['allows_discount_coupons'])
             coupon = Coupon.objects.create(name='隔离普通付款优惠券', discount_type='DIRECT', amount=10)
@@ -1469,18 +1477,18 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             self.assertEqual(second.data['errorCode'], 'FUND_ALREADY_PROCESSED', second.data)
             self.assertEqual(second.data['fundResult'], first.data)
             self.assertEqual(price_requests.call_count, 1)
-        denied = self.pay(expected_amount=OPENING_FEN, client_request_id='xa-card-new-price-after-wait')
+        denied = self.pay(expected_amount=OPENING_FEN, client_request_id='pilot-card-new-price-after-wait')
         self.assertEqual(denied.status_code, 409, denied.data)
         self.assertIn('无其他优惠并指定一名陪玩', denied.data['msg'])
         with store_context(self.store):
             self.assertEqual(StoreCardOrderPayment.objects.get().debited_hundredths, OPENING_FEN * 10)
             self.assertEqual(Order.objects.count(), 1)
-            self.assertFalse(IdempotencyKey.objects.filter(request_id='xa-card-new-price-after-wait').exists())
+            self.assertFalse(IdempotencyKey.objects.filter(request_id='pilot-card-new-price-after-wait').exists())
             self.assert_wallet_unchanged()
 
     def test_waiting_payment_rechecks_reversal_after_directory_lock_releases(self):
         with self.waiting_payment() as waiting:
-            self.record_reversal(self.sale, 'XA-CARD-SERVICE-RACE-REVERSAL', paid_fen=100)
+            self.record_reversal(self.sale, 'PILOT-CARD-SERVICE-RACE-REVERSAL', paid_fen=100)
         denied = waiting.result(timeout=10)
         self.assertEqual(denied.status_code, 409, denied.data)
         self.assertIn('银行冲正待财务核对', denied.data['msg'])
@@ -1503,8 +1511,8 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                                              expected_version=draft.version, decision='APPROVED', reason='隔离验收')
             tier = set_store_card_tier_enabled(self.sale.clerk, approved, expected_version=approved.version, enabled=True)
             sale = self.seed_bank_payment(self.sale.clerk, self.sale.registrar, self.account, tier,
-                                          'XA-CARD-SNAPSHOT-OPENING', OPENING_FEN)
-            return sale, self.credit(sale, 'xa-card-snapshot-credit').receipt.card
+                                          'PILOT-CARD-SNAPSHOT-OPENING', OPENING_FEN)
+            return sale, self.credit(sale, 'pilot-card-snapshot-credit').receipt.card
 
     def test_snapshot_price_survives_tier_edit_refund_and_bank_hold_in_both_stores(self):
         original_store = self.store
@@ -1574,7 +1582,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                             set_store_card_tier_enabled(self.sale.clerk, approved,
                                                        expected_version=approved.version, enabled=True)
                 with store_context(store):
-                    reversal = self.record_reversal(sale, 'XA-CARD-SNAPSHOT-REVERSAL')
+                    reversal = self.record_reversal(sale, 'PILOT-CARD-SNAPSHOT-REVERSAL')
                 denied = self.pay(card_id=card.pk, expected_amount=1050, client_request_id='card37-hold')
                 self.assertEqual(denied.status_code, 409, denied.data)
                 self.assertIn('银行冲正待财务核对', denied.data['msg'])
@@ -1601,6 +1609,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
 
     @override_settings(PRESTART_HANDOFF_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_discounted_card_pays_one_prestart_replacement_in_each_store(self):
         original_store = self.store
         for store in (original_store, self.make_store('xinan', 'store_b')):
@@ -1611,6 +1620,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
 
     @override_settings(PRESTART_HANDOFF_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_discounted_card_without_override_uses_replacement_level(self):
         self.assert_discounted_handoff_settlement(locked=False)
 
@@ -1777,6 +1787,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             order.refresh_from_db()
             card.refresh_from_db()
             self.assertEqual(order.settled_at, deadline)
+            self.assert_card_fee(order, 11000, 11000, 110)
             self.assertEqual(order.funding_confirmation, confirmation)
             self.assertIsNotNone(order.providers.get(provider_account=self.provider).released_at)
             self.assertFalse(order.transactions.filter(wallet__account=self.provider).exists())
@@ -1792,6 +1803,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         self.assertEqual(self.pay(**payment_fields).data.get('fundResult'), original_result)
 
     @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_snapshot_price_keeps_original_provider_income_and_posts_actual_shop_remainder(self):
         original_store = self.store
         for store in (original_store, self.make_store('xinan', 'store_b')):
@@ -1820,10 +1832,10 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             self.service.price = 1100
             self.service.commission_rate = 20
             self.service.save(update_fields=['price', 'commission_rate'])
-        with self.settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True):
+        with self.settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION'):
             blocked = self.pay(card_id=card.pk, expected_amount=1050)
-        self.assertEqual(blocked.status_code, 409, blocked.data)
-        self.assertIn('平台费用尚未接通', blocked.data['msg'])
+            self.assertEqual(blocked.status_code, 409, blocked.data)
+            self.assertIn('报单审核结算', blocked.data['msg'])
         paid = self.pay(card_id=card.pk, expected_amount=1050)
         self.assertEqual(paid.status_code, 200, paid.data)
         with store_context(self.store):
@@ -1846,6 +1858,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                 self.assertFalse(process_order(order.pk))
             order.refresh_from_db()
             card.refresh_from_db()
+            self.assert_card_fee(order, 11000, 11000, 110)
             self.assertIsNotNone(order.settled_at)
             self.assertEqual((order.status, order.payment_status), ('COMPLETED', 'PAID'))
             self.assertEqual(order.providers.get().provider_income, 880)
@@ -1860,3 +1873,38 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             print(self.store.slug, self.store.database_alias, sale.proof.trade_no, f'card={card.pk}',
                   debit.request.request_id, order.order_no, 'GRABBED/PAID->COMPLETED/PAID', 'debit=10500 hundredths',
                   'provider=880 shop=170 tenths', f'card_principal={card.principal_hundredths}', flush=True)
+
+    def assert_card_fee(self, order, original, net, expected):
+        from django.utils import timezone
+        from orders.platform_service_fee_refunds import fee_after_refunds
+        from orders.platform_service_fee_period import fee_date_range
+
+        if not settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED:
+            self.assertFalse(order.platform_service_fees.exists())
+            return
+        order.refresh_from_db()
+        fee = order.platform_service_fees.get()
+        self.assertIsNone(fee.payment_id)
+        self.assertEqual(fee.card_payment_id, order.store_card_payment.pk)
+        self.assertEqual((fee.original_coin_hundredths, fee.net_original_coin_hundredths), (original, net))
+        self.assertEqual(fee_after_refunds(fee), (expected, None), fee.review_reason)
+        day = timezone.localdate(fee.settled_at)
+        self.assertEqual(fee_date_range(day, day)['net_coin_hundredths'], expected)
+        staff = self.staff_http(['order:view', 'order:platform_fee_view'])
+        response = staff.get(f'/api/admin/orders/{order.pk}/platform-service-fee/')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['data']['fee_coin_hundredths'], expected)
+        from stores.db import transaction
+        with transaction.atomic():
+            if net:
+                type(fee).objects.filter(pk=fee.pk).update(license_terms={})
+            else:
+                Order.objects.filter(pk=order.pk).update(completed_at=fee.settled_at)
+            self.assertEqual(fee_date_range(day, day)['pending_accrual_order_ids'], [order.pk])
+            transaction.set_rollback(True)
+        if order.prestart_handoffs.exists():
+            with transaction.atomic():
+                provider = order.provider_account
+                type(provider).objects.filter(pk=provider.pk).update(business_cycle=provider.business_cycle + 1)
+                self.assertEqual(fee_date_range(day, day)['net_coin_hundredths'], expected)
+                transaction.set_rollback(True)

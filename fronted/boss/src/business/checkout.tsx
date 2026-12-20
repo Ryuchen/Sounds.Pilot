@@ -1,9 +1,9 @@
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, coinText, coinUnit, legacyServiceUnitPrice, useCurrentStore, type CoinUnitsPerCoin } from "@xa/shared"
-import { getStoreSlug } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, coinText, coinUnit, legacyServiceUnitPrice, useCurrentStore, type CoinUnitsPerCoin } from "@pilot/shared"
+import { getStoreSlug } from "@pilot/shared"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router"
 import { toast } from "sonner"
-import { getSession } from "@xa/shared"
+import { getSession } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Ticket, Gamepad2 } from "lucide-react"
 import {
@@ -118,7 +118,7 @@ export function CheckoutPage() {
     navigate = useNavigate(),
     serviceId = query.get("service_id") || query.get("serviceId"),
     accountId = getSession("boss").user?.id,
-    draftKey = `xa:store:${getStoreSlug()}:xa:boss:web:checkout:${accountId}:${serviceId}`,
+    draftKey = `pilot:store:${getStoreSlug()}:pilot:boss:web:checkout:${accountId}:${serviceId}`,
     draft = useMemo(() => storedDraft(draftKey), [draftKey])
   const [form, setForm] = useState<Row>(() => ({
       rounds: 1,
@@ -428,7 +428,7 @@ export function CheckoutPage() {
       const code = (error as { errorCode?: string })?.errorCode
       if (code === "H5_ORDER_NOT_ALLOWED" || code === "H5_ENTITLEMENT_UNAVAILABLE") {
         setQuote(quoteKey, null)
-        window.dispatchEvent(new Event("xa:store-updated"))
+        window.dispatchEvent(new Event("pilot:store-updated"))
       }
       if (code === "WALLET_UNIT_CHANGED" || code === "WALLET_PAYMENT_UNAVAILABLE") {
         storeIntent("order", null)

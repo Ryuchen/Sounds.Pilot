@@ -1,11 +1,11 @@
-import { coinText, coinUnit, useCurrentStore, useSession } from "@xa/shared"
+import { coinText, coinUnit, useCurrentStore, useSession } from "@pilot/shared"
 import { useMemo, useState, type ReactNode } from "react"
 import { Link, useNavigate } from "react-router"
 import { Heart, Gamepad2, Headphones, ChevronRight, AudioLines, ShieldCheck, SlidersHorizontal, Check, Gift, MapPin, Sparkles, BadgeCheck, Star, CalendarClock, RotateCcw, ArrowDownUp, ArrowRight, ChevronDown, ChevronUp, X, Ticket, PackageCheck, WalletCards, Clock3, MessageCircleMore, AlertCircle, CircleUserRound } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Skeleton } from "@xa/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 import { DirectoryCard, DirectoryFilter, DirectoryState } from "./companion-directory"
 import { formatProviderName, ProviderName } from "./provider-name"
 import { ProviderPickerCard } from "./provider-picker-card"
@@ -61,7 +61,7 @@ const serviceTab = (service: Row, gameplay?: Row) =>
           fun: "fun",
           roulette: "fun",
           mission: "other",
-        }[String(gameplay?.code || "").replace(/^xa-catalog-/, "")] || "regular"
+        }[String(gameplay?.code || "").replace(/^pilot-catalog-/, "")] || "regular"
 const tabs = [
   { value: "", label: "全部服务" },
   { value: "experience", label: "体验单" },

@@ -68,7 +68,8 @@ def _authorization(store, payment, settled_at):
 
 
 def _accrue(store, order, payment, settled_at, *, original, net_original, addon_settlement=None, cancellation_refund=None):
-    prior = PlatformServiceFeeAccrual.objects.filter(payment=payment).first()
+    source = {'payment': payment} if isinstance(payment, Transaction) else {'card_payment': payment}
+    prior = PlatformServiceFeeAccrual.objects.filter(**source).first()
     if prior:
         if (prior.order_id != order.pk or prior.settled_at != settled_at
                 or prior.addon_settlement_id != getattr(addon_settlement, 'pk', None)
@@ -101,7 +102,7 @@ def _accrue(store, order, payment, settled_at, *, original, net_original, addon_
                 terms = signed_license_terms(store.slug, order.pk, payment, settled_at, terms)
                 status = PlatformServiceFeeAccrual.Status.ACCRUED
 
-    PlatformServiceFeeAccrual.objects.create(order=order, payment=payment, addon_settlement=addon_settlement,
+    PlatformServiceFeeAccrual.objects.create(order=order, **source, addon_settlement=addon_settlement,
         cancellation_refund=cancellation_refund,
         original_coin_hundredths=original, net_original_coin_hundredths=net_original,
         fee_coin_hundredths=amount, rate_bps=RATE_BPS,
@@ -540,7 +541,11 @@ class PlatformServiceFeeView(APIView):
         posted_addon = bool(plan and plan.addon_settlements.exists())
         addons = list(OrderAddonPayment.objects.filter(intent__order=order).select_related(
             'intent', 'buyer_transaction__wallet')) if fees or posted_addon else []
-        if addons or any(item.addon_settlement_id is not None or item.payment.order_id != order.pk for item in fees):
+        if any(item.card_payment_id for item in fees):
+            if len(fees) != 1 or addons or posted_addon:
+                data = {'status': 'REVIEW', 'fee_coin_hundredths': None, 'fee_coins': None,
+                        'review_reason': 'PAYMENT_SCOPE_UNVERIFIED'}
+        elif addons or any(item.addon_settlement_id is not None or item.payment.order_id != order.pk for item in fees):
             verified = _addon_fee_scope(order, addons, fees)
             original = (sum(item.original_coin_hundredths for item in fees)
                         if verified and all(item.original_coin_hundredths is not None for item in fees) else None)

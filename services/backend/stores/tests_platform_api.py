@@ -29,7 +29,7 @@ class PlatformStoreWriteLifecycleTest(TransactionTestCase):
         self.assertEqual(response.data['code'], 0, response.data)
         return response.data.get('data')
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_platform_registers_initializes_renames_disables_and_reopens_store_without_sharing_role_authority(self):
         original = resolve_store()
@@ -57,10 +57,10 @@ class PlatformStoreWriteLifecycleTest(TransactionTestCase):
             # --keepdb test tables retain migration markers after flush; load
             # the same canonical migration-only configuration fixture again.
             seed_payroll_fixture()
-        with patch.dict(os.environ, {'XA_TEST_PLATFORM_BRANCH_PASSWORD': 'Platform-Store-Fixture-Password-2026!'}):
+        with patch.dict(os.environ, {'PILOT_TEST_PLATFORM_BRANCH_PASSWORD': 'Platform-Store-Fixture-Password-2026!'}):
             call_command('provision_store', slug=branch.slug, name=branch.name, database='store_b',
                          admin_username='platform-branch-owner', admin_phone='13800001112',
-                         password_env='XA_TEST_PLATFORM_BRANCH_PASSWORD', create_database=True,
+                         password_env='PILOT_TEST_PLATFORM_BRANCH_PASSWORD', create_database=True,
                          stdout=StringIO())
         branch.refresh_from_db()
         self.assertEqual(branch.status, Store.Status.CONFIGURING)

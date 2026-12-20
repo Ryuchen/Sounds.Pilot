@@ -33,7 +33,7 @@ class ProviderRegistrationApprovalComplianceTests(APITestCase):
     rule_code = 'PROVIDER_DISPLAY_NAME_APPROVAL_BLOCK'
 
     def setUp(self):
-        folder = TemporaryDirectory(prefix='xa-registration-approval-compliance-')
+        folder = TemporaryDirectory(prefix='pilot-registration-approval-compliance-')
         self.addCleanup(folder.cleanup)
         setting = override_settings(MEDIA_ROOT=folder.name)
         setting.enable()

@@ -6,7 +6,7 @@ import {
   sessionChangedError,
   validStoreSlug,
   type SessionUser,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { OrderExportError, requestOrderExport } from "./order-export-request.ts"
 
 export { OrderExportError } from "./order-export-request.ts"

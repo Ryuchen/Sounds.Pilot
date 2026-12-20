@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
-import { readdirSync, readFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import { walkSourceFiles } from "./source-files.ts"
 import {
   BOSS_ORDER_PAYMENTS,
   ORDER_PAYMENTS,
@@ -17,20 +18,6 @@ import {
 const here = dirname(fileURLToPath(import.meta.url))
 const frontedDir = resolve(here, "../..")
 const apps = ["admin", "boss", "provider"] as const
-
-function walkSourceFiles(dir: string): string[] {
-  const result: string[] = []
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === "dist") continue
-      result.push(...walkSourceFiles(fullPath))
-    } else if (/\.(?:ts|tsx)$/.test(entry.name) && !/\.test\.(?:ts|tsx)$/.test(entry.name)) {
-      result.push(fullPath)
-    }
-  }
-  return result
-}
 
 test("authoritative order-lifecycle helpers cover every OrderStatus and PaymentStatus on all surfaces", () => {
   const surfaces: OrderSurface[] = ["shared", "admin", "boss", "provider"]
@@ -50,7 +37,7 @@ test("authoritative order-lifecycle helpers cover every OrderStatus and PaymentS
   }
 })
 
-test("app sources source order and payment status dictionaries from @xa/shared", () => {
+test("app sources source order and payment status dictionaries from @pilot/shared", () => {
   const dictSource = readFileSync(resolve(frontedDir, "admin/src/lib/dict.ts"), "utf8")
   assert.equal(/\bexport\s+const\s+(?:ORDER_STATUS|PAYMENT_STATUS)\b/.test(dictSource), false)
 
@@ -70,8 +57,8 @@ test("app sources source order and payment status dictionaries from @xa/shared",
     const source = readFileSync(resolve(frontedDir, relPath), "utf8")
     assert.match(
       source,
-      /from\s+["']@xa\/shared["']/,
-      `${relPath} must import order status contracts from @xa/shared`,
+      /from\s+["']@pilot\/shared["']/,
+      `${relPath} must import order status contracts from @pilot/shared`,
     )
   }
 
@@ -85,12 +72,12 @@ test("app sources source order and payment status dictionaries from @xa/shared",
       assert.equal(
         duplicateOrderMap.test(source),
         false,
-        `${filePath} must not redefine a duplicate order-status map; use @xa/shared`,
+        `${filePath} must not redefine a duplicate order-status map; use @pilot/shared`,
       )
       assert.equal(
         duplicatePaymentMap.test(source),
         false,
-        `${filePath} must not redefine a duplicate payment-status map; use @xa/shared`,
+        `${filePath} must not redefine a duplicate payment-status map; use @pilot/shared`,
       )
     }
   }

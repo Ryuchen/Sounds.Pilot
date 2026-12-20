@@ -8,7 +8,7 @@ from orders.tests import test_negotiation_followup as fixtures
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_NEGOTIATION_FOLLOWUP_BROWSER') == '1', 'Requires isolated ASGI and local front ends')
+@skipUnless(os.environ.get('PILOT_NEGOTIATION_FOLLOWUP_BROWSER') == '1', 'Requires isolated ASGI and local front ends')
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True,
                    NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_ZERO_EXECUTION_ENABLED=True,
                    REFUND_DEPOSIT_DEFICIT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,

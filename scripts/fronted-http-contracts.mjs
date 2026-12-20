@@ -92,7 +92,8 @@ async function adminAftersale(input) {
 async function transfer(input) {
   const client = login(input.staffToken, 'admin');
   await lost(client, `/admin/orders/${input.order}/transfer/`, { transfers: [
-    { old_provider_id: input.old, new_provider_id: input.incoming, split_type: 'PERCENT', split_value: 40, penalty_amount: 0 }],
+    { old_provider_id: input.old, new_provider_id: input.incoming, split_type: 'PERCENT', split_value: 0, penalty_amount: 0,
+      original_share: { retained: 4000, transferred: 6000, agreement: '双方同意' } }],
     client_request_id: key() }, () => client.get(`/admin/orders/${input.order}/`), 'POST', 'admin');
   const old = await raw(input.oldToken, `/orders/orders/${input.order}/`);
   const incoming = await raw(input.newToken, `/orders/orders/${input.order}/`);

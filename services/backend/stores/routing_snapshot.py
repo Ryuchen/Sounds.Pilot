@@ -18,7 +18,7 @@ from .database_identity import database_identity, identity_fingerprint
 from .dynamic_database import ensure_store_connection
 
 logger = logging.getLogger(__name__)
-SALT = 'xa.store-routing.snapshot.v1'
+SALT = 'pilot.store-routing.snapshot.v1'
 FIELDS = ('id', 'slug', 'name', 'entity_prefix', 'provider_name_prefix', 'currency_name',
           'logo_url', 'database_alias', 'status', 'initialized_at', 'boss_url', 'provider_url',
           'admin_url', 'created_at', 'updated_at')

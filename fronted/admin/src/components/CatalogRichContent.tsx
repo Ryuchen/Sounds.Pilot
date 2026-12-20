@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify"
-import { getSession } from "@xa/shared"
+import { getSession } from "@pilot/shared"
 import { useEffect, useMemo, useRef } from "react"
 import { catalogMediaSource, readCatalogMedia } from "@/lib/catalog-media"
 

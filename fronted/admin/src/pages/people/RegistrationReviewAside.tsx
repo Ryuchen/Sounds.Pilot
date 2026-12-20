@@ -1,4 +1,4 @@
-import { formatRmb } from "@xa/shared"
+import { formatRmb } from "@pilot/shared"
 import { Field, OptionPicker, type Row } from "@/components/business"
 import { DataRegion } from "@/components/page-data-state"
 import { Button } from "@/components/ui/button"

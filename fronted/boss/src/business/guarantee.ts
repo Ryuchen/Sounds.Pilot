@@ -1,4 +1,4 @@
-import { formatRmbFen, validStoreSlug } from "@xa/shared"
+import { formatRmbFen, validStoreSlug } from "@pilot/shared"
 
 export const STORE_GUARANTEE_PATH = "/stores/guarantee/"
 

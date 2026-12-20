@@ -71,7 +71,7 @@ class DispatchProviderOptionsWorkflowTest(APITestCase):
         response = self.client_for(account).post('/api/users/escorts/status/', {'status': 'AVAILABLE'}, format='json')
         self.assertEqual(response.data['code'], 0, response.data)
 
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '夹具靠客服指定陪玩派单制造忙碌/满员状态，该旅程已被抢单池取代（18-盘点客服安排抢单）；最终联调启用')
     def test_candidates_exclude_busy_and_full_but_keep_available(self):
         busy = self.providers[0][1]
@@ -91,7 +91,7 @@ class DispatchProviderOptionsWorkflowTest(APITestCase):
         self.assertNotIn(busy.pk, ids)
         self.assertNotIn(capped.pk, ids)
 
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '夹具靠客服指定陪玩派单制造忙碌/满员状态，该旅程已被抢单池取代（18-盘点客服安排抢单）；最终联调启用')
     def test_candidates_match_selected_gender_for_companion_service(self):
         self.service.service_type = 'COMPANION'
@@ -137,7 +137,7 @@ class DispatchProviderOptionsWorkflowTest(APITestCase):
         self.assertLessEqual(len(expanded), len(first) + 1, (len(first), len(expanded)))
 
 
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '夹具靠客服指定陪玩派单制造忙碌/满员状态，该旅程已被抢单池取代（18-盘点客服安排抢单）；最终联调启用')
     def test_order_detail_exposes_service_for_candidate_filter(self):
         created = self.assign(self.providers[0][1])

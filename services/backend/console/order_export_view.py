@@ -175,7 +175,7 @@ class StaffOrderExportView(APIView):
         except Exception:
             logger.exception('订单导出审计写入失败，已阻止文件返回: export_id=%s', export_id)
             return error_from_status(500, '导出审计写入失败，文件未生成')
-        filename = f'XA-orders-{timezone.localtime(exported_at).strftime("%Y%m%d-%H%M%S")}-{export_id[:8]}.csv'
+        filename = f'Pilot-orders-{timezone.localtime(exported_at).strftime("%Y%m%d-%H%M%S")}-{export_id[:8]}.csv'
         response = HttpResponse(content, content_type='text/csv; charset=utf-8')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         response['Cache-Control'] = 'no-store'

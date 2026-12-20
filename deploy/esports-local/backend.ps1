@@ -26,11 +26,11 @@ if (-not (Test-Path -LiteralPath $backendPython -PathType Leaf)) { throw 'Reposi
 $pythonInfo = & $backendPython -c 'import json,sys; print(json.dumps([sys.executable,sys._base_executable]))'
 if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the repository Python environment.' }
 $backendExecutables = @($pythonInfo | ConvertFrom-Json | ForEach-Object { [IO.Path]::GetFullPath($_) })
-if (-not ('XaEsportsBackend.CommandLine' -as [type])) {
+if (-not ('PilotEsportsBackend.CommandLine' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-namespace XaEsportsBackend {
+namespace PilotEsportsBackend {
     public static class CommandLine {
         [DllImport("shell32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern IntPtr CommandLineToArgvW(string command, out int count);
@@ -66,7 +66,7 @@ function Get-BackendListeners {
 
 function Test-BackendCommand($Process, [string]$Runner, [switch]$Legacy) {
     if (-not $Process -or $Process.ExecutablePath -notin $backendExecutables -or -not $Process.CommandLine) { return $false }
-    $parts = [XaEsportsBackend.CommandLine]::Split($Process.CommandLine)
+    $parts = [PilotEsportsBackend.CommandLine]::Split($Process.CommandLine)
     if ($Legacy) {
         if ($parts.Count -ne 3 -or $parts[1] -ne '-u') { return $false }
         if ([IO.Path]::IsPathFullyQualified($parts[2])) { return [IO.Path]::GetFullPath($parts[2]) -eq $Runner }
@@ -77,7 +77,7 @@ function Test-BackendCommand($Process, [string]$Runner, [switch]$Legacy) {
         if ($Process.ExecutablePath -eq $backendPython) { return $true }
         $parent = Get-BackendProcess $Process.ParentProcessId
         if (-not $parent -or $parent.ExecutablePath -ne $backendPython -or -not $parent.CommandLine) { return $false }
-        $parentParts = [XaEsportsBackend.CommandLine]::Split($parent.CommandLine)
+        $parentParts = [PilotEsportsBackend.CommandLine]::Split($parent.CommandLine)
         return ($parentParts.Count -eq 3 -and $parentParts[1] -eq '-u' -and $parentParts[2] -eq $parts[2])
     }
     return ($parts.Count -eq 5 -and $parts[1] -eq '-u' -and

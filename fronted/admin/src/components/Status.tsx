@@ -1,4 +1,4 @@
-import { ORDER_PAYMENTS, ORDER_STATES } from "@xa/shared"
+import { ORDER_PAYMENTS, ORDER_STATES } from "@pilot/shared"
 import { CircleCheck, CircleHelp, CircleMinus, CirclePause, CircleX, Clock3, Info, LoaderCircle, Settings2, TriangleAlert } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { enumLabel } from "@/lib/labels"

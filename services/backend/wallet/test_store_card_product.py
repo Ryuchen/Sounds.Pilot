@@ -192,7 +192,7 @@ class StoreCardProductTest(TestCase):
                 'proof_image': release.screenshot(),
             }, format='multipart')
 
-        media = self.enterContext(TemporaryDirectory(prefix='xa-card-claim-recharge-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-card-claim-recharge-'))
         with self.settings(REQUIRE_RECHARGE_PROOF=True, MEDIA_ROOT=media):
             denied = post(' SHARED-CASH-REFERENCE ', 'wallet-claim-conflict')
             self.assertEqual((denied.status_code, denied.data['errorCode']), (409, 'RECHARGE_RECEIPT_CLAIM_CONFLICT'))

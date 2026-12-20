@@ -1,6 +1,6 @@
 """Run room lock tests on a new disposable MySQL container, never an app DB.
 
-Explicit opt-in: XA_ROOM_MYSQL_ISOLATED=1.  Uses only a randomly named,
+Explicit opt-in: PILOT_ROOM_MYSQL_ISOLATED=1.  Uses only a randomly named,
 labelled container with tmpfs data and a random loopback port and password.
 """
 import os
@@ -19,11 +19,11 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='backslashreplace')
-    if os.environ.get('XA_ROOM_MYSQL_ISOLATED') != '1':
-        raise SystemExit('Requires XA_ROOM_MYSQL_ISOLATED=1')
-    docker = ['wsl.exe', '-d', 'XA-Ubuntu-24.04', '-u', 'root', '--', 'docker']
+    if os.environ.get('PILOT_ROOM_MYSQL_ISOLATED') != '1':
+        raise SystemExit('Requires PILOT_ROOM_MYSQL_ISOLATED=1')
+    docker = ['wsl.exe', '-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--', 'docker']
     token = secrets.token_hex(6)
-    name, user, database = 'xa-room-mysql-'+token, 'xa_test_room', 'xa_test_room_'+token
+    name, user, database = 'pilot-room-mysql-'+token, 'pilot_test_room', 'pilot_test_room_'+token
     root_password, user_password = secrets.token_hex(16), secrets.token_hex(16)
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
@@ -33,7 +33,7 @@ def main():
     try:
         print('Starting disposable MySQL container', flush=True)
         created = subprocess.run(docker + ['run', '-d', '--rm', '--pull', 'never', '--name', name,
-            '--label', 'xa-isolated-test='+token, '--tmpfs', '/var/lib/mysql:rw,size=1g', '--memory', '1g',
+            '--label', 'pilot-isolated-test='+token, '--tmpfs', '/var/lib/mysql:rw,size=1g', '--memory', '1g',
             '-p', f'127.0.0.1:{port}:3306', '-e', 'MYSQL_ROOT_PASSWORD='+root_password,
             '-e', 'MYSQL_DATABASE='+database, '-e', 'MYSQL_USER='+user, '-e', 'MYSQL_PASSWORD='+user_password,
             'mysql:8.0', '--innodb-buffer-pool-size=128M', '--max-connections=30'],
@@ -62,13 +62,13 @@ def main():
         # This grant exists only in the newly created disposable server. Django
         # needs CREATE/DROP for its own unique test database in that server.
         granted = subprocess.run(docker + ['exec', '-e', 'MYSQL_PWD='+root_password, container_id,
-            'mysql', '-uroot', '-e', "GRANT ALL PRIVILEGES ON *.* TO 'xa_test_room'@'%';"],
+            'mysql', '-uroot', '-e', "GRANT ALL PRIVILEGES ON *.* TO 'pilot_test_room'@'%';"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
         if granted.returncode:
             raise RuntimeError('Could not grant permissions in the disposable MySQL container')
-        env = {**os.environ, 'XA_TEST_MYSQL_DATABASE': database, 'XA_TEST_MYSQL_USER': user,
-               'XA_TEST_MYSQL_PASSWORD': user_password, 'XA_TEST_MYSQL_HOST': '127.0.0.1',
-               'XA_TEST_MYSQL_PORT': str(port), 'DJANGO_SETTINGS_MODULE': 'config.mysql_test_settings'}
+        env = {**os.environ, 'PILOT_TEST_MYSQL_DATABASE': database, 'PILOT_TEST_MYSQL_USER': user,
+               'PILOT_TEST_MYSQL_PASSWORD': user_password, 'PILOT_TEST_MYSQL_HOST': '127.0.0.1',
+               'PILOT_TEST_MYSQL_PORT': str(port), 'DJANGO_SETTINGS_MODULE': 'config.mysql_test_settings'}
         runner = ("import pymysql,sys; pymysql.install_as_MySQLdb(); "
                   "from django.core.management import execute_from_command_line; "
                   "execute_from_command_line(sys.argv)")
@@ -131,36 +131,36 @@ def main():
             'wallet.test_realtime.WalletMutationRealtimeTest.test_report_and_aftersale_clocks_overlap_and_invalidate_once_at_settlement',
             'orders.tests.test_room_auto_confirmation.RoomAutoConfirmationMoneyFlowTest', '--noinput']
         expected_tests = 175
-        if os.environ.get('XA_ROOM_MYSQL_SUITE') == 'grab_opening':
+        if os.environ.get('PILOT_ROOM_MYSQL_SUITE') == 'grab_opening':
             command = [sys.executable, '-c', runner, 'test',
                        'orders.tests.test_grab_opening_intent.GrabOpeningIntentMySQLTest',
                        'orders.tests.test_grab_opening_intent.GrabOpeningIntentTests.test_rolled_back_payment_cannot_produce_an_opening_intent', '--noinput']
             expected_tests = 2
-        elif os.environ.get('XA_ROOM_MYSQL_SUITE') == 'grab_opening_payment':
+        elif os.environ.get('PILOT_ROOM_MYSQL_SUITE') == 'grab_opening_payment':
             command = [sys.executable, '-c', runner, 'test',
                        'orders.tests.test_grab_opening_payment_flow.GrabOpeningPaymentFlowTest',
                        'orders.tests.test_grab_opening_intent.GrabOpeningIntentMySQLTest', '--noinput']
             expected_tests = 5
-        elif os.environ.get('XA_ROOM_MYSQL_SUITE') == 'provider_lifecycle':
+        elif os.environ.get('PILOT_ROOM_MYSQL_SUITE') == 'provider_lifecycle':
             command = [sys.executable, '-c', runner, 'test',
                        'club_accounts.test_provider_lifecycle.ProviderLifecycleMySQLTest',
                        'club_accounts.test_provider_lifecycle.ProviderLifecycleGuardTest', '--noinput']
             expected_tests = 6
-        elif os.environ.get('XA_ROOM_MYSQL_SUITE') == 'provider_reentry':
+        elif os.environ.get('PILOT_ROOM_MYSQL_SUITE') == 'provider_reentry':
             command = [sys.executable, '-c', runner, 'test',
                        'stores.test_license_provider_rejoin_mysql.ProviderReentryQuotaMySQLTest', '--noinput']
             expected_tests = 1
-        elif os.environ.get('XA_ROOM_MYSQL_SUITE') == 'pass_points':
+        elif os.environ.get('PILOT_ROOM_MYSQL_SUITE') == 'pass_points':
             command = [sys.executable, '-c', runner, 'test',
                        'users.test_pass_points_mysql.PassPointsPurchaseMySQLTest',
                        'users.test_pass_points_payment.PassPointsPaymentTests.test_purchase_and_idempotent_retry_preserve_both_ledgers', '--noinput']
             expected_tests = 2
-        elif os.environ.get('XA_ROOM_MYSQL_SUITE') == 'locks':
+        elif os.environ.get('PILOT_ROOM_MYSQL_SUITE') == 'locks':
             command = [sys.executable, '-c', runner, 'test',
                        'orders.tests.test_room_boss_confirmation_mysql.RoomBossConfirmationMySQLTest',
                        'orders.tests.test_room_completion_review_mysql.RoomCompletionReviewMySQLTest', '--noinput']
             expected_tests = 3
-        elif os.environ.get('XA_ROOM_MYSQL_SUITE') == 'addon':
+        elif os.environ.get('PILOT_ROOM_MYSQL_SUITE') == 'addon':
             command = [sys.executable, '-c', runner, 'test',
                        'orders.tests.test_addon_offers.OrderAddonOffersTest',
                        'orders.tests.test_addon_configuration.AddonConfigurationTests',
@@ -169,7 +169,7 @@ def main():
                        'orders.tests.test_addon_payment.AddonPaymentTests',
                        'orders.tests.test_addon_payment.AddonPaymentRaceTests', '--noinput']
             expected_tests = 30
-        elif os.environ.get('XA_ROOM_MYSQL_SUITE') == 'addon_payment':
+        elif os.environ.get('PILOT_ROOM_MYSQL_SUITE') == 'addon_payment':
             command = [sys.executable, '-c', runner, 'test',
                        'orders.tests.test_addon_payment.AddonPaymentTests',
                        'orders.tests.test_addon_payment.AddonPaymentRaceTests', '--noinput']
@@ -187,7 +187,7 @@ def main():
         return result.returncode
     finally:
         if container_id and re.fullmatch(r'[a-f0-9]{64}', container_id):
-            label = subprocess.run(docker + ['inspect', '--format', '{{index .Config.Labels "xa-isolated-test"}}', container_id],
+            label = subprocess.run(docker + ['inspect', '--format', '{{index .Config.Labels "pilot-isolated-test"}}', container_id],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace', creationflags=flags)
             if label.returncode == 0 and label.stdout.replace('\x00', '').strip() == token:
                 subprocess.run(docker + ['stop', container_id], stdout=subprocess.DEVNULL,

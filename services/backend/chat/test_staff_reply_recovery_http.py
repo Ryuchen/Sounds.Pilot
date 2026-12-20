@@ -23,7 +23,7 @@ from orders.tests.factories import make_console_user
 class StaffReplyRecoveryHTTPTest(LiveServerTestCase):
     def setUp(self):
         super().setUp()
-        media = tempfile.TemporaryDirectory(prefix='xa-staff-chat-media-')
+        media = tempfile.TemporaryDirectory(prefix='pilot-staff-chat-media-')
         self.addCleanup(media.cleanup)
         override = override_settings(MEDIA_ROOT=media.name)
         override.enable(); self.addCleanup(override.disable)
@@ -71,7 +71,7 @@ class StaffReplyRecoveryHTTPTest(LiveServerTestCase):
             return SimpleUploadedFile('evidence.png', output.getvalue(), content_type='image/png')
         second = APIClient(); second.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff[1])[0])
         url = f'/api/admin/chat-sessions/{sessions[0]}/reply/'
-        with tempfile.TemporaryDirectory(prefix='xa-chat-staff-image-') as media, override_settings(MEDIA_ROOT=media):
+        with tempfile.TemporaryDirectory(prefix='pilot-chat-staff-image-') as media, override_settings(MEDIA_ROOT=media):
             payload = {'image': png('red'), 'client_message_id': 'staff-image-id-123'}
             created = first.post(url, payload, format='multipart')
             self.assertEqual(created.data['code'], 0, created.data)

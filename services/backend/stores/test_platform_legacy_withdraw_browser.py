@@ -14,7 +14,7 @@ from wallet.models import Transaction, WithdrawRequest
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_LEGACY_WITHDRAW_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_LEGACY_WITHDRAW_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, PLATFORM_IDENTITY_ENABLED=True)
 class PlatformLegacyWithdrawalBrowserTest(LiveServerTestCase):
     def test_finance_can_inspect_real_legacy_record_without_changing_money(self):

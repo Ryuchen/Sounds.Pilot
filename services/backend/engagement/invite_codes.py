@@ -11,7 +11,7 @@ from .views import IsBoss
 
 
 SOURCE_VERSION = 1
-SIGNING_SALT = 'xa.boss-invite-code'
+SIGNING_SALT = 'pilot.boss-invite-code'
 
 
 class InviteCodeUnavailable(APIException):

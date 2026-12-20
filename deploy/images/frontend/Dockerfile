@@ -1,6 +1,6 @@
 FROM node:22-slim AS build
 
-ARG XA_APP
+ARG PILOT_APP
 WORKDIR /workspace
 COPY fronted/package*.json ./fronted/
 COPY fronted/admin/package.json ./fronted/admin/
@@ -11,15 +11,15 @@ COPY packages/money/ ./packages/money/
 RUN cd fronted && npm ci
 COPY fronted/ ./fronted/
 RUN set -eu; \
-    case "$XA_APP" in \
+    case "$PILOT_APP" in \
       boss) base=/boss/ ;; \
       provider) base=/player/ ;; \
       admin) base=/ ;; \
-      *) echo 'XA_APP must be boss, provider, or admin' >&2; exit 1 ;; \
+      *) echo 'PILOT_APP must be boss, provider, or admin' >&2; exit 1 ;; \
     esac; \
-    cd fronted; XA_BASE_PATH="$base" npm run build --workspace "@xa/fronted-$XA_APP"; \
+    cd fronted; PILOT_BASE_PATH="$base" npm run build --workspace "@pilot/fronted-$PILOT_APP"; \
     mkdir -p /output; \
-    case "$XA_APP" in \
+    case "$PILOT_APP" in \
       boss) mkdir -p /output/boss; cp -a boss/dist/. /output/boss/ ;; \
       provider) mkdir -p /output/player; cp -a provider/dist/. /output/player/ ;; \
       admin) cp -a admin/dist/. /output/ ;; \

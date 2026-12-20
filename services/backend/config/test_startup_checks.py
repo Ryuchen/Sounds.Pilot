@@ -96,6 +96,10 @@ class CorsCheckTest(SimpleTestCase):
 
 
 class DatabaseCheckTest(SimpleTestCase):
+    def test_previous_development_defaults_are_rejected_after_rename(self):
+        self.assertTrue(check_secret_key(False, 'django-insecure-previous-local-development-key'))
+        self.assertTrue(check_database(False, {'default': {'PASSWORD': 'previous_dev_password'}}))
+
     def test_dev_password_rejected(self):
         errors = check_database(
             False,

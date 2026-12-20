@@ -1,4 +1,4 @@
-import { ApiError } from "@xa/shared"
+import { ApiError } from "@pilot/shared"
 
 export const H5_PAGE_KINDS = ["PRICE_LIST", "ORDER_NOTICE", "INTRODUCTION"] as const
 export type H5PageKind = (typeof H5_PAGE_KINDS)[number]

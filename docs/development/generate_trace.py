@@ -5,7 +5,7 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).with_name('11-需求与验收追踪.md')
 CHECKLIST = OUT.with_name('32-业务开发与验收清单.md')
-FEATURES = OUT.with_name('29-首版功能盘点与交付排期.md')
+FEATURES = OUT.with_name('18-后端剩余任务盘点.md')
 APPROVALS = ROOT / 'docs/prd/39-SaaS缺口整改审批单.md'
 SOURCES = {
     'D': ROOT / 'docs/prd/20-产品决策逐项复核.md',
@@ -21,7 +21,7 @@ DOCS = {
     'E06': '06-配置会员活动与运营.md',
     'E07': '07-薪资客服与通知.md',
     'E08': '08-房间加购与历史切换.md',
-    'E09': '08-房间加购与历史切换.md',
+    'E09': '10-测试发布与回滚.md#4-逐店上线',
     'E10': '10-测试发布与回滚.md',
 }
 
@@ -122,6 +122,7 @@ def acceptance_index(expected):
     anchors = {re.sub(r'[^\w\s-]', '', title.lower()).replace(' ', '-')
                for title in re.findall(r'^#{1,6} (.+)$', checklist, re.MULTILINE)}
     index = {kind: {} for kind in expected}
+    targets = {}
     group_names = set()
     scenario_names = set()
     mapping_rows = re.findall(r'^\| \[([^\]]+)\]\(#([^)]+)\) \| (.+) \|$', mapping_text, re.MULTILINE)
@@ -136,11 +137,13 @@ def acceptance_index(expected):
         if name.startswith(('业务', '验收')) and not anchor.startswith(name + '-'):
             raise ValueError(f'{name}: link points to a different group')
         names.add(name)
+        if targets.setdefault(name, anchor) != anchor:
+            raise ValueError(f'{name}: inconsistent acceptance links')
         for kind, expression in zip(kinds, fields, strict=True):
             for ident in grouped_items(expression, kind):
                 if ident in index[kind]:
                     raise ValueError(f'{ident}: duplicate primary group')
-                index[kind][ident] = f'[{name}]({CHECKLIST.name}#{anchor})'
+                index[kind][ident] = name
 
     for kind, identifiers in expected.items():
         actual = index[kind].keys()
@@ -150,7 +153,11 @@ def acceptance_index(expected):
         raise ValueError('expected 10 business groups')
     if {name for name in scenario_names if name.startswith('验收')} != {f'验收{i:02d}' for i in range(1, 17)}:
         raise ValueError('expected 16 acceptance journeys')
-    return index
+    return index, targets
+
+
+def package_links():
+    return ' · '.join(f'[{key}]({doc})' for key, doc in DOCS.items())
 
 
 def main():
@@ -162,26 +169,21 @@ def main():
     approvals = re.findall(r'^### ((?:SA\d+|PC\d+[a-z]?|C\d+)(?:/PC\d+[a-z]?)?) ',
                            APPROVALS.read_text(encoding='utf-8'), re.MULTILINE)
     pending = re.findall(r'^\| (Q\d+) \|', SOURCES['G'].read_text(encoding='utf-8'), re.MULTILINE)
-    primary = acceptance_index({
+    primary, targets = acceptance_index({
         **{kind: [ident for ident, _ in entries] for kind, entries in source_rows.items()},
         'F': [f'F{ident}' for ident in feature_rows],
         'approval': [ident for heading in approvals for ident in heading.split('/')],
         'Q': pending,
     })
     parts = [
-        '# 11 需求与验收追踪',
-        '',
-        '> **2026-11-11 范围变更：** 用户确认线上旧数据全部清除、系统全新部署；历史业务数据迁移／旧订单接管条目仅供追溯，不再作为本次交付验收。E09 改为空库部署、两店及平台初始化验收；新系统产生的订单、资金、权限和审计仍需完整验证。',
-        '',
-        '> **2026-11-27 范围变更。** KOOK 和企业微信集成归后续付费模块。D121–D123、G104、T178–T180 和 T185 单独排期，首版继续验收站内和公众号微信 H5、短信链路。',
-        '',
-        '本表逐项摘录 PRD 的决策 D、差距 G 和验收 T，标出对应研发工作包及设计文档。一个事项可跨多个工作包；表内映射是设计追踪，不代表编码、测试或上线已完成。需求正文与预期仍以 PRD 为准。',
-        '',
-        f'开发与验收从[业务清单]({CHECKLIST.name})选择入口，复用已充分验证的证据。本表供原编号追溯，由 [generate_trace.py](generate_trace.py) 检查缺号、重复及主要归属。工作包定义见 [09](09-接口契约与工作包.md#4-工作包与依赖)，交付门禁见 [10](10-测试发布与回滚.md)。',
-        '',
+        '# 需求与验收索引', '',
+        '[产品决定 D](../prd/20-产品决策逐项复核.md) · [差距 G、场景 T 与原问题 Q](../prd/07-差距待决与验收.md) · [功能 F](18-后端剩余任务盘点.md) · [审批](../prd/39-SaaS缺口整改审批单.md)', '',
+        '按编号查工作包和主验收。验收归属只在[开发 32](32-业务开发与验收清单.md#原编号归并)维护。实现证据查[开发 19](19-产品决策实现状态.md)。由 [generate_trace.py](generate_trace.py) 生成。', '',
+        '首版按空库初始化。旧单接管只作历史追溯。KOOK 与企业微信付费集成后置，保留站内、公众号 H5 和短信。', '',
+        package_links(), '',
     ]
     expected = {'D': 209, 'G': 120, 'T': 243}
-    labels = {'D': '产品决策', 'G': '现状差距', 'T': '验收场景'}
+    labels = {'D': '产品决策', 'G': '历史差距', 'T': '验收场景'}
     for kind in ('D', 'G', 'T'):
         entries = source_rows[kind]
         identifiers = [i for i, _ in entries]
@@ -198,23 +200,27 @@ def main():
             if unexpected:
                 raise ValueError(f'{kind}/{owner}: unknown PRD IDs {sorted(unexpected)}')
         parts.extend([f'## {labels[kind]}（{len(entries)} 项）', '',
-                      '| 编号 | 需求或场景 | 研发工作包与方案 | 主要归属 |', '| --- | --- | --- | --- |'])
-        for ident, title in entries:
-            owners = (list(SUPPLEMENTAL_D[ident]) if ident in SUPPLEMENTAL_D else
-                      [key for key in sorted(mapped) if int(ident[1:]) in mapped[key]])
-            if not owners:
-                raise ValueError(f'{ident} has no curated engineering owner')
-            refs = '、'.join(f'[{owner}]({DOCS[owner]})' for owner in owners)
-            source = '../prd/' + SOURCES[kind].name
-            parts.append(f'| [{ident}]({source}) | {title} | {refs} | {primary[kind][ident]} |')
+                      '| 主验收 | 工作包 | 编号 |', '| --- | --- | --- |'])
+        groups = {}
+        for ident, _ in entries:
+            owners = SUPPLEMENTAL_D.get(ident)
+            if owners is None:
+                owners = tuple(key for key in sorted(mapped) if int(ident[1:]) in mapped[key])
+            if not owners or not set(owners) <= DOCS.keys():
+                raise ValueError(f'{ident}: invalid engineering owner')
+            groups.setdefault((primary[kind][ident], owners), []).append(ident)
+        for (link, owners), ids in sorted(groups.items()):
+            parts.append(f'| [{link}] | {"、".join(owners)} | {"、".join(ids)} |')
         parts.append('')
-    parts.extend(['## 功能盘点（55 项）', '', '| 盘点编号 | 功能 | 主要归属 |', '| --- | --- | --- |'])
-    for ident, title in sorted(feature_rows.items()):
-        parts.append(f'| {ident} | {title.strip()} | {primary["F"]["F" + ident]} |')
-    parts.extend(['', '## 审批与旧待核事项', '', '| 编号 | 主要归属 |', '| --- | --- |'])
-    for kind, source in (('approval', '../prd/' + APPROVALS.name), ('Q', '../prd/' + SOURCES['G'].name)):
-        for ident, link in sorted(primary[kind].items()):
-            parts.append(f'| [{ident}]({source}) | {link} |')
+    parts.extend(['## 功能、审批与原问题', '', '| 主验收 | 编号 |', '| --- | --- |'])
+    groups = {}
+    for kind in ('F', 'approval', 'Q'):
+        for ident, link in primary[kind].items():
+            groups.setdefault(link, []).append(ident)
+    for link, ids in sorted(groups.items()):
+        parts.append(f'| [{link}] | {"、".join(ids)} |')
+    parts.append('')
+    parts.extend(f'[{name}]: {CHECKLIST.name}#{anchor}' for name, anchor in sorted(targets.items()))
     parts.append('')
     OUT.write_text('\n'.join(parts), encoding='utf-8')
     print('Generated:', OUT)

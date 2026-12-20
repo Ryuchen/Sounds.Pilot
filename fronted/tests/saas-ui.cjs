@@ -19,7 +19,7 @@ async function fixtureContext(browser, overrides = {}) {
   const writes = [], calls = []
   const who = overrides.profile || profile
   await context.addInitScript(value => {
-    sessionStorage.setItem('xa:fronted:platform:session:v1', JSON.stringify({ token: 'contract-only', refresh: 'contract-refresh', sessionId: 'contract-session', profile: value }))
+    sessionStorage.setItem('pilot:fronted:platform:session:v1', JSON.stringify({ token: 'contract-only', refresh: 'contract-refresh', sessionId: 'contract-session', profile: value }))
   }, who)
   await context.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), pathname = url.pathname
@@ -160,7 +160,7 @@ async function contractTests(browser) {
 async function bossBrandTests(browser) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
   const branded = { ...store, boss_h5: { entitlement: { status: 'NOT_PURCHASED', can_create_order: false, can_customize: false }, branding: { ...branding, display_name: '独立品牌样例', primary_color: '#8A3412' } } }
-  await context.addInitScript(() => localStorage.setItem('xa:store:shenglang:xa:fronted:boss:session:v1', JSON.stringify({ token: 'contract-boss', refresh: 'contract-refresh', user: { id: 'contract-boss', role: 'customer' }, sessionId: 'contract-boss' })))
+  await context.addInitScript(() => localStorage.setItem('pilot:store:shenglang:pilot:fronted:boss:session:v1', JSON.stringify({ token: 'contract-boss', refresh: 'contract-refresh', user: { id: 'contract-boss', role: 'customer' }, sessionId: 'contract-boss' })))
   await context.route('**/api/**', route => {
     const url = new URL(route.request().url())
     if (!url.pathname.startsWith('/api/')) return route.continue()
@@ -188,7 +188,7 @@ async function bossBrandTests(browser) {
 
 async function providerJourneyTests(browser) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
-  await context.addInitScript(() => localStorage.setItem('xa:store:shenglang:xa:fronted:provider:session:v1', JSON.stringify({ token: 'contract-provider', refresh: 'contract-refresh', user: { id: 'contract-provider', role: 'provider' }, sessionId: 'contract-provider' })))
+  await context.addInitScript(() => localStorage.setItem('pilot:store:shenglang:pilot:fronted:provider:session:v1', JSON.stringify({ token: 'contract-provider', refresh: 'contract-refresh', user: { id: 'contract-provider', role: 'provider' }, sessionId: 'contract-provider' })))
   await context.routeWebSocket('**/ws/**', socket => socket.close())
   await context.route('**/api/**', route => {
     const pathname = new URL(route.request().url()).pathname
@@ -224,7 +224,7 @@ async function realSmoke(browser) {
     const context = await browser.newContext({ viewport, ...(fs.existsSync(state) ? { storageState: state } : {}) })
     if (app === 'admin' && fs.existsSync('.tools/fronted-acceptance/ui-regression-admin-context.json')) {
       const { activeStoreSlug } = JSON.parse(fs.readFileSync('.tools/fronted-acceptance/ui-regression-admin-context.json', 'utf8'))
-      await context.addInitScript(slug => sessionStorage.setItem('xa:fronted:admin:active-store:v1', slug), activeStoreSlug)
+      await context.addInitScript(slug => sessionStorage.setItem('pilot:fronted:admin:active-store:v1', slug), activeStoreSlug)
     }
     await context.route('**/api/**', route => {
       const request = route.request()

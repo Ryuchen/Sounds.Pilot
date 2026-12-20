@@ -5,47 +5,47 @@ import { business as ui, clients, deferred, imageForm, intercept, login, lost, r
 
 const cases = {
   order: {
-    XA_REAL_PROVIDER_REFUND: 'real provider refund response renders the order income and refund',
-    XA_REAL_RESOLVED_AFTERSALE: 'real resolved aftersale response is visible on the provider order',
-    XA_REAL_LEGACY_TEAM_ORDER: 'real running legacy team response explains each provider report',
-    XA_TRANSFERRED_ORDER_JSON: 'transferred provider sees their own handoff without an active completion action',
-    XA_PROVIDER_GRAB_LOST_HTTP: 'a lost grab response prompts verification and refreshes the real pool',
-    XA_PROVIDER_STALE_GRAB_HTTP: 'a rejected stale grab refreshes the real pool after another provider takes the order',
-    XA_TEAM_APPLICATION_LOST_HTTP: 'lost team application and confirmation recover across both providers and boss',
-    XA_PROVIDER_TEAM_LOST_HTTP: 'lost first teammate evidence shows real partial team progress',
-    XA_PROVIDER_FLOW_LOST_HTTP: 'lost application and evidence responses reconcile against real API state',
-    XA_TEAM_REPORT_NAV_HTTP: 'real team evidence destination focuses the selected order',
-    XA_REPORT_ACTIONS_LOST_HTTP: 'real order report entry opens report after a lost response',
-    XA_REPORT_FOCUS_HTTP: 'real order report entry queues the same order after creating its report',
+    PILOT_REAL_PROVIDER_REFUND: 'real provider refund response renders the order income and refund',
+    PILOT_REAL_RESOLVED_AFTERSALE: 'real resolved aftersale response is visible on the provider order',
+    PILOT_REAL_LEGACY_TEAM_ORDER: 'real running legacy team response explains each provider report',
+    PILOT_TRANSFERRED_ORDER_JSON: 'transferred provider sees their own handoff without an active completion action',
+    PILOT_PROVIDER_GRAB_LOST_HTTP: 'a lost grab response prompts verification and refreshes the real pool',
+    PILOT_PROVIDER_STALE_GRAB_HTTP: 'a rejected stale grab refreshes the real pool after another provider takes the order',
+    PILOT_TEAM_APPLICATION_LOST_HTTP: 'lost team application and confirmation recover across both providers and boss',
+    PILOT_PROVIDER_TEAM_LOST_HTTP: 'lost first teammate evidence shows real partial team progress',
+    PILOT_PROVIDER_FLOW_LOST_HTTP: 'lost application and evidence responses reconcile against real API state',
+    PILOT_TEAM_REPORT_NAV_HTTP: 'real team evidence destination focuses the selected order',
+    PILOT_REPORT_ACTIONS_LOST_HTTP: 'real order report entry opens report after a lost response',
+    PILOT_REPORT_FOCUS_HTTP: 'real order report entry queues the same order after creating its report',
   },
   report: {
-    XA_REAL_PROVIDER_REFUND: 'real provider refund response renders the report income and refund',
-    XA_REAL_RESOLVED_REPORT: 'real resolved aftersale report shows its outcome and settlement',
-    XA_TEAM_REPORT_NAV_HTTP: 'real team report evidence link opens its own order and completes both stages',
-    XA_REPORT_ACTIONS_LOST_HTTP: 'real report actions recover after their committed responses are lost',
-    XA_REPORT_FOCUS_HTTP: 'real multi-order report list focuses the intended order and clears on account change',
-    XA_REPORT_ACCOUNT_SWITCH_HTTP: 'an actual old-account response cannot replace the current report selection',
-    XA_REPORT_SUBMIT_SWITCH_HTTP: 'two real report submissions stay isolated when account changes',
-    XA_REPORT_STALE_HTTP: 'stale rejected report refreshes after another device really resubmits',
-    XA_REPORT_UPLOAD_SUCCESS_HTTP: 'a real evidence upload confirms success and displays the saved image',
-    XA_REPORT_UPLOAD_LOST_HTTP: 'a partially completed real image batch with a lost response asks to check the saved evidence',
+    PILOT_REAL_PROVIDER_REFUND: 'real provider refund response renders the report income and refund',
+    PILOT_REAL_RESOLVED_REPORT: 'real resolved aftersale report shows its outcome and settlement',
+    PILOT_TEAM_REPORT_NAV_HTTP: 'real team report evidence link opens its own order and completes both stages',
+    PILOT_REPORT_ACTIONS_LOST_HTTP: 'real report actions recover after their committed responses are lost',
+    PILOT_REPORT_FOCUS_HTTP: 'real multi-order report list focuses the intended order and clears on account change',
+    PILOT_REPORT_ACCOUNT_SWITCH_HTTP: 'an actual old-account response cannot replace the current report selection',
+    PILOT_REPORT_SUBMIT_SWITCH_HTTP: 'two real report submissions stay isolated when account changes',
+    PILOT_REPORT_STALE_HTTP: 'stale rejected report refreshes after another device really resubmits',
+    PILOT_REPORT_UPLOAD_SUCCESS_HTTP: 'a real evidence upload confirms success and displays the saved image',
+    PILOT_REPORT_UPLOAD_LOST_HTTP: 'a partially completed real image batch with a lost response asks to check the saved evidence',
   },
   application: {
-    XA_TEAM_DETAIL_LOST_HTTP: 'lost confirmation on invitation detail reloads the committed team status',
-    XA_TEAM_DETAIL_WITHDRAW_LOST_HTTP: 'lost withdrawal reloads the real withdrawn status and provides pool navigation',
-    XA_TEAM_CANCELLED_HTTP: 'real cancelled team application stays readable for both participants',
-    XA_TEAM_SELECTED_HTTP: 'real selected invitation opens the associated order',
-    XA_REJECTED_SELECTION_HTTP: 'real rejected selection shows its historical outcome',
+    PILOT_TEAM_DETAIL_LOST_HTTP: 'lost confirmation on invitation detail reloads the committed team status',
+    PILOT_TEAM_DETAIL_WITHDRAW_LOST_HTTP: 'lost withdrawal reloads the real withdrawn status and provides pool navigation',
+    PILOT_TEAM_CANCELLED_HTTP: 'real cancelled team application stays readable for both participants',
+    PILOT_TEAM_SELECTED_HTTP: 'real selected invitation opens the associated order',
+    PILOT_REJECTED_SELECTION_HTTP: 'real rejected selection shows its historical outcome',
   },
   message: {
-    XA_WITHDRAWN_TEAM_NOTICE: 'real withdrawn-team notice opens the pool',
-    XA_EVALUATION_NOTICE: 'real evaluation notice opens the order returned by the message API',
-    XA_REPORT_NOTICE: 'real report review notice opens the report page',
+    PILOT_WITHDRAWN_TEAM_NOTICE: 'real withdrawn-team notice opens the pool',
+    PILOT_EVALUATION_NOTICE: 'real evaluation notice opens the order returned by the message API',
+    PILOT_REPORT_NOTICE: 'real report review notice opens the report page',
   },
   wallet: {
-    XA_REAL_WALLET_JSON: 'renders actual isolated settlement and refund wallet response',
-    XA_REAL_GIFT_WALLET_JSON: 'renders actual gift source wallet response',
-    XA_REAL_GIFT_BENEFITS: 'real gift benefit data separates referral income through refunds',
+    PILOT_REAL_WALLET_JSON: 'renders actual isolated settlement and refund wallet response',
+    PILOT_REAL_GIFT_WALLET_JSON: 'renders actual gift source wallet response',
+    PILOT_REAL_GIFT_BENEFITS: 'real gift benefit data separates referral income through refunds',
   },
 };
 
@@ -72,7 +72,7 @@ async function run(key, data, family) {
   const getReport = async id => rows(await reports()).find(row => row.id === id);
   const pool = () => client.get('/orders/orders/', { status: 'pending' });
   const upload = (id, kind = 'RESULT') => client.upload(`/wallet/reports/${id}/images/`, imageForm(data.image, 'image', { kind }));
-  if (key === 'XA_REAL_PROVIDER_REFUND') {
+  if (key === 'PILOT_REAL_PROVIDER_REFUND') {
     if (family === 'report') validateReport(data.report);
     else {
       const view = ui.providerOrderPresentation(data.order);
@@ -84,26 +84,26 @@ async function run(key, data, family) {
     }
     return;
   }
-  if (key === 'XA_REAL_RESOLVED_AFTERSALE') {
+  if (key === 'PILOT_REAL_RESOLVED_AFTERSALE') {
     assert.equal(data.aftersale_status, 'RESOLVED'); sameAction(data, 'COMPLETE');
     assert.ok(ui.providerReportDestination(data).includes(String(data.id))); return;
   }
-  if (key === 'XA_REAL_RESOLVED_REPORT') { assert.equal(data.aftersale_status, 'RESOLVED'); validateReport(data); return; }
-  if (key === 'XA_REAL_LEGACY_TEAM_ORDER' || key === 'XA_TRANSFERRED_ORDER_JSON') {
+  if (key === 'PILOT_REAL_RESOLVED_REPORT') { assert.equal(data.aftersale_status, 'RESOLVED'); validateReport(data); return; }
+  if (key === 'PILOT_REAL_LEGACY_TEAM_ORDER' || key === 'PILOT_TRANSFERRED_ORDER_JSON') {
     sameAction(data, 'START'); sameAction(data, 'COMPLETE');
-    if (key === 'XA_TRANSFERRED_ORDER_JSON') assert.equal(ui.providerOrderActions(data).includes('COMPLETE'), false);
+    if (key === 'PILOT_TRANSFERRED_ORDER_JSON') assert.equal(ui.providerOrderActions(data).includes('COMPLETE'), false);
     if (data.can_report) assert.ok(ui.providerReportDestination(data).includes(String(data.id)));
     return;
   }
   if (family === 'message') {
     const route = ui.providerMessageDestination(data);
-    if (key === 'XA_WITHDRAWN_TEAM_NOTICE') assert.equal(route, '/orders');
-    else if (key === 'XA_REPORT_NOTICE') assert.match(route, new RegExp(`reports.*(?:order_id|order)=${data.related_order_id}`));
+    if (key === 'PILOT_WITHDRAWN_TEAM_NOTICE') assert.equal(route, '/orders');
+    else if (key === 'PILOT_REPORT_NOTICE') assert.match(route, new RegExp(`reports.*(?:order_id|order)=${data.related_order_id}`));
     else assert.match(route, new RegExp(`evaluations\\?order=${data.related_order_id}`));
     return;
   }
   if (family === 'wallet') {
-    if (key === 'XA_REAL_GIFT_BENEFITS') {
+    if (key === 'PILOT_REAL_GIFT_BENEFITS') {
       const income = data.map(snapshot => snapshot.gift_records.map(ui.giftBenefitPresentation));
       assert.equal(data[0].gift_records[0].received_income, 8000);
       assert.equal(data[1].gift_records[0].received_income, 4000);
@@ -113,7 +113,7 @@ async function run(key, data, family) {
       assert.ok(text(income[2]).includes('退款')); assert.ok(!text(income[2]).includes('待入账'));
     } else {
       const views = data.transactions.map(ui.walletTransactionPresentation);
-      if (key === 'XA_REAL_GIFT_WALLET_JSON') {
+      if (key === 'PILOT_REAL_GIFT_WALLET_JSON') {
         for (const title of ['礼物收益', '客服赠送', '赠送', '礼物收益冲回']) assert.ok(text(views).includes(title), title);
       } else {
         assert.equal(data.total_income, 6745);
@@ -122,18 +122,18 @@ async function run(key, data, family) {
     }
     return;
   }
-  if (key === 'XA_PROVIDER_GRAB_LOST_HTTP' || key === 'XA_PROVIDER_STALE_GRAB_HTTP') {
+  if (key === 'PILOT_PROVIDER_GRAB_LOST_HTTP' || key === 'PILOT_PROVIDER_STALE_GRAB_HTTP') {
     assert.ok(rows(await pool()).some(row => row.id === data.orderId));
-    if (key === 'XA_PROVIDER_STALE_GRAB_HTTP') {
+    if (key === 'PILOT_PROVIDER_STALE_GRAB_HTTP') {
       await raw(data.otherToken, `/orders/orders/${data.orderId}/grab/`, 'POST', {});
       await assert.rejects(client.post(`/orders/orders/${data.orderId}/grab/`, {}));
       await ui.mutateAndReload({ role: 'provider', mutate: () => Promise.reject(new Error('stale order')), reload: pool, isCurrent: () => true });
     } else await lost(client, `/orders/orders/${data.orderId}/grab/`, {}, pool);
     assert.ok(!rows(await pool()).some(row => row.id === data.orderId));
-    if (key === 'XA_PROVIDER_GRAB_LOST_HTTP') assert.ok(rows(await client.get('/orders/orders/', { status: 'grabbed' })).some(row => row.id === data.orderId));
+    if (key === 'PILOT_PROVIDER_GRAB_LOST_HTTP') assert.ok(rows(await client.get('/orders/orders/', { status: 'grabbed' })).some(row => row.id === data.orderId));
     return;
   }
-  if (key === 'XA_TEAM_APPLICATION_LOST_HTTP') {
+  if (key === 'PILOT_TEAM_APPLICATION_LOST_HTTP') {
     const teammates = rows(await client.get(`/orders/orders/${data.orderId}/teammates/`));
     const partner = teammates.find(row => (row.nickname || row.display_name || '').includes(data.partnerName));
     assert.ok(partner, 'the actual teammate is eligible');
@@ -150,8 +150,8 @@ async function run(key, data, family) {
     const selected = await raw(data.bossToken, `/orders/orders/${data.orderId}/applications/${application.id}/select/`, 'POST', {});
     assert.equal(selected.status, 'GRABBED'); return;
   }
-  if (key === 'XA_PROVIDER_FLOW_LOST_HTTP' || key === 'XA_PROVIDER_TEAM_LOST_HTTP') {
-    if (key === 'XA_PROVIDER_FLOW_LOST_HTTP') {
+  if (key === 'PILOT_PROVIDER_FLOW_LOST_HTTP' || key === 'PILOT_PROVIDER_TEAM_LOST_HTTP') {
+    if (key === 'PILOT_PROVIDER_FLOW_LOST_HTTP') {
       const application = rows(await pool()).find(row => row.requires_boss_selection);
       assert.ok(application);
       await lost(client, `/orders/orders/${application.id}/grab/`, { team_size: 1 }, pool);
@@ -162,7 +162,7 @@ async function run(key, data, family) {
       await lost(client, `/orders/orders/${data.orderId}/${action}/`, imageForm(data.image, field), () => detail(data.orderId));
       let order = await detail(data.orderId);
       sameAction(order, action === 'start' ? 'START' : 'COMPLETE');
-      if (key === 'XA_PROVIDER_TEAM_LOST_HTTP') {
+      if (key === 'PILOT_PROVIDER_TEAM_LOST_HTTP') {
         assert.notEqual(order.status, status, 'one teammate cannot advance the whole team');
         await raw(data.teammateToken, `/orders/orders/${data.orderId}/${action}/`, 'POST', imageForm(data.image, field));
         order = await detail(data.orderId);
@@ -174,7 +174,7 @@ async function run(key, data, family) {
   if (family === 'application') {
     const path = `/orders/orders/${data.orderId}/applications/${data.applicationId}/mine/`;
     const action = `/orders/orders/${data.orderId}/applications/${data.applicationId}/action/`;
-    if (key === 'XA_TEAM_DETAIL_LOST_HTTP' || key === 'XA_TEAM_DETAIL_WITHDRAW_LOST_HTTP') {
+    if (key === 'PILOT_TEAM_DETAIL_LOST_HTTP' || key === 'PILOT_TEAM_DETAIL_WITHDRAW_LOST_HTTP') {
       const withdraw = key.includes('WITHDRAW');
       await lost(client, action,
         { action: withdraw ? 'WITHDRAW' : 'CONFIRM_TEAM', ...(!withdraw && data.recordingId ? { recording_id: data.recordingId } : {}) },
@@ -184,7 +184,7 @@ async function run(key, data, family) {
       else assert.equal(current.application.partner_confirmed, true);
       assert.equal(current.can_confirm, false); return;
     }
-    if (key === 'XA_TEAM_CANCELLED_HTTP') {
+    if (key === 'PILOT_TEAM_CANCELLED_HTTP') {
       await raw(data.bossToken, `/orders/orders/${data.orderId}/cancel/`, 'POST', {});
       for (const actor of data.tokens) {
         const current = await raw(actor, path); assert.equal(current.order.status, 'CANCELLED');
@@ -196,11 +196,11 @@ async function run(key, data, family) {
     }
     const current = await client.get(path);
     assert.equal(current.can_confirm, false);
-    if (key === 'XA_TEAM_SELECTED_HTTP') { assert.equal(current.application.status, 'SELECTED'); assert.equal(current.order.id, data.orderId); }
+    if (key === 'PILOT_TEAM_SELECTED_HTTP') { assert.equal(current.application.status, 'SELECTED'); assert.equal(current.order.id, data.orderId); }
     else { assert.equal(current.application.status, 'SELECTED'); assert.equal(current.order.status, 'PENDING'); assert.match(current.closed_reason, /回到待接单池/); }
     return;
   }
-  if (key === 'XA_TEAM_REPORT_NAV_HTTP') {
+  if (key === 'PILOT_TEAM_REPORT_NAV_HTTP') {
     const order = await detail(data.orderId);
     assert.ok(ui.providerReportDestination(order).includes(String(data.orderId)));
     if (family === 'order') return;
@@ -210,8 +210,8 @@ async function run(key, data, family) {
     }
     assert.equal((await raw(data.bossToken, `/orders/orders/${data.orderId}/`)).status, 'COMPLETED'); return;
   }
-  if (key === 'XA_REPORT_UPLOAD_SUCCESS_HTTP' || key === 'XA_REPORT_UPLOAD_LOST_HTTP') {
-    if (key === 'XA_REPORT_UPLOAD_SUCCESS_HTTP') {
+  if (key === 'PILOT_REPORT_UPLOAD_SUCCESS_HTTP' || key === 'PILOT_REPORT_UPLOAD_LOST_HTTP') {
+    if (key === 'PILOT_REPORT_UPLOAD_SUCCESS_HTTP') {
       const result = await ui.uploadProviderReportImages({ reportId: data.reportId, kind: 'RESULT',
         files: [new File([Buffer.from(data.image, 'base64')], 'result.png', { type: 'image/png' })], reload: reports });
       assert.equal(result.error, undefined); assert.equal(result.uploaded, 1);
@@ -230,13 +230,13 @@ async function run(key, data, family) {
     }
     assert.equal((await getReport(data.reportId)).result_images.length, key.includes('LOST') ? 9 : 1); return;
   }
-  if (key === 'XA_REPORT_STALE_HTTP') {
+  if (key === 'PILOT_REPORT_STALE_HTTP') {
     const stale = await getReport(data.reportId); assert.equal(stale.status, 'REJECTED');
     await raw(data.token, `/wallet/reports/${data.reportId}/submit/`, 'POST', {});
     await ui.mutateAndReload({ role: 'provider', mutate: () => client.post(`/wallet/reports/${data.reportId}/submit/`, {}), reload: reports, isCurrent: () => true });
     assert.equal((await getReport(data.reportId)).status, 'PENDING'); return;
   }
-  if (key === 'XA_REPORT_ACTIONS_LOST_HTTP') {
+  if (key === 'PILOT_REPORT_ACTIONS_LOST_HTTP') {
     if (family === 'order') {
       await lost(client, '/wallet/reports/', { order_id: data.firstOrderId }, reports);
       const created = rows(await reports()).find(row => row.order_id === data.firstOrderId);
@@ -254,7 +254,7 @@ async function run(key, data, family) {
     await lost(client, `/wallet/reports/${second.id}/submit/`, {}, reports);
     assert.equal((await getReport(second.id)).status, 'PENDING'); return;
   }
-  if (key === 'XA_REPORT_FOCUS_HTTP') {
+  if (key === 'PILOT_REPORT_FOCUS_HTTP') {
     if (family === 'order') {
       const created = await client.post('/wallet/reports/', { order_id: data.secondOrderId });
       assert.ok(created.id); return;
@@ -266,7 +266,7 @@ async function run(key, data, family) {
     assert.equal(all.filter(row => row.order_id === data.missingOrderId).length, 0);
     login(data.otherToken); assert.equal(rows(await reports()).length, 0); return;
   }
-  if (key === 'XA_REPORT_ACCOUNT_SWITCH_HTTP') {
+  if (key === 'PILOT_REPORT_ACCOUNT_SWITCH_HTTP') {
     const hold = intercept(url => url.pathname === '/api/orders/orders/', { hold: true });
     const stale = client.get('/orders/orders/'); await hold.received;
     login(data.otherToken); hold.release(); await assert.rejects(stale, error => error.code === 'SESSION_CHANGED');
@@ -276,7 +276,7 @@ async function run(key, data, family) {
     login(data.otherToken); creation.release(); await assert.rejects(pending, error => error.code === 'SESSION_CHANGED');
     assert.equal(rows(await reports()).length, 0); return;
   }
-  if (key === 'XA_REPORT_SUBMIT_SWITCH_HTTP') {
+  if (key === 'PILOT_REPORT_SUBMIT_SWITCH_HTTP') {
     const holds = [], operations = [];
     for (const actor of data.tokens) {
       login(actor); const report = rows(await reports()).find(row => row.can_submit); assert.ok(report);

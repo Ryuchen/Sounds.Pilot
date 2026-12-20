@@ -202,7 +202,7 @@ class ProviderPassOrderVisibilityTest(APITestCase):
             created_at=timezone.now() - timedelta(seconds=seconds),
         )
 
-    @skipUnless(os.environ.get('XA_GRAB_VISIBILITY_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_GRAB_VISIBILITY_FORMAL') == '1',
                 '通行证可见性已接入付款后入池快照链（18-盘点抢单实时刷新/正式时钟待最终联调）；断言保留')
     def test_black_sees_order_immediately(self):
         provider = make_provider()
@@ -214,7 +214,7 @@ class ProviderPassOrderVisibilityTest(APITestCase):
         response = self.client.get('/api/orders/orders/?role=provider&status=pending')
         self.assertEqual(len(response.data['data']), 1)
 
-    @skipUnless(os.environ.get('XA_GRAB_VISIBILITY_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_GRAB_VISIBILITY_FORMAL') == '1',
                 '通行证可见性已接入付款后入池快照链（18-盘点抢单实时刷新/正式时钟待最终联调）；断言保留')
     def test_bronze_waits_two_minutes_and_no_pass_waits_five(self):
         bronze = make_provider()
@@ -232,7 +232,7 @@ class ProviderPassOrderVisibilityTest(APITestCase):
         response = self.client.get('/api/orders/orders/?role=provider&status=pending')
         self.assertEqual(len(response.data['data']), 0)
 
-    @skipUnless(os.environ.get('XA_GRAB_VISIBILITY_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_GRAB_VISIBILITY_FORMAL') == '1',
                 '通行证可见性已接入付款后入池快照链（18-盘点抢单实时刷新/正式时钟待最终联调）；断言保留')
     def test_grab_endpoint_cannot_bypass_visibility_delay(self):
         no_pass = make_provider()

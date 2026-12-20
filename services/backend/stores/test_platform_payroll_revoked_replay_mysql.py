@@ -47,7 +47,7 @@ class PlatformPayrollRevokedReplayMySQLTests(TransactionTestCase):
             with db.cursor() as cursor:
                 cursor.execute('SELECT DATABASE()')
                 name = cursor.fetchone()[0]
-            self.assertTrue(name.startswith('test_xa_test_'), alias)
+            self.assertTrue(name.startswith('test_pilot_test_'), alias)
             self.assertEqual(name, db.settings_dict['TEST']['NAME'])
             schema_names.add(name)
             tables = db.introspection.table_names()

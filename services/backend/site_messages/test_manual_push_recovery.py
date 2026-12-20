@@ -38,7 +38,7 @@ class ManualPushRecoveryTest(APITestCase):
     def business_account(self, account_type='BOSS', **fields):
         suffix = uuid4().hex
         values = {'username': f'push-{suffix}', 'nickname': '群发接收人',
-                  'account_no': f'XA{suffix[:12].upper()}', 'account_type': account_type}
+                  'account_no': f'PILOT{suffix[:12].upper()}', 'account_type': account_type}
         values.update(fields)
         return ClubAccount.objects.create_account(**values)
 
@@ -137,7 +137,7 @@ class ManualPushRecoveryTest(APITestCase):
     def test_push_retry_caps_at_200_and_requires_push_permission(self):
         accounts = ClubAccount.objects.bulk_create([
             ClubAccount(id=50000 + index, username=f'retry-{index}',
-                        account_no=f'XA{index:012d}', account_type='BOSS')
+                        account_no=f'PILOT{index:012d}', account_type='BOSS')
             for index in range(201)
         ])
         campaign, _ = self.stage(accounts, 'retry-limit')
@@ -274,9 +274,9 @@ class ManualPushStoreIsolationTest(TestCase):
         for store in stores:
             with store_context(store):
                 creator = ClubAccount.objects.create_account(username='same-creator',
-                    account_no='XA900000000001', account_type='STAFF', id=90001)
+                    account_no='PILOT900000000001', account_type='STAFF', id=90001)
                 account = ClubAccount.objects.create_account(username='same-recipient',
-                    account_no='XA900000000002', account_type='BOSS', id=90002)
+                    account_no='PILOT900000000002', account_type='BOSS', id=90002)
                 digest = fingerprint({'title': '双店隔离', 'preview': '', 'detail': '',
                                       'type': 'SYSTEM', 'selector': {'accounts': [account.pk]}})
                 with patch.object(ManualMessageCampaign.objects, 'get_or_create', side_effect=staged_get_or_create):

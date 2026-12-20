@@ -29,7 +29,7 @@ def _frozen_case(apps, label, snapshot_amounts, current_amounts, *, wallet_balan
     Outbox = apps.get_model('wallet', 'ClosureReturnOutbox')
     principal = sum(snapshot_amounts)
     account = Account.objects.create(
-        username=f'migration-{label}', account_no=f'XA-{label}', account_type='BOSS', business_cycle=1,
+        username=f'migration-{label}', account_no=f'PILOT-{label}', account_type='BOSS', business_cycle=1,
     )
     wallet = Wallet.objects.create(account_id=account.pk, balance=wallet_balance, frozen_amount=principal)
     freeze = Transaction.objects.create(

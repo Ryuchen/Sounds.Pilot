@@ -57,7 +57,7 @@ class StoreGuaranteeTests(TestCase):
             with store_context(store):
                 account = ClubAccount.objects.create_account(
                     id=807001, username='guarantee-same-boss', account_type='BOSS',
-                    account_no='XA807001', nickname=store.name + '老板',
+                    account_no='PILOT807001', nickname=store.name + '老板',
                 )
                 self.public_accounts[store.slug] = account
                 self.public_tokens[store.slug] = issue_account_tokens(account)[0]

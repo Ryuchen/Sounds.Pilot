@@ -7,7 +7,7 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'))
   try {
     const context = await browser.newContext({ viewport: { width: 1366, height: 1024 } })
     await context.addInitScript(user => {
-      if (!sessionStorage.getItem('xa:fronted:platform:session:v1')) sessionStorage.setItem('xa:fronted:platform:session:v1', JSON.stringify({
+      if (!sessionStorage.getItem('pilot:fronted:platform:session:v1')) sessionStorage.setItem('pilot:fronted:platform:session:v1', JSON.stringify({
         token: user.token, refresh: user.refresh, sessionId: 'finance-repayment-action-test',
         profile: { id: user.id, username: user.username, identity_type: 'platform',
           grants: [{ role: 'FINANCE', scope_slug: 'shenglang' }], capabilities: ['PLATFORM_PASS_REPAYMENT_V1'] },

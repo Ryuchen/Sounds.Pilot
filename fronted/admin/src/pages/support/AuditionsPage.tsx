@@ -8,7 +8,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { AdminFilters } from "@/components/AdminFilters"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import {
   DataPageState,
   DataTable,

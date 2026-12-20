@@ -25,10 +25,10 @@ from orders.tests.factories import make_console_user, make_order, make_provider,
 from wallet.models import Transaction
 
 
-@skipUnless(os.environ.get('XA_ROOM_BEAT_TEST') == '1', 'Requires isolated Redis and real worker/beat opt-in')
+@skipUnless(os.environ.get('PILOT_ROOM_BEAT_TEST') == '1', 'Requires isolated Redis and real worker/beat opt-in')
 class RoomBeatNetworkTest(TransactionTestCase):
     def test_real_beat_honors_late_objection_then_resumes_auto_confirmation(self):
-        database = os.environ.get('XA_ASGI_NETWORK_TEST_DB')
+        database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if not database or connection.settings_dict['NAME'] != database:
             self.fail('Expected the explicitly isolated file-backed SQLite database')
         boss, player = make_user(), make_provider(deposit_mode='EARNINGS')
@@ -62,17 +62,17 @@ class RoomBeatNetworkTest(TransactionTestCase):
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
         password, token = secrets.token_hex(16), secrets.token_hex(10)
-        container_name = 'xa-room-beat-' + token
-        docker = ['wsl.exe', '-d', 'XA-Ubuntu-24.04', '-u', 'root', '--', 'docker']
+        container_name = 'pilot-room-beat-' + token
+        docker = ['wsl.exe', '-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--', 'docker']
         broker = f'redis://:{password}@127.0.0.1:{port}/0'
         env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'config.room_beat_test_settings',
-               'XA_RESERVATION_TEST_BROKER': broker, 'KOOK_ENABLED': 'false', 'WECOM_DISPATCH_ENABLED': 'false',
+               'PILOT_RESERVATION_TEST_BROKER': broker, 'KOOK_ENABLED': 'false', 'WECOM_DISPATCH_ENABLED': 'false',
                'WECHAT_APPID': '', 'WECHAT_SECRET': ''}
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         processes = []
         container_started = False
         redis_client = redis.Redis(host='127.0.0.1', port=port, password=password, socket_timeout=.2)
-        with TemporaryDirectory(prefix='xa-room-beat-') as scratch:
+        with TemporaryDirectory(prefix='pilot-room-beat-') as scratch:
             try:
                 subprocess.run(docker + ['run', '-d', '--rm', '--pull', 'never', '--name', container_name,
                     '-p', f'127.0.0.1:{port}:6379', 'redis:alpine', 'redis-server', '--save', '',

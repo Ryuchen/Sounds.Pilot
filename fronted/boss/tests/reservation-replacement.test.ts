@@ -123,7 +123,7 @@ function panelMarkup(
   persistSession("boss", { token: "test", user: { id: 3, role: "customer" } })
   return renderToStaticMarkup(createElement(ReservationReplacementPanel, {
     reservation: current,
-    requestKey: "xa:store:shenglang:xa:boss:web:reservation-request:3:7",
+    requestKey: "pilot:store:shenglang:pilot:boss:web:reservation-request:3:7",
     owner: 3,
     snapshot,
     busy: false,

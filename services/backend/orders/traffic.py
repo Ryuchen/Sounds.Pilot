@@ -11,7 +11,7 @@ from rest_framework.throttling import BaseThrottle
 
 from .traffic_models import OrderTrafficConfig
 
-CONFIG_KEY = 'xa:order-traffic:config:v1'
+CONFIG_KEY = 'pilot:order-traffic:config:v1'
 FIELDS = ('enabled', 'self_order_enabled', 'peak_start', 'peak_end', 'valley_start', 'valley_end', 'limits', 'revision')
 
 
@@ -55,16 +55,16 @@ def atomic_count(key, amount=1, ttl=125):
 
 
 def metric(name, amount=1):
-    return atomic_count(f'xa:order-metric:{int(time.time() // 60)}:{name}', amount, 960)
+    return atomic_count(f'pilot:order-metric:{int(time.time() // 60)}:{name}', amount, 960)
 
 
 def metrics():
     minute = int(time.time() // 60)
     names = ['network_reports', 'latency_sum', 'jitter_sum', 'network_failures', 'network_samples']
     names += [f'{action}_{kind}' for action in ('create', 'grab', 'pool', 'quote') for kind in ('admitted', 'limited')]
-    keys = [f'xa:order-metric:{m}:{name}' for m in range(minute - 14, minute + 1) for name in names]
+    keys = [f'pilot:order-metric:{m}:{name}' for m in range(minute - 14, minute + 1) for name in names]
     values = cache.get_many(keys)
-    totals = {name: sum(values.get(f'xa:order-metric:{m}:{name}', 0) for m in range(minute - 14, minute + 1)) for name in names}
+    totals = {name: sum(values.get(f'pilot:order-metric:{m}:{name}', 0) for m in range(minute - 14, minute + 1)) for name in names}
     reports = totals['network_reports']
     return {**totals, 'window_minutes': 15,
             'average_latency_ms': round(totals['latency_sum'] / reports) if reports else 0,
@@ -95,7 +95,7 @@ class OrderTrafficThrottle(BaseThrottle):
             buckets = [('account_per_minute', str(request.account.pk), 60),
                        ('global_per_second', 'global', 1), ('global_per_minute', 'global', 60)]
             for field, identity, period in buckets:
-                key = f'xa:order-limit:{action}:{field}:{identity}:{int(now // period)}'
+                key = f'pilot:order-limit:{action}:{field}:{identity}:{int(now // period)}'
                 if atomic_count(key, ttl=period + 5) > rates[field]:
                     metric(action + '_limited')
                     wait = max(1, math.ceil(period - now % period))

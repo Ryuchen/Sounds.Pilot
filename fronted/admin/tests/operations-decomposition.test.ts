@@ -12,13 +12,13 @@ const fixture = await createDomFixture({
   storage: true,
   location: {
     protocol: "http:",
-    hostname: "admin.xa.localhost",
-    host: "admin.xa.localhost",
+    hostname: "admin.pilot.localhost",
+    host: "admin.pilot.localhost",
     port: "",
     pathname: "/",
     search: "",
     hash: "#/club-claims",
-    href: "http://admin.xa.localhost/#/club-claims",
+    href: "http://admin.pilot.localhost/#/club-claims",
   },
 })
 Object.assign(fixture.window, { setTimeout, clearTimeout })
@@ -205,11 +205,11 @@ const server = await createServer({
   logLevel: "silent",
   plugins: [uiWrapperStubPlugin],
   resolve: { alias: { "@": resolve(rootDir, "src") } },
-  ssr: { noExternal: ["@xa/shared", "react-router", "sonner"] },
+  ssr: { noExternal: ["@pilot/shared", "react-router", "sonner"] },
   server: { middlewareMode: true, watch: { ignored: ["**/*"] } },
 })
 
-const sharedMod = await server.ssrLoadModule("@xa/shared")
+const sharedMod = await server.ssrLoadModule("@pilot/shared")
 const operationsMod = await server.ssrLoadModule("/src/pages/Operations.tsx")
 const operationsShellMod = await server.ssrLoadModule("/src/pages/operations/OperationsShell.tsx")
 const checkinPageMod = await server.ssrLoadModule("/src/pages/operations/CheckinPage.tsx")

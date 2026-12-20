@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Link, useParams } from "react-router"
-import { useSession } from "@xa/shared"
+import { useSession } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Confirm, Field, LoadState, Notice, PageHeader, Status } from "@/components/provider-ui"

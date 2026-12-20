@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { COIN_UNIT, coinText, coinUnit, type CoinUnitsPerCoin } from "@xa/shared"
+import { COIN_UNIT, coinText, coinUnit, type CoinUnitsPerCoin } from "@pilot/shared"
 import { toast } from "sonner"
 import { request } from "@/api/request"
 import { AdminFilters } from "@/components/AdminFilters"
@@ -19,7 +19,7 @@ import { ListFilter } from "@/components/ui/icons"
 import { useAdminAuth } from "@/lib/auth"
 import {
   amountToCoinNumber,
-  amountToXaCoin,
+  amountToPilotCoin,
   formatDateTime,
   parseRuleCoinAmount,
 } from "@/lib/format"
@@ -110,7 +110,7 @@ export function CheckinPage() {
         key: "reward_amount",
         label: "奖励",
         render: (row) =>
-          `${amountToXaCoin(row.reward_amount, row.coin_units_per_coin)} ${coinUnit()}`,
+          `${amountToPilotCoin(row.reward_amount, row.coin_units_per_coin)} ${coinUnit()}`,
       },
       {
         key: "is_active",

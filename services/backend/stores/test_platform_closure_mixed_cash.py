@@ -51,7 +51,7 @@ class MixedCashClosureReturnTest(TransactionTestCase):
 
     def _posted_mixed_balance(self, store):
         account, wechat = self.wechat_recharge(store, amount_fen=123, gift=8)
-        media = self.enterContext(TemporaryDirectory(prefix='xa-closure-cash-proof-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-closure-cash-proof-'))
         self.enterContext(override_settings(MEDIA_ROOT=media))
         with store_context(store):
             user = make_console_user(['wallet:recharge', 'wallet:adjust'])

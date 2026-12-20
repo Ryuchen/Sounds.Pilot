@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from wallet.money import LEGACY_COIN_UNITS
+from .payment_calculation import SOURCE_ORDER, responsibility, waterfall
 
 COIN_UNIT = LEGACY_COIN_UNITS
 
@@ -63,12 +64,8 @@ def wallet_source_refund(*, coin_units, paid_prepaid_units, paid_gift_units,
     remaining = [original - refunded for original, refunded in zip(paid, prior)]
     if amount > sum(remaining):
         raise RefundCalculationError('本次店币退款超过原钱包支付余额')
-    values = []
-    for available in remaining:
-        returned = min(amount, available)
-        values.append(returned)
-        amount -= returned
-    return WalletSourceRefund(*values)
+    restored, _ = waterfall(amount, dict(zip(SOURCE_ORDER, remaining)), SOURCE_ORDER)
+    return WalletSourceRefund(*(restored[key] for key in SOURCE_ORDER))
 
 
 def payment_refund(*, paid_coin_units, paid_point_hundredths, point_value_units,
@@ -138,10 +135,5 @@ def _allocate_provider_burden(requested, original_price_weights):
     for key, weight in original_price_weights.items():
         _integer(key, '履约份额编号', positive=True)
         _integer(weight, '原价份额', positive=True)
-    total_weight = sum(original_price_weights.values())
-    denominator = total_weight * COIN_UNIT
-    amounts = {
-        key: ((requested * weight + denominator - 1) // denominator) * COIN_UNIT
-        for key, weight in sorted(original_price_weights.items())
-    }
+    amounts = responsibility(requested, original_price_weights, units=COIN_UNIT)
     return ProviderBurden(amounts, sum(amounts.values()) - requested)

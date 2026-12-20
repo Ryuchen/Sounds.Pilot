@@ -56,7 +56,7 @@ class PointsTransferRoomTerminationTest(TestCase):
 
     def test_transferred_and_current_providers_can_confirm_termination_together(self):
         from orders.points_negotiation_termination import execute_and_terminate
-        with TemporaryDirectory(prefix='xa-points-transfer-room-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-points-transfer-room-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 order = Order.objects.get(pk=self.order.pk)
                 previous = OrderProvider.objects.get(order=order, released_at__isnull=True).provider_account

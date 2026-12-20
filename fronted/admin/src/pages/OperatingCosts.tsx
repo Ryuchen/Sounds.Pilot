@@ -1,11 +1,11 @@
 import { CalendarDays, ReceiptText, Banknote, Layers3 } from "@/components/ui/icons"
 import { FinancialHeader as PageHeader, FinancialSection, FinancialStats } from "./Financials"
 import { useState } from "react"
-import { fundRequest } from "@xa/shared"
+import { fundRequest } from "@pilot/shared"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import {
   DataPageState,
   DataTable,

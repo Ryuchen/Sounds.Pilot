@@ -14,7 +14,7 @@ from config.asgi import application
 from orders.tests import test_team_invitation_detail
 
 
-@skipUnless(os.environ.get('XA_TEAM_CANCEL_BROWSER_NETWORK') == '1', 'Requires isolated ASGI and H5 build')
+@skipUnless(os.environ.get('PILOT_TEAM_CANCEL_BROWSER_NETWORK') == '1', 'Requires isolated ASGI and H5 build')
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_RECHARGE_PROOF=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
@@ -32,7 +32,7 @@ class TeamCancelBrowserNetworkTest(APITransactionTestCase):
         self.run_scenario('decline')
 
     def run_scenario(self, scenario):
-        database = os.environ.get('XA_ASGI_NETWORK_TEST_DB')
+        database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if not database or connection.settings_dict['NAME'] != database:
             self.fail('An isolated file-backed test database is required')
         self.invite()

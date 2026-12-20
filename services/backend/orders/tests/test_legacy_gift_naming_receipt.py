@@ -15,7 +15,7 @@ from orders.tests.test_release_flow import screenshot
                    CELERY_TASK_ALWAYS_EAGER=False)
 class LegacyGiftNamingReceiptTest(APITransactionTestCase):
     def test_gift_refund_receipt_respects_explicit_accounts_and_legacy_fallback(self):
-        media = TemporaryDirectory(prefix='xa-legacy-gift-naming-')
+        media = TemporaryDirectory(prefix='pilot-legacy-gift-naming-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, provider, outsider = make_user(), make_provider(is_verified=True, deposit_mode='CASH'), make_user()

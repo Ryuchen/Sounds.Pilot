@@ -4,7 +4,7 @@ import { Headphones, Wallet } from "lucide-react"
 import {
   apiErrorMessage, formatRmbFen, getSession, getStoreSlug, isWechatBrowser, readFundMarker,
   requestId, TRIAL_WALLET_PATHS, updateFundMarker, useSession,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -46,7 +46,7 @@ export function WalletRecharge() {
 function RechargePanel({ store, revision }: { store: string; revision: number }) {
   const entry = useLoad(async () => {
     const capabilities = await api.get<Capabilities>(path)
-    const key = `xa:wechat-recharge:${store}:${capabilities.account_id}:${capabilities.business_cycle}:`
+    const key = `pilot:wechat-recharge:${store}:${capabilities.account_id}:${capabilities.business_cycle}:`
     try {
       const marker = await readFundMarker(key)
       const saved = marker ? decodeRechargeMarker(marker) : null

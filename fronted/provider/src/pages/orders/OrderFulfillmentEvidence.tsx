@@ -1,4 +1,4 @@
-import { mutateAndReload } from "@xa/shared"
+import { mutateAndReload } from "@pilot/shared"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { PrivateImage, UploadField } from "@/components/provider-ui"

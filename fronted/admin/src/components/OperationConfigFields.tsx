@@ -1,13 +1,13 @@
 import { DataValue } from "@/components/page-data-state"
 import { CalendarClock, Coins, Crown } from "@/components/ui/icons"
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@xa/shared/ui"
+} from "@pilot/shared/ui"
 import { Switch } from "@/components/ui/switch"
 import { Input } from "@/components/ui/input"
 import { Field, type Row } from "@/components/business"

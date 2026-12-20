@@ -7,7 +7,7 @@ import {
   reservationRequestNotice,
   type ReservationRequestIntent,
   type ReservationRequestSnapshot,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { useState } from "react"
 import "./reservation-replacement.css"
 import { CalendarClock, LoaderCircle, UserRoundCheck, UsersRound } from "lucide-react"

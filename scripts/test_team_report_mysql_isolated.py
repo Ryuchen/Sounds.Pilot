@@ -42,15 +42,15 @@ with (work / 'server.log').open('w', encoding='utf-8') as log:
             raise RuntimeError('Isolated MySQL did not start')
         password = secrets.token_hex(24)
         with connection.cursor() as cursor:
-            cursor.execute("CREATE USER 'xa_aftersale_test'@'localhost' IDENTIFIED BY %s", (password,))
-            cursor.execute('CREATE DATABASE xa_test_aftersale_race CHARACTER SET utf8mb4')
-            cursor.execute("GRANT ALL PRIVILEGES ON xa_test_aftersale_race.* TO 'xa_aftersale_test'@'localhost'")
-            cursor.execute("GRANT ALL PRIVILEGES ON test_xa_test_aftersale_race.* TO 'xa_aftersale_test'@'localhost'")
+            cursor.execute("CREATE USER 'pilot_aftersale_test'@'localhost' IDENTIFIED BY %s", (password,))
+            cursor.execute('CREATE DATABASE pilot_test_aftersale_race CHARACTER SET utf8mb4')
+            cursor.execute("GRANT ALL PRIVILEGES ON pilot_test_aftersale_race.* TO 'pilot_aftersale_test'@'localhost'")
+            cursor.execute("GRANT ALL PRIVILEGES ON test_pilot_test_aftersale_race.* TO 'pilot_aftersale_test'@'localhost'")
         connection.close()
         env = os.environ.copy()
-        env.update({'DJANGO_SETTINGS_MODULE':'config.mysql_test_settings', 'XA_TEST_MYSQL_DATABASE':'xa_test_aftersale_race',
-                    'XA_TEST_MYSQL_HOST':'127.0.0.1', 'XA_TEST_MYSQL_PORT':str(port),
-                    'XA_TEST_MYSQL_USER':'xa_aftersale_test', 'XA_TEST_MYSQL_PASSWORD':password,
+        env.update({'DJANGO_SETTINGS_MODULE':'config.mysql_test_settings', 'PILOT_TEST_MYSQL_DATABASE':'pilot_test_aftersale_race',
+                    'PILOT_TEST_MYSQL_HOST':'127.0.0.1', 'PILOT_TEST_MYSQL_PORT':str(port),
+                    'PILOT_TEST_MYSQL_USER':'pilot_aftersale_test', 'PILOT_TEST_MYSQL_PASSWORD':password,
                     'PYTHONIOENCODING':'utf-8'})
         with (work / 'results.log').open('w', encoding='utf-8') as out:
             result = subprocess.run([str(root / '.venv' / 'Scripts' / 'python.exe'), 'manage.py', 'test',

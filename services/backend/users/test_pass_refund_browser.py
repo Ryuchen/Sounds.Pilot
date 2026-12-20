@@ -14,7 +14,7 @@ from wallet.models import Transaction, get_platform_wallet
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_PASS_REFUND_BROWSER') == '1', 'Requires isolated ASGI and provider Vite')
+@skipUnless(os.environ.get('PILOT_PASS_REFUND_BROWSER') == '1', 'Requires isolated ASGI and provider Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class PassRefundBrowserTest(LiveServerTestCase):
     def test_provider_refunds_from_actual_page(self):

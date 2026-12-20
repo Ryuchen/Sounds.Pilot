@@ -45,7 +45,7 @@ export function useH5Auth<T = H5LoginStatusResult>(role: Role, onSuccess: (resul
 
   useEffect(() => {
     const message = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin || event.data?.type !== "xa-wechat-h5") return;
+      if (event.origin !== window.location.origin || event.data?.type !== "pilot-wechat-h5") return;
       if (event.data.status === "ERROR") setError("微信授权未完成，请返回原页面重试");
     };
     window.addEventListener("message", message);
@@ -119,7 +119,7 @@ export function useH5Auth<T = H5LoginStatusResult>(role: Role, onSuccess: (resul
         throw new Error("微信授权入口返回不完整，请稍后重试");
       }
       setFlow(result);
-      popup.current = window.open(result.authorization_url, "xa-wechat-h5", "width=480,height=720,popup=yes");
+      popup.current = window.open(result.authorization_url, "pilot-wechat-h5", "width=480,height=720,popup=yes");
       if (!popup.current) setError("浏览器拦截了授权窗口，请点击“继续微信授权”");
     } catch (cause) {
       setFlow(null);

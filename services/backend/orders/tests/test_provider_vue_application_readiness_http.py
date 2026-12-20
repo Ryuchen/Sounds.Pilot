@@ -61,7 +61,7 @@ class ProviderVueApplicationReadinessHTTPTest(LiveServerTestCase):
                 'providers': [{'id': self.accounts[user.pk].pk, 'token': issue_account_tokens(self.accounts[user.pk])[0]}
                               for user in (self.provider, self.partner)],
                 'expectFixed': True,
-                'poolOnly': os.environ.get('XA_READINESS_POOL_ONLY') == '1'}),
+                'poolOnly': os.environ.get('PILOT_READINESS_POOL_ONLY') == '1'}),
             text=True, encoding='utf-8', capture_output=True, timeout=50, cwd=repo)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         print(result.stdout.strip())

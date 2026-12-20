@@ -33,7 +33,7 @@ class AfterSalePartyNoticeTest(APITransactionTestCase):
         return [row for row in self.ok(self.client.get('/api/messages/'))['messages']
                 if row['related_order_id'] == order_id and row['title'] == title]
 
-    @skipUnless(os.environ.get('XA_NATIVE_PRESENTATION') == '1',
+    @skipUnless(os.environ.get('PILOT_NATIVE_PRESENTATION') == '1',
                 '离线当事人通知的提供方展示须 Node 原生契约脚本运行时（18-盘点原生展示待联调）；后端消息断言由 both_team 用例覆盖')
     def test_offline_parties_receive_open_and_resolution_once_per_case(self):
         order_id, report_id = self.prepare()
@@ -62,7 +62,7 @@ class AfterSalePartyNoticeTest(APITransactionTestCase):
         repo = Path(settings.BASE_DIR).parent.parent
         result = subprocess.run([node, '--test', '--test-name-pattern=real resolved aftersale response',
                                  str(repo / 'scripts/fronted-order-contracts.test.mjs')],
-            env={**os.environ, 'XA_REAL_RESOLVED_AFTERSALE': json.dumps(provider_order, cls=DjangoJSONEncoder)},
+            env={**os.environ, 'PILOT_REAL_RESOLVED_AFTERSALE': json.dumps(provider_order, cls=DjangoJSONEncoder)},
             text=True, encoding='utf-8', capture_output=True, timeout=30, cwd=repo)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         reports = self.ok(self.client.get('/api/wallet/reports/'))
@@ -70,7 +70,7 @@ class AfterSalePartyNoticeTest(APITransactionTestCase):
         self.assertEqual((report['aftersale_status'], report['settlement_status']), ('RESOLVED', 'WAITING'))
         result = subprocess.run([node, '--test', '--test-name-pattern=real resolved aftersale report',
                                  str(repo / 'scripts/fronted-report-contracts.test.mjs')],
-            env={**os.environ, 'XA_REAL_RESOLVED_REPORT': json.dumps(report, cls=DjangoJSONEncoder)},
+            env={**os.environ, 'PILOT_REAL_RESOLVED_REPORT': json.dumps(report, cls=DjangoJSONEncoder)},
             text=True, encoding='utf-8', capture_output=True, timeout=30, cwd=repo)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.login(self.staff)

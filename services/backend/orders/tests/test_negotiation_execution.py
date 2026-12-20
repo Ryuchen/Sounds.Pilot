@@ -360,7 +360,7 @@ class NegotiationPostingActualOrderTests(APITransactionTestCase):
     login = flow.login
     ok = flow.ok
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
     def test_real_order_and_confirmed_proposal_refund_the_boss_in_isolation(self):
         from orders.models import Order

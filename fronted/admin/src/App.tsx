@@ -1,4 +1,4 @@
-import { OtpSetupPanel, SkipLink, syncThemeColor, useCurrentStore } from "@xa/shared"
+import { OtpSetupPanel, SkipLink, syncThemeColor, useCurrentStore } from "@pilot/shared"
 import { AdminSidebar } from "@/components/AdminSidebar"
 import StoresPage from "@/pages/Stores"
 import { useEffect, useLayoutEffect, useState, type ComponentType } from "react"
@@ -10,7 +10,7 @@ import {
   useLocation,
   useNavigate,
 } from "react-router"
-import { clearSession, useRealtime, updateProfile, type SessionUser } from "@xa/shared"
+import { clearSession, useRealtime, updateProfile, type SessionUser } from "@pilot/shared"
 import { ChevronDown, ChevronRight, CircleHelp, LogOut, Moon, ShieldCheck, Sun } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import {
@@ -228,7 +228,7 @@ function AdminApplication() {
   const [otpSetupOpen, setOtpSetupOpen] = useState(false)
   const [sidebarLocked, setSidebarLocked] = useState(() => {
     try {
-      return localStorage.getItem("xa:fronted:admin:sidebar:locked") === "true"
+      return localStorage.getItem("pilot:fronted:admin:sidebar:locked") === "true"
     } catch {
       return false
     }
@@ -237,7 +237,7 @@ function AdminApplication() {
     if (sidebarLocked) return true
     try {
       return (
-        sessionStorage.getItem("xa:fronted:admin:sidebar:expanded") === "true"
+        sessionStorage.getItem("pilot:fronted:admin:sidebar:expanded") === "true"
       )
     } catch {
       return false
@@ -247,7 +247,7 @@ function AdminApplication() {
     setSidebarExpanded(expanded)
     try {
       sessionStorage.setItem(
-        "xa:fronted:admin:sidebar:expanded",
+        "pilot:fronted:admin:sidebar:expanded",
         String(expanded)
       )
     } catch {}
@@ -257,17 +257,17 @@ function AdminApplication() {
     setSidebarLocked(locked)
     try {
       if (locked)
-        localStorage.setItem("xa:fronted:admin:sidebar:locked", "true")
-      else localStorage.removeItem("xa:fronted:admin:sidebar:locked")
+        localStorage.setItem("pilot:fronted:admin:sidebar:locked", "true")
+      else localStorage.removeItem("pilot:fronted:admin:sidebar:locked")
     } catch {}
     if (locked) changeSidebarExpanded(true)
   }
   const [dark, setDark] = useState(
-    () => localStorage.getItem("xa:fronted:admin:theme") === "dark"
+    () => localStorage.getItem("pilot:fronted:admin:theme") === "dark"
   )
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark)
-    localStorage.setItem("xa:fronted:admin:theme", dark ? "dark" : "light")
+    localStorage.setItem("pilot:fronted:admin:theme", dark ? "dark" : "light")
     return syncThemeColor()
   }, [dark])
   const profile = useLoad(async () => {

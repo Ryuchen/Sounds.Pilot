@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatXaCoin } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatPilotCoin } from "@pilot/shared"
 import { parseBossRetirementPreview } from "./boss-retirement.ts"
 
 const approved = {
@@ -26,7 +26,7 @@ void test("a displayed zero does not allow retirement with a nonzero hundredth",
     facts: { ...approved.facts, wallet_balance: 9, blocking_reasons: ["钱包余额或冻结资金未结清"] },
   }
   const preview = parseBossRetirementPreview(blocked, 7)
-  assert.equal(formatXaCoin(preview.facts.wallet_balance, preview.coin_units_per_coin), "0")
+  assert.equal(formatPilotCoin(preview.facts.wallet_balance, preview.coin_units_per_coin), "0")
   assert.equal(preview.facts.wallet_balance, 9)
   assert.equal(preview.can_retire, false)
   assert.throws(() => parseBossRetirementPreview({ ...blocked, can_retire: true }, 7), /记录不完整/)

@@ -28,7 +28,7 @@ class WithdrawalAuditScannerTests(TransactionTestCase):
     def setUp(self):
         fixture.PlatformWithdrawalWorkflowTest.setUp(self)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_scans_bounded_batches_and_does_not_replay_money_even_for_disabled_store(self):
         pk = self.apply(); self.initial(pk)

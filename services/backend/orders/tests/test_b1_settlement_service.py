@@ -75,7 +75,7 @@ class SettleOrderTest(TestCase):
         fields.update(kwargs)
         return Order.objects.create(**fields)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '结算收口 OrderProvider 分账/付款来源快照/凭证闸门正式契约深水区（18-盘点 结算收口待联调）；最终联调启用')
     def test_single_provider_settlement_is_conserved(self):
         order = self._make_in_service_order()
@@ -99,7 +99,7 @@ class SettleOrderTest(TestCase):
         )
         self.assertEqual(total_out, order.amount)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '结算收口 OrderProvider 分账/付款来源快照/凭证闸门正式契约深水区（18-盘点 结算收口待联调）；最终联调启用')
     def test_inviter_commission_is_paid_from_platform_cut(self):
         inviter = make_user()
@@ -125,7 +125,7 @@ class SettleOrderTest(TestCase):
         settle_order(order)
         self.assertEqual(_balance_of(self.provider), 0)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '结算收口 OrderProvider 分账/付款来源快照/凭证闸门正式契约深水区（18-盘点 结算收口待联调）；最终联调启用')
     def test_over_allocation_is_blocked(self):
         """双陪两行各拿全额这类跨行超付必须被守恒闸门拦下。"""
@@ -160,7 +160,7 @@ class SettleOrderTest(TestCase):
         settle_order(order)
         self.assertEqual(_balance_of(self.provider), 0)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '结算收口 OrderProvider 分账/付款来源快照/凭证闸门正式契约深水区（18-盘点 结算收口待联调）；最终联调启用')
     def test_completed_order_count_uses_f_expression(self):
         order = self._make_in_service_order()
@@ -168,7 +168,7 @@ class SettleOrderTest(TestCase):
         profile = EscortProfile.objects.get(user=self.provider)
         self.assertEqual(profile.completed_order_count, 1)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '结算收口 OrderProvider 分账/付款来源快照/凭证闸门正式契约深水区（18-盘点 结算收口待联调）；最终联调启用')
     def test_status_released_when_no_other_active_order(self):
         profile = EscortProfile.objects.get(user=self.provider)
@@ -206,7 +206,7 @@ class SettleOrderEvidenceGateTest(TestCase):
         make_wallet(self.provider, balance=0)
         self.service = make_service(price=10000)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '结算收口 OrderProvider 分账/付款来源快照/凭证闸门正式契约深水区（18-盘点 结算收口待联调）；最终联调启用')
     def test_missing_report_blocks_settlement(self):
         order = Order.objects.create(

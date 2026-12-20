@@ -862,8 +862,8 @@ def convert_reservation_to_order(
             from .reservation_points_test import verify
             points_quote, points_receipt_token = verify(buyer_account, reservation, data, points_checkout_test_token)
         personal_game_snapshots = data.get('personal_game_snapshots')
-        from .delta_personal_commission import mixed_funding_available, points_funding_available
-        mixed_unavailable = bool((gift_balance_amount or compensation_balance_amount) and not mixed_funding_available())
+        from .delta_personal_commission import mixed_funding_unavailable, points_funding_available
+        mixed_unavailable = mixed_funding_unavailable(gift_balance_amount, compensation_balance_amount)
         from .points_business_access import permits as points_permits
         formal_personal_points = bool(points_quote and personal_game_snapshots is not None
             and points_permits(account=buyer_account, service=locked_service, phase='checkout', kind='service'))

@@ -14,7 +14,7 @@ from users.models import ProviderPassPointRedemption, ProviderPassPurchase
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_PASS_POINTS_BROWSER') == '1', 'Requires isolated ASGI and provider Vite')
+@skipUnless(os.environ.get('PILOT_PASS_POINTS_BROWSER') == '1', 'Requires isolated ASGI and provider Vite')
 @override_settings(PROVIDER_PASS_POINTS_PAYMENT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False)
 class PassPointsBrowserTest(LiveServerTestCase):

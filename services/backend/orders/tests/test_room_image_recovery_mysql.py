@@ -24,7 +24,7 @@ from orders.tests.factories import make_order, make_user
 class RoomImageRecoveryMySQLTest(TransactionTestCase):
     def test_cleanup_waits_for_upload_commit_and_keeps_attached_file(self):
         require_disposable_mysql(connection)
-        with TemporaryDirectory(prefix='xa-room-mysql-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-mysql-') as media, override_settings(MEDIA_ROOT=media):
             user = make_user()
             account = get_or_create_account_for_legacy_user(user)
             room = OrderRoom.objects.create(order=make_order(user, customer_account=account))

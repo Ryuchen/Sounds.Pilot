@@ -3,7 +3,7 @@ import {
   listCoordinatedPendingFundRequests,
   retryPendingFundRequest,
   type PendingFundRequest,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { useId, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"

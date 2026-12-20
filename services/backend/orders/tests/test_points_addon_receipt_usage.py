@@ -47,7 +47,7 @@ class PointsAddonReceiptUsageTest(TestCase):
     verify = base.PointsRealRechargeClosureTest.verify
 
     def test_first_addon_refund_release_rolls_back_retries_and_detects_tampering(self):
-        with TemporaryDirectory(prefix='xa-addon-receipt-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-addon-receipt-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 order = Order.objects.get(pk=self.order.pk)
                 assignment = OrderProvider.objects.get(order=order)

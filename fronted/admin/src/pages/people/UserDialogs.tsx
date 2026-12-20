@@ -1,5 +1,5 @@
-import { ApiError, coinUnit } from "@xa/shared"
-import { Label } from "@xa/shared/ui"
+import { ApiError, coinUnit } from "@pilot/shared"
+import { Label } from "@pilot/shared/ui"
 import { useId, useState } from "react"
 import { toast } from "sonner"
 import { request } from "@/api/request"
@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { parseBossRetirementPreview } from "@/lib/boss-retirement"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 
 export function UserEditor({
   row,
@@ -192,8 +192,8 @@ export function BossRetirement({
           <Details
             data={{
               cycle: facts.business_cycle,
-              balance: `${amountToXaCoin(facts.wallet_balance, preview.coin_units_per_coin)} ${coinUnit()}`,
-              frozen: `${amountToXaCoin(facts.wallet_frozen, preview.coin_units_per_coin)} ${coinUnit()}`,
+              balance: `${amountToPilotCoin(facts.wallet_balance, preview.coin_units_per_coin)} ${coinUnit()}`,
+              frozen: `${amountToPilotCoin(facts.wallet_frozen, preview.coin_units_per_coin)} ${coinUnit()}`,
               points: `${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(facts.points / 100)} 分`,
               tier:
                 facts.boss_type_id == null

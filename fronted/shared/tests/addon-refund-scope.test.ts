@@ -229,7 +229,7 @@ test("角色边界：老板只校验退款总额，陪玩额外校验本人承�
   assert.equal(providerClient.posts.length, 0)
 })
 
-test("收敛守卫：boss 与 provider 不再保留重复副本且 @xa/shared 统一导出", async () => {
+test("收敛守卫：boss 与 provider 不再保留重复副本且 @pilot/shared 统一导出", async () => {
   const removedDuplicates = [
     "boss/src/business/addon-refund-scope.ts",
     "boss/src/business/addon-refund-proposals.tsx",
@@ -240,7 +240,7 @@ test("收敛守卫：boss 与 provider 不再保留重复副本且 @xa/shared �
   for (const rel of removedDuplicates) {
     assert.equal(existsSync(resolve(frontedDir, rel)), false, `${rel} must be removed after convergence`)
   }
-  const shared = await import("@xa/shared")
+  const shared = await import("@pilot/shared")
   for (const symbol of [
     "AddonRefundProposals",
     "proposalScope",
@@ -248,7 +248,7 @@ test("收敛守卫：boss 与 provider 不再保留重复副本且 @xa/shared �
     "proposalScopeKey",
     "recordAddonRefundDecision",
   ] as const) {
-    assert.ok(symbol in shared, `@xa/shared must export ${symbol}`)
+    assert.ok(symbol in shared, `@pilot/shared must export ${symbol}`)
   }
 })
 

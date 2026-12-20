@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { coinText, coinUnit } from "@xa/shared"
+import { coinText, coinUnit } from "@pilot/shared"
 import { Gift } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import {
@@ -11,7 +11,7 @@ import {
   useList,
   type Row,
 } from "@/components/business"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { SourceDirectoryCard, SourcePageHeader } from "./SourcePrimitives"
 import { ResourcePage } from "./ResourcePage"
 import {
@@ -161,7 +161,7 @@ export function CouponsPage() {
         align: "right",
         key: "threshold",
         label: "使用门槛",
-        render: (row) => `${amountToXaCoin(row.threshold, row.coin_units_per_coin)} ${coinUnit()}`,
+        render: (row) => `${amountToPilotCoin(row.threshold, row.coin_units_per_coin)} ${coinUnit()}`,
       },
       {
         key: "amount",
@@ -171,7 +171,7 @@ export function CouponsPage() {
             ? `${row.discount_rate}%`
             : row.discount_type === "QUALIFICATION"
               ? "套餐资格"
-              : `${amountToXaCoin(row.amount, row.coin_units_per_coin)} ${coinUnit()}`,
+              : `${amountToPilotCoin(row.amount, row.coin_units_per_coin)} ${coinUnit()}`,
       },
       {
         key: "claimed_qty",

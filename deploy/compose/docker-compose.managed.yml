@@ -1,23 +1,25 @@
+name: pilot-release
+
 # 独立的生产编排：使用外部 MySQL，不叠加 remote/release 文件。
 x-backend: &backend
   build:
     context: ../../services/backend
-  image: ${DOCKERHUB_NAMESPACE:-ryuchen}/xa-backend:${XA_IMAGE_TAG:-latest}
+  image: ${DOCKERHUB_NAMESPACE:-ryuchen}/pilot-backend:${PILOT_IMAGE_TAG:-latest}
   init: true
   restart: unless-stopped
   environment:
-    XA_STORE_DATABASES: ${XA_STORE_DATABASES:-}
-    XA_STORE_INTEGRATIONS: ${XA_STORE_INTEGRATIONS:-}
-    XA_ISOLATED_CONTROL_PLANE: ${XA_ISOLATED_CONTROL_PLANE:-true}
-    XA_DATABASE_MODE: managed
+    PILOT_STORE_DATABASES: ${PILOT_STORE_DATABASES:-}
+    PILOT_STORE_INTEGRATIONS: ${PILOT_STORE_INTEGRATIONS:-}
+    PILOT_ISOLATED_CONTROL_PLANE: ${PILOT_ISOLATED_CONTROL_PLANE:-true}
+    PILOT_DATABASE_MODE: managed
     DJANGO_DEBUG: "false"
     DJANGO_TRUST_PROXY: "true"
     DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
-    DJANGO_ALLOWED_HOSTS: ${XA_API_DOMAIN:?API domain required},${XA_ADMIN_DOMAIN:?admin domain required},${XA_SL_DOMAIN:?Shenglang domain required},${XA_XA_DOMAIN:?Xingan domain required}
-    DJANGO_MEDIA_BASE_URL: https://${XA_API_DOMAIN}
+    DJANGO_ALLOWED_HOSTS: ${PILOT_API_DOMAIN:?API domain required},${PILOT_ADMIN_DOMAIN:?admin domain required},${PILOT_SL_DOMAIN:?Shenglang domain required},${PILOT_XINAN_DOMAIN:?Xingan domain required}
+    DJANGO_MEDIA_BASE_URL: https://${PILOT_API_DOMAIN}
     CORS_ALLOW_ALL_ORIGINS: "false"
-    CORS_ALLOWED_ORIGINS: https://${XA_ADMIN_DOMAIN},https://${XA_SL_DOMAIN},https://${XA_XA_DOMAIN}
-    CSRF_TRUSTED_ORIGINS: https://${XA_API_DOMAIN},https://${XA_ADMIN_DOMAIN},https://${XA_SL_DOMAIN},https://${XA_XA_DOMAIN}
+    CORS_ALLOWED_ORIGINS: https://${PILOT_ADMIN_DOMAIN},https://${PILOT_SL_DOMAIN},https://${PILOT_XINAN_DOMAIN}
+    CSRF_TRUSTED_ORIGINS: https://${PILOT_API_DOMAIN},https://${PILOT_ADMIN_DOMAIN},https://${PILOT_SL_DOMAIN},https://${PILOT_XINAN_DOMAIN}
     MYSQL_DATABASE: ${MYSQL_DATABASE:?database name required}
     MYSQL_USER: ${MYSQL_USER:?non-root database user required}
     MYSQL_PASSWORD: ${MYSQL_PASSWORD:?database password required}
@@ -103,8 +105,8 @@ services:
       context: ../..
       dockerfile: deploy/images/frontend/Dockerfile
       args:
-        XA_APP: admin
-    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/xa-admin-web:${XA_IMAGE_TAG:-latest}
+        PILOT_APP: admin
+    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/pilot-admin-web:${PILOT_IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       BACKEND_ORIGIN: http://web:8000
@@ -116,8 +118,8 @@ services:
       context: ../..
       dockerfile: deploy/images/frontend/Dockerfile
       args:
-        XA_APP: provider
-    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/xa-provider-h5:${XA_IMAGE_TAG:-latest}
+        PILOT_APP: provider
+    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/pilot-provider-h5:${PILOT_IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       BACKEND_ORIGIN: http://web:8000
@@ -129,8 +131,8 @@ services:
       context: ../..
       dockerfile: deploy/images/frontend/Dockerfile
       args:
-        XA_APP: boss
-    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/xa-boss-web:${XA_IMAGE_TAG:-latest}
+        PILOT_APP: boss
+    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/pilot-boss-web:${PILOT_IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       web:
@@ -142,10 +144,10 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      XA_API_DOMAIN: ${XA_API_DOMAIN}
-      XA_ADMIN_DOMAIN: ${XA_ADMIN_DOMAIN}
-      XA_SL_DOMAIN: ${XA_SL_DOMAIN}
-      XA_XA_DOMAIN: ${XA_XA_DOMAIN}
+      PILOT_API_DOMAIN: ${PILOT_API_DOMAIN}
+      PILOT_ADMIN_DOMAIN: ${PILOT_ADMIN_DOMAIN}
+      PILOT_SL_DOMAIN: ${PILOT_SL_DOMAIN}
+      PILOT_XINAN_DOMAIN: ${PILOT_XINAN_DOMAIN}
     volumes:
       - ../Caddyfile:/etc/caddy/Caddyfile:ro
       - backend_media:/srv/media:ro

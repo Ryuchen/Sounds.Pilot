@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from "react"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import type { Row } from "@/components/business"
 import { Status } from "@/components/Status"
 

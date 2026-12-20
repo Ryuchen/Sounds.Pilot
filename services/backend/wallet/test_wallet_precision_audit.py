@@ -638,17 +638,17 @@ class WalletPrecisionCutoverAuditTests(TransactionTestCase):
             left_account = ClubAccount.objects.create_account(username='new-precision-wallet', password='test-only', account_type='BOSS')
             self.assertEqual(get_wallet(account=left_account).coin_units_per_coin, 100)
             self.assertEqual(get_wallet(account=old_account).coin_units_per_coin, 10)
-            person = user_model.objects.create(username='native-signal-precision-wallet', boss_no='XA998001')
+            person = user_model.objects.create(username='native-signal-precision-wallet', boss_no='PILOT998001')
             self.assertEqual(Wallet.objects.get(user=person).coin_units_per_coin, 100)
             with override_settings(PLATFORM_SYSTEM_USERNAME='__precision_tenant_test__'):
                 self.assertEqual(get_platform_wallet().coin_units_per_coin, 100)
             user_model.objects.bulk_create([user_model(username='__imported_precision_platform__',
-                boss_no='XA998003', role=user_model.Role.ADMIN, is_active=False)])
+                boss_no='PILOT998003', role=user_model.Role.ADMIN, is_active=False)])
             with override_settings(PLATFORM_SYSTEM_USERNAME='__imported_precision_platform__'):
                 self.assertEqual(get_platform_wallet().coin_units_per_coin, 100)
 
             other = user_model.objects.using(right.database_alias).create(username='legacy-signal-precision-wallet',
-                                                                         boss_no='XA998002')
+                                                                         boss_no='PILOT998002')
             self.assertFalse(Wallet.objects.filter(user__username=other.username).exists())
         with store_context(right):
             self.assertEqual(Wallet.objects.get(user_id=other.pk).coin_units_per_coin, 10)

@@ -10,7 +10,7 @@ from orders.tests.factories import make_console_user, make_order, make_provider,
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_DEPOSIT_REFUND_GUARD_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_DEPOSIT_REFUND_GUARD_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class DepositRefundGuardBrowserTest(LiveServerTestCase):
     def test_staff_sees_active_order_and_cannot_submit_refund(self):

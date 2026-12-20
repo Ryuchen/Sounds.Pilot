@@ -12,11 +12,11 @@ from users.models import ProviderPassPurchase
 from wallet.models import Wallet
 
 
-@skipUnless(os.environ.get('XA_PASS_PAGE_ROOT'), 'Requires isolated provider H5 build')
+@skipUnless(os.environ.get('PILOT_PASS_PAGE_ROOT'), 'Requires isolated provider H5 build')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, REQUIRE_RECHARGE_PROOF=True)
 class PassPageRechargeRealtimeTest(LiveServerTestCase):
     def test_recharge_with_confirmation_open_then_buy(self):
-        media = TemporaryDirectory(prefix='xa-pass-page-')
+        media = TemporaryDirectory(prefix='pilot-pass-page-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         provider, staff = make_provider(), make_console_user(['wallet:recharge'])

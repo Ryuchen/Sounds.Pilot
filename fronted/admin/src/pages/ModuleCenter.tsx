@@ -14,7 +14,7 @@ import {
   getSession,
   type H5Branding,
   type ModuleContract,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { Check, Eye, Package, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -153,7 +153,7 @@ function ModuleCenter({
   supported: boolean
   canEdit: boolean
 }) {
-  const pendingKey = `xa:saas:modules:${platform ? platformSession()?.sessionId : getSession("admin").sessionId}:${store.slug}`
+  const pendingKey = `pilot:saas:modules:${platform ? platformSession()?.sessionId : getSession("admin").sessionId}:${store.slug}`
   const saved = useRef(readSaasPending(pendingKey))
   const load = useResource<ModuleContract | null>(async () => {
     if (!supported) return null

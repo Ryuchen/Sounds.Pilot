@@ -1,5 +1,5 @@
 /**
- * XA 共享金额工具（纯 JS 实现，配套 index.d.ts 提供类型）。
+ * 领航（Pilot）共享金额工具（纯 JS 实现，配套 index.d.ts 提供类型）。
  *
  * 为什么是 .js 而不是 .ts：
  * - 本包被 Taro（webpack5）与 Vite 同时消费。Taro 的 TS/babel loader 只覆盖各
@@ -14,7 +14,7 @@
  *
  * 调用方约定：
  * - 从后端拿到 / 传给后端的金额一律是「内部账务单位」整数。
- * - 页面展示用 formatXaCoin，表单从原账务单位精确回填时用 toCoin。
+ * - 页面展示用 formatPilotCoin，表单从原账务单位精确回填时用 toCoin。
  * - 百分位表单用 parseCoinAmount 严格读取输入。按十分位的现有表单可用 toRawAmount。
  * - 人民币实付、手续费凭证使用分，用 parseRmbFen / formatRmbFen 处理。
  */
@@ -40,12 +40,16 @@ export function parseCoinAmount(coins, units = COIN_UNIT) {
 }
 
 /** 人民币元文本 → 人民币分；与浪花/账务单位的汇率独立，不接受隐式舍入。 */
-export function parseRmbFen(yuan) {
+function exactRmbFen(yuan) {
   const text = String(yuan == null ? '' : yuan);
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(text)) return 0;
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(text)) return null;
   const [whole, fraction = ''] = text.split('.');
   const fen = Number(whole + fraction.padEnd(2, '0'));
-  return Number.isSafeInteger(fen) ? fen : 0;
+  return Number.isSafeInteger(fen) ? fen : null;
+}
+
+export function parseRmbFen(yuan) {
+  return exactRmbFen(yuan) ?? 0;
 }
 
 /** 人民币分整数 → 人民币元，两位小数；不经过浪花换算。 */
@@ -58,8 +62,12 @@ export function formatRmbFen(fen) {
 
 /** 人民币元 → 内部账务单位；仅用于人工收款确认的输入边界。 */
 export function rmbToRawAmount(yuan) {
-  const value = Number(yuan);
-  return Number.isFinite(value) ? Math.round(value * RMB_TO_COIN_RATE * COIN_UNIT) : 0;
+  // 1 元 = 10 店币 = 100 个旧记账单位，恰好与分一一对应。
+  const amount = exactRmbFen(yuan);
+  if (amount === null || amount > LEGACY_AMOUNT_LIMIT) {
+    throw new RangeError('请填写有效的人民币金额，最多保留两位小数，且不能超过 21474836.47 元');
+  }
+  return amount;
 }
 
 /** 内部账务单位 → 人民币元展示，供人工收款、打款核对。 */
@@ -98,7 +106,7 @@ export function toRawAmount(coins) {
  * @param {number | null | undefined} amount 内部账务单位整数。
  * @returns {string} 用于展示的浪花字符串。
  */
-export function formatXaCoin(amount, units = COIN_UNIT) {
+export function formatPilotCoin(amount, units = COIN_UNIT) {
   const wholeCoins = Math.floor(toCoin(amount, units));
   return (wholeCoins || 0).toLocaleString('en-US');
 }

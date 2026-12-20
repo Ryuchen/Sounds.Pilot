@@ -1,6 +1,6 @@
 import { DataRegion, DataValue } from "@/components/page-data-state"
 import { RecordHeading as PageHeader, RecordNotice } from "./OrderRecordVisual"
-import { ApiError, COIN_UNIT, HUNDREDTH_COIN_UNIT, coinText, coinUnit, serviceFundingSelection, serviceQuoteUnits } from "@xa/shared"
+import { ApiError, COIN_UNIT, HUNDREDTH_COIN_UNIT, coinText, coinUnit, serviceFundingSelection, serviceQuoteUnits } from "@pilot/shared"
 import { AdminPageSkeleton } from "@/components/AdminPageSkeleton"
 import { useState } from "react"
 import { Link, useSearchParams } from "react-router"
@@ -40,7 +40,7 @@ import {
 import { request, requestId, reviewedFundRequest } from "@/api/request"
 import { pendingReviews, storeReviewKey } from "@/lib/reviews"
 import { useAdminAuth } from "@/lib/auth"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 
 const reservationLabel = (status: string) => ({ PENDING: "待确认", CONFIRMED: "已确认", REJECTED: "已拒绝", CANCELLED: "已取消", CONVERTED: "已转单", EXPIRED: "已过期" }[String(status).toUpperCase()] || status)
 const api = (url = "", method = "GET", data?: unknown, params?: Row) =>
@@ -306,7 +306,7 @@ export default function ReservationsPage() {
                     <div>
                       <p>创建时估价 · {item.game_rounds ?? "—"} 份</p>
                       <strong>
-                        {amountToXaCoin(item.estimated_amount, item.estimated_amount_coin_units_per_coin)} {coinUnit()}
+                        {amountToPilotCoin(item.estimated_amount, item.estimated_amount_coin_units_per_coin)} {coinUnit()}
                       </strong>
                     </div>
                     <div>
@@ -402,7 +402,7 @@ export default function ReservationsPage() {
                     </section>
                     {row.status === "CONFIRMED" && (
                       <RecordNotice title="转单前重新计价">
-                        创建时估价 {amountToXaCoin(row.estimated_amount, row.estimated_amount_coin_units_per_coin)}{" "}
+                        创建时估价 {amountToPilotCoin(row.estimated_amount, row.estimated_amount_coin_units_per_coin)}{" "}
                         {coinUnit()}仅供对比，实际扣款以本次实时报价为准。
                       </RecordNotice>
                     )}
@@ -591,13 +591,13 @@ export default function ReservationsPage() {
                   <p className="font-semibold">
                     {quote.amount === 0
                       ? coinText("本单应付 0 浪花，无需扣款")
-                      : `将扣老板余额 ${amountToXaCoin(quote.amount, quote.coin_units_per_coin)} ${coinUnit()}`}
+                      : `将扣老板余额 ${amountToPilotCoin(quote.amount, quote.coin_units_per_coin)} ${coinUnit()}`}
                   </p>
                   {quote.discount_selection_enabled && <label className="grid gap-2 text-sm">优惠组合
                     <select autoComplete="off" name="优惠组合" aria-label="优惠组合" className="min-h-10 rounded-md border bg-background px-3"
                       value={discountToken} disabled={quoteLoading} onChange={event => {setDiscountToken(event.target.value); setFundingDirty(true); setReviewed(false)}}>
                       {(quote.discount_options || []).map((item: Row, index: number) => <option key={item.key} value={item.selection_token}>
-                        {item.label} · 实付 {amountToXaCoin(item.amount, quote.coin_units_per_coin)} {coinUnit()}{index === 0 ? "（推荐）" : ""}
+                        {item.label} · 实付 {amountToPilotCoin(item.amount, quote.coin_units_per_coin)} {coinUnit()}{index === 0 ? "（推荐）" : ""}
                       </option>)}
                     </select>
                   </label>}
@@ -606,8 +606,8 @@ export default function ReservationsPage() {
                       value={giftBalance} disabled={quoteLoading} onChange={value => {setGiftBalance(value); setFundingDirty(true); setReviewed(false)}} />
                     <Field field={{key:"reservation-compensation-balance", label:`使用赔付（${coinUnit()}）`, type:"number", min:0, step:1}}
                       value={compensationBalance} disabled={quoteLoading} onChange={value => {setCompensationBalance(value); setFundingDirty(true); setReviewed(false)}} />
-                    <p className="col-span-2 text-sm">本次报价：本金 {amountToXaCoin(quote.amount - quote.selected.gift_balance_amount - quote.selected.compensation_balance_amount, quote.coin_units_per_coin)} · 赠送 {amountToXaCoin(quote.selected.gift_balance_amount, quote.coin_units_per_coin)} · 赔付 {amountToXaCoin(quote.selected.compensation_balance_amount, quote.coin_units_per_coin)} {coinUnit()}</p>
-                    <p className="col-span-2 text-xs text-muted-foreground">本金余额 {amountToXaCoin(quote.prepaid_balance, quote.coin_units_per_coin)} · 赠送余额 {amountToXaCoin(quote.gift_balance, quote.coin_units_per_coin)} · 赔付余额 {amountToXaCoin(quote.compensation_balance, quote.coin_units_per_coin)} {coinUnit()}</p>
+                    <p className="col-span-2 text-sm">本次报价：本金 {amountToPilotCoin(quote.amount - quote.selected.gift_balance_amount - quote.selected.compensation_balance_amount, quote.coin_units_per_coin)} · 赠送 {amountToPilotCoin(quote.selected.gift_balance_amount, quote.coin_units_per_coin)} · 赔付 {amountToPilotCoin(quote.selected.compensation_balance_amount, quote.coin_units_per_coin)} {coinUnit()}</p>
+                    <p className="col-span-2 text-xs text-muted-foreground">本金余额 {amountToPilotCoin(quote.prepaid_balance, quote.coin_units_per_coin)} · 赠送余额 {amountToPilotCoin(quote.gift_balance, quote.coin_units_per_coin)} · 赔付余额 {amountToPilotCoin(quote.compensation_balance, quote.coin_units_per_coin)} {coinUnit()}</p>
                   </div>}
                   {(quote.funding_selection_enabled || quote.discount_selection_enabled) && <>
                     <Button type="button" variant="outline" disabled={quoteLoading || !fundingDirty} onClick={() => void refreshFundingQuote().catch(cause => setError(cause.message))}>重新核对报价</Button>

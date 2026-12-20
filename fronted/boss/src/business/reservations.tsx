@@ -24,7 +24,7 @@ import {
   type ReservationRequestIntent,
   type ReservationRequestSnapshot,
   type StoreInfo,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { formatProviderName, ProviderName } from "./provider-name"
 import { ReservationReplacementPanel } from "./reservation-replacement"
 import { requiredAccountFields, validateAccountFields } from "./account-fields"
@@ -33,7 +33,7 @@ import { Link, useNavigate } from "react-router"
 import { toast } from "sonner"
 import { CalendarClock, ChevronRight, Gamepad2, WalletCards, ShieldCheck, Check, Copy, CalendarCheck2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Avatar, AvatarFallback } from "@xa/shared/ui"
+import { Avatar, AvatarFallback } from "@pilot/shared/ui"
 import { ArrowRight, Clock3, CheckCircle2, XCircle } from "lucide-react"
 import {
   api,
@@ -104,7 +104,7 @@ function reservationOrderingIssue(store: StoreInfo) {
 }
 
 function refreshStoreOrdering() {
-  window.dispatchEvent(new Event("xa:store-updated"))
+  window.dispatchEvent(new Event("pilot:store-updated"))
 }
 
 function useReservationOrdering(store: StoreInfo) {
@@ -766,7 +766,7 @@ export function ReservationCreatePage() {
     providerId = query.get("provider_id"),
     serviceId = query.get("service_id"),
     owner = getSession("boss").user?.id,
-    pendingKey = `xa:store:${getStoreSlug()}:xa:boss:web:reservation-pending:${owner}`,
+    pendingKey = `pilot:store:${getStoreSlug()}:pilot:boss:web:reservation-pending:${owner}`,
     requestKey = reservationRequestStorageKey("boss", owner, "create"),
     [pendingState, setPendingState] = useState(() => ({
       key: pendingKey,

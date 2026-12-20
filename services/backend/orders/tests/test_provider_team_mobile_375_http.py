@@ -13,7 +13,7 @@ from orders.models import Order, OrderApplication
 from orders.tests.factories import make_provider, make_service, make_user, make_wallet
 
 
-@skipUnless(os.environ.get('XA_PROVIDER_MOBILE_375') == '1', 'Requires the isolated H5 build and browser')
+@skipUnless(os.environ.get('PILOT_PROVIDER_MOBILE_375') == '1', 'Requires the isolated H5 build and browser')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CORS_ALLOW_ALL_ORIGINS=True, CELERY_TASK_ALWAYS_EAGER=False)
 class ProviderTeamMobile375Test(LiveServerTestCase):

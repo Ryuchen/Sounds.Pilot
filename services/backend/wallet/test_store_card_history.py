@@ -59,12 +59,12 @@ class StoreCardHistoryTest(StoreCardIssuanceFixtures, TransactionTestCase):
         with store_context(self.store):
             opening = self.credit(sale, 'history-opening')
             card = opening.receipt.card
-            renewal = self.seed_renewal(sale, card, 'XA-HISTORY-RENEWAL', 14_333)
+            renewal = self.seed_renewal(sale, card, 'PILOT-HISTORY-RENEWAL', 14_333)
             renewed = self.credit(renewal, 'history-renewal')
-            self.seed_renewal(sale, card, 'XA-HISTORY-NOT-POSTED', 12_000)
+            self.seed_renewal(sale, card, 'PILOT-HISTORY-NOT-POSTED', 12_000)
             legacy = StoreCardReceipt.objects.create(
                 card=card, kind='RENEWAL', paid_fen=300, operator=sale.clerk,
-                trade_no='XA-HISTORY-LEGACY', receipt_key=receipt_key('XA-HISTORY-LEGACY'),
+                trade_no='PILOT-HISTORY-LEGACY', receipt_key=receipt_key('PILOT-HISTORY-LEGACY'),
             )
             client = self.staff_client(sale.clerk)
         entries = [self.history_entry(opening.receipt, opening), self.history_entry(renewed.receipt, renewed),
@@ -105,7 +105,7 @@ class StoreCardHistoryTest(StoreCardIssuanceFixtures, TransactionTestCase):
         self.assertEqual(right_client.get(HISTORY, {'card_id': card_id}).status_code, 404)
         with store_context(second):
             right = self.credit(right_sale, 'history-same-opening')
-            renewal = self.seed_renewal(right_sale, right.receipt.card, 'XA-HISTORY-OTHER-STORE', 12_000)
+            renewal = self.seed_renewal(right_sale, right.receipt.card, 'PILOT-HISTORY-OTHER-STORE', 12_000)
             right_renewed = self.credit(renewal, 'history-other-renewal')
         self.assertEqual(right.receipt.card_id, card_id)
         left_entries = [self.history_entry(left.receipt, left)]
@@ -130,7 +130,7 @@ class StoreCardHistoryTest(StoreCardIssuanceFixtures, TransactionTestCase):
             opening = self.credit(sale, 'history-reversal-opening')
             card_id = opening.receipt.card_id
             client = self.staff_client(sale.clerk)
-            reversal = self.record_reversal(sale, 'XA-HISTORY-FULL-REVERSAL')
+            reversal = self.record_reversal(sale, 'PILOT-HISTORY-FULL-REVERSAL')
         entries = [self.history_entry(opening.receipt, opening)]
         for checked in (False, True):
             with self.subTest(checked=checked):
@@ -139,7 +139,7 @@ class StoreCardHistoryTest(StoreCardIssuanceFixtures, TransactionTestCase):
                         verify_store_card_bank_reversal(sale.clerk, **self.confirm_fields(reversal))
                 self.assert_history(client, card_id, entries)
                 blocked = client.post(FUNDING + 'orders/', {
-                    'order_no': f'XA-HISTORY-REVERSAL-DENIED-{checked}', 'card_id': card_id,
+                    'order_no': f'PILOT-HISTORY-REVERSAL-DENIED-{checked}', 'card_id': card_id,
                     'boss_id': sale.boss.pk, 'boss_cycle': sale.boss.business_cycle,
                     'product_id': sale.tier.pk, 'product_version': sale.tier.version, 'expected_fen': 10_000,
                 }, format='json')
@@ -157,7 +157,7 @@ class StoreCardHistoryTest(StoreCardIssuanceFixtures, TransactionTestCase):
         with self.settings(WALLET_BOOK_WRITE_GATE_ENABLED=True):
             with store_context(self.store):
                 self.assertTrue(pause_wallet_writes('history-wallet-pause'))
-                renewal = self.seed_renewal(sale, card, 'XA-HISTORY-PAUSED-RENEWAL', 14_333)
+                renewal = self.seed_renewal(sale, card, 'PILOT-HISTORY-PAUSED-RENEWAL', 14_333)
             fields = {'trade_no': renewal.entry.trade_no, 'receipt_version': renewal.proof.version,
                       'policy_version': 1, 'client_request_id': 'history-paused-renewal'}
             blocked = client.post(FUNDING + 'post/', fields, format='json')

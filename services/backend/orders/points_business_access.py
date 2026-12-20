@@ -14,7 +14,7 @@ from stores.context import current_store
 from stores.db import transaction
 
 
-_scope = ContextVar('xa_points_business_capability', default=None)
+_scope = ContextVar('pilot_points_business_capability', default=None)
 
 
 def configured():

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
 import test from "node:test"
-import { orderLifecycle, paymentStatusLabel } from "@xa/shared"
+import { orderLifecycle, paymentStatusLabel } from "@pilot/shared"
 import { statuses } from "./provider.ts"
 
 void test("provider statuses map preserves PENDING=待处理 and provider-specific labels", () => {

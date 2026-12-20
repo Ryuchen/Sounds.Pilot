@@ -5,11 +5,11 @@ import {
 import { FinancialHeader as PageHeader, FinancialSection, FinancialStats } from "./Financials"
 import { useRef, useState } from "react"
 import { useSearchParams } from "react-router"
-import { ApiError, fundRequest } from "@xa/shared"
+import { ApiError, fundRequest } from "@pilot/shared"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   DataPageState,

@@ -1,4 +1,4 @@
-"""Real two-provider transfer fixture exercising XA_TRANSFERRED_ORDER_JSON."""
+"""Real two-provider transfer fixture exercising PILOT_TRANSFERRED_ORDER_JSON."""
 import json
 import os
 import shutil
@@ -38,7 +38,7 @@ from support.models import SupportContactCard
 )
 class TransferredOrderContractTest(APITransactionTestCase):
     def setUp(self):
-        media = tempfile.TemporaryDirectory(prefix='xa-transferred-contract-')
+        media = tempfile.TemporaryDirectory(prefix='pilot-transferred-contract-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         ClubOperationConfig.objects.get_or_create(pk=1)
@@ -135,6 +135,6 @@ class TransferredOrderContractTest(APITransactionTestCase):
             text=True,
             encoding='utf-8',
             timeout=30,
-            env={**os.environ, 'XA_TRANSFERRED_ORDER_JSON': json.dumps(old_detail, cls=DjangoJSONEncoder)},
+            env={**os.environ, 'PILOT_TRANSFERRED_ORDER_JSON': json.dumps(old_detail, cls=DjangoJSONEncoder)},
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

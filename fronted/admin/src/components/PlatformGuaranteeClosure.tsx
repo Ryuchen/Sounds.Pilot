@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
-import { formatRmb, parseRmbFen, randomUuid, useResource } from "@xa/shared"
+import { formatRmb, parseRmbFen, randomUuid, useResource } from "@pilot/shared"
 import { formatDateTime } from "@/lib/format"
 import { platformRequest, platformSession, type PlatformProfile, type PlatformStore } from "@/lib/platform-session"
 import {
@@ -103,7 +103,7 @@ export default function PlatformGuaranteeClosure({ store, profile, revision, onC
 function PlatformGuaranteeClosureContent({ store, profile, sessionId, onClose }: { store: StoreTarget; profile: PlatformProfile; sessionId: string; onClose: () => void }) {
   const access = platformGuaranteeClosureAccess(profile, store.slug)
   const context = useMemo<PlatformWriteContext>(() => ({ storeId: store.id, storeSlug: store.slug, actorId: profile.id, sessionId }), [store.id, store.slug, profile.id, sessionId])
-  const storageKey = `xa:fronted:platform:guarantee-closure:${profile.id}:${sessionId}:${store.id}`
+  const storageKey = `pilot:fronted:platform:guarantee-closure:${profile.id}:${sessionId}:${store.id}`
   const restored = useMemo(() => {
     try { return { intent: typeof sessionStorage === "undefined" ? null : parsePlatformWriteIntent(sessionStorage.getItem(storageKey), context), error: "" } }
     catch (cause) { return { intent: null, error: cause instanceof Error ? cause.message : "待核对请求无法读取" } }

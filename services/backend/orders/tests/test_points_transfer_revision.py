@@ -135,7 +135,7 @@ class PointsTransferRevisionTests(TestCase):
         from orders.points_funding_evidence import verify_order_funding
         from orders.points_funding_release import receipt_points_used_locked
         from stores import test_platform_pass_repayment as platform
-        with TemporaryDirectory(prefix='xa-points-transfer-zero-gap-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-points-transfer-zero-gap-') as media, override_settings(MEDIA_ROOT=media):
             self.assertEqual(self.verify().status_code, 200)
             response = self.fund({'request_id': str(uuid4()), 'order_id': self.order.pk, 'amount': 500})
             self.assertEqual(response.status_code, 200, response.data)
@@ -187,7 +187,7 @@ class PointsTransferRevisionTests(TestCase):
         from orders.points_funding_evidence import verify_order_funding
         from orders.points_funding_release import receipt_points_used_locked
         from orders.points_transfer_revision import verify_revisions_locked
-        with TemporaryDirectory(prefix='xa-points-transfer-revision-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-points-transfer-revision-') as media, override_settings(MEDIA_ROOT=media):
             self.assertEqual(self.verify().status_code, 200)
             funded = self.fund({'request_id': str(uuid4()), 'order_id': self.order.pk, 'amount': 500})
             self.assertEqual(funded.status_code, 200, funded.data)

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
-import { formatRmbFen, parseRmbFen, randomUuid } from "@xa/shared"
+import { formatRmbFen, parseRmbFen, randomUuid } from "@pilot/shared"
 import { Feedback, MutationDialog, ReadOnlyNotice, Status } from "@/components/business"
 import { ReadErrorNotice } from "@/components/page-data-state"
 import { Button } from "@/components/ui/button"

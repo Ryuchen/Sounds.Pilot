@@ -24,7 +24,7 @@ from wallet.models import ProviderReport, Transaction
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
 class LegacyTeamRunningWorkflowTest(APITransactionTestCase):
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'KOOK派单卡片原价核验/旧时钟切换冻结口径/旧团队报单/旧报单归属/邀请前端真实HTTP属正式契约深水区（18-盘点 KOOK派单/旧旅程切换/试音待联调）；最终联调启用')
     def test_running_old_team_can_complete_both_reports_without_early_income(self):
         media = tempfile.TemporaryDirectory(); self.addCleanup(media.cleanup)
@@ -73,7 +73,7 @@ class LegacyTeamRunningWorkflowTest(APITransactionTestCase):
         repo = Path(settings.BASE_DIR).parent.parent
         presented = subprocess.run([node, '--test', '--test-name-pattern=real running legacy team response',
                                     str(repo / 'scripts/fronted-order-contracts.test.mjs')],
-            env={**os.environ, 'XA_REAL_LEGACY_TEAM_ORDER': json.dumps(detail, cls=DjangoJSONEncoder)},
+            env={**os.environ, 'PILOT_REAL_LEGACY_TEAM_ORDER': json.dumps(detail, cls=DjangoJSONEncoder)},
             text=True, encoding='utf-8', capture_output=True, timeout=30, cwd=repo)
         self.assertEqual(presented.returncode, 0, presented.stdout + presented.stderr)
         login(0)

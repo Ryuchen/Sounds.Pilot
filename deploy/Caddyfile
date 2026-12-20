@@ -34,7 +34,7 @@
 	}
 }
 
-{$XA_API_DOMAIN} {
+{$PILOT_API_DOMAIN} {
 	encode gzip
 	import media
 	handle_path /static/* {
@@ -46,7 +46,7 @@
 	}
 }
 
-{$XA_ADMIN_DOMAIN} {
+{$PILOT_ADMIN_DOMAIN} {
 	encode gzip
 	@backend path /api/* /ws/*
 	handle @backend {
@@ -58,7 +58,7 @@
 	}
 }
 
-{$XA_SL_DOMAIN}, {$XA_XA_DOMAIN} {
+{$PILOT_SL_DOMAIN}, {$PILOT_XINAN_DOMAIN} {
 	encode gzip
 	@backend path /api/* /ws/* /h5/pages/*
 	handle @backend {

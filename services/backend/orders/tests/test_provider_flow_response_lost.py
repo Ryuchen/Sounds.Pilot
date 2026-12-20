@@ -64,7 +64,7 @@ class ProviderFlowResponseLostTest(LiveServerTestCase):
         self.assertEqual(response.data['code'], 0, response.data)
         invitation = OrderApplication.objects.get(order=order, applicant=accounts[0], partner=accounts[1])
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_TEAM_DETAIL_WITHDRAW_LOST_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_TEAM_DETAIL_WITHDRAW_LOST_HTTP': json.dumps({
             'base': self.live_server_url, 'partnerToken': issue_account_tokens(accounts[1])[0],
             'orderId': order.pk, 'applicationId': invitation.pk,
         })}
@@ -137,7 +137,7 @@ class ProviderFlowResponseLostTest(LiveServerTestCase):
         order = Order.objects.get(pk=response.data['data']['id'])
         Order.objects.filter(pk=order.pk).update(pool_entered_at=timezone.now() - timedelta(hours=1))
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_TEAM_APPLICATION_LOST_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_TEAM_APPLICATION_LOST_HTTP': json.dumps({
             'base': self.live_server_url, 'providerToken': issue_account_tokens(accounts[0])[0],
             'partnerToken': issue_account_tokens(accounts[1])[0], 'bossToken': issue_account_tokens(boss_account)[0],
             'partnerName': '隔离队友', 'orderId': order.pk,
@@ -164,7 +164,7 @@ class ProviderFlowResponseLostTest(LiveServerTestCase):
         }, format='json')
         self.assertEqual(response.data['code'], 0, response.data)
         invitation = OrderApplication.objects.get(order=other, applicant=accounts[0], partner=accounts[1])
-        env = {**os.environ, 'XA_TEAM_DETAIL_LOST_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_TEAM_DETAIL_LOST_HTTP': json.dumps({
             'base': self.live_server_url, 'partnerToken': issue_account_tokens(accounts[1])[0],
             'orderId': other.pk, 'applicationId': invitation.pk, 'recordingId': recordings[1],
         })}
@@ -215,7 +215,7 @@ class ProviderFlowResponseLostTest(LiveServerTestCase):
         image = BytesIO()
         Image.new('RGB', (2, 2), 'white').save(image, format='PNG')
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_PROVIDER_TEAM_LOST_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_PROVIDER_TEAM_LOST_HTTP': json.dumps({
             'base': self.live_server_url, 'providerToken': issue_account_tokens(accounts[0])[0],
             'teammateToken': issue_account_tokens(accounts[1])[0], 'orderId': order.pk,
             'orderNo': order.order_no, 'image': base64.b64encode(image.getvalue()).decode(),
@@ -271,7 +271,7 @@ class ProviderFlowResponseLostTest(LiveServerTestCase):
         image = BytesIO()
         Image.new('RGB', (2, 2), 'white').save(image, format='PNG')
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_PROVIDER_FLOW_LOST_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_PROVIDER_FLOW_LOST_HTTP': json.dumps({
             'base': self.live_server_url, 'providerToken': issue_account_tokens(provider_account)[0],
             'serviceNo': service_order.order_no, 'image': base64.b64encode(image.getvalue()).decode(),
         })}

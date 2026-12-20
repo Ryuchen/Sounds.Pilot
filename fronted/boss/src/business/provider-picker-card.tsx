@@ -1,4 +1,4 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { Check, ChevronRight } from "lucide-react"
 import { Link } from "react-router"
 import { formatProviderName, ProviderNameLabel } from "./provider-name"

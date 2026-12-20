@@ -6,9 +6,9 @@ const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const { chromium } = require('../../node_modules/playwright');
 const repo = path.resolve(__dirname, '../..');
-const inDocker = process.env.XA_DOCKER_HMR === '1';
+const inDocker = process.env.PILOT_DOCKER_HMR === '1';
 const output = path.join(inDocker ? path.join(repo, 'deploy', 'docker-local') : __dirname, '.runtime');
-const domain = inDocker ? 'xa.localhost' : 'esports.club';
+const domain = inDocker ? 'pilot.localhost' : 'esports.club';
 fs.mkdirSync(output, { recursive: true });
 const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -19,7 +19,7 @@ async function until(condition, timeout = 20000) {
 (async () => {
   if (!inDocker) {
     const settings = JSON.parse(fs.readFileSync(path.join(__dirname, 'settings.json'), 'utf8'));
-    const distribution = process.env.XA_WSL_DISTRIBUTION || settings.distribution;
+    const distribution = process.env.PILOT_WSL_DISTRIBUTION || settings.distribution;
     const names = settings.services.map(name => `${settings.project}-${name}-1`);
     const mounts = names.map(name => ({ name, mounts: JSON.parse(execFileSync('wsl.exe', ['-d', distribution, '-u', 'root', '--', 'docker', 'inspect', '--format', '{{json .Mounts}}', name], { encoding: 'utf8' })) }));
     fs.writeFileSync(path.join(output, 'mounts.json'), JSON.stringify(mounts, null, 2));

@@ -1,4 +1,4 @@
-import { ApiError, getSession, getStoreSlug } from "@xa/shared"
+import { ApiError, getSession, getStoreSlug } from "@pilot/shared"
 
 export interface PendingReview {
   key: string
@@ -10,14 +10,14 @@ export interface PendingReview {
   storeSlug?: string
   unattributed?: true
 }
-const namespace = ":xa:fronted:admin:review:"
+const namespace = ":pilot:fronted:admin:review:"
 const depositRefundPath = /^\/admin\/escorts\/(\d+)\/deposit-refund\/$/
 const walletConfigPath = /^\/admin\/(?:config\/(?:checkin|deposit-rules|provider-pass|withdraw)|(?:achievements|checkin-gifts|club-rewards|coupons|recharge-packages|service-items|vip-tiers)(?:\/\d+)?|lotteries\/\d+\/configure)\/?$/
 const active = new Set<string>()
-const changed = () => window.dispatchEvent(new Event("xa:admin-reviews"))
-const ownerPrefix = (store: string, owner: string | number) => `xa:store:${store}${namespace}${owner}:`
+const changed = () => window.dispatchEvent(new Event("pilot:admin-reviews"))
+const ownerPrefix = (store: string, owner: string | number) => `pilot:store:${store}${namespace}${owner}:`
 const acknowledgedKey = (store: string, owner: string | number, key: string) =>
-  `xa:store:${store}:xa:fronted:admin:review-ack:${owner}:${key}`
+  `pilot:store:${store}:pilot:fronted:admin:review-ack:${owner}:${key}`
 function storageKey(key: string) {
   const user = getSession("admin").user
   if (!user) throw new Error("请先登录。")
@@ -37,7 +37,7 @@ function storedReviews(store: string, owner: string | number) {
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const storage = localStorage.key(i)
-      if (!storage?.startsWith("xa:store:") || !storage.includes(ownerMarker)) continue
+      if (!storage?.startsWith("pilot:store:") || !storage.includes(ownerMarker)) continue
       try {
         const review = JSON.parse(localStorage.getItem(storage) || "null") as PendingReview | null
         if (!review || typeof review.key !== "string" || !review.description || typeof review.startedAt !== "string" ||

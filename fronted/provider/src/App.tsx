@@ -1,4 +1,4 @@
-import { clearSession, SkipLink, storeBrandLogo, syncThemeColor, updateProfile, useCurrentStore, useResource } from "@xa/shared"
+import { clearSession, SkipLink, storeBrandLogo, syncThemeColor, updateProfile, useCurrentStore, useResource } from "@pilot/shared"
 import { useEffect, useState } from "react"
 import {
   HashRouter,
@@ -9,7 +9,7 @@ import {
   Routes,
   useLocation,
 } from "react-router"
-import { useSession } from "@xa/shared"
+import { useSession } from "@pilot/shared"
 import {
   ClipboardCheck,
   MessageSquareText,
@@ -90,7 +90,7 @@ function Workspace() {
   const location = useLocation(),
     [dark, setDark] = useState(() => {
       try {
-        const saved = localStorage.getItem("xa_fronted_provider_theme")
+        const saved = localStorage.getItem("pilot_fronted_provider_theme")
         if (saved) return saved === "dark"
       } catch {
         /* 使用当前主题 */
@@ -139,7 +139,7 @@ function Workspace() {
             <Button variant="ghost" size="icon" className="account-login-theme-toggle provider-theme-toggle size-11 bg-transparent hover:bg-transparent active:bg-transparent dark:hover:bg-transparent" aria-label={dark ? "切换为浅色模式" : "切换为深色模式"} onClick={() => {
               document.documentElement.classList.toggle("dark", !dark)
               setDark(!dark)
-              localStorage.setItem("xa_fronted_provider_theme", !dark ? "dark" : "light")
+              localStorage.setItem("pilot_fronted_provider_theme", !dark ? "dark" : "light")
             }}>
               {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </Button>

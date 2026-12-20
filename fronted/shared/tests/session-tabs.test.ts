@@ -24,13 +24,13 @@ function storageEvent(key: string | null) {
   browser.dispatchEvent(event);
 }
 function sync(role: "admin" | "provider", value: unknown, store = "tab-store") {
-  const key = `xa:store:${store}:xa:fronted:${role}:session:v1`;
+  const key = `pilot:store:${store}:pilot:fronted:${role}:session:v1`;
   if (value === null) values.delete(key);
   else values.set(key, JSON.stringify(value));
   storageEvent(key);
 }
 function fromOtherTab(store: string, userId: number, token: string) {
-  const key = `xa:store:${store}:xa:fronted:provider:session:v1`;
+  const key = `pilot:store:${store}:pilot:fronted:provider:session:v1`;
   values.set(key, JSON.stringify({ token, refresh: "other-refresh", user: { id: userId, role: "provider" } }));
   const event = new Event("storage");
   Object.defineProperty(event, "key", { value: key });
@@ -136,7 +136,7 @@ test("every explicit login receives a fresh persisted login ID even for identica
   login(); const next = getSession("provider");
   assert.notEqual(next.sessionId, original.sessionId);
   assert.notEqual(next.revision, original.revision);
-  assert.equal(JSON.parse(values.get("xa:store:tab-store:xa:fronted:provider:session:v1")!).sessionId, next.sessionId);
+  assert.equal(JSON.parse(values.get("pilot:store:tab-store:pilot:fronted:provider:session:v1")!).sessionId, next.sessionId);
 });
 
 test("same-user external relogin invalidates old requests even when credentials are unchanged", async () => {
@@ -181,7 +181,7 @@ test("another store cannot alter this login even with the same account and login
 test("old session records gain a stable login ID and legacy renewals keep it only for the same refresh identity", () => {
   Object.assign(location, { search: "?store=legacy-session-tabs" });
   const old = { token: "legacy-access", refresh: "legacy-refresh", user: { id: 1, role: "provider" } };
-  const key = "xa:store:legacy-session-tabs:xa:fronted:provider:session:v1";
+  const key = "pilot:store:legacy-session-tabs:pilot:fronted:provider:session:v1";
   values.set(key, JSON.stringify(old));
   const original = getSession("provider");
   assert.ok(original.sessionId);

@@ -10,7 +10,9 @@ class PlatformServiceFeeAccrual(models.Model):
         REVIEW = 'REVIEW', '待核对'
 
     order = models.ForeignKey('orders.Order', on_delete=models.PROTECT, related_name='platform_service_fees')
-    payment = models.OneToOneField('wallet.Transaction', on_delete=models.PROTECT, related_name='platform_service_fee')
+    payment = models.OneToOneField('wallet.Transaction', on_delete=models.PROTECT, related_name='platform_service_fee', null=True)
+    card_payment = models.OneToOneField('wallet.StoreCardOrderPayment', on_delete=models.PROTECT,
+                                         related_name='platform_service_fee', null=True)
     addon_settlement = models.OneToOneField('orders.OrderAddonSettlement', on_delete=models.PROTECT,
                                             related_name='platform_service_fee', null=True, blank=True)
     cancellation_refund = models.OneToOneField('orders.OrderRefund', on_delete=models.PROTECT, related_name='+', null=True)
@@ -29,6 +31,10 @@ class PlatformServiceFeeAccrual(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(condition=(
+                models.Q(payment__isnull=False, card_payment__isnull=True)
+                | models.Q(payment__isnull=True, card_payment__isnull=False, addon_settlement__isnull=True)
+            ), name='platform_fee_one_payment_source'),
             models.CheckConstraint(condition=(
                 models.Q(status='ACCRUED', original_coin_hundredths__gt=0,
                          original_coin_hundredths__isnull=False, fee_coin_hundredths__isnull=False, review_reason='')

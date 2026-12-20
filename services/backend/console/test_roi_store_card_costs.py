@@ -70,6 +70,22 @@ class StoreCardOperatingCostTest(TransactionTestCase):
                                  timezone.localdate(provider.created_at))
             self.assertEqual((report['paid_consumption_fen'], report['provider_cost_fen']), (1050, 880))
 
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    def test_returned_principal_reduces_the_fee_once_in_profit(self):
+        pk, _, _, _ = self.card.assert_card_partial_return()
+        with store_context(self.card.store):
+            order = Order.objects.get(pk=pk)
+            first = timezone.localdate(order.store_card_payment.created_at)
+            last = timezone.localdate(order.settled_at)
+            self.seed_confirmed_costs(first, last)
+            restricted = self.report(first, last)
+            self.assertNotIn('platform_service_fee', restricted)
+            self.assertIsNone(restricted['profit_fen'])
+            self.finance = self.card.staff_http(['roi:view', 'order:view', 'order:platform_fee_view'])
+            report = self.report(first, last)
+            self.assertEqual(report['platform_service_fee']['cost_fen'], 8)
+            self.assertEqual((report['total_cost_fen'], report['profit_fen']), (1558, -758))
+
     def test_income_before_the_original_freeze_deadline_is_unverified(self):
         order_id, _, _, _ = self.card.assert_card_partial_return()
         with store_context(self.card.store):

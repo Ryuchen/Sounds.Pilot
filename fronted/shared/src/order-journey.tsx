@@ -10,7 +10,7 @@ import {
 export function OrderSource({ order }: { order: OrderFacts }) {
   const view = orderLifecycle(order);
   return (
-    <span className="xa-order-source">
+    <span className="pilot-order-source">
       {view.source}
       <span aria-hidden="true"> · </span>
       {view.route}
@@ -36,12 +36,12 @@ export function OrderJourney({
   ];
   const history = events || orderFactEvents(order);
   return (
-    <section className="xa-order-journey" aria-label="订单流转与状态">
-      <div className="xa-order-journey-heading">
+    <section className="pilot-order-journey" aria-label="订单流转与状态">
+      <div className="pilot-order-journey-heading">
         <h2>订单流转</h2>
         <OrderSource order={order} />
       </div>
-      <dl className="xa-order-facts">
+      <dl className="pilot-order-facts">
         {rows.map(([name, value]) => (
           <div key={name}>
             <dt>{name}</dt>
@@ -49,8 +49,8 @@ export function OrderJourney({
           </div>
         ))}
       </dl>
-      <p className="xa-order-next">{view.next}</p>
-      <details className="xa-order-history">
+      <p className="pilot-order-next">{view.next}</p>
+      <details className="pilot-order-history">
         <summary>
           查看状态记录{history.length ? `（${history.length}）` : ""}
         </summary>
@@ -133,7 +133,7 @@ export function OrderSyncBar({
     status = "已读取订单状态。";
   }
   return (
-    <div className="xa-order-sync" role="status" aria-live="polite">
+    <div className="pilot-order-sync" role="status" aria-live="polite">
       <span>{status}</span>
       <button
         type="button"

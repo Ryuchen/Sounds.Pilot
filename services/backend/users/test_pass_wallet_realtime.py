@@ -17,11 +17,11 @@ from wallet.services import get_wallet
 from wallet.test_deposit_realtime_workflow import single_asgi
 
 
-@skipUnless(os.environ.get('XA_PASS_WALLET_REALTIME') == '1', 'Requires isolated ASGI')
+@skipUnless(os.environ.get('PILOT_PASS_WALLET_REALTIME') == '1', 'Requires isolated ASGI')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, REQUIRE_RECHARGE_PROOF=True)
 class PassWalletRealtimeTest(LiveServerTestCase):
     def test_adjust_then_purchase_notifies_wallet(self):
-        media = TemporaryDirectory(prefix='xa-pass-live-')
+        media = TemporaryDirectory(prefix='pilot-pass-live-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         provider, staff = make_provider(), make_console_user(['wallet:adjust'])

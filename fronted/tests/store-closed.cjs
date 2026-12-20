@@ -22,7 +22,7 @@ async function checkEntryFallback(browser, origin, { viewport, javaScriptEnabled
       await page.getByText('联系前请准备', { exact: true }).waitFor()
       await page.getByText(details, { exact: true }).waitFor()
       assert.equal(await page.getByText('门店暂未开放', { exact: true }).count(), 0)
-      const fallback = page.locator('.xa-store-entry-fallback')
+      const fallback = page.locator('.pilot-store-entry-fallback')
       const background = colorScheme === 'dark' ? 'rgb(11, 18, 32)' : 'rgb(244, 247, 252)'
       assert.equal(await fallback.evaluate(el => getComputedStyle(el).backgroundColor), background)
       assert.equal(await fallback.evaluate(el => el.scrollWidth), viewport.width)
@@ -74,7 +74,7 @@ module.exports = async function checkStoreClosed(browser, origin = 'http://sl.es
     await page.goto(url)
     await page.getByRole('heading', { name: '正在确认门店…', exact: true }).waitFor()
     await page.getByText('声浪电竞', { exact: true }).waitFor()
-    const art = page.locator('.xa-store-closed-art')
+    const art = page.locator('.pilot-store-closed-art')
     const closed = page.getByRole('heading', { name: '门店暂未开放', exact: true })
     const services = page.getByRole('heading', { name: '开放后可使用', exact: true })
     const returnGuide = page.getByRole('heading', { name: '收到开放通知后', exact: true })

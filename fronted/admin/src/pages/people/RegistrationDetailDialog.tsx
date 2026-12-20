@@ -1,4 +1,4 @@
-import { coinUnit, formatRmb } from "@xa/shared"
+import { coinUnit, formatRmb } from "@pilot/shared"
 import {
   Details,
   ReadOnlyNotice,

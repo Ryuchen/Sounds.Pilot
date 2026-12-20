@@ -1,4 +1,4 @@
-import { Skeleton } from "@xa/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 
 // Each prototype branch is kept verbatim so page geometry remains reviewable.
 const prototypeLayouts = {

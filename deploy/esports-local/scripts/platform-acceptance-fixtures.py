@@ -15,7 +15,7 @@ from django.conf import settings  # noqa: E402
 from django.db import connection, transaction  # noqa: E402
 from stores.models import PlatformAccount, PlatformAuditEvent, PlatformRoleGrant  # noqa: E402
 
-if (settings.DATABASES['default']['NAME'] != 'xa_test_fronted_acceptance_20261104'
+if (settings.DATABASES['default']['NAME'] != 'pilot_test_fronted_acceptance_20261104'
         or settings.DATABASES['default']['HOST'] != '127.0.0.1'
         or str(settings.DATABASES['default']['PORT']) != '13306'
         or any((settings.SMS_SECRET_ID, settings.SMS_SECRET_KEY, settings.SMS_APP_ID,
@@ -23,7 +23,7 @@ if (settings.DATABASES['default']['NAME'] != 'xa_test_fronted_acceptance_2026110
     raise SystemExit('Isolated acceptance boundary mismatch')
 with connection.cursor() as cursor:
     cursor.execute('SELECT DATABASE()')
-    if cursor.fetchone()[0] != 'xa_test_fronted_acceptance_20261104':
+    if cursor.fetchone()[0] != 'pilot_test_fronted_acceptance_20261104':
         raise SystemExit('Unexpected database')
 
 action = sys.argv[1] if len(sys.argv) > 1 else ''

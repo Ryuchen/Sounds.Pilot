@@ -135,7 +135,7 @@ class DirectClearingTest(ClearingFixture, TestCase):
         self.assertEqual((order.status, order.payment_status, order.settled_at, order.consumption_confirmed_at),
                          ('COMPLETED', 'PAID', None, None))
 
-    @skipUnless(os.environ.get('XA_SUB_COIN_PRICE_LEGACY') == '1',
+    @skipUnless(os.environ.get('PILOT_SUB_COIN_PRICE_LEGACY') == '1',
                 '低于 10 店币的原价与现行 10 店币步进规则冲突（PRD 29 金额口径）；历史内部单位口径留追溯')
     def test_two_half_fen_shares_remain_in_internal_unit_book(self):
         order, intent, _ = self.make_completed(count=2, price=1, fee_policy=None, rates=[0, 0],
@@ -146,7 +146,7 @@ class DirectClearingTest(ClearingFixture, TestCase):
                               .values_list('book', 'amount')), [('UNIT', 1), ('UNIT', 1)])
         self.assertFalse(batch.lines.filter(account_code='FEE_HELD').exists())
 
-    @skipUnless(os.environ.get('XA_SUB_COIN_PRICE_LEGACY') == '1',
+    @skipUnless(os.environ.get('PILOT_SUB_COIN_PRICE_LEGACY') == '1',
                 '低于 10 店币的原价与现行 10 店币步进规则冲突（PRD 29 金额口径）；历史内部单位口径留追溯')
     def test_one_internal_unit_double_order_keeps_zero_share_member(self):
         # Fixture creates two equal-priced units; use a single-unit order by
@@ -343,7 +343,7 @@ class DirectClearingApiFlowTest(TestCase):
         Image.new('RGB', (4, 4), 'white').save(output, format='PNG')
         return SimpleUploadedFile('test.png', output.getvalue(), content_type='image/png')
 
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；断言保留待最终联调')
     def test_staff_assign_provider_service_report_and_simulated_clearing(self):
         media = TemporaryDirectory()

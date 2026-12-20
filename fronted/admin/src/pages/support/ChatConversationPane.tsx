@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Avatar, AvatarFallback, AvatarImage } from "@xa/shared/ui"
+import { Avatar, AvatarFallback, AvatarImage } from "@pilot/shared/ui"
 import { Feedback, Status, type Row } from "@/components/business"
 import PrivateImage from "@/components/PrivateImage"
 import ConsultationAddonCase from "@/components/ConsultationAddonCase"

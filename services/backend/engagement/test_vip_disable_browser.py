@@ -15,7 +15,7 @@ from engagement.services import config
 from orders.tests.factories import make_boss_type, make_console_user, make_service, make_user
 
 
-@skipUnless(os.environ.get('XA_VIP_TERMS_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_VIP_TERMS_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class VipDisableBrowserTest(LiveServerTestCase):
     def test_admin_sees_effect_and_disable_keeps_coupon_terms(self):

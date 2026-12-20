@@ -1,6 +1,6 @@
-import { coinText, HUNDREDTH_COIN_UNIT } from "@xa/shared"
+import { coinText, HUNDREDTH_COIN_UNIT } from "@pilot/shared"
 import type { Row } from "@/components/business"
-import { amountToCoinNumber, xaCoinToAmount } from "@/lib/format"
+import { amountToCoinNumber, pilotCoinToAmount } from "@/lib/format"
 
 export function buildInitialTransferRows(order: Row): Row[] {
   const candidates = order.providers?.length
@@ -53,7 +53,7 @@ export function validateTransferInputs({
           row.split_value > 100
         : !Number.isFinite(Number(row.split_value)) ||
           row.split_value < 0 ||
-          amountToCoinNumber(xaCoinToAmount(row.split_value)) !==
+          amountToCoinNumber(pilotCoinToAmount(row.split_value)) !==
             Number(row.split_value),
     )
   ) {
@@ -69,7 +69,7 @@ export function validateTransferInputs({
           ? !Number.isInteger(Number(row.penalty)) ||
             !Number.isSafeInteger(Number(row.penalty) * HUNDREDTH_COIN_UNIT)
           : !Number.isFinite(Number(row.penalty)) ||
-            amountToCoinNumber(xaCoinToAmount(row.penalty)) !==
+            amountToCoinNumber(pilotCoinToAmount(row.penalty)) !==
               Number(row.penalty)),
     )
   ) {
@@ -136,9 +136,9 @@ export function validateTransferLatestSnapshot({
         !Number.isFinite(transferred) ||
         retained < 0 ||
         transferred < 0 ||
-        amountToCoinNumber(xaCoinToAmount(retained)) !== retained ||
-        amountToCoinNumber(xaCoinToAmount(transferred)) !== transferred ||
-        xaCoinToAmount(retained) + xaCoinToAmount(transferred) !==
+        amountToCoinNumber(pilotCoinToAmount(retained)) !== retained ||
+        amountToCoinNumber(pilotCoinToAmount(transferred)) !== transferred ||
+        pilotCoinToAmount(retained) + pilotCoinToAmount(transferred) !==
           row.original_segment.original_share
       )
     })
@@ -229,16 +229,16 @@ export function buildTransferBasePayload({
       split_type: row.split_type,
       split_value:
         row.split_type === "FIXED"
-          ? xaCoinToAmount(row.split_value)
+          ? pilotCoinToAmount(row.split_value)
           : row.split_value,
       penalty_amount: precisePenalty
         ? Number(row.penalty) * HUNDREDTH_COIN_UNIT
-        : xaCoinToAmount(row.penalty),
+        : pilotCoinToAmount(row.penalty),
       ...(needsOriginalAgreement
         ? {
             original_share: {
-              retained: xaCoinToAmount(row.original_retained),
-              transferred: xaCoinToAmount(row.original_transferred),
+              retained: pilotCoinToAmount(row.original_retained),
+              transferred: pilotCoinToAmount(row.original_transferred),
               agreement: row.original_agreement.trim(),
             },
           }

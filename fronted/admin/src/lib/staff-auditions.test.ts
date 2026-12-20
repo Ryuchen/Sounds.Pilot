@@ -27,7 +27,7 @@ void test("dispatch registration sends the group name and unique local account I
 void test("dispatch registration refuses incomplete or ambiguous input", () => {
   assert.throws(() => parseStaffAuditionGroup(" ", "12"), /组名/)
   assert.throws(() => parseStaffAuditionGroup("a".repeat(81), "12"), /组名/)
-  for (const members of ["", "0", "-1", "3.5", "1e2", "XA807001", "9007199254740992"]) {
+  for (const members of ["", "0", "-1", "3.5", "1e2", "PILOT807001", "9007199254740992"]) {
     assert.throws(() => parseStaffAuditionGroup("夜班组", members), /账号 ID/)
   }
   assert.throws(() => parseStaffAuditionGroup("夜班组", Array.from({ length: 51 }, (_, index) => index + 1).join(",")), /50 名/)

@@ -9,15 +9,15 @@ if destination.exists():
     print('Local verification environment already exists; credentials unchanged.')
 else:
     entries = {
-        'COMPOSE_PROJECT_NAME': 'xa-local-validation',
-        'DOCKERHUB_NAMESPACE': 'xa-local',
-        'XA_IMAGE_TAG': 'validation',
+        'COMPOSE_PROJECT_NAME': 'pilot-local-validation',
+        'DOCKERHUB_NAMESPACE': 'pilot-local',
+        'PILOT_IMAGE_TAG': 'validation',
         'DJANGO_SECRET_KEY': secrets.token_urlsafe(48),
         'DJANGO_ALLOWED_HOSTS': '127.0.0.1,localhost,web',
         'MYSQL_ROOT_PASSWORD': secrets.token_urlsafe(32),
-        'MYSQL_USER': 'xa_verify',
+        'MYSQL_USER': 'pilot_verify',
         'MYSQL_PASSWORD': secrets.token_urlsafe(32),
-        'MYSQL_DATABASE': 'xa_verify',
+        'MYSQL_DATABASE': 'pilot_verify',
         'WECHAT_MOCK_LOGIN': 'false',
         'KOOK_ENABLED': 'false',
         'WECOM_DISPATCH_ENABLED': 'false',

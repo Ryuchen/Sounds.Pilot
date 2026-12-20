@@ -17,7 +17,7 @@ from orders.tests.test_release_flow import screenshot
 from wallet.models import ProviderReport, Wallet, get_platform_wallet
 
 
-@skipUnless(os.environ.get('XA_SUBSIDY_REPORT_UI') == '1', 'Requires built admin UI')
+@skipUnless(os.environ.get('PILOT_SUBSIDY_REPORT_UI') == '1', 'Requires built admin UI')
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
@@ -27,7 +27,7 @@ class SubsidyReportAdminUITest(LiveServerTestCase):
     ok = CouponAvailabilityWorkflowTest.ok
 
     def test_approved_report_displays_platform_funded_income(self):
-        media = TemporaryDirectory(prefix='xa-subsidy-report-ui-')
+        media = TemporaryDirectory(prefix='pilot-subsidy-report-ui-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         service = make_service(name='报单安全箱', price=10000, benefit_kind='SAFEBOX_33', platform='PC', commission_rate=20)
@@ -73,7 +73,7 @@ class SubsidyReportAdminUITest(LiveServerTestCase):
             snapshot = self.ok(operator.get(f'/api/admin/reports/{report.pk}/'))
             self.assertEqual((snapshot['payout_amount'], snapshot['expected_income'], snapshot['platform_subsidy_income']), (0, 8000, 8000))
             orders.append({'reportId': report.pk, 'orderNo': data['order_no'], 'settled': index == 1})
-        if os.environ.get('XA_SUBSIDY_REPORT_REALTIME') == '1':
+        if os.environ.get('PILOT_SUBSIDY_REPORT_REALTIME') == '1':
             self.ok(operator.post('/api/admin/wallets/platform-topup/',
                 {'amount': 8000, 'reference': 'report-realtime-001', 'client_request_id': 'report-realtime-001'}, format='json'))
             from engagement.tasks import confirm_due_consumption

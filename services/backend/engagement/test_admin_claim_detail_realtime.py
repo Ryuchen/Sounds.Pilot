@@ -12,7 +12,7 @@ from engagement.kook_points import process_event
 from orders.tests.factories import make_console_user, make_user, make_provider
 
 
-@skipUnless(os.environ.get('XA_ADMIN_CLAIM_DETAIL_LIVE')=='1','Optional admin delivery-details scenario')
+@skipUnless(os.environ.get('PILOT_ADMIN_CLAIM_DETAIL_LIVE')=='1','Optional admin delivery-details scenario')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class AdminClaimDetailRealtimeTest(LiveServerTestCase):
     def test_provider_tag_edit_resets_review_confirmation_before_boss_sees_it(self):

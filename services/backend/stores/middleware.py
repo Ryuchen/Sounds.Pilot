@@ -49,7 +49,7 @@ class StoreMiddleware:
                     except (ValueError, UnicodeDecodeError):
                         pass  # DRF will return the ordinary malformed-body error.
                 if h5_state:
-                    claim = signing.loads(h5_state, salt='xa.wechat-h5.login.v1', max_age=600)
+                    claim = signing.loads(h5_state, salt='pilot.wechat-h5.login.v1', max_age=600)
                     selected_slug = claim.get('store_slug')
                     if selected_slug:
                         if slug is not None and slug != selected_slug:

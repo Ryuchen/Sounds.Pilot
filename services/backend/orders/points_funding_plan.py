@@ -8,6 +8,7 @@ All amounts are integer internal units; ten units are one store coin.
 from dataclasses import dataclass, replace
 from collections.abc import Sequence
 
+from .payment_calculation import distribute, historical_referral
 from .settlement import ProviderShare, compute_provider_income
 
 
@@ -85,12 +86,9 @@ def plan_service_funding(*, deal_units, point_discount_units, shares, inviter_ra
     gross_margin = deal - total_income
     net_margin = gross_margin - discount
     inviter_base = customer_coin
-    inviter_income = inviter_base * rate // 100
-    # Gift and compensation count as paid coins for referral, but the store
-    # must fund them because they are not incoming cash.
-    cash_margin = principal - total_income - inviter_income
-    store_income = max(cash_margin, 0)
-    required_funding = max(-cash_margin, 0)
+    inviter_income = historical_referral(inviter_base, rate)
+    cash = distribute(principal=principal, income=total_income, referral=inviter_income)
+    store_income, required_funding = cash.shop, cash.required
     if principal + required_funding != total_income + inviter_income + store_income:
         raise PointsFundingPlanError('资金计算不守恒')
     return PointsFundingPlan(deal, discount, customer_coin, principal, gift, compensation, total_income, gross_margin, net_margin,

@@ -42,12 +42,12 @@ class AddonSettlementIntegrationTests(TestCase):
     post_receipt = platform_fixture.PlatformPassRepaymentTests.post
     action = platform_fixture.PlatformPassRepaymentTests.action
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
     def test_addon_full_refund_uses_other_addon_earnings_then_settles(self):
         self._addon_refund_settlement(use_other_addon=True)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
     def test_addon_full_refund_deducts_unsettled_main_and_preserves_referral(self):
         self._addon_refund_settlement(use_other_addon=False)
@@ -243,7 +243,7 @@ class AddonSettlementIntegrationTests(TestCase):
                 displayed = player.get('/api/wallet/reports/').data['data'][0]
                 self.assertEqual(displayed['settlement_status'], 'SETTLED')
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
     def test_handover_waits_for_whole_order_funding_and_pays_each_player_once(self):
         folder = TemporaryDirectory()
@@ -534,7 +534,7 @@ class AddonSettlementIntegrationTests(TestCase):
             self.assertFalse(process_order(order.pk))
             self.assertEqual(OrderAddonSettlement.objects.filter(payment_id=payment_id).count(), 1)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
     def test_double_order_other_players_open_aftersale_does_not_retract_paid_addon(self):
         folder = TemporaryDirectory()

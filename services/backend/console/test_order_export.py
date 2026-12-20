@@ -67,7 +67,7 @@ class OrderExportTest(TestCase):
             filters={'status': 'IN_SERVICE'},
         )
         rows = self.parse(content)
-        self.assertEqual(rows[0], ['文件', 'XA 订单明细导出'])
+        self.assertEqual(rows[0], ['文件', '领航（Pilot）订单明细导出'])
         self.assertIn(['导出凭证', 'ORDER-EXPORT-9'], rows)
         self.assertIn(['记录数', '1'], rows)
         header = rows[9]
@@ -102,7 +102,7 @@ class OrderExportTest(TestCase):
     def test_audit_filters_redact_search_identifiers_and_digest_is_stable(self):
         filters = audit_filters({
             'status': 'IN_SERVICE', 'keyword': '13800138000',
-            'customer_phone': '13800138000', 'order_no_exact': 'XA123',
+            'customer_phone': '13800138000', 'order_no_exact': 'PILOT123',
             'customer_account_id': '20', 'customer_username': 'boss-secret',
             'customer_nickname': '老板昵称',
             'created_day': '2026-11-25',
@@ -120,8 +120,8 @@ class OrderExportTest(TestCase):
         self.assertEqual(filters_digest(filters), filters_digest(dict(reversed(list(filters.items())))))
 
     def test_digest_distinguishes_redacted_identifiers_without_persisting_them(self):
-        first = export_filter_facts({'customer_phone': '13800138000', 'order_no_exact': 'XA123'})
-        second = export_filter_facts({'customer_phone': '13900139000', 'order_no_exact': 'XA124'})
+        first = export_filter_facts({'customer_phone': '13800138000', 'order_no_exact': 'PILOT123'})
+        second = export_filter_facts({'customer_phone': '13900139000', 'order_no_exact': 'PILOT124'})
         self.assertNotEqual(filters_digest(first), filters_digest(second))
         self.assertEqual(audit_filters({'customer_phone': '13800138000'}),
                          audit_filters({'customer_phone': '13900139000'}))

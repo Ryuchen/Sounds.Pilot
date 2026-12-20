@@ -59,3 +59,11 @@ test("both menu names find the same authorized shortcut page", () => {
     assert.deepEqual(searchNavigation(nav, query).map(item => item.title), ["快捷配置"])
   assert.deepEqual(searchNavigation(buildNavigation(routes, () => false), "快捷配置"), [])
 })
+
+test("资金规则只对有本店专项权限的营业后台开放", () => {
+  const visible = (setup: boolean, ...permissions: string[]) =>
+    entries(setup, only(...permissions)).some(e => "editor" in e && e.editor === "payment-rules")
+  assert.equal(visible(false, "report:audit", "report:view"), false)
+  assert.equal(visible(false, "order:payment_rules"), true)
+  assert.equal(visible(true, "order:payment_rules"), false)
+})

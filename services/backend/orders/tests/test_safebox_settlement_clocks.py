@@ -26,7 +26,7 @@ from wallet.services import get_wallet
 
 class SafeBoxSettlementFixture:
     def setUp(self):
-        media=TemporaryDirectory(prefix='xa-safebox-clocks-')
+        media=TemporaryDirectory(prefix='pilot-safebox-clocks-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         self.boss=make_user(); self.customer=get_or_create_account_for_legacy_user(self.boss)

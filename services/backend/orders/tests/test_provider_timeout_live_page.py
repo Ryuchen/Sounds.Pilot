@@ -23,10 +23,10 @@ from orders.tests.factories import make_console_user, make_provider, make_servic
 from wallet.models import Transaction, Wallet
 
 
-@skipUnless(os.environ.get('XA_PROVIDER_TIMEOUT_REALTIME_H5_DIR'), 'Requires isolated ASGI, Redis and Celery')
+@skipUnless(os.environ.get('PILOT_PROVIDER_TIMEOUT_REALTIME_H5_DIR'), 'Requires isolated ASGI, Redis and Celery')
 class ProviderTimeoutLivePageTest(TransactionTestCase):
     def test_open_team_invitation_updates_when_worker_expires_order(self):
-        self.assertEqual(connection.settings_dict['NAME'], os.environ.get('XA_ASGI_NETWORK_TEST_DB'))
+        self.assertEqual(connection.settings_dict['NAME'], os.environ.get('PILOT_ASGI_NETWORK_TEST_DB'))
         users = [make_user(), make_provider(display_name='隔离报名人'), make_provider(display_name='隔离队友')]
         staff = make_console_user(['dashboard:view', 'order:view'])
         staff_account = get_or_create_account_for_legacy_user(staff)

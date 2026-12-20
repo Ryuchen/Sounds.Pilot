@@ -7,11 +7,11 @@ from django.db import connections
 from stores.models import Store
 
 expected = {
-    'shenglang': ('tenant_shenglang', 'xa_test_docker_shenglang', 'sl.xa.localhost'),
-    'xinan': ('tenant_xinan', 'xa_test_docker_xinan', 'xa.xa.localhost'),
+    'shenglang': ('tenant_shenglang', 'pilot_test_docker_shenglang', 'sl.pilot.localhost'),
+    'xinan': ('tenant_xinan', 'pilot_test_docker_xinan', 'xa.pilot.localhost'),
 }
 servers = set()
-for alias, name in [('default', 'xa_test_docker_control'),
+for alias, name in [('default', 'pilot_test_docker_control'),
                     *((alias, name) for alias, name, _ in expected.values())]:
     with connections[alias].cursor() as cursor:
         cursor.execute('SELECT DATABASE(), @@server_uuid')

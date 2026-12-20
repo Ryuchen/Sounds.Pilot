@@ -17,7 +17,7 @@ from wallet.models import ProviderReport,Transaction
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '部分支付统计复用正式报单结算夹具（PartialRefundTest.settled，凭证＋时点＋份额＋守恒，18-盘点订单售后资金组合），门禁保持关闭；最终联调启用')
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',LEGACY_FORCE_AUTH_COMPAT=False,REQUIRE_ORDER_EVIDENCE_IMAGES=False)
 class PartialStatisticsTest(APITestCase):

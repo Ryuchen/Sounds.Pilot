@@ -1,4 +1,4 @@
-import { createRefreshCoordinator, createViewScopeGuard } from "@xa/shared"
+import { createRefreshCoordinator, createViewScopeGuard } from "@pilot/shared"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router"
 import {
@@ -8,9 +8,9 @@ import {
   formatDateTime,
   ORDER_STATES,
   type CoinUnitsPerCoin,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { client } from "./api"
-export { requestId } from "@xa/shared"
+export { requestId } from "@pilot/shared"
 
 export { client }
 export const api = <T>(

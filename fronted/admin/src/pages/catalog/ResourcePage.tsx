@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@pilot/shared"
 import {
   Archive,
   ArchiveRestore,
@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { resourceSkeleton } from "@/components/AdminPageSkeleton"
 import { DataValue } from "@/components/page-data-state"
 import {

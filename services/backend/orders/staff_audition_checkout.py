@@ -19,7 +19,7 @@ from .purchase_benefits import is_experience, prepare_purchase
 from .staff_auditions import AuditionConflict, check_staff, recording_is_current, store_now, verify_candidate
 
 
-QUOTE_SALT = 'xa.staff-audition.wallet-quote.v1'
+QUOTE_SALT = 'pilot.staff-audition.wallet-quote.v1'
 EXECUTION_SCOPE = 'staff_audition.execute'
 
 

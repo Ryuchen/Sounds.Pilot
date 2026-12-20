@@ -1,4 +1,4 @@
-import { HUNDREDTH_COIN_UNIT, coinUnit } from "@xa/shared"
+import { HUNDREDTH_COIN_UNIT, coinUnit } from "@pilot/shared"
 import type { ReactNode } from "react"
 import type { Row } from "@/components/business"
 import {

@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import { apiErrorMessage, formatRmbFen, requestId } from "@xa/shared"
+import { apiErrorMessage, formatRmbFen, requestId } from "@pilot/shared"
 import { platformRequest, platformSession, type PlatformStore } from "@/lib/platform-session"
 import { checkedRefundProgress, matchingRefundDraft, refundReason, type RefundProgress, type RefundStatus } from "@/lib/platform-wechat-refund"
 import { formatDateTime } from "@/lib/format"
 import { DataTable, Feedback, Pagination, RefreshButton, Status, useLoad } from "@/components/business"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@xa/shared/ui"
+import { Card, CardContent, CardHeader, CardTitle } from "@pilot/shared/ui"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Textarea } from "@/components/ui/textarea"
 
 type Receipt = Omit<RefundProgress, "status" | "amount_fen"> & {
@@ -65,7 +65,7 @@ function StoreRefunds({ store }: { store: PlatformStore }) {
     return () => { mounted.current = false }
   }, [])
   const result = useLoad(() => platformRequest<Queue>(`${base}?page=${page}`), [base, page])
-  const intentKey = (id: number) => `xa:closed-wechat-refund:${session?.profile.id}:${store.slug}:${id}`
+  const intentKey = (id: number) => `pilot:closed-wechat-refund:${session?.profile.id}:${store.slug}:${id}`
   const externalKey = (id: number) => `${intentKey(id)}:external`
 
   function run(action: () => Promise<void>) {

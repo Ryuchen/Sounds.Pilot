@@ -1,4 +1,4 @@
-import { coinUnit, providerOrderPresentation } from "@xa/shared"
+import { coinUnit, providerOrderPresentation } from "@pilot/shared"
 import { Camera, CheckCircle2, ClipboardCheck } from "lucide-react"
 import { VoicePicker } from "@/components/VoicePicker"
 import {

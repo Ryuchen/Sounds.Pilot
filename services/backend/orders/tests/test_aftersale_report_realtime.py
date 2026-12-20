@@ -32,7 +32,7 @@ class AfterSaleReportRealtimeTest(ReportFixtures, APITransactionTestCase):
     open_aftersale = flow.ProviderAfterSaleStatusTest.open_aftersale
     resolve = flow.ProviderAfterSaleStatusTest.resolve
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '售后窗口条件/门店边界 JsonResponse/售后实时通知属正式契约深水区（18-盘点 售后资金组合/门店隔离待联调）；最终联调启用')
     def test_case_lifecycle_refreshes_report_only_reviewer_and_keeps_settlement_blocked(self):
         order_id, report_id = self.prepare()

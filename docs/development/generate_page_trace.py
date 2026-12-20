@@ -1,7 +1,7 @@
-"""Generate page-to-work-package mapping from the PRD's historic page matrix."""
+"""Generate page-to-work-package mapping from the PRD's page matrix."""
 from pathlib import Path
 import re
-from generate_trace import DOCS, numbers
+from generate_trace import DOCS, numbers, package_links
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'docs/prd/08-页面接口追踪.md'
@@ -52,11 +52,10 @@ def main():
     expected = {'B': 35, 'P': 20, 'A': 55}
     sections = {'B': '老板端', 'P': '陪玩端', 'A': '管理后台'}
     output = [
-        '# 15 三端页面开发追踪', '',
-        '本表覆盖原页面矩阵中的老板 35 项、陪玩 20 项、后台 55 项（后台包含同页功能分栏），逐项给出实施工作包。路由和分栏取自 [PRD 页面清单](../prd/08-页面接口追踪.md)，不代表所有页面或按钮已接通。', '',
-        '原清单个别动作和示例是历史记录，尤其是老板／陪玩切店、后台代陪玩确认预约、通行证提前续费、旧登录方式和旧售后规则；实施必须按 [最新产品决策](../prd/20-产品决策逐项复核.md)、[三端模块契约](13-三端模块与事件契约.md) 及各工作包覆盖。首版适用项须通过 [E10](10-测试发布与回滚.md)；映射不等于完成。', '',
-        '2026-11-27 范围更新。A33 的 KOOK 分栏、A45 群派单和三端的企业微信集成入口转为后续付费交付。首版核对站内派单、普通客服名片和站内咨询。', '',
-        '本表由 [generate_page_trace.py](generate_page_trace.py) 与 [generate_trace.py](generate_trace.py) 中人工维护的编号归属生成，生成时检查全部编号是否覆盖。', '',
+        '# 页面与工作包', '',
+        '页面、路由和动作只在 [PRD 08](../prd/08-页面接口追踪.md) 维护。实测查[三端矩阵](../../fronted/verification-matrix.md)。此表由 [generate_page_trace.py](generate_page_trace.py) 生成。', '',
+        'A33 的 KOOK 分栏、A45 群派单及企微集成后置。首版仍验站内派单、普通客服名片和站内咨询。', '',
+        package_links(), '',
     ]
     for kind in ('B', 'P', 'A'):
         ids = [int(i[1:]) for i, _ in pages[kind]]
@@ -67,14 +66,12 @@ def main():
             extra = indices - set(ids)
             if extra:
                 raise ValueError(f'{kind}/{owner}: unknown IDs {sorted(extra)}')
-        output += [f'## {sections[kind]}（{len(ids)} 项）', '', '| 页面 ID | 原有路由／功能分栏 | 开发工作包 |', '| --- | --- | --- |']
-        for ident, route in pages[kind]:
-            n = int(ident[1:])
-            owners = [key for key in sorted(index) if n in index[key]]
-            if not owners:
-                raise ValueError(f'{ident}: no owner')
-            refs = '、'.join(f'[{key}]({DOCS[key]})' for key in owners)
-            output.append(f'| [{ident}](../prd/08-页面接口追踪.md) | {route} | {refs} |')
+        output += [f'## {sections[kind]}（{len(ids)} 项）', '', '| 页面 | 工作包 |', '| --- | --- |']
+        for ident, _ in pages[kind]:
+            owners = [key for key in sorted(index) if int(ident[1:]) in index[key]]
+            if not owners or not set(owners) <= DOCS.keys():
+                raise ValueError(f'{ident}: invalid engineering owner')
+            output.append(f'| {ident} | {"、".join(owners)} |')
         output.append('')
     OUTPUT.write_text('\n'.join(output), encoding='utf-8')
     print('Generated', OUTPUT, '; page entries:', sum(map(len, pages.values())))

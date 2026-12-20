@@ -1,5 +1,5 @@
 import { COIN_UNIT, HUNDREDTH_COIN_UNIT, fundRequest, listCoordinatedPendingFundRequests,
-  retryPendingFundRequest, type CoinUnitsPerCoin, type PendingFundRequest } from "@xa/shared"
+  retryPendingFundRequest, type CoinUnitsPerCoin, type PendingFundRequest } from "@pilot/shared"
 
 const applyPath = "/wallet/withdraw/"
 const cancelPath = /^\/wallet\/withdraw\/([1-9]\d*)\/cancel\/$/

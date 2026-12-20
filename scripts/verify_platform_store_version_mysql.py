@@ -21,7 +21,7 @@ if (settings.SETTINGS_MODULE != 'config.fronted_acceptance_settings' or db.vendo
     raise RuntimeError('仅允许已登记的本机隔离测试目录')
 with db.cursor() as cursor:
     cursor.execute('SELECT DATABASE()')
-    if cursor.fetchone()[0] != 'xa_test_fronted_acceptance_20261104':
+    if cursor.fetchone()[0] != 'pilot_test_fronted_acceptance_20261104':
         raise RuntimeError('数据库名称与已登记测试库不一致')
 
 marker = uuid.uuid4().hex

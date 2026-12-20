@@ -1,6 +1,6 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { formatXaCoin } from "@xa/money";
+import { formatPilotCoin } from "@pilot/money";
 import { createApiClient, fundRequest } from "../src/client.ts";
 import { clearSession, persistSession } from "../src/session.ts";
 import { registerStoreCurrency } from "../src/store.ts";
@@ -1009,8 +1009,8 @@ test("refunded order and report retain the verified unit for net and frozen inco
   for (const present of [providerOrderPresentation, providerReportPresentation]) {
     const view = present(refund);
     assert.equal(view.incomeCoinUnits, 100);
-    assert.equal(formatXaCoin(view.displayIncome, view.incomeCoinUnits), "11");
-    assert.equal(formatXaCoin(view.remainingFrozen, view.refundIncomeCoinUnits), "9");
+    assert.equal(formatPilotCoin(view.displayIncome, view.incomeCoinUnits), "11");
+    assert.equal(formatPilotCoin(view.remainingFrozen, view.refundIncomeCoinUnits), "9");
     assert.equal(present({ ...refund, refund_summary: { net_income: 0, income_coin_units_per_coin: 100 } }).displayIncome, 0);
     assert.equal(present({ ...refund, refund_summary: { net_income: 1195, income_coin_units_per_coin: 20 } }).displayIncome, null);
   }
@@ -1019,7 +1019,7 @@ test("refunded order and report retain the verified unit for net and frozen inco
     refund_summary: { income_coin_units_per_coin: 100, net_income: -105, remaining_frozen_amount: 0 },
   };
   const view = providerOrderPresentation(full);
-  assert.equal(formatXaCoin(view.displayIncome, view.incomeCoinUnits), "-2");
+  assert.equal(formatPilotCoin(view.displayIncome, view.incomeCoinUnits), "-2");
   const negotiated = providerReportPresentation({
     ...full, negotiated_settlement: true, expected_income: null,
     precise_income: { coin_units_per_coin: 100, expected_income: 0, posted_income: 0 },
@@ -1034,8 +1034,8 @@ test("current report displays the main payout and order display keeps the add-on
     precise_income: { coin_units_per_coin: 100, expected_income: 2325, posted_income: 2325 } };
   const report = providerReportPresentation(row);
   const order = providerOrderPresentation(row);
-  assert.equal(formatXaCoin(report.displayIncome, report.incomeCoinUnits), "13");
-  assert.equal(formatXaCoin(order.displayIncome, order.incomeCoinUnits), "23");
+  assert.equal(formatPilotCoin(report.displayIncome, report.incomeCoinUnits), "13");
+  assert.equal(formatPilotCoin(order.displayIncome, order.incomeCoinUnits), "23");
   assert.equal(providerReportPresentation({ ...row, expected_income: null, payout_amount: null }).displayIncome, null);
 });
 
@@ -1045,7 +1045,7 @@ test("current order projections use their own unit and keep unknown refund balan
     refund_summary: { amount: 500, coin_units_per_coin: 100 } };
   for (const [order, remainder] of [[legacy, 250], [precise, 2500]] as const) {
     const view = providerOrderPresentation(order);
-    assert.equal(formatXaCoin(view.displayIncome, view.incomeCoinUnits), "13");
+    assert.equal(formatPilotCoin(view.displayIncome, view.incomeCoinUnits), "13");
     assert.equal(orderRefundRemaining(order), remainder);
   }
   assert.equal(orderRefundRemaining({ ...precise, refund_summary: null }), 3000);

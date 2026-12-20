@@ -16,7 +16,7 @@ const INSPECTED_KEYS = [
   "location",
   "getComputedStyle",
   "IS_REACT_ACT_ENVIRONMENT",
-  "__xaCustomFixtureGlobal",
+  "__pilotCustomFixtureGlobal",
 ] as const
 
 function snapshotDescriptors(keys: readonly string[]) {
@@ -43,13 +43,13 @@ test("createDomFixture installs DOM globals and cleanly restores globalThis desc
   const fixture = await createDomFixture({
     storage: true,
     location: {
-      hostname: "sl.xa.localhost",
-      host: "sl.xa.localhost",
-      href: "http://sl.xa.localhost/",
+      hostname: "sl.pilot.localhost",
+      host: "sl.pilot.localhost",
+      href: "http://sl.pilot.localhost/",
     },
     globals: {
       CustomEvent: DomEvent,
-      __xaCustomFixtureGlobal: sentinel,
+      __pilotCustomFixtureGlobal: sentinel,
     },
   })
 
@@ -69,17 +69,17 @@ test("createDomFixture installs DOM globals and cleanly restores globalThis desc
       true,
     )
     assert.equal(
-      (globalThis as Record<string, unknown>).__xaCustomFixtureGlobal,
+      (globalThis as Record<string, unknown>).__pilotCustomFixtureGlobal,
       sentinel,
     )
 
     fixture.localStorage?.setItem("k", "v")
     assert.equal(fixture.localStorage?.getItem("k"), "v")
-    if (fixture.location) fixture.location.hostname = "xa.xa.localhost"
+    if (fixture.location) fixture.location.hostname = "xa.pilot.localhost"
 
     await fixture.cleanup()
     assert.equal(fixture.localStorage?.getItem("k"), null)
-    assert.equal(fixture.location?.hostname, "sl.xa.localhost")
+    assert.equal(fixture.location?.hostname, "sl.pilot.localhost")
   } finally {
     await fixture.teardown()
   }
@@ -113,13 +113,13 @@ test("createDomFixture teardown continues across multiple roots, restores global
   const fixture = await createDomFixture({
     storage: true,
     location: {
-      hostname: "admin.xa.localhost",
-      host: "admin.xa.localhost",
-      href: "http://admin.xa.localhost/",
+      hostname: "admin.pilot.localhost",
+      host: "admin.pilot.localhost",
+      href: "http://admin.pilot.localhost/",
     },
     globals: {
       CustomEvent: DomEvent,
-      __xaCustomFixtureGlobal: { marker: "cleanup-throw" },
+      __pilotCustomFixtureGlobal: { marker: "cleanup-throw" },
     },
   })
 
@@ -137,7 +137,7 @@ test("createDomFixture rolls back already-replaced globals when setup fails on a
     () =>
       createDomFixture({
         storage: true,
-        location: { hostname: "admin.xa.localhost" },
+        location: { hostname: "admin.pilot.localhost" },
         globals: {
           CustomEvent: DomEvent,
           Infinity: 42,

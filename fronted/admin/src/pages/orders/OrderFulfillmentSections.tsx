@@ -1,8 +1,8 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import PrivateImage from "@/components/PrivateImage"
 import { DataTable, Feedback, Status, type Row } from "@/components/business"
 import { Images, UsersRound } from "@/components/ui/icons"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import {
   SegmentReportReview,
   SegmentSettlementPlan,
@@ -102,18 +102,18 @@ export function OrderFulfillmentSections({
               )}
               <p className="text-xs text-muted-foreground">
                 原预期收益{" "}
-                {amountToXaCoin(
+                {amountToPilotCoin(
                   Number(item.old_snapshot?.provider_income || 0) +
                     Number(item.old_snapshot?.subsidy_amount || 0),
                 )}{" "}
                 {coinUnit()}；接替预期收益{" "}
-                {amountToXaCoin(
+                {amountToPilotCoin(
                   Number(item.new_snapshot?.provider_income || 0) +
                     Number(item.new_snapshot?.subsidy_amount || 0),
                 )}{" "}
                 {coinUnit()}。抽成：
                 {item.new_snapshot?.commission_type === "FIXED"
-                  ? `固定 ${amountToXaCoin(item.new_snapshot?.commission_fixed || 0)} ${coinUnit()}`
+                  ? `固定 ${amountToPilotCoin(item.new_snapshot?.commission_fixed || 0)} ${coinUnit()}`
                   : `${item.new_snapshot?.commission_rate ?? "—"}%`}
               </p>
             </article>
@@ -176,9 +176,9 @@ export function OrderFulfillmentSections({
             <article key={item.id} className="space-y-1 border-t pt-3 text-sm">
               <p>
                 陪玩 #{item.old_provider} → 陪玩 #{item.new_provider}：原份额{" "}
-                {amountToXaCoin(item.original_share_before)} {coinUnit()}，原陪玩{" "}
-                {amountToXaCoin(item.retained_share)}，接替陪玩{" "}
-                {amountToXaCoin(item.transferred_share)}
+                {amountToPilotCoin(item.original_share_before)} {coinUnit()}，原陪玩{" "}
+                {amountToPilotCoin(item.retained_share)}，接替陪玩{" "}
+                {amountToPilotCoin(item.transferred_share)}
               </p>
               <p className="text-muted-foreground">
                 {formatDateTime(item.created_at)} ·{" "}
@@ -209,17 +209,17 @@ export function OrderFulfillmentSections({
             <article key={item.segment} className="space-y-1 border-t pt-3 text-sm">
               <p>
                 陪玩 #{item.provider} · 履约段 #{item.segment} · 接入成交基数{" "}
-                {amountToXaCoin(item.incoming_basis)} {coinUnit()}
+                {amountToPilotCoin(item.incoming_basis)} {coinUnit()}
               </p>
               <p className="text-muted-foreground">
                 抽成{" "}
                 {item.commission_type === "FIXED"
-                  ? `固定 ${amountToXaCoin(item.commission_fixed)} ${coinUnit()}`
+                  ? `固定 ${amountToPilotCoin(item.commission_fixed)} ${coinUnit()}`
                   : `${item.commission_rate}%`}{" "}
-                · 接入时预计收益 {amountToXaCoin(item.income_at_entry)}{" "}
+                · 接入时预计收益 {amountToPilotCoin(item.income_at_entry)}{" "}
                 {coinUnit()}
                 {item.retained_basis != null
-                  ? ` · 转出后保留基数 ${amountToXaCoin(item.retained_basis)} ${coinUnit()}`
+                  ? ` · 转出后保留基数 ${amountToPilotCoin(item.retained_basis)} ${coinUnit()}`
                   : ""}
               </p>
             </article>
@@ -232,11 +232,11 @@ export function OrderFulfillmentSections({
               >
                 <p>
                   陪玩 #{item.old_provider} → 陪玩 #{item.new_provider} ·
-                  转单前成交基数 {amountToXaCoin(item.basis_before)} {coinUnit()}
+                  转单前成交基数 {amountToPilotCoin(item.basis_before)} {coinUnit()}
                 </p>
                 <p className="text-muted-foreground">
-                  原陪玩保留 {amountToXaCoin(item.retained_basis)}，接替陪玩{" "}
-                  {amountToXaCoin(item.transferred_basis)} {coinUnit()}；
+                  原陪玩保留 {amountToPilotCoin(item.retained_basis)}，接替陪玩{" "}
+                  {amountToPilotCoin(item.transferred_basis)} {coinUnit()}；
                   {row.original_attribution.financial_capture.segments.some(
                     (segment: Row) => segment.segment === item.new_segment,
                   )
@@ -246,7 +246,7 @@ export function OrderFulfillmentSections({
                 {item.fixed_fee_store_shortfall > 0 && (
                   <p className="text-muted-foreground">
                     门店承担固定抽成差额{" "}
-                    {amountToXaCoin(item.fixed_fee_store_shortfall)}{" "}
+                    {amountToPilotCoin(item.fixed_fee_store_shortfall)}{" "}
                     {coinUnit()}，尚未结算。
                   </p>
                 )}
@@ -307,7 +307,7 @@ export function OrderFulfillmentSections({
               if (amount == null) {
                 return precise?.expected_income != null ? "待入账" : "待核对"
               }
-              return `${amountToXaCoin(amount, precise?.coin_units_per_coin)} ${coinUnit()}`
+              return `${amountToPilotCoin(amount, precise?.coin_units_per_coin)} ${coinUnit()}`
             },
           },
           {
@@ -321,7 +321,7 @@ export function OrderFulfillmentSections({
                 : person.expected_income
               return amount == null
                 ? "待核对"
-                : `${amountToXaCoin(amount, precise?.coin_units_per_coin)} ${coinUnit()}`
+                : `${amountToPilotCoin(amount, precise?.coin_units_per_coin)} ${coinUnit()}`
             },
           },
         ]}

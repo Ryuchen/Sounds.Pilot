@@ -16,7 +16,7 @@ from orders.tests.factories import make_console_user, make_provider, make_servic
 from wallet.models import RechargeRecord, Transaction, Wallet
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '纯账号充值推荐分佣经预约转正订单结算＋充值回放指纹契约属正式资金链深水区（18-盘点订单售后资金组合）；最终联调启用')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, REQUIRE_RECHARGE_PROOF=True, REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
@@ -34,7 +34,7 @@ class AccountOnlyRechargeTest(TransactionTestCase):
         self.run_referral_reservation(account_only_inviter=False, linked_buyer=True, legacy_referral=True)
 
     def run_referral_reservation(self, *, account_only_inviter, linked_buyer=False, legacy_referral=False):
-        media = TemporaryDirectory(prefix='xa-account-referral-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-account-referral-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name,
             GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
             GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True))
@@ -156,7 +156,7 @@ class AccountOnlyRechargeTest(TransactionTestCase):
         self.assertEqual(Transaction.objects.get(order_id=direct_id,wallet__account=inviter_account,tx_type='INCOME').amount,50)
 
     def test_staff_recharges_account_and_owner_sees_balance_and_notice(self):
-        media = TemporaryDirectory(prefix='xa-account-wallet-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-account-wallet-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss = ClubAccount.objects.create_account(username='isolated-wallet-boss', account_type='BOSS')
         from engagement.models import RechargePackage

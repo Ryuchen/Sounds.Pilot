@@ -57,7 +57,7 @@ class StoreConfigurationTest(SimpleTestCase):
             with self.subTest(raw=raw), self.assertRaises(ImproperlyConfigured):
                 parse_store_integrations(raw)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_share_links_preserve_hash_route_and_replace_foreign_store(self):
         with store_context(self.store):
@@ -76,7 +76,7 @@ class StoreConfigurationTest(SimpleTestCase):
             self.assertEqual(target.fragment, '/orders?order_no=ORDER-1')
 
     @override_settings(AUDITION_LINK_BASE_URL='https://h5.example.com/audition')
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_real_store_entry_is_not_reported_as_placeholder(self):
         from console.serializers import AdminAuditionLinkSerializer

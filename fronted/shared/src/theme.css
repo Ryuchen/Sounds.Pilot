@@ -220,7 +220,7 @@ table,
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
-.xa-acceptance-banner {
+.pilot-acceptance-banner {
   padding: 8px 16px;
   color: var(--foreground);
   background: var(--secondary);

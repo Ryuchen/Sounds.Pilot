@@ -10,7 +10,7 @@ from club_accounts.tokens import issue_account_tokens
 from orders.tests.factories import make_console_user, make_provider, make_service, make_user, make_wallet
 
 
-@skipUnless(os.environ.get('XA_RESERVATION_BROWSER') == '1', 'Requires isolated browser build and database')
+@skipUnless(os.environ.get('PILOT_RESERVATION_BROWSER') == '1', 'Requires isolated browser build and database')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class AdminReservationReviewBrowserTest(LiveServerTestCase):
     def test_conversion_confirmation_at_ipad_landscape(self):

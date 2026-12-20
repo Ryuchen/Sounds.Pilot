@@ -45,12 +45,12 @@ class PayrollRefundConfigurationTest(SimpleTestCase):
     def test_env_bool_uses_shared_token_table(self):
         from config.settings import env_bool
 
-        with patch.dict('os.environ', {'XA_TEST_FLAG': 'true'}):
-            self.assertTrue(env_bool('XA_TEST_FLAG', False))
-        with patch.dict('os.environ', {'XA_TEST_FLAG': 'no'}):
-            self.assertFalse(env_bool('XA_TEST_FLAG', True))
-        with patch.dict('os.environ', {'XA_TEST_FLAG': 'invalid'}):
-            self.assertFalse(env_bool('XA_TEST_FLAG', False))
+        with patch.dict('os.environ', {'PILOT_TEST_FLAG': 'true'}):
+            self.assertTrue(env_bool('PILOT_TEST_FLAG', False))
+        with patch.dict('os.environ', {'PILOT_TEST_FLAG': 'no'}):
+            self.assertFalse(env_bool('PILOT_TEST_FLAG', True))
+        with patch.dict('os.environ', {'PILOT_TEST_FLAG': 'invalid'}):
+            self.assertFalse(env_bool('PILOT_TEST_FLAG', False))
 
 
 @skipUnless(connection.vendor == 'mysql',

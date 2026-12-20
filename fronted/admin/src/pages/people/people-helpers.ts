@@ -1,8 +1,8 @@
 import type { Row } from "@/components/business"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 import { pendingReviews, storeReviewKey, type PendingReview } from "@/lib/reviews"
 
-export const depositCoins = amountToXaCoin
+export const depositCoins = amountToPilotCoin
 
 export function qualificationText(value: unknown): string {
   return (

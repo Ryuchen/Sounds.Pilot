@@ -1,9 +1,9 @@
-import { coinText, coinUnit } from "@xa/shared"
-import { Label } from "@xa/shared/ui"
+import { coinText, coinUnit } from "@pilot/shared"
+import { Label } from "@pilot/shared/ui"
 import { Field, OptionPicker, type Row } from "@/components/business"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 
 export function TransferProviderRowCard({
   order,
@@ -46,7 +46,7 @@ export function TransferProviderRowCard({
             ) : (
               <p className="text-xs text-muted-foreground">
                 可分配收益{" "}
-                {amountToXaCoin(
+                {amountToPilotCoin(
                   row.transferable_income ??
                     row.expected_income ??
                     row.provider_income,
@@ -77,7 +77,7 @@ export function TransferProviderRowCard({
               <p className="text-xs text-muted-foreground">
                 原份额：
                 {row.original_segment
-                  ? `${amountToXaCoin(row.original_segment.original_share)} ${coinUnit()}`
+                  ? `${amountToPilotCoin(row.original_segment.original_share)} ${coinUnit()}`
                   : "记录不完整，请先核对"}
                 。
                 {segmentCapture

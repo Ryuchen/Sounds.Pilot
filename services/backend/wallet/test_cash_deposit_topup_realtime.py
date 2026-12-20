@@ -15,7 +15,7 @@ from wallet.services import get_wallet
 from wallet.test_deposit_realtime_workflow import single_asgi
 
 
-@skipUnless(os.environ.get('XA_CASH_DEPOSIT_REALTIME') == '1', 'Requires isolated ASGI')
+@skipUnless(os.environ.get('PILOT_CASH_DEPOSIT_REALTIME') == '1', 'Requires isolated ASGI')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class CashDepositRealtimeTest(LiveServerTestCase):
     def test_cash_deposit_refreshes_only_the_provider_without_changing_wallet(self):

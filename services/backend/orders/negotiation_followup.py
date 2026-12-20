@@ -37,9 +37,9 @@ def completed_followup_preview_enabled():
     module = os.environ.get('DJANGO_SETTINGS_MODULE')
     memory_test = (module in ('config.test_settings', 'config.migration_test_settings', 'config.multitenant_test_settings')
                    and (connection.alias, database.get('NAME')) in allowed_databases)
-    file_name = os.environ.get('XA_ASGI_NETWORK_TEST_DB', '')
+    file_name = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB', '')
     file_test = False
-    if module == 'config.asgi_network_test_settings' and os.environ.get('XA_NEGOTIATION_COMPLETED_BROWSER') == '1' and file_name:
+    if module == 'config.asgi_network_test_settings' and os.environ.get('PILOT_NEGOTIATION_COMPLETED_BROWSER') == '1' and file_name:
         expected = Path(file_name).resolve()
         file_test = (connection.alias == 'default' and expected == Path(database.get('NAME', '')).resolve()
                      and expected.parent == (Path(settings.BASE_DIR).parent.parent / '.tools').resolve()

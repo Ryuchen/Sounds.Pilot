@@ -129,7 +129,7 @@ class ProviderWechatGateTests(APITestCase):
             with self.assertRaises(ValueError):
                 verified_avatar_url({'openid': 'authorized-wechat', 'access_token': 'test-token'})
             fetch.assert_not_called()
-    @skipUnless(os.environ.get('XA_WECHAT_H5_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_WECHAT_H5_FORMAL') == '1',
                 '真实微信 H5 头像同步会话语义待最终联调（18-盘点真实第三方）；断言保留')
     def test_wechat_avatar_sync_accepts_only_server_verified_identity_and_does_not_issue_login(self):
         self.bind()

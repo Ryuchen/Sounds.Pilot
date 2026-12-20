@@ -1,5 +1,4 @@
 """First agreed partial refund against the original single-provider card debit."""
-from django.conf import settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -38,8 +37,7 @@ def _basis(order, scope, amount, *, posting=False, historical=False, lock=True):
             or OrderPlatformSubsidy.objects.filter(order=order).exists()
             or DirectPaymentIntent.objects.filter(order=order).exists()):
         raise ValidationError('仅支持已完成的同店原价单陪原卡首笔部分退款')
-    if not historical and (settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED
-            or order.payment_status != order.PaymentStatus.PAID or order.settled_at
+    if not historical and (order.payment_status != order.PaymentStatus.PAID or order.settled_at
             or order.consumption_confirmed_at or order.funding_benefits_resolved_at
             or order.refund_records.exists() or order.transactions.exists()):
         raise ValidationError('店存卡订单已有退款、收益或权益记录，请核对')

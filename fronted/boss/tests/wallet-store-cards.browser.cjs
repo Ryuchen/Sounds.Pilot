@@ -5,13 +5,13 @@ const net = require('node:net')
 const path = require('node:path')
 const readline = require('node:readline')
 
-const { XA_CARD_BOSS_SOURCE: source, XA_CARD_BOSS_EVIDENCE: evidence,
-  XA_CARD_BOSS_PYTHON: python, XA_CARD_BOSS_PLAYWRIGHT: playwright } = process.env
+const { PILOT_CARD_BOSS_SOURCE: source, PILOT_CARD_BOSS_EVIDENCE: evidence,
+  PILOT_CARD_BOSS_PYTHON: python, PILOT_CARD_BOSS_PLAYWRIGHT: playwright } = process.env
 assert.ok(source && evidence && python && playwright, 'Supply the isolated source, fixture, Python and Playwright paths')
 const { chromium, request } = require(playwright)
 const { expect } = require(playwright + '/test')
-const hosts = { 'sl.xa.localhost': 'shenglang', 'xa.xa.localhost': 'xinan' }
-const left = 'sl.xa.localhost', right = 'xa.xa.localhost'
+const hosts = { 'sl.pilot.localhost': 'shenglang', 'xa.pilot.localhost': 'xinan' }
+const left = 'sl.pilot.localhost', right = 'xa.pilot.localhost'
 const cardsPath = '/api/wallet/store-cards/'
 const detailPath = `${cardsPath}74002/`
 const refreshPath = '/api/users/refresh/'
@@ -30,7 +30,7 @@ async function run() {
   const fixture = spawn(python, ['-u', path.join(evidence, 'fixture.py')], {
     cwd: path.join(source, 'services/backend'),
     env: { ...env, DJANGO_SETTINGS_MODULE: 'config.isolated_control_fast_test_settings',
-      PYTHONPATH: path.join(source, 'services/backend'), XA_CARD_BOSS_EVIDENCE: evidence },
+      PYTHONPATH: path.join(source, 'services/backend'), PILOT_CARD_BOSS_EVIDENCE: evidence },
   })
   const fixtureExit = once(fixture, 'close')
   const events = new Map(), pending = new Map()
@@ -60,14 +60,14 @@ async function run() {
     const allowedOrigins = new Set(Object.keys(hosts).map(origin))
     vite = spawn(process.execPath, [path.join(source, 'fronted/node_modules/vite/bin/vite.js'),
       '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
-      cwd: path.join(source, 'fronted/boss'), env: { ...env, XA_API_PROXY: 'http://127.0.0.1:1' },
+      cwd: path.join(source, 'fronted/boss'), env: { ...env, PILOT_API_PROXY: 'http://127.0.0.1:1' },
     })
     viteExit = once(vite, 'close')
     vite.stderr.on('data', chunk => process.stderr.write(chunk))
     await expect.poll(async () => (await fetch(`http://127.0.0.1:${port}/`).catch(() => null))?.status).toBe(200)
     backend = await request.newContext({ baseURL: `http://127.0.0.1:${apiPort}` })
     browser = await chromium.launch({ channel: 'chrome', headless: true,
-      args: ['--host-resolver-rules=MAP sl.xa.localhost 127.0.0.1, MAP xa.xa.localhost 127.0.0.1'] })
+      args: ['--host-resolver-rules=MAP sl.pilot.localhost 127.0.0.1, MAP xa.pilot.localhost 127.0.0.1'] })
 
     const requests = [], pageErrors = [], unexpectedWrites = []
     async function open(width, height, sessionByHost, displayFixture = false) {
@@ -76,7 +76,7 @@ async function run() {
       await context.routeWebSocket('**/*', socket => socket.close())
       await context.addInitScript(({ sessionByHost, hosts }) => {
         const session = sessionByHost[location.hostname]
-        if (session) localStorage.setItem(`xa:store:${hosts[location.hostname]}:xa:fronted:boss:session:v1`,
+        if (session) localStorage.setItem(`pilot:store:${hosts[location.hostname]}:pilot:fronted:boss:session:v1`,
           JSON.stringify({ ...session, sessionId: 'isolated-card-owner' }))
       }, { sessionByHost, hosts })
       await context.route('**/*', async route => {

@@ -59,7 +59,7 @@ class CrossEndOrderLifecycleTest(APITestCase):
 
     @override_settings(AUDITION_RECORDINGS_REQUIRED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
     def test_audition_assignment_cannot_be_self_rejected_but_can_be_completed(self):
-        media = self.enterContext(TemporaryDirectory(prefix='xa-order-lifecycle-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-order-lifecycle-'))
         self.enterContext(override_settings(MEDIA_ROOT=media))
         order, staff = self._create_visible_order()
 

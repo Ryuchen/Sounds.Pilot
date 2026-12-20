@@ -15,7 +15,7 @@ from orders.tests.test_release_flow import screenshot
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class DashboardClaimWorkflowTest(LiveServerTestCase):
     def test_counts_and_drilldown_follow_actual_delivery_state(self):
-        media = TemporaryDirectory(prefix='xa-dashboard-claim-')
+        media = TemporaryDirectory(prefix='pilot-dashboard-claim-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, provider = make_user(), make_provider(is_verified=True, deposit_mode='CASH')

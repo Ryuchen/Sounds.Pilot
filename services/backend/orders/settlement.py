@@ -1,26 +1,7 @@
-"""订单拆账计算。
-
-将一笔订单金额拆分为：陪玩实得 + 推荐人分佣 + 店铺留存。
-口径（金额单位均为内部账务单位整数，10 = 1 店币；不足部分由门店补资）：
-  - 百分比方式：平台抽成 = amount * commission_rate / 100
-  - 固定金额方式：平台抽成 = min(commission_fixed, amount)
-  - 陪玩实得   = amount - 平台抽成
-  - 推荐人分佣 = 实付 * inviter_commission_rate / 100
-  - 店铺留存   = max(实付 - 陪玩实得 - 推荐人分佣, 0)
-  - 店铺补资   = max(陪玩实得 + 推荐人分佣 - 实付, 0)
-
-多打手（双陪）口径：
-  订单实付先在打手之间**均分**得到各自结算基数（余数给靠前打手），
-  再由每个打手按**自己的**抽成规则从各自基数中计算实得。
-  绝不允许每个打手都以订单全额为基数，否则总流出 > 实付，平台净亏。
-
-    例：实付 1000，双陪，A 抽成 20%、B 抽成 30%
-        基数 A=500 B=500
-        实得 A=400 B=350，打手合计 750
-        推荐佣金按订单实付 1000 计算；余额不足时门店补资。
-"""
-
+"""原付款历史拆账及多人份额。新版本的计费基数和顺序由 payment_calculation 决定。"""
 from dataclasses import dataclass
+
+from .payment_calculation import _clamp_rate, compute_provider_income, distribute, historical_referral
 
 
 @dataclass(frozen=True)
@@ -71,20 +52,17 @@ def compute_split(
     commission_rate = _clamp_rate(commission_rate)
     inviter_commission_rate = _clamp_rate(inviter_commission_rate)
 
-    if commission_type == 'FIXED':
-        platform_cut = min(max(int(commission_fixed or 0), 0), amount)
-    else:
-        platform_cut = amount * commission_rate // 100
-    provider_income = amount - platform_cut
-    inviter_commission = (amount if referral_on_paid else platform_cut) * inviter_commission_rate // 100
-    shop_income = max(platform_cut - inviter_commission, 0)
+    provider_income = compute_provider_income(amount, commission_type, commission_rate, commission_fixed)
+    basis = amount if referral_on_paid else amount - provider_income
+    inviter_commission = historical_referral(basis, inviter_commission_rate)
+    cash = distribute(principal=amount, income=provider_income, referral=inviter_commission)
 
     return OrderSplit(
         commission_rate=commission_rate,
         provider_income=provider_income,
         inviter_commission=inviter_commission,
-        shop_income=shop_income,
-        funding_required=max(inviter_commission - platform_cut, 0),
+        shop_income=cash.shop,
+        funding_required=cash.required,
     )
 
 
@@ -100,21 +78,6 @@ def split_settlement_bases(amount, provider_count):
         return []
     base, remainder = divmod(amount, provider_count)
     return [base + (1 if idx < remainder else 0) for idx in range(provider_count)]
-
-
-def compute_provider_income(
-    settlement_base,
-    commission_type='PERCENT',
-    commission_rate=0,
-    commission_fixed=0,
-):
-    """按打手自己的抽成规则，从其结算基数中算出实得（向下取整，不超过基数）。"""
-    settlement_base = max(int(settlement_base or 0), 0)
-    if commission_type == 'FIXED':
-        cut = min(max(int(commission_fixed or 0), 0), settlement_base)
-    else:
-        cut = settlement_base * _clamp_rate(commission_rate) // 100
-    return settlement_base - cut
 
 
 def build_provider_shares(amount, provider_specs):
@@ -163,16 +126,16 @@ def aggregate_order_split(amount, shares, inviter_commission_rate=0, primary_rat
         raise SettlementError(
             f'打手实得合计 {total_provider_income} 超过订单实付 {amount}，拒绝拆账'
         )
-    platform_cut = amount - total_provider_income
-    inviter_commission = amount * _clamp_rate(inviter_commission_rate) // 100
+    inviter_commission = historical_referral(amount, _clamp_rate(inviter_commission_rate))
+    cash = distribute(principal=amount, income=total_provider_income, referral=inviter_commission)
     return OrderSplit(
         commission_rate=_clamp_rate(
             shares[0].commission_rate if shares else primary_rate
         ),
         provider_income=total_provider_income,
         inviter_commission=inviter_commission,
-        shop_income=max(platform_cut - inviter_commission, 0),
-        funding_required=max(inviter_commission - platform_cut, 0),
+        shop_income=cash.shop,
+        funding_required=cash.required,
     )
 
 
@@ -196,11 +159,3 @@ def assert_order_conserved(amount, provider_incomes, inviter_commission, shop_in
             f'分账超额：待入账合计 {total_out} 超过订单实付 {amount}，已阻断结算'
         )
     return total_out
-
-
-def _clamp_rate(rate):
-    try:
-        rate = int(rate)
-    except (TypeError, ValueError):
-        return 0
-    return min(max(rate, 0), 100)

@@ -30,12 +30,16 @@ def error_response(status, error_code, message, **extra):
     return json_response(error_payload(status, error_code, message, **extra), status)
 
 
-def json_response(payload, status=200):
-    """普通 JSON 响应：统一加不回缓存头。"""
-    response = Response(payload, status=status)
+def _no_store(response):
     response['Cache-Control'] = 'no-store'
     response['Pragma'] = 'no-cache'
     return response
+
+
+def json_response(payload, status=200):
+    """普通 JSON 响应：统一加不回缓存头。"""
+    response = Response(payload, status=status)
+    return _no_store(response)
 
 
 def django_error_response(status, error_code, message, **extra):
@@ -46,9 +50,7 @@ def django_error_response(status, error_code, message, **extra):
     这类位置要用 Django 自己的 `JsonResponse`，错误体仍走 `error_payload`。
     """
     response = JsonResponse(error_payload(status, error_code, message, **extra), status=status)
-    response['Cache-Control'] = 'no-store'
-    response['Pragma'] = 'no-cache'
-    return response
+    return _no_store(response)
 
 
 def error_from(exc):
@@ -112,5 +114,15 @@ class NoStoreCacheMixin:
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
-        response['Cache-Control'] = 'no-store'
+        return _no_store(response)
+
+
+class TransactionResponseMixin(NoStoreCacheMixin):
+    """Keep existing business codes and complete the trial JSON envelope."""
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        data = getattr(response, 'data', None)
+        if response.status_code in STATUS_ERROR_CODES and isinstance(data, dict) and 'msg' in data:
+            data.setdefault('errorCode', STATUS_ERROR_CODES[response.status_code])
         return response

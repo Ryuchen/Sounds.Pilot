@@ -1,5 +1,5 @@
 {
-  "name": "@xa/shared",
+  "name": "@pilot/shared",
   "version": "1.0.0",
   "private": true,
   "license": "UNLICENSED",
@@ -14,7 +14,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": { "@xa/money": "file:../../packages/money" },
+  "dependencies": { "@pilot/money": "file:../../packages/money" },
   "peerDependencies": { "react": "^19.0.0" },
   "devDependencies": { "@types/react": "^19.0.0" }
 }

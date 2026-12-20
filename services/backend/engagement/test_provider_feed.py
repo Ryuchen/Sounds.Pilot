@@ -37,7 +37,7 @@ class ProviderFeedDraftTests(TestCase):
         for store in cls.stores:
             with store_context(store):
                 cls.authors.append(ClubAccount.objects.create_account(
-                    id=7100, account_no='XA007100', account_type=ClubAccount.AccountType.PROVIDER,
+                    id=7100, account_no='PILOT007100', account_type=ClubAccount.AccountType.PROVIDER,
                     username='draft-author',
                 ))
 
@@ -206,7 +206,7 @@ class ProviderFeedDraftMySQLTests(TransactionTestCase):
         )
         with store_context(self.store):
             self.author = ClubAccount.objects.create_account(
-                username='feed-race-author', account_no='XA007300', account_type=ClubAccount.AccountType.PROVIDER,
+                username='feed-race-author', account_no='PILOT007300', account_type=ClubAccount.AccountType.PROVIDER,
             )
 
     def test_submit_waits_for_ban_to_commit_and_is_denied(self):

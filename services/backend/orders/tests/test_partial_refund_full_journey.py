@@ -120,7 +120,7 @@ class PartialRefundFullJourneyTest(APITestCase):
                     node, '--test', '--test-name-pattern=real provider refund response',
                     str(repo / 'scripts/fronted-order-contracts.test.mjs'),
                     str(repo / 'scripts/fronted-report-contracts.test.mjs'),
-                ], env={**os.environ, 'XA_REAL_PROVIDER_REFUND': json.dumps(
+                ], env={**os.environ, 'PILOT_REAL_PROVIDER_REFUND': json.dumps(
                     {'order': detail, 'report': row}, cls=DjangoJSONEncoder)},
                     text=True, encoding='utf-8', capture_output=True, timeout=20, cwd=repo)
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
@@ -313,7 +313,7 @@ class PartialRefundFullJourneyTest(APITestCase):
             self.fail('Node runtime required to check the provider wallet presentation')
         repo = Path(settings.BASE_DIR).parent.parent
         result = subprocess.run([node, '--test', str(repo / 'scripts/fronted-wallet-contracts.test.mjs')],
-            env={**os.environ, 'XA_REAL_WALLET_JSON': json.dumps(refunded_wallet, cls=DjangoJSONEncoder)},
+            env={**os.environ, 'PILOT_REAL_WALLET_JSON': json.dumps(refunded_wallet, cls=DjangoJSONEncoder)},
             text=True, encoding='utf-8', capture_output=True, timeout=30, cwd=repo)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         own = self.ok(self.client.get('/api/wallet/reports/'))

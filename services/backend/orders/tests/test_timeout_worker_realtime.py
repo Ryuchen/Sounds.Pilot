@@ -24,10 +24,10 @@ from site_messages.models import Message
 from wallet.models import Transaction, Wallet
 
 
-@skipUnless(os.environ.get('XA_ORDER_TIMEOUT_REALTIME_TEST') == '1', 'Requires isolated Redis and Celery')
+@skipUnless(os.environ.get('PILOT_ORDER_TIMEOUT_REALTIME_TEST') == '1', 'Requires isolated Redis and Celery')
 class TimeoutWorkerRealtimeTest(APITransactionTestCase):
     def test_team_applicants_receive_worker_cancellation(self):
-        self.assertEqual(connection.settings_dict['NAME'], os.environ.get('XA_ASGI_NETWORK_TEST_DB'))
+        self.assertEqual(connection.settings_dict['NAME'], os.environ.get('PILOT_ASGI_NETWORK_TEST_DB'))
         users = [make_user(), make_provider(), make_provider(), make_user()]
         accounts = [get_or_create_account_for_legacy_user(user) for user in users]
         for user, account in zip(users, accounts):
@@ -105,7 +105,7 @@ class TimeoutWorkerRealtimeTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.filter(order_id=order_id, tx_type='REFUND').count(), 1)
 
     def test_worker_refund_and_socket_notification_cross_process(self):
-        self.assertEqual(connection.settings_dict['NAME'], os.environ.get('XA_ASGI_NETWORK_TEST_DB'))
+        self.assertEqual(connection.settings_dict['NAME'], os.environ.get('PILOT_ASGI_NETWORK_TEST_DB'))
         boss, other = make_user(), make_user()
         boss_account = get_or_create_account_for_legacy_user(boss)
         other_account = get_or_create_account_for_legacy_user(other)

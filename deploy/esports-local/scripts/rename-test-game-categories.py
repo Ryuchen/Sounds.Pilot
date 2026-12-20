@@ -18,7 +18,7 @@ from django.utils import timezone
 from orders.models import GameCategory, ServiceItem, Order, Reservation
 from users.qualifications import context_label
 
-EXPECTED = {'default': 'xa_test_fronted_acceptance_20261104', 'store_b': 'xa_test_store_preview_b_20261104'}
+EXPECTED = {'default': 'pilot_test_fronted_acceptance_20261104', 'store_b': 'pilot_test_store_preview_b_20261104'}
 TARGETS = ['三角洲行动', '无畏契约', '英雄联盟', '永劫无间', 'STEAM']
 for alias, database in EXPECTED.items():
     config = settings.DATABASES[alias]

@@ -55,7 +55,7 @@ class TimeoutCustomerNoticeTest(APITransactionTestCase):
         detail = self.client.get(f'/api/orders/orders/{order_id}/').data['data']
         self.assertEqual((detail['status'], detail['payment_status']), ('CANCELLED', 'REFUNDED'))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '超时客户通知被客服安排能力闸门/付款来源快照拦截属正式契约深水区（18-盘点 派单/超时待联调）；最终联调启用')
     def test_task_and_command_each_record_once_after_wallet_refund(self):
         task_order = self.create_paid('PUBLIC')
@@ -86,7 +86,7 @@ class TimeoutCustomerNoticeTest(APITransactionTestCase):
         detail = self.client.get(f'/api/orders/orders/{order.pk}/').data['data']
         self.assertEqual((detail['status'], detail['payment_status']), ('CANCELLED', 'UNPAID'))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '超时客户通知被客服安排能力闸门/付款来源快照拦截属正式契约深水区（18-盘点 派单/超时待联调）；最终联调启用')
     def test_new_pending_deadline_is_not_announced_as_cancelled(self):
         order_id = self.create_paid('STAFF')

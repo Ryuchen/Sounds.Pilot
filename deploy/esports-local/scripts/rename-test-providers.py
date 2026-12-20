@@ -22,8 +22,8 @@ from club_accounts.models import ClubAccount
 from orders.models import Order, OrderProvider, Reservation
 
 EXPECTED = {
-    'default': 'xa_test_fronted_acceptance_20261104',
-    'store_b': 'xa_test_store_preview_b_20261104',
+    'default': 'pilot_test_fronted_acceptance_20261104',
+    'store_b': 'pilot_test_store_preview_b_20261104',
 }
 SHORT_NAMES = [
     '林曦', '苏航', '顾言', '周砚', '叶舟', '知夏', '洛宁', '予安',

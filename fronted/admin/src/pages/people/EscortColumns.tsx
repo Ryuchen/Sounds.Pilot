@@ -1,4 +1,4 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { Status, type Column, type Row } from "@/components/business"
 import { DataValue } from "@/components/page-data-state"
 import { Badge } from "@/components/ui/badge"

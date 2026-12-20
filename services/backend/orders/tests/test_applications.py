@@ -208,7 +208,7 @@ class ApplicationTest(APITestCase):
             from django.core.management.base import CommandError
             with self.assertRaises(CommandError):
                 call_command('seed_virtual_providers',output=str(output),plan=str(plan))
-            expected=[{'username':f'xa_virtual_{n+1:03d}','password':f'local-test-pass-{n+1:03d}'} for n in range(100)]
+            expected=[{'username':f'pilot_virtual_{n+1:03d}','password':f'local-test-pass-{n+1:03d}'} for n in range(100)]
             plan.write_text(json.dumps(expected),encoding='utf-8')
             call_command('seed_virtual_providers',output=str(output),plan=str(plan))
             rows=json.loads(output.read_text(encoding='utf-8'))
@@ -219,9 +219,9 @@ class ApplicationTest(APITestCase):
                 combos[row['level'],row['pass_tier']]=combos.get((row['level'],row['pass_tier']),0)+1
             self.assertEqual(len(combos),25);self.assertEqual(set(combos.values()),{4})
             a=ClubAccount.objects.get(pk=rows[0]['id']);self.assertTrue(a.check_password(rows[0]['password']))
-            self.assertEqual(Wallet.objects.filter(account__username__startswith='xa_virtual_').count(),100)
-            self.assertFalse(Wallet.objects.filter(account__username__startswith='xa_virtual_').exclude(balance=0).exists())
-            self.assertEqual(EscortProfile.objects.filter(account__username__startswith='xa_virtual_',deposit_mode='EARNINGS',deposit_paid=0).count(),100)
+            self.assertEqual(Wallet.objects.filter(account__username__startswith='pilot_virtual_').count(),100)
+            self.assertFalse(Wallet.objects.filter(account__username__startswith='pilot_virtual_').exclude(balance=0).exists())
+            self.assertEqual(EscortProfile.objects.filter(account__username__startswith='pilot_virtual_',deposit_mode='EARNINGS',deposit_paid=0).count(),100)
             content=output.read_text(encoding='utf-8');call_command('seed_virtual_providers',output=str(output));self.assertEqual(content,output.read_text(encoding='utf-8'))
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',

@@ -477,7 +477,8 @@ def verify_execution(execution, *, team_period_end=None, waiver_receipt_read=Fal
         raise ValidationError('协商退款分摊记录不完整')
     burden_base = convert_coin_units(refund.amount, LEGACY_COIN_UNITS, burden_units)
     rounding = convert_coin_units(execution.rounding_to_store_units, LEGACY_COIN_UNITS, burden_units)
-    if (sum(row.burden for row in rows) - burden_base != rounding
+    shop_return = (proposal.precise_basis or {}).get('refund_split', {}).get('shop_return', 0)
+    if (sum(row.burden for row in rows) + shop_return - burden_base != rounding
             or refund.recovered_coin_units_per_coin != burden_units
             or refund.recovered_amount != sum(row.wallet_deduction + row.deposit_deduction for row in rows)):
         raise ValidationError('协商退款分摊或追回合计异常')

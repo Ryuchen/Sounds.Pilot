@@ -1,6 +1,6 @@
 {
   "run": "XA-PARTIAL-REFUND-20261020-68af85",
-  "unit": "raw ledger integer; 10=1 XA coin; 100=1 RMB",
+  "unit": "raw ledger integer; 10=1 store coin; 100=1 RMB",
   "stages": [
     {
       "stage": "before-settlement",

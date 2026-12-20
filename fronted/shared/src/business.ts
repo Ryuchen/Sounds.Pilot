@@ -3,7 +3,7 @@ import { createApiClient } from "./client.ts";
 import { randomUuid } from "./ids.ts";
 import { getSession, sessionChangedError, type Role } from "./session.ts";
 import { getStoreSlug } from "./store.ts";
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatXaCoin, formatRmbFen } from "@xa/money";
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatPilotCoin, formatRmbFen } from "@pilot/money";
 import { orderStatusText } from "./order-lifecycle.ts";
 
 export type BusinessRecord = Record<string, any>;
@@ -23,10 +23,10 @@ export function couponPresentation(coupon: BusinessRecord) {
           ? "领取优惠券"
           : coupon.unavailable_reason || "暂不可领取",
     thresholdText: coupon.threshold
-      ? `${coupon.discount_type === "RATE" ? "原价满" : "比例优惠后满"} ${formatXaCoin(Number(coupon.threshold), units)} ${coinUnit()}`
+      ? `${coupon.discount_type === "RATE" ? "原价满" : "比例优惠后满"} ${formatPilotCoin(Number(coupon.threshold), units)} ${coinUnit()}`
       : "无门槛",
     maxDiscountText: coupon.max_discount
-      ? `${formatXaCoin(Number(coupon.max_discount), units)} ${coinUnit()}`
+      ? `${formatPilotCoin(Number(coupon.max_discount), units)} ${coinUnit()}`
       : undefined,
     benefitText:
       coupon.discount_type === "QUALIFICATION"
@@ -35,7 +35,7 @@ export function couponPresentation(coupon: BusinessRecord) {
           ? coupon.discount_rate === 0
             ? "赠送服务券"
             : coupon.discount_rate / 10 + " 折"
-          : formatXaCoin(Number(coupon.amount || 0), units) + coinText(" 浪花"),
+          : formatPilotCoin(Number(coupon.amount || 0), units) + coinText(" 浪花"),
     rateNotice:
       coupon.discount_type === "RATE" && coupon.scope === "ALL"
         ? "与 VIP 折扣取优，不叠加。"
@@ -352,7 +352,7 @@ export function refundRoundingText(amount: unknown, units: unknown): string | nu
   if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 0 ||
       (units !== COIN_UNIT && units !== HUNDREDTH_COIN_UNIT)) return "待核对";
   const unit = coinUnit();
-  const whole = `${formatXaCoin(amount, units)} ${unit}`;
+  const whole = `${formatPilotCoin(amount, units)} ${unit}`;
   return amount > 0 && amount < units ? `${whole}（不足 1 ${unit}）` : whole;
 }
 
@@ -1036,11 +1036,11 @@ export function chatPendingKey(role: Role): string {
   if (!account) throw new Error("请先登录后核对原消息");
   const suffix =
     role === "boss"
-      ? `xa:boss:web:chat:pending:${account}`
+      ? `pilot:boss:web:chat:pending:${account}`
       : role === "provider"
-        ? `xa:provider:chat-pending:${account}`
-        : `xa:fronted:admin:chat-pending:${account}`;
-  return `xa:store:${getStoreSlug()}:${suffix}`;
+        ? `pilot:provider:chat-pending:${account}`
+        : `pilot:fronted:admin:chat-pending:${account}`;
+  return `pilot:store:${getStoreSlug()}:${suffix}`;
 }
 
 export function providerChatScope(params: URLSearchParams): string {
@@ -1050,7 +1050,7 @@ export function providerChatScope(params: URLSearchParams): string {
 export function chatDraftKey(role: "boss" | "provider", scope: string): string {
   const account = getSession(role).user?.id;
   if (!account) throw new Error("请先登录后恢复草稿");
-  return `xa:store:${getStoreSlug()}:${role === "boss" ? `xa:boss:web:chat:draft:${account}:${scope || "general"}` : `xa:provider:chat-draft:${account}:${scope}`}`;
+  return `pilot:store:${getStoreSlug()}:${role === "boss" ? `pilot:boss:web:chat:draft:${account}:${scope || "general"}` : `pilot:provider:chat-draft:${account}:${scope}`}`;
 }
 export function readChatDraft(
   role: "boss" | "provider",

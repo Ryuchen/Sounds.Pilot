@@ -50,7 +50,7 @@ def enroll(token, data):
             challenge = PlatformOtpEnrollment.objects.create(account=account, session_id=session_id,
                 security_version=account.security_version, secret_ciphertext=encrypt_secret(secret),
                 expires_at=now+timedelta(minutes=10))
-            issuer = 'XA Esports'
+            issuer = 'Pilot Esports'
             label = f'{issuer}:platform:{account.username}'
             uri = 'otpauth://totp/'+quote(label, safe='')+'?'+urlencode({
                 'secret': secret, 'issuer': issuer, 'algorithm': 'SHA1', 'digits': 6, 'period': 30})

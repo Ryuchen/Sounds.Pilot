@@ -21,7 +21,7 @@ from users.models import ProviderQualification
                    CELERY_TASK_ALWAYS_EAGER=False)
 class NativeCheckoutServiceRefreshTest(LiveServerTestCase):
     def _gate(self):
-        if os.environ.get('XA_CHECKOUT_SERVICE_REFRESH') != '1':
+        if os.environ.get('PILOT_CHECKOUT_SERVICE_REFRESH') != '1':
             self.skipTest('Requires isolated checkout acceptance (env gate)')
 
     def _fund(self, account, balance, key):

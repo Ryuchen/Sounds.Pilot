@@ -129,7 +129,7 @@ class CapacityConfigurationTest(APITestCase):
         self.assertFalse(boss.get(f'/api/users/escorts/{self.accounts[self.provider.pk].pk}/',
                                   {'service_item': self.service.pk}).data['data']['can_order'])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '池内订单抢单须正式入池快照（raw 订单无快照）＋产能配置联动（18-盘点客服安排抢单）；最终联调启用')
     def test_new_limit_applies_to_pool_and_existing_orders_remain(self):
         self.assertEqual(self.configure(1).data['code'], 0)
@@ -145,7 +145,7 @@ class CapacityConfigurationTest(APITestCase):
         active.refresh_from_db(); waiting.refresh_from_db()
         self.assertEqual((active.status, waiting.status), ('IN_SERVICE', 'GRABBED'))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '未来预约不占产能须本人录音资格＋正式入池快照抢单（18-盘点客服安排抢单/试音录音）；最终联调启用')
     def test_future_booking_does_not_make_candidate_look_full(self):
         self.assertEqual(self.configure(1).data['code'], 0)

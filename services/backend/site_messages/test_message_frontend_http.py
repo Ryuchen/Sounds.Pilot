@@ -15,7 +15,7 @@ from site_messages.models import Message
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class MessageFrontendHTTPTest(LiveServerTestCase):
-    @skipUnless(os.environ.get('XA_NATIVE_PRESENTATION') == '1',
+    @skipUnless(os.environ.get('PILOT_NATIVE_PRESENTATION') == '1',
                 '消息前端真实HTTP翻页/账号隔离属正式契约深水区（18-盘点 消息前端待联调）；最终联调启用')
     def test_return_to_older_messages_refresh_and_account_isolation(self):
         first = make_provider(display_name='消息验收一')

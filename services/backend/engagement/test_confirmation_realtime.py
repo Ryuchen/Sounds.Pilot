@@ -210,7 +210,7 @@ class ConfirmationRealtimeTest(TransactionTestCase):
                     settled_at=self.now if settled else None)
                 DirectPaymentIntent.objects.create(order=order, account=self.boss_account,
                     client_request_id=f'direct-realtime-{index}', request_fingerprint='x'*64,
-                    merchant_order_no=f'XA-realtime-{index}', appid='wx-test', mchid='mch-test',
+                    merchant_order_no=f'PILOT-realtime-{index}', appid='wx-test', mchid='mch-test',
                     openid='test-openid', amount_fen=order.amount, status=status,
                     transaction_id=f'tx-realtime-{index}', paid_at=self.now,
                     payer_total_fen=order.amount, payer_currency='CNY')

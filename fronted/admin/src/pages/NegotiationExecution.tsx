@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { ApiError, COIN_UNIT, HUNDREDTH_COIN_UNIT, coinUnit, formatMoney, getSession, getStoreSlug, readFundMarker, updateFundMarker } from "@xa/shared"
+import { ApiError, COIN_UNIT, HUNDREDTH_COIN_UNIT, coinUnit, formatMoney, getSession, getStoreSlug, readFundMarker, updateFundMarker } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Feedback, MutationDialog, useLoad, type Row } from "@/components/business"
 import { request, requestId } from "@/api/request"
@@ -10,7 +10,7 @@ import { toast } from "sonner"
 
 const path = (id: number) => `/aftersales/${id}/negotiation-execution/`
 function storageKey(id: number) {
-  return `xa:negotiation-refund:${getStoreSlug()}:${getSession("admin").user?.id}:${id}`
+  return `pilot:negotiation-refund:${getStoreSlug()}:${getSession("admin").user?.id}:${id}`
 }
 function readIntent(key: string): NegotiationIntent | "invalid" | null {
   try {

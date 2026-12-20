@@ -47,7 +47,7 @@ def private_redis():
     with socket.socket() as reservation:
         reservation.bind(('127.0.0.1', 0))
         port = reservation.getsockname()[1]
-    with TemporaryDirectory(prefix='xa-group-worker-') as directory:
+    with TemporaryDirectory(prefix='pilot-group-worker-') as directory:
         process = subprocess.Popen([executable, '--bind', '127.0.0.1', '--port', str(port),
             '--save', '', '--appendonly', 'no', '--dir', directory, '--daemonize', 'no'],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
@@ -75,7 +75,7 @@ def private_redis():
                     process.wait(timeout=5)
 
 
-@skipUnless(settings.SETTINGS_MODULE == 'config.test_settings' and os.environ.get('XA_GROUP_CAMPAIGN_WORKER_TEST') == '1',
+@skipUnless(settings.SETTINGS_MODULE == 'config.test_settings' and os.environ.get('PILOT_GROUP_CAMPAIGN_WORKER_TEST') == '1',
             'requires explicitly opted-in SQLite and a private loopback Redis')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CHANNEL_LAYERS={'default': {'BACKEND': 'stores.channels.StoreChannelLayer'}},
@@ -90,7 +90,7 @@ class GroupCampaignWorkerTests(TransactionTestCase):
             self.assertTrue(connections[alias].creation.is_in_memory_db(connections[alias].settings_dict['NAME']))
         self.assertFalse(os.environ.get('TEST_BROKER'))
         self.port, self.redis = self.enterContext(private_redis())
-        self.queue = 'xa_group_campaign_worker_' + uuid4().hex
+        self.queue = 'pilot_group_campaign_worker_' + uuid4().hex
         self.prefix = self.queue + ':'
         broker_url = f'redis://127.0.0.1:{self.port}/0'
         backend_url = f'redis://127.0.0.1:{self.port}/1'
@@ -195,7 +195,7 @@ class GroupCampaignWorkerTests(TransactionTestCase):
             self.assertEqual((second_message.recipient_account_id, second_message.title),
                              (second_account.pk, second_activity.title))
             self.assertEqual(second_batch.recipients.get().message_id, second_message.pk)
-        print(f'XA group worker redis={self.port} published={self.published} '
+        print(f'Pilot group worker redis={self.port} published={self.published} '
               f'same_receipt={first_receipt} messages={first.slug}:{first_message.pk},{second.slug}:{second_message.pk}',
               flush=True)
 
@@ -249,5 +249,5 @@ class GroupCampaignWorkerTests(TransactionTestCase):
                 completed = batch.recipients.get()
                 self.assertEqual((completed.pk, completed.message_id, completed.last_error), (receipt.pk, message.pk, ''))
                 self.assertIsNotNone(completed.completed_at)
-        print(f'XA group worker redis={self.port} store={store.slug} batch={batch.pk} receipt={receipt.pk} '
+        print(f'Pilot group worker redis={self.port} store={store.slug} batch={batch.pk} receipt={receipt.pk} '
               f'message={message.pk} first={first_task} beat={beat_task} retry={retry_task} replay={replay_task}', flush=True)

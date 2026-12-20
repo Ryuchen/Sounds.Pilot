@@ -32,8 +32,8 @@ import stores.platform_withdrawals as platform_withdrawals  # noqa: E402
 from wallet.models import SystemConfig, Transaction, Wallet, WithdrawRequest, WithdrawalPlatformEvent  # noqa: E402
 from wallet.services import get_wallet  # noqa: E402
 
-stores = {'shenglang': ('default', 'xa_test_fronted_acceptance_20261104', 'sl.esports.club'),
-          'xinan': ('store_b', 'xa_test_store_preview_b_20261104', 'xa.esports.club')}
+stores = {'shenglang': ('default', 'pilot_test_fronted_acceptance_20261104', 'sl.esports.club'),
+          'xinan': ('store_b', 'pilot_test_store_preview_b_20261104', 'xa.esports.club')}
 if len(sys.argv) != 2 or sys.argv[1] not in stores:
     raise SystemExit('Expected store: shenglang or xinan')
 slug = sys.argv[1]

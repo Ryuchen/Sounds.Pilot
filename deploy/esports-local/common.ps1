@@ -129,5 +129,5 @@ function Initialize-DevEnv {
     [IO.Directory]::CreateDirectory($cache) | Out-Null
     $linuxCache = ((& wsl.exe -d $script:DevSettings.distribution -u root --exec wslpath -a -u $cache.Replace('\','/')) -join '').Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the local read-only npm cache in WSL.' }
-    @('XA_NODE_IMAGE=node:22-slim', 'XA_NGINX_IMAGE=nginx:alpine', 'XA_NPM_PROXY=', "XA_NPM_CACHE_HOST=$linuxCache") | Set-Content -LiteralPath $envFile -Encoding utf8NoBOM
+    @('PILOT_NODE_IMAGE=node:22-slim', 'PILOT_NGINX_IMAGE=nginx:alpine', 'PILOT_NPM_PROXY=', "PILOT_NPM_CACHE_HOST=$linuxCache") | Set-Content -LiteralPath $envFile -Encoding utf8NoBOM
 }

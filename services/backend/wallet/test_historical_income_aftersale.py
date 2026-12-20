@@ -61,7 +61,7 @@ class HistoricalIncomeAftersaleFixture:
         self.now = timezone.now()+timedelta(hours=73)
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '历史冻结收入须先经正式报单结算链双陪逐人入账（settle_order 凭证/份额/分账守恒，18-盘点订单售后资金组合）；最终联调启用')
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class HistoricalIncomeAftersaleTest(HistoricalIncomeAftersaleFixture, TestCase):
@@ -161,7 +161,7 @@ class HistoricalIncomeAftersaleTest(HistoricalIncomeAftersaleFixture, TestCase):
                                                    released_at__isnull=False).exists())
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '历史冻结收入须先经正式报单结算链双陪逐人入账（settle_order 凭证/份额/分账守恒，18-盘点订单售后资金组合）；最终联调启用')
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 @skipUnlessDBFeature('has_select_for_update')
@@ -256,7 +256,7 @@ class HistoricalIncomeAftersaleRaceTest(HistoricalIncomeAftersaleFixture, Transa
         self.assertIsNone(hold.released_at)
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '历史冻结收入须先经正式报单结算链双陪逐人入账（settle_order 凭证/份额/分账守恒，18-盘点订单售后资金组合）；最终联调启用')
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)

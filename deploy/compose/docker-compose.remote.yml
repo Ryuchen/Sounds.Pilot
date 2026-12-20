@@ -1,22 +1,24 @@
+name: pilot-release
+
 # 单机远端部署编排（不挂载源码、不暴露数据库和 Redis）。
 # 从仓库根目录指定私有环境文件和本 Compose 文件；正式发布使用 deploy/deploy-release.sh。
 
 x-backend: &backend
   build:
     context: ../../services/backend
-  image: ${DOCKERHUB_NAMESPACE:-ryuchen}/xa-backend:${XA_IMAGE_TAG:-latest}
+  image: ${DOCKERHUB_NAMESPACE:-ryuchen}/pilot-backend:${PILOT_IMAGE_TAG:-latest}
   init: true
   restart: unless-stopped
   environment:
-    XA_STORE_DATABASES: ${XA_STORE_DATABASES:-}
-    XA_STORE_INTEGRATIONS: ${XA_STORE_INTEGRATIONS:-}
-    XA_ISOLATED_CONTROL_PLANE: ${XA_ISOLATED_CONTROL_PLANE:-true}
+    PILOT_STORE_DATABASES: ${PILOT_STORE_DATABASES:-}
+    PILOT_STORE_INTEGRATIONS: ${PILOT_STORE_INTEGRATIONS:-}
+    PILOT_ISOLATED_CONTROL_PLANE: ${PILOT_ISOLATED_CONTROL_PLANE:-true}
     DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
     DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required}
     DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?DJANGO_ALLOWED_HOSTS is required}
     CORS_ALLOW_ALL_ORIGINS: ${CORS_ALLOW_ALL_ORIGINS:-false}
     CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
-    MYSQL_DATABASE: ${MYSQL_DATABASE:-xa_db}
+    MYSQL_DATABASE: ${MYSQL_DATABASE:-pilot_db}
     MYSQL_USER: ${MYSQL_USER:-root}
     MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
     MYSQL_HOST: db
@@ -60,7 +62,7 @@ services:
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-xa_db}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pilot_db}
     volumes:
       - mysql_data:/var/lib/mysql
     command: --default-authentication-plugin=mysql_native_password
@@ -125,8 +127,8 @@ services:
       context: ../..
       dockerfile: deploy/images/frontend/Dockerfile
       args:
-        XA_APP: provider
-    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/xa-provider-h5:${XA_IMAGE_TAG:-latest}
+        PILOT_APP: provider
+    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/pilot-provider-h5:${PILOT_IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       BACKEND_ORIGIN: http://web:8000
@@ -141,8 +143,8 @@ services:
       context: ../..
       dockerfile: deploy/images/frontend/Dockerfile
       args:
-        XA_APP: admin
-    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/xa-admin-web:${XA_IMAGE_TAG:-latest}
+        PILOT_APP: admin
+    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/pilot-admin-web:${PILOT_IMAGE_TAG:-latest}
     restart: unless-stopped
     environment:
       BACKEND_ORIGIN: http://web:8000
@@ -157,8 +159,8 @@ services:
       context: ../..
       dockerfile: deploy/images/frontend/Dockerfile
       args:
-        XA_APP: boss
-    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/xa-boss-web:${XA_IMAGE_TAG:-latest}
+        PILOT_APP: boss
+    image: ${DOCKERHUB_NAMESPACE:-ryuchen}/pilot-boss-web:${PILOT_IMAGE_TAG:-latest}
     restart: unless-stopped
     depends_on:
       web:

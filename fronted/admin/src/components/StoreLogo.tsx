@@ -1,4 +1,4 @@
-import { storeBrandLogo, type StoreInfo } from "@xa/shared"
+import { storeBrandLogo, type StoreInfo } from "@pilot/shared"
 
 export function StoreLogo({ store, className = "size-10" }: { store: Pick<StoreInfo, "name" | "slug" | "logo_url">; className?: string }) {
   return <img

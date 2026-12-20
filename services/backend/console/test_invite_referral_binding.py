@@ -217,8 +217,8 @@ class InviteReferralStoreTests(TestCase):
         actors = []
         for store, host in ((first, FIRST_HOST), (second, SECOND_HOST)):
             with store_context(store):
-                inviter = _boss(f'{store.slug}-inviter', pk=817005, account_no='XA817005')
-                owner = _boss(f'{store.slug}-owner', pk=817006, account_no='XA817006')
+                inviter = _boss(f'{store.slug}-inviter', pk=817005, account_no='PILOT817005')
+                owner = _boss(f'{store.slug}-owner', pk=817006, account_no='PILOT817006')
                 staff, _, _ = _staff('user:edit')
                 actors.append((owner, staff, _client(inviter, host)))
         first_owner, first_staff, first_sharer = actors[0]

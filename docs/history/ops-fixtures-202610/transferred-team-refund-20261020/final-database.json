@@ -6,7 +6,7 @@
   "read_only_transaction": true,
   "snapshot_isolation": "REPEATABLE READ",
   "secrets_in_report": false,
-  "money_unit": "raw ledger integer: 10 = 1 XA coin; 100 = 1 RMB",
+  "money_unit": "raw ledger integer: 10 = 1 store coin; 100 = 1 RMB",
   "boss": {
     "account_id": 1155,
     "balance_raw": 14000,

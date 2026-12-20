@@ -1,6 +1,6 @@
 {
   "run": "XA-FIXED-MULTI-TRANSFERRED-TEAM-20261020-48c176",
-  "unit": "10 raw = 1 XA coin",
+  "unit": "10 raw = 1 store coin",
   "stages": [
     {
       "stage": "before-settlement",

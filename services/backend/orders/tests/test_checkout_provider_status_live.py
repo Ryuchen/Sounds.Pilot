@@ -18,13 +18,13 @@ from engagement.models import ConsumptionConfirmation
 from engagement.tasks import confirm_due_consumption
 
 
-@skipUnless(os.environ.get('XA_CHECKOUT_PROVIDER_LIVE') == '1', 'Requires isolated HTTP and Node')
+@skipUnless(os.environ.get('PILOT_CHECKOUT_PROVIDER_LIVE') == '1', 'Requires isolated HTTP and Node')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False, REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
 class CheckoutProviderStatusLiveTest(LiveServerTestCase):
     def test_double_checkout_replaces_offline_companion_and_creates_one_order(self):
-        media = tempfile.TemporaryDirectory(prefix='xa-double-replacement-evidence-')
+        media = tempfile.TemporaryDirectory(prefix='pilot-double-replacement-evidence-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss = make_user()
@@ -171,7 +171,7 @@ class CheckoutProviderStatusLiveTest(LiveServerTestCase):
     def test_double_income_freeze_and_release_visible_in_provider_wallets(self):
         from wallet.income import release_due_income
         from wallet.models import IncomeHold, SystemConfig
-        media = tempfile.TemporaryDirectory(prefix='xa-double-income-evidence-')
+        media = tempfile.TemporaryDirectory(prefix='pilot-double-income-evidence-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         SystemConfig.objects.create(key='club_income_rules_enabled', value='1')
@@ -284,7 +284,7 @@ class CheckoutProviderStatusLiveTest(LiveServerTestCase):
         self.assertTrue(any(row['order'] == order.pk and row['username'] == providers[0].username for row in legacy_rows))
 
     def test_customer_wallet_opens_recharge_history_at_mobile_width(self):
-        media = tempfile.TemporaryDirectory(prefix='xa-recharge-identity-')
+        media = tempfile.TemporaryDirectory(prefix='pilot-recharge-identity-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name, REQUIRE_RECHARGE_PROOF=True))
         boss = make_user()

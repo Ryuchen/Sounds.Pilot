@@ -502,6 +502,11 @@ def record_after_refund(refund):
 
 
 def fee_after_refunds(fee):
+    from .platform_service_fee_evidence import accrued_amount
+
+    if fee.card_payment_id:
+        amount = accrued_amount(fee)
+        return amount, None if amount is not None else fee.review_reason or 'CARD_EVIDENCE_UNVERIFIED'
     if (not fee.addon_settlement_id and fee.status == PlatformServiceFeeAccrual.Status.NOT_DUE
             and fee.payment.order_id is None):
         # A fully refunded addon has no payout row. The order detail verifies
@@ -512,7 +517,6 @@ def fee_after_refunds(fee):
         return fee_for_settled_points(fee)
     if fee.status == PlatformServiceFeeAccrual.Status.REVIEW:
         return None, fee.review_reason or None
-    from .platform_service_fee_evidence import accrued_amount
 
     try:
         original_fee = accrued_amount(fee)

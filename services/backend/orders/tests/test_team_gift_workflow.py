@@ -18,7 +18,7 @@ from wallet.models import Wallet
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class TeamGiftWorkflowTest(LiveServerTestCase):
     def test_boss_selects_one_recipient_and_only_that_provider_receives_gift_income(self):
-        media = TemporaryDirectory(prefix='xa-team-gift-')
+        media = TemporaryDirectory(prefix='pilot-team-gift-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss = make_user()

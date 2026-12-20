@@ -1,17 +1,17 @@
-import { readChatPending, saveChatPending, clearChatPending } from "@xa/shared"
+import { readChatPending, saveChatPending, clearChatPending } from "@pilot/shared"
 import {
   providerMessageDestination,
   deliverChatMessage,
   lookupChatMessage,
   mayMarkMessagesRead,
-} from "@xa/shared"
+} from "@pilot/shared"
 import {
   providerChatScope,
   readChatDraft,
   saveChatDraft,
   clearChatDraft,
   removeProviderChatContext,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import {
@@ -34,7 +34,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Skeleton } from "@xa/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 import { Textarea } from "@/components/ui/textarea"
 import {
   Panel,

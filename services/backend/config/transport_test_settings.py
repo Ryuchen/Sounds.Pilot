@@ -5,11 +5,11 @@ from .asgi_network_test_settings import *  # noqa: F403
 from .test_isolation import require_loopback_redis_url, store_redis_channel_layers
 
 _redis_url = require_loopback_redis_url(
-    'XA_REPAIR_TRANSPORT_REDIS_URL',
+    'PILOT_REPAIR_TRANSPORT_REDIS_URL',
     'Transport checks require a password-protected disposable loopback Redis and test prefix',
 )
-_prefix = os.environ.get('XA_REPAIR_TRANSPORT_PREFIX', '')
-if not _prefix.startswith('xa_repair_transport_'):
+_prefix = os.environ.get('PILOT_REPAIR_TRANSPORT_PREFIX', '')
+if not _prefix.startswith('pilot_repair_transport_'):
     raise RuntimeError('Transport checks require a password-protected disposable loopback Redis and test prefix')
 
 CELERY_BROKER_URL = _redis_url

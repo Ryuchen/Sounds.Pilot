@@ -32,7 +32,7 @@ class VipClaimQueueRealtimeTest(APITransactionTestCase):
     finish = flow.ReleaseFlowTest.finish
     settle_after_window = flow.ReleaseFlowTest.settle_after_window
 
-    @skipUnless(os.environ.get('XA_VIP_BENEFIT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
                 'VIP 权益退款与新服务实时刷新属 VIP 权益正式契约深水区（18-盘点 VIP 权益待联调）；最终联调启用')
     def test_refund_and_new_service_refresh_existing_vip_entitlement(self):
         reward = RewardItem.objects.create(code='vip-queue-live', name='会员交付权益', kind='SERVICE', in_shop=False)

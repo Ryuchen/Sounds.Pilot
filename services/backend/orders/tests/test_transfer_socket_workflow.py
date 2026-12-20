@@ -25,7 +25,7 @@ class TransferSocketWorkflowTest(APITransactionTestCase):
     ok = flow.ReleaseFlowTest.ok
     recharge = flow.ReleaseFlowTest.recharge
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '转单 socket 工作流被陪玩押金/多人抢单能力闸门拦截属正式契约深水区（18-盘点 转单/派单/押金待联调）；最终联调启用')
     def test_legacy_transferred_provider_can_view_own_retained_share(self):
         teammate = make_provider(display_name='留队陪玩')
@@ -77,7 +77,7 @@ class TransferSocketWorkflowTest(APITransactionTestCase):
         rows = self.ok(self.client.get('/api/orders/orders/', {'status': 'in_progress'}))
         self.assertFalse(any(row['id'] == order_id for row in rows))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '转单 socket 工作流被陪玩押金/多人抢单能力闸门拦截属正式契约深水区（18-盘点 转单/派单/押金待联调）；最终联调启用')
     def test_staff_assignment_reaches_both_boss_devices_and_assigned_team(self):
         teammate = make_provider(display_name='双陪队友')
@@ -127,7 +127,7 @@ class TransferSocketWorkflowTest(APITransactionTestCase):
                     await socket.disconnect()
         async_to_sync(verify)()
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '转单 socket 工作流被陪玩押金/多人抢单能力闸门拦截属正式契约深水区（18-盘点 转单/派单/押金待联调）；最终联调启用')
     def test_staff_handoff_updates_boss_both_devices_and_all_providers(self):
         teammate = make_provider(display_name='留队陪玩')

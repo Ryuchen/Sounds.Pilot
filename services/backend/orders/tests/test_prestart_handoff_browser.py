@@ -10,7 +10,7 @@ from orders.tests.factories import make_console_user, make_provider, make_servic
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_PRESTART_HANDOFF_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_PRESTART_HANDOFF_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 class PrestartHandoffBrowserTest(LiveServerTestCase):
     def test_staff_handoff_via_real_order_page(self):
         boss = make_user(); boss_account = get_or_create_account_for_legacy_user(boss)
@@ -21,16 +21,16 @@ class PrestartHandoffBrowserTest(LiveServerTestCase):
         for user, account in zip(providers, accounts):
             user.escort_profile.account = account; user.escort_profile.save(update_fields=['account'])
         service = make_service(name='隔离改派服务', price=10000, commission_rate=20)
-        fractional = os.environ.get('XA_SEGMENT_FRACTION_BROWSER') == '1'
+        fractional = os.environ.get('PILOT_SEGMENT_FRACTION_BROWSER') == '1'
         coupon_id = None
         if fractional:
             from coupons.models import Coupon, UserCoupon
             service.price = 9000; service.save(update_fields=['price'])
             coupon = Coupon.objects.create(name='隔离金额券', discount_type='DIRECT', amount=7990)
             coupon_id = UserCoupon.objects.create(account=boss_account, coupon=coupon).pk
-        legacy_review = os.environ.get('XA_PRESTART_LEGACY_BROWSER') == '1'
-        game_transfer = os.environ.get('XA_SEGMENT_GAME_TRANSFER_BROWSER') == '1'
-        standard_transfer = os.environ.get('XA_SEGMENT_STANDARD_TRANSFER_BROWSER') == '1'
+        legacy_review = os.environ.get('PILOT_PRESTART_LEGACY_BROWSER') == '1'
+        game_transfer = os.environ.get('PILOT_SEGMENT_GAME_TRANSFER_BROWSER') == '1'
+        standard_transfer = os.environ.get('PILOT_SEGMENT_STANDARD_TRANSFER_BROWSER') == '1'
         if legacy_review or game_transfer:
             from orders.models import GameCategory, GameCommissionProfile
             game = GameCategory.objects.create(name='隔离历史游戏')
@@ -52,7 +52,7 @@ class PrestartHandoffBrowserTest(LiveServerTestCase):
             for key in ('catalog_family','required_level_id','required_level_rank'):
                 order.game_commission_snapshot['service_scope'].pop(key)
             order.save(update_fields=['game_commission_snapshot'])
-        original_transfer = os.environ.get('XA_ORIGINAL_TRANSFER_BROWSER') == '1'
+        original_transfer = os.environ.get('PILOT_ORIGINAL_TRANSFER_BROWSER') == '1'
         if original_transfer:
             from orders.tests.test_release_flow import screenshot
             player = APIClient(HTTP_AUTHORIZATION='Bearer '+issue_account_tokens(accounts[0])[0])

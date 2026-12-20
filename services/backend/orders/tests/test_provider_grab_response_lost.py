@@ -47,7 +47,7 @@ class ProviderGrabResponseLostTest(LiveServerTestCase):
         order = Order.objects.get(pk=result.data['data']['id'])
         Order.objects.filter(pk=order.pk).update(pool_entered_at=timezone.now() - timedelta(hours=1))
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_PROVIDER_GRAB_LOST_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_PROVIDER_GRAB_LOST_HTTP': json.dumps({
             'base': self.live_server_url, 'providerToken': issue_account_tokens(provider_account)[0],
             'orderId': order.pk, 'orderNo': order.order_no,
         })}

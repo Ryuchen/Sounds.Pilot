@@ -18,7 +18,7 @@ class NativeAvatarTest(APITestCase):
     url = '/api/users/me/avatar/'
 
     def setUp(self):
-        folder = TemporaryDirectory(prefix='xa-avatar-test-')
+        folder = TemporaryDirectory(prefix='pilot-avatar-test-')
         self.addCleanup(folder.cleanup)
         settings = override_settings(MEDIA_ROOT=folder.name)
         settings.enable()

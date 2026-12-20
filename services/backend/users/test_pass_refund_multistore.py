@@ -44,7 +44,7 @@ class PassRefundStoreIsolationTest(TestCase):
                 shop.save(update_fields=['balance'])
                 self.rows[store.slug] = (purchase.pk, account.pk, issue_account_tokens(account)[0])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '通行证退款校验/语音文件审计门店要求/弹性档期抢单窗口/通行证退款多店隔离属正式契约深水区（18-盘点 通行证/语音审计/抢单/多店隔离待联调）；最终联调启用')
     def test_same_number_refund_cannot_change_other_store(self):
         first_id, first_account, first_token = self.rows['shenglang']

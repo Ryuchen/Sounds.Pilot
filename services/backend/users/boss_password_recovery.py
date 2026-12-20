@@ -30,7 +30,7 @@ MAX_ATTEMPTS = 5
 
 
 def _digest(purpose, value):
-    return salted_hmac('xa:boss-password-recovery:' + purpose, value, algorithm='sha256').hexdigest()
+    return salted_hmac('pilot:boss-password-recovery:' + purpose, value, algorithm='sha256').hexdigest()
 
 
 def _phone_key(phone):

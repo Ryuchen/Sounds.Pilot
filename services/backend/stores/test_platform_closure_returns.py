@@ -110,7 +110,7 @@ class PlatformClosureReturnTests(TransactionTestCase):
             self.verified_recharge(self.first, self.releasable, releasable_wallet, 2300)
             self.points(self.releasable, 0)
             self.retirement_operator = ClubAccount.objects.create_account(
-                id=807199, username='return-retirement-operator', account_type='STAFF', account_no='XA807199',
+                id=807199, username='return-retirement-operator', account_type='STAFF', account_no='PILOT807199',
             )
         self.now = datetime(2026, 11, 1, 4, 0, tzinfo=datetime_timezone.utc)
         patcher = patch('stores.closure.read_control_clock', side_effect=lambda: ControlClockEvidence(
@@ -132,7 +132,7 @@ class PlatformClosureReturnTests(TransactionTestCase):
 
     def boss(self, pk, username, nickname):
         return ClubAccount.objects.create_account(
-            id=pk, username=username, account_type='BOSS', account_no=f'XA{pk}', nickname=nickname,
+            id=pk, username=username, account_type='BOSS', account_no=f'PILOT{pk}', nickname=nickname,
         )
 
     def points(self, account, amount):

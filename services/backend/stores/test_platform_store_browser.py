@@ -53,7 +53,7 @@ def setup_asgi():
         server_log.close()
 
 
-@skipUnless(os.environ.get('XA_PLATFORM_STORE_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_PLATFORM_STORE_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, PLATFORM_IDENTITY_ENABLED=True)
 class PlatformStoreBrowserTest(LiveServerTestCase):
     def test_create_store_in_platform_screen(self):
@@ -61,7 +61,7 @@ class PlatformStoreBrowserTest(LiveServerTestCase):
         account.set_password('Synthetic-Platform-Password-2026!'); account.save()
         PlatformRoleGrant.objects.create(account=account, role='SUPER_ADMIN', scope_slug='*')
         token, refresh = issue_tokens(account, 'SMS', account.phone)
-        target = Path(os.environ['XA_PLATFORM_STORE_TEST_DB']).resolve()
+        target = Path(os.environ['PILOT_PLATFORM_STORE_TEST_DB']).resolve()
         self.assertFalse(target.exists(), 'Never overwrite an existing target database')
         try:
             with setup_asgi() as api:
@@ -70,8 +70,8 @@ class PlatformStoreBrowserTest(LiveServerTestCase):
                     result = subprocess.run(['node', str(root / 'scripts/platform-store-browser.cjs')], cwd=root,
                         input=json.dumps({'api': api, 'token': token, 'refresh': refresh, 'id': str(account.pk),
                                           'username': account.username,
-                                          'points_usage': os.environ.get('XA_PLATFORM_POINTS_BROWSER') == '1',
-                                          'monthly_cutover': os.environ.get('XA_MONTHLY_CUTOVER_BROWSER') == '1'}), text=True, encoding='utf-8', capture_output=True, timeout=100)
+                                          'points_usage': os.environ.get('PILOT_PLATFORM_POINTS_BROWSER') == '1',
+                                          'monthly_cutover': os.environ.get('PILOT_MONTHLY_CUTOVER_BROWSER') == '1'}), text=True, encoding='utf-8', capture_output=True, timeout=100)
                 except subprocess.TimeoutExpired as exc:
                     raise AssertionError(f'平台页面测试超时，已完成阶段：{exc.stdout!r}') from None
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -80,13 +80,13 @@ class PlatformStoreBrowserTest(LiveServerTestCase):
             self.assertEqual(store.name, '页面测试新店已更新')
             self.assertEqual((store.entity_prefix, store.provider_name_prefix), ('PB', 'PX'))
             with closing(sqlite3.connect(target.resolve().as_uri() + '?mode=ro', uri=True)) as db:
-                if os.environ.get('XA_PLATFORM_POINTS_BROWSER') == '1':
+                if os.environ.get('PILOT_PLATFORM_POINTS_BROWSER') == '1':
                     terms = json.loads(db.execute("SELECT value FROM wallet_systemconfig WHERE key='points_redemption_terms'").fetchone()[0])
                     self.assertEqual((terms['group_point_hundredths'], terms['group_coin_units'], terms['max_ratio_basis_points']), (10025, 30, 4555))
                     switches = json.loads(db.execute("SELECT value FROM wallet_systemconfig WHERE key='points_usage_switches'").fetchone()[0])
                     self.assertFalse(switches['lottery_enabled'])
                     self.assertEqual(db.execute("SELECT COUNT(*) FROM console_adminauditlog WHERE resource IN ('points-redemption-terms', 'points-usage-switches')").fetchone()[0], 2)
-                if os.environ.get('XA_MONTHLY_CUTOVER_BROWSER') == '1':
+                if os.environ.get('PILOT_MONTHLY_CUTOVER_BROWSER') == '1':
                     self.assertEqual(db.execute('SELECT COUNT(*) FROM coupons_vipmonthlycutover').fetchone()[0], 1)
                     self.assertEqual(db.execute("SELECT COUNT(*) FROM console_adminauditlog WHERE resource='vip-monthly-cutover'").fetchone()[0], 1)
                 raw = db.execute("SELECT value FROM wallet_systemconfig WHERE key='provider_capacity_rules'").fetchone()
@@ -108,7 +108,7 @@ class PlatformStoreBrowserTest(LiveServerTestCase):
                 if claim is None:
                     raise RuntimeError(f'临时库归属未完成，保留供核对：{target}')
                 with closing(sqlite3.connect(target.resolve().as_uri() + '?mode=ro', uri=True)) as db:
-                    rows = db.execute('SELECT id, token, store_id, slug FROM xa_store_provision_identity').fetchall()
+                    rows = db.execute('SELECT id, token, store_id, slug FROM pilot_store_provision_identity').fetchall()
                 if rows != [(1, claim.token.hex, claim.store_id, 'platform-browser-store')]:
                     raise RuntimeError(f'临时库归属不匹配，保留供核对：{target}')
                 connections['store_new'].close()

@@ -60,7 +60,7 @@ class DispatchRouteTest(APITestCase):
         self.auth(self.boss_account)
         return self.client.post('/api/orders/create/', {'service_id': self.service.pk, **kwargs}, format='json')
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '派单路由与抢单证据独立事务/STAFF+AUTO_GRAB 有效性/幂等/超时退款属正式契约深水区（18-盘点 派单/抢单池待联调）；最终联调启用')
     def test_legacy_staff_route_assignment_cannot_be_rejected_by_provider(self):
         response = self.create(dispatch_route='STAFF', client_request_id='staff-route')
@@ -105,7 +105,7 @@ class DispatchRouteTest(APITestCase):
         self.enqueue_wecom_dispatch.assert_not_called()
         self.assertEqual(self.client.post(f'/api/orders/orders/{order.pk}/grab/', {}, format='json').data['code'], 400)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '派单路由与抢单证据独立事务/STAFF+AUTO_GRAB 有效性/幂等/超时退款属正式契约深水区（18-盘点 派单/抢单池待联调）；最终联调启用')
     def test_invalid_route_combinations_do_not_debit(self):
         cases = [
@@ -119,7 +119,7 @@ class DispatchRouteTest(APITestCase):
         self.assertFalse(Order.objects.exists())
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 100000)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '派单路由与抢单证据独立事务/STAFF+AUTO_GRAB 有效性/幂等/超时退款属正式契约深水区（18-盘点 派单/抢单池待联调）；最终联调启用')
     def test_default_public_and_idempotency_consider_route(self):
         first = self.create(client_request_id='route-key')
@@ -154,7 +154,7 @@ class DispatchRouteTest(APITestCase):
         self.assertIn(f'account_{self.boss_account.pk}', groups)
         self.assertNotIn('providers', groups)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '派单路由与抢单证据独立事务/STAFF+AUTO_GRAB 有效性/幂等/超时退款属正式契约深水区（18-盘点 派单/抢单池待联调）；最终联调启用')
     def test_staff_timeout_refunds_once(self):
         response = self.create(dispatch_route='STAFF', client_request_id='staff-timeout')

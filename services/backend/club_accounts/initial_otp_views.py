@@ -78,7 +78,7 @@ class InitialAdminOtpView(APIView):
                     grant.secret_ciphertext = encrypt_secret(secret)
                     grant.prepared_at = timezone.now()
                     grant.save(update_fields=['secret_ciphertext', 'prepared_at'])
-                    issuer = 'XA Esports'
+                    issuer = 'Pilot Esports'
                     uri = 'otpauth://totp/' + quote(f'{issuer}:console:{account.username}', safe='') + '?' + urlencode(
                         {'secret': secret, 'issuer': issuer, 'algorithm': 'SHA1', 'digits': 6, 'period': 30})
                     audit(account, 'prepared', 200)

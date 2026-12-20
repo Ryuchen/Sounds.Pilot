@@ -11,11 +11,13 @@ from .game_commission import RULE_FIELDS, service_scope, validate_rules
 from .models import GameCommissionProfile
 
 
-def mixed_funding_available():
-    """Use existing ordinary funding authorization; do not authorize it here."""
+def mixed_funding_unavailable(gift_balance_amount, compensation_balance_amount):
+    """仅在使用赠送或赔付余额时检查付款选择和普通资金能力。"""
+    if not (gift_balance_amount or compensation_balance_amount):
+        return False
     from django.conf import settings
     from .points_checkout_test import ordinary_settlement_enabled
-    return bool(getattr(settings, 'BOSS_FUNDING_SELECTION_ENABLED', False)
+    return not (getattr(settings, 'BOSS_FUNDING_SELECTION_ENABLED', False)
                 and ordinary_settlement_enabled())
 
 

@@ -1,5 +1,5 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@xa/shared/ui"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, type CoinUnitsPerCoin } from "@xa/shared"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@pilot/shared/ui"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, type CoinUnitsPerCoin } from "@pilot/shared"
 import type { ReactNode } from "react"
 import {
   Field,
@@ -9,12 +9,12 @@ import {
 } from "@/components/business"
 import { DataValue } from "@/components/page-data-state"
 import type { LucideIcon } from "@/components/ui/icons"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 import { hasMoneyAmount } from "@/lib/payroll"
 
 // Missing money fields are unknown, including within an otherwise readable row.
 export const displayCoin = (value: unknown, units?: CoinUnitsPerCoin) =>
-  hasMoneyAmount(value) ? amountToXaCoin(Number(value), units) : "—"
+  hasMoneyAmount(value) ? amountToPilotCoin(Number(value), units) : "—"
 
 export const readAmountTotal = (rows: Row[], key: string) =>
   rows.every((row) => hasMoneyAmount(row[key]))

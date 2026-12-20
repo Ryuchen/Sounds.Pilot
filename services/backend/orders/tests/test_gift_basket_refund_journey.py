@@ -18,7 +18,7 @@ class GiftBasketRefundJourneyTest(LiveServerTestCase):
     host = '127.0.0.1'
     port = 19210
     def test_refunding_gifts_preserves_naming_and_cumulative_rights(self):
-        media = TemporaryDirectory(prefix='xa-basket-refund-')
+        media = TemporaryDirectory(prefix='pilot-basket-refund-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, provider = make_user(), make_provider(is_verified=True, deposit_mode='CASH')

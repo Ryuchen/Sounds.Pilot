@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { DataRegion } from "@/components/page-data-state"
 import { MutationDialog } from "@/components/business"
-import { formatDateTime } from "@xa/shared"
+import { formatDateTime } from "@pilot/shared"
 import { platformRequest } from "@/lib/platform-session"
 import {
   COMPLIANCE_FIELDS,

@@ -46,7 +46,7 @@ class RoomMessageImageTests(APITransactionTestCase):
         return client.post(self.url, {'client_request_id': key, 'image': upload(color)}, format='multipart')
 
     def test_private_tickets_recheck_transfer_and_idempotency(self):
-        with TemporaryDirectory(prefix='xa-room-images-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-images-') as media, override_settings(MEDIA_ROOT=media):
             boss = self.send(self.boss_client, 'boss-photo')
             own = self.send(self.provider_client, 'own-photo', 'blue')
             self.assertEqual((boss.status_code, own.status_code), (200, 200))
@@ -80,7 +80,7 @@ class RoomMessageImageTests(APITransactionTestCase):
             self.assertEqual(self.boss_client.get('/media/'+name).status_code, 404)
 
     def test_invalid_upload_and_failed_db_write_is_recovered_safely(self):
-        with TemporaryDirectory(prefix='xa-room-images-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-images-') as media, override_settings(MEDIA_ROOT=media):
             bad = SimpleUploadedFile('fake.png', b'not an image', content_type='image/png')
             self.assertEqual(self.boss_client.post(self.url, {'image': bad, 'client_request_id': 'bad'},
                                                    format='multipart').status_code, 400)
@@ -103,7 +103,7 @@ class RoomMessageImageTests(APITransactionTestCase):
             self.assertEqual([p for p in Path(media).rglob('*') if p.is_file()], [])
 
     def test_requires_durable_outside_transaction_and_preserves_intended_file(self):
-        with TemporaryDirectory(prefix='xa-room-images-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-images-') as media, override_settings(MEDIA_ROOT=media):
             with transaction.atomic():
                 self.assertEqual(self.send(self.boss_client, 'nested').status_code, 503)
             self.assertFalse(OrderRoomImageUploadIntent.objects.exists())
@@ -125,7 +125,7 @@ class RoomMessageImageTests(APITransactionTestCase):
 
     def test_uncertain_write_can_retry_without_losing_successful_file(self):
         from orders.room_image_recovery import recover_stale_uploads
-        with TemporaryDirectory(prefix='xa-room-images-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-images-') as media, override_settings(MEDIA_ROOT=media):
             with patch('orders.room_message_images.OrderRoomMessageImage.save', side_effect=OSError('write uncertain')):
                 response = self.send(self.boss_client, 'retry-picture')
             self.assertEqual((response.status_code, response.data['errorCode']), (503, 'IMAGE_RESULT_UNCERTAIN'))
@@ -141,7 +141,7 @@ class RoomMessageImageTests(APITransactionTestCase):
 
     def test_recovery_rejects_unproven_paths_and_retries_storage_failures(self):
         from orders.room_image_recovery import recover_stale_uploads
-        with TemporaryDirectory(prefix='xa-room-images-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-images-') as media, override_settings(MEDIA_ROOT=media):
             content = b'synthetic-image-bytes'
             digest = hashlib.sha256(content).hexdigest()
             names = ['order_rooms/messages/' + char * 32 + '.png' for char in ('a', 'b', 'c', 'd')]
@@ -171,7 +171,7 @@ class RoomMessageImageTests(APITransactionTestCase):
 
     def test_recovery_rejects_storage_path_outside_store_root(self):
         from orders.room_image_recovery import recover_stale_uploads
-        with TemporaryDirectory(prefix='xa-room-images-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-images-') as media, override_settings(MEDIA_ROOT=media):
             name = 'order_rooms/messages/' + 'e'*32 + '.png'
             intent = OrderRoomImageUploadIntent.objects.create(path=name, content_sha256='0'*64, author=self.boss_account)
             OrderRoomImageUploadIntent.objects.filter(pk=intent.pk).update(created_at=timezone.now()-timedelta(hours=2))
@@ -181,7 +181,7 @@ class RoomMessageImageTests(APITransactionTestCase):
                 self.assertEqual(recover_stale_uploads(), {'cleaned': 0, 'review': 1, 'failed': 0})
 
     def test_changed_image_is_not_served_or_claimed_as_successful_retry(self):
-        with TemporaryDirectory(prefix='xa-room-images-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-images-') as media, override_settings(MEDIA_ROOT=media):
             response = self.send(self.boss_client, 'tampered')
             self.assertEqual(response.status_code, 200, response.data)
             ticket = urlsplit(response.data['data']['image_url']).path
@@ -200,7 +200,7 @@ class RoomMessageImagesStoresTest(APITransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
     def test_same_identifiers_do_not_share_attachment_or_ticket(self):
-        with TemporaryDirectory(prefix='xa-room-images-stores-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-images-stores-') as media, override_settings(MEDIA_ROOT=media):
             rows = []
             for store, host in ((resolve_store(), 'sl.esports.club'), (xinan_store(), 'xa.esports.club')):
                 with store_context(store):
@@ -232,7 +232,7 @@ class RoomMessageImagesStoresTest(APITransactionTestCase):
         self.assertIn('orders.tasks.recover_room_image_uploads', PERIODIC_STORE_TASKS)
         self.assertEqual(settings.CELERY_BEAT_SCHEDULE['recover-room-image-uploads']['task'],
                          'orders.tasks.recover_room_image_uploads')
-        with TemporaryDirectory(prefix='xa-room-image-recovery-stores-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-image-recovery-stores-') as media, override_settings(MEDIA_ROOT=media):
             stores = (resolve_store(), xinan_store())
             name = 'order_rooms/messages/' + 'f'*32 + '.png'
             data = b'private-test-file'

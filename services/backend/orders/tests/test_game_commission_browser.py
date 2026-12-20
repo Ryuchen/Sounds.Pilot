@@ -11,7 +11,7 @@ from orders.models import GameCategory, GameCommissionProfile
 from orders.tests.factories import make_console_user, make_service
 
 
-@skipUnless(os.environ.get('XA_GAME_COMMISSION_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_GAME_COMMISSION_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class GameCommissionBrowserTest(LiveServerTestCase):
     def test_save_and_reopen_game_rule_draft(self):

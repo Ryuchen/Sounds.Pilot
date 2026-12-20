@@ -44,7 +44,7 @@ SUPERUSER_NAME = 'admin'
 SUPERUSER_PASSWORD = 'admin123'
 CUSTOMER_PREFIX = 'boss_'
 PROVIDER_PREFIX = 'provider_'
-ORDER_PREFIX = 'XA-DEMO-'
+ORDER_PREFIX = 'PILOT-DEMO-'
 
 # 4 个后台角色种子：与 console/migrations/0002_seed_roles.py 保持一致。
 ROLE_SEEDS = [
@@ -159,7 +159,7 @@ class Command(BaseCommand):
                 game_category=game,
                 service_category=service_category,
                 commission_rate=20,
-                cover_url=f'https://picsum.photos/seed/xa-service-{index}/320/320',
+                cover_url=f'https://picsum.photos/seed/pilot-service-{index}/320/320',
                 highlights=['实名认证', '平台担保', '售后保障'],
                 sort_order=index,
                 is_active=True,

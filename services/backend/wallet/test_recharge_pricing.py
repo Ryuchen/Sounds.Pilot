@@ -98,7 +98,7 @@ class RechargePricingTest(APITestCase):
 
         RechargePackage.objects.create(amount=105, gift_amount=8, active=True)
         endpoint = '/api/admin/wallets/recharge/'
-        media = self.enterContext(TemporaryDirectory(prefix='xa-recharge-hundredths-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-recharge-hundredths-'))
 
         def post(payload):
             with override_settings(REQUIRE_RECHARGE_PROOF=True, MEDIA_ROOT=media):
@@ -356,7 +356,7 @@ class RechargePricingTest(APITestCase):
         from tempfile import TemporaryDirectory
         from orders.tests.test_release_flow import screenshot
 
-        media = TemporaryDirectory(prefix='xa-recharge-replay-')
+        media = TemporaryDirectory(prefix='pilot-recharge-replay-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         staff = make_console_user(['wallet:recharge'])
@@ -416,7 +416,7 @@ class RechargePricingTest(APITestCase):
         from orders.tests.test_release_flow import screenshot
 
         path = '/api/admin/wallets/recharge/'
-        media = self.enterContext(TemporaryDirectory(prefix='xa-historical-recharge-receipt-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-historical-recharge-receipt-'))
         self.enterContext(override_settings(MEDIA_ROOT=media))
         payload = {'account_id': self.boss.pk, 'amount': 300000, 'trade_no': 'older-receipt',
                    'client_request_id': 'original-historical-id'}

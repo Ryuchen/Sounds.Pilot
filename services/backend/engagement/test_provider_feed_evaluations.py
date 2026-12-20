@@ -169,7 +169,7 @@ class ProviderFeedEvaluationTests(TestCase):
 
         with store_context(self.a):
             another = ClubAccount.objects.create_account(
-                username='evaluation-other-provider', account_no='XA008407', account_type='PROVIDER',
+                username='evaluation-other-provider', account_no='PILOT008407', account_type='PROVIDER',
             )
         make_order(self.a, ORDER + 3, provider_id=another.pk)
         self.assertEqual(submit(client, order_id=ORDER + 3).status_code, 404)

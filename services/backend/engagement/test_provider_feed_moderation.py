@@ -80,7 +80,7 @@ class ProviderFeedModerationTests(TestCase):
     @staticmethod
     def _account(pk, username, role):
         return ClubAccount.objects.create_account(
-            id=pk, username=username, account_no=f'XA{pk:06d}', nickname=username, account_type=role,
+            id=pk, username=username, account_no=f'PILOT{pk:06d}', nickname=username, account_type=role,
         )
 
     def client_for(self, pk, *, store='a', host=None):

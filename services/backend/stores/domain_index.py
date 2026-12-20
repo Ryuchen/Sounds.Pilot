@@ -11,7 +11,7 @@ from django.utils.crypto import salted_hmac
 
 from common.canonical_json import canonical_json
 
-SALT = 'xa.store-domain-index.v1'
+SALT = 'pilot.store-domain-index.v1'
 
 
 def _directory():

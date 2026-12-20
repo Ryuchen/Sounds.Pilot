@@ -1,4 +1,4 @@
-import { HUNDREDTH_COIN_UNIT } from "@xa/shared"
+import { HUNDREDTH_COIN_UNIT } from "@pilot/shared"
 import type { Row } from "@/components/business"
 import { pendingReviews, storeReviewKey } from "@/lib/reviews"
 

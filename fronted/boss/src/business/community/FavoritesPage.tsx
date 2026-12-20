@@ -1,4 +1,4 @@
-import { coinText } from "@xa/shared"
+import { coinText } from "@pilot/shared"
 import { ChevronRight, Heart } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"

@@ -150,7 +150,7 @@ class StoreGroupAdminReadTests(GroupAuthorityCase):
     def test_exact_lookup_uses_the_logged_in_store_for_the_same_boss_and_group_numbers(self):
         second = Store.objects.create(slug='xinan', name='合成兴安', database_alias='store_b',
                                       status=Store.Status.ACTIVE, initialized_at=timezone.now())
-        shared_number = 'XA-GROUP-LOOKUP'
+        shared_number = 'PILOT-GROUP-LOOKUP'
         fixtures = []
         for store, host, cycle in ((self.store, 'sl.esports.club', 1), (second, 'xa.esports.club', 2)):
             superuser, employee, operator, boss, _ = self.staff_fixture(store, host)

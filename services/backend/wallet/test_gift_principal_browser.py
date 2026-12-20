@@ -13,7 +13,7 @@ from orders.tests.factories import make_user, make_provider, make_service
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_GIFT_PRINCIPAL_BROWSER') == '1', 'Requires isolated ASGI and boss Vite')
+@skipUnless(os.environ.get('PILOT_GIFT_PRINCIPAL_BROWSER') == '1', 'Requires isolated ASGI and boss Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class GiftPrincipalBrowserTest(LiveServerTestCase):
     def test_boss_sees_principal_and_only_eligible_order_is_charged(self):

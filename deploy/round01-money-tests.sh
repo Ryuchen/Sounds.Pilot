@@ -16,7 +16,7 @@ if not re.fullmatch(r'ROUND_ID=[0-9a-f]{16}\nROUND_SECRET=[0-9a-f]{64}\nROUND_RO
 print(value.splitlines()[0].split('=', 1)[1])
 PY
 )"
-project="xa-round01-$round_id"
+project="pilot-round01-$round_id"
 compose=(env -i "PATH=$PATH" "HOME=$HOME" docker compose -p "$project"
   --env-file "$state_dir/env" -f "$repo_root/deploy/compose.round01-isolated.yml")
 
@@ -37,8 +37,8 @@ project = sys.argv[1]
 assert labels.get("com.docker.compose.project") == project
 assert labels.get("com.docker.compose.service") == "db"
 assert container["State"]["Running"]
-assert env.get("MYSQL_DATABASE") == "xa_round01"
-assert env.get("MYSQL_USER") == "xa_round01"
+assert env.get("MYSQL_DATABASE") == "pilot_round01"
+assert env.get("MYSQL_USER") == "pilot_round01"
 assert not container["HostConfig"].get("PortBindings")
 print("Verified dedicated MySQL container:", container["Name"].lstrip("/"))
 ' "$project"
@@ -46,17 +46,17 @@ print("Verified dedicated MySQL container:", container["Name"].lstrip("/"))
 # These schemas and grants exist only inside the checked disposable MySQL.
 # Backslash-escape underscores in GRANT database patterns for exact matching.
 "${compose[@]}" exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' <<'SQL'
-CREATE DATABASE IF NOT EXISTS `xa_test_round01` CHARACTER SET utf8mb4;
-GRANT ALL PRIVILEGES ON `xa\_test\_round01`.* TO 'xa_round01'@'%';
-GRANT ALL PRIVILEGES ON `test\_xa\_test\_round01`.* TO 'xa_round01'@'%';
+CREATE DATABASE IF NOT EXISTS `pilot_test_round01` CHARACTER SET utf8mb4;
+GRANT ALL PRIVILEGES ON `pilot\_test\_round01`.* TO 'pilot_round01'@'%';
+GRANT ALL PRIVILEGES ON `test\_pilot\_test\_round01`.* TO 'pilot_round01'@'%';
 SQL
 
 "${compose[@]}" exec -T \
   -e DJANGO_SETTINGS_MODULE=config.container_test_settings \
-  -e XA_TEST_MYSQL_DATABASE=xa_test_round01 \
-  -e XA_TEST_MYSQL_HOST=db -e XA_TEST_MYSQL_PORT=3306 \
-  -e XA_TEST_MYSQL_USER=xa_round01 web sh -c '
-    export XA_TEST_MYSQL_PASSWORD="$MYSQL_PASSWORD"
+  -e PILOT_TEST_MYSQL_DATABASE=pilot_test_round01 \
+  -e PILOT_TEST_MYSQL_HOST=db -e PILOT_TEST_MYSQL_PORT=3306 \
+  -e PILOT_TEST_MYSQL_USER=pilot_round01 web sh -c '
+    export PILOT_TEST_MYSQL_PASSWORD="$MYSQL_PASSWORD"
     exec python manage.py test --noinput \
       orders.tests.test_dispatch_real_workflow \
       wallet.test_fund_receipts \

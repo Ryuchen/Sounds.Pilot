@@ -49,7 +49,7 @@ class ClosureSettlementReadinessTests(TransactionTestCase):
     def account(self, store, pk=910001, *, points=True, nickname=None):
         with store_context(store):
             account = ClubAccount.objects.create_account(
-                id=pk, username=f'readiness-{pk}', account_type='BOSS', account_no=f'XA{pk}',
+                id=pk, username=f'readiness-{pk}', account_type='BOSS', account_no=f'PILOT{pk}',
                 nickname=nickname or f'老板隐私-{store.slug}-{pk}',
             )
             if points:

@@ -1,7 +1,7 @@
-import { coinText, coinUnit, orderRefundRemaining, refundRoundingText } from "@xa/shared"
+import { coinText, coinUnit, orderRefundRemaining, refundRoundingText } from "@pilot/shared"
 import OrderSettlementBreakdown from "@/components/OrderSettlementBreakdown"
 import type { Row } from "@/components/business"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { RecordSection as FormSection } from "../OrderRecordVisual"
 
 export function OrderMoneyAndRefundSections({
@@ -58,7 +58,7 @@ export function OrderMoneyAndRefundSections({
                     key,
                   )
                     ? "待核对"
-                    : `${amountToXaCoin(amount, precise?.coin_units_per_coin ?? row.coin_units_per_coin)} ${coinText(" 浪花")}`}
+                    : `${amountToPilotCoin(amount, precise?.coin_units_per_coin ?? row.coin_units_per_coin)} ${coinText(" 浪花")}`}
                 </p>
               </div>
             )
@@ -95,7 +95,7 @@ export function OrderMoneyAndRefundSections({
                 <strong>
                   {value == null
                     ? "待核对"
-                    : `${amountToXaCoin(value, units)} ${coinUnit()}`}
+                    : `${amountToPilotCoin(value, units)} ${coinUnit()}`}
                 </strong>
               </div>
             ))}
@@ -120,7 +120,7 @@ export function OrderMoneyAndRefundSections({
                     : "累计追回收益"}
                 </dt>
                 <dd>
-                  {amountToXaCoin(
+                  {amountToPilotCoin(
                     row.refund_summary.recovered_amount,
                     row.refund_summary.recovered_coin_units_per_coin,
                   )}{" "}
@@ -135,7 +135,7 @@ export function OrderMoneyAndRefundSections({
                 <div>
                   <strong>
                     退款 #{refund.id} ·{" "}
-                    {amountToXaCoin(
+                    {amountToPilotCoin(
                       refund.amount,
                       row.refund_summary.coin_units_per_coin,
                     )}{" "}
@@ -150,7 +150,7 @@ export function OrderMoneyAndRefundSections({
                   refund.wallet_credit && (
                     <p>
                       实际退回{" "}
-                      {amountToXaCoin(
+                      {amountToPilotCoin(
                         refund.wallet_credit.amount,
                         refund.wallet_credit.coin_units_per_coin,
                       )}{" "}
@@ -168,7 +168,7 @@ export function OrderMoneyAndRefundSections({
                 {refund.recovered_amount != null && (
                   <p>
                     已追回{" "}
-                    {amountToXaCoin(
+                    {amountToPilotCoin(
                       refund.recovered_amount,
                       refund.recovered_coin_units_per_coin,
                     )}{" "}
@@ -179,14 +179,14 @@ export function OrderMoneyAndRefundSections({
                   refund.wallet_deduction != null && (
                     <p>
                       可用钱包扣款{" "}
-                      {amountToXaCoin(
+                      {amountToPilotCoin(
                         refund.wallet_deduction,
                         refund.deduction_coin_units_per_coin ??
                           refund.recovered_coin_units_per_coin,
                       )}{" "}
                       {coinUnit()}
                       {" · "}现金押金扣款{" "}
-                      {amountToXaCoin(
+                      {amountToPilotCoin(
                         refund.deposit_deduction,
                         refund.deduction_coin_units_per_coin ??
                           refund.recovered_coin_units_per_coin,

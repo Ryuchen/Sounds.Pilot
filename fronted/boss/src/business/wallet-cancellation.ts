@@ -1,4 +1,4 @@
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@xa/money"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@pilot/money"
 import type { Row } from "./ui"
 
 export function matchesWalletCancellation(result: Row, orderId: number, requestId: string) {

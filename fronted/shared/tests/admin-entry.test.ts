@@ -26,8 +26,8 @@ afterEach(() => {
 
 test("neutral admin entry ignores both store selectors and never adopts a default tenant session", async () => {
   site.search = "?store=shenglang"; site.hash = "#/login?store=xinan";
-  values.set("xa:fronted:admin:session:v1", JSON.stringify({ token: "legacy-access", user: { id: 1 } }));
-  values.set("xa:store:shenglang:xa:fronted:admin:session:v1", JSON.stringify({ token: "default-access", user: { id: 1 } }));
+  values.set("pilot:fronted:admin:session:v1", JSON.stringify({ token: "legacy-access", user: { id: 1 } }));
+  values.set("pilot:store:shenglang:pilot:fronted:admin:session:v1", JSON.stringify({ token: "default-access", user: { id: 1 } }));
   assert.equal(isAdminEntry(), true); assert.equal(getStoreSlug(), ""); assert.equal(getSession("admin").token, "");
   let requests = 0; globalThis.fetch = (async () => { requests++; return ok({}); }) as typeof fetch;
   await assert.rejects(createApiClient("admin").get("/admin/orders/"), (error: any) => error.status === 401);
@@ -50,15 +50,15 @@ test("final authenticated login requires an explicit store and stores its creden
   login("login-store-b");
   assert.equal(getStoreSlug(), "login-store-b");
   assert.equal(getSession("admin").token, "login-store-b-access");
-  assert.ok(values.has("xa:store:login-store-b:xa:fronted:admin:session:v1"));
-  assert.equal(values.has("xa:store:shenglang:xa:fronted:admin:session:v1"), false);
-  assert.equal(tabValues.get("xa:fronted:admin:active-store:v1"), "login-store-b");
+  assert.ok(values.has("pilot:store:login-store-b:pilot:fronted:admin:session:v1"));
+  assert.equal(values.has("pilot:store:shenglang:pilot:fronted:admin:session:v1"), false);
+  assert.equal(tabValues.get("pilot:fronted:admin:active-store:v1"), "login-store-b");
   site.search = "?store=wrong"; assert.equal(getStoreSlug(), "login-store-b");
 });
 
 test("a reloaded console restores only its tab's saved tenant session", () => {
-  tabValues.set("xa:fronted:admin:active-store:v1", "restored-admin");
-  values.set("xa:store:restored-admin:xa:fronted:admin:session:v1", JSON.stringify({ token: "restored-access", refresh: "restored-refresh", sessionId: "restored-login", user: { id: 2, role: { id: 1, code: "staff" } } }));
+  tabValues.set("pilot:fronted:admin:active-store:v1", "restored-admin");
+  values.set("pilot:store:restored-admin:pilot:fronted:admin:session:v1", JSON.stringify({ token: "restored-access", refresh: "restored-refresh", sessionId: "restored-login", user: { id: 2, role: { id: 1, code: "staff" } } }));
   site.search = "?store=unrelated";
   assert.equal(getStoreSlug(), "restored-admin");
   assert.equal(getSession("admin").token, "restored-access");
@@ -87,7 +87,7 @@ test("authenticated admin reads and websocket subscriptions use the login-select
 
 test("same-login real admin role-object profile and token sync keep revision stable across tabs", () => {
   login("stable-admin"); const original = getSession("admin");
-  const key = "xa:store:stable-admin:xa:fronted:admin:session:v1";
+  const key = "pilot:store:stable-admin:pilot:fronted:admin:session:v1";
   values.set(key, JSON.stringify({ ...original, token: "renewed-access", user: { ...original.user, nickname: "Updated" } }));
   const event = new Event("storage"); Object.defineProperty(event, "key", { value: key }); browser.dispatchEvent(event);
   assert.equal(getSession("admin").revision, original.revision);
@@ -101,9 +101,9 @@ test("logout returns to neutral login while other tenant credentials remain isol
   login("kept-admin-a"); login("logged-out-admin-b");
   clearSession("admin");
   assert.equal(getStoreSlug(), ""); assert.equal(getSession("admin").token, "");
-  assert.equal(tabValues.has("xa:fronted:admin:active-store:v1"), false);
-  assert.equal(values.has("xa:store:logged-out-admin-b:xa:fronted:admin:session:v1"), false);
-  assert.equal(values.has("xa:store:kept-admin-a:xa:fronted:admin:session:v1"), true);
+  assert.equal(tabValues.has("pilot:fronted:admin:active-store:v1"), false);
+  assert.equal(values.has("pilot:store:logged-out-admin-b:pilot:fronted:admin:session:v1"), false);
+  assert.equal(values.has("pilot:store:kept-admin-a:pilot:fronted:admin:session:v1"), true);
 });
 
 test("external logout clears the current admin binding and invalidates pending tenant reads", async () => {
@@ -111,7 +111,7 @@ test("external logout clears the current admin binding and invalidates pending t
   let resolve!: (response: Response) => void;
   globalThis.fetch = (() => new Promise<Response>(yes => { resolve = yes; })) as typeof fetch;
   const reading = createApiClient("admin").get("/admin/orders/");
-  const key = "xa:store:external-logout-admin:xa:fronted:admin:session:v1";
+  const key = "pilot:store:external-logout-admin:pilot:fronted:admin:session:v1";
   values.delete(key);
   const event = new Event("storage"); Object.defineProperty(event, "key", { value: key }); browser.dispatchEvent(event);
   assert.equal(getStoreSlug(), ""); assert.equal(getSession("admin").token, "");
@@ -121,7 +121,7 @@ test("external logout clears the current admin binding and invalidates pending t
 
 test("another admin tab's different-store login leaves this tab bound to its own tenant", () => {
   login("independent-tab-owner"); const original = getSession("admin");
-  const key = "xa:store:independent-other-store:xa:fronted:admin:session:v1";
+  const key = "pilot:store:independent-other-store:pilot:fronted:admin:session:v1";
   values.set(key, JSON.stringify({ ...original, token: "other-store-token", sessionId: "other-store-login" }));
   const event = new Event("storage"); Object.defineProperty(event, "key", { value: key }); browser.dispatchEvent(event);
   assert.equal(getStoreSlug(), "independent-tab-owner"); assert.equal(getSession("admin"), original);
@@ -142,7 +142,7 @@ test("legacy local admin preview retains its existing query-based tenant routing
   Object.assign(site, { hostname: "127.0.0.1", host: "127.0.0.1:13103", port: "13103", search: "?store=preview-admin" });
   assert.equal(isAdminEntry(), false);
   assert.equal(getStoreSlug(), "preview-admin");
-  values.set("xa:store:preview-admin:xa:fronted:admin:session:v1", JSON.stringify({ token: "old-preview-access", refresh: "old-preview-refresh", user: { id: 2 } }));
+  values.set("pilot:store:preview-admin:pilot:fronted:admin:session:v1", JSON.stringify({ token: "old-preview-access", refresh: "old-preview-refresh", user: { id: 2 } }));
   assert.equal(getStoreSlug(), "preview-admin"); assert.equal(getSession("admin").token, "old-preview-access");
   site.search = ""; assert.equal(getStoreSlug(), "shenglang", "the old preview keeps its prior routing convention");
 });

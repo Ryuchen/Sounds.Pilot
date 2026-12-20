@@ -55,7 +55,7 @@ class DirectPaymentDomainTest(TestCase):
         return replace(base, **overrides)
 
     @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
     def test_staged_direct_payment_does_not_pollute_operational_dashboard(self):
         client = APIClient()
@@ -114,6 +114,11 @@ class DirectPaymentDomainTest(TestCase):
         listing = client.get('/api/orders/orders/').data['data']
         self.assertEqual(detail['payment_display']['kind'], 'DIRECT_TEST')
         self.assertEqual(next(row for row in listing if row['id'] == intent.order_id)['payment_display']['kind'], 'DIRECT_TEST')
+
+    def test_merchant_order_number_fits_channel_limit_after_rebranding(self):
+        intent = self.prepare()
+        self.assertRegex(intent.merchant_order_no, r'^PILOT[0-9a-f]{27}$')
+        self.assertEqual(self.prepare().merchant_order_no, intent.merchant_order_no)
 
     def test_unpaid_does_not_debit_wallet_or_enter_dispatch(self):
         intent = self.prepare()
@@ -223,11 +228,11 @@ class DirectPaymentDomainTest(TestCase):
         # Simulate a production DB and an ordinary persistent SQLite DB
         # without opening connections or writing to either one.
         unsafe = (
-            {'ENGINE': 'django.db.backends.mysql', 'NAME': 'xa_db',
-             'HOST': '127.0.0.1', 'USER': 'xa_test'},
-            {'ENGINE': 'django.db.backends.mysql', 'NAME': 'test_xa_test_demo',
-             'HOST': 'production.example', 'USER': 'xa_test'},
-            {'ENGINE': 'django.db.backends.mysql', 'NAME': 'test_xa_test_demo',
+            {'ENGINE': 'django.db.backends.mysql', 'NAME': 'pilot_db',
+             'HOST': '127.0.0.1', 'USER': 'pilot_test'},
+            {'ENGINE': 'django.db.backends.mysql', 'NAME': 'test_pilot_test_demo',
+             'HOST': 'production.example', 'USER': 'pilot_test'},
+            {'ENGINE': 'django.db.backends.mysql', 'NAME': 'test_pilot_test_demo',
              'HOST': '127.0.0.1', 'USER': 'root'},
             {'ENGINE': 'django.db.backends.sqlite3', 'NAME': 'business.sqlite3'},
         )
@@ -357,7 +362,7 @@ class DirectPaymentDomainTest(TestCase):
         self.assertFalse(Order.objects.exists())
         self.assertFalse(DirectPaymentIntent.objects.exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
     def test_existing_balance_refund_path_refuses_direct_payment(self):
         intent = self.prepare()
@@ -371,7 +376,7 @@ class DirectPaymentDomainTest(TestCase):
         self.assertEqual(Wallet.objects.get(pk=self.wallet.pk).balance, 50000)
         self.assertFalse(Transaction.objects.filter(order_id=intent.order_id, tx_type='REFUND').exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
     def test_balance_refund_preview_and_transfer_refuse_direct_payment(self):
         from orders.refunds import RefundError, build_refund_plan
@@ -399,7 +404,7 @@ class DirectPaymentDomainTest(TestCase):
         groups = [call.args[0] for call in layer.group_send.call_args_list]
         self.assertNotIn('providers', groups)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
     def test_visibility_delay_starts_when_payment_enters_pool(self):
         provider = make_provider()

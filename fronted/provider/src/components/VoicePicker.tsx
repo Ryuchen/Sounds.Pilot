@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { api, message, requestId, useViewGuard } from "@/lib/provider"
 import { Button } from "@/components/ui/button"
-import { PrivateAudio, storeStorageKey, useSession } from "@xa/shared"
+import { PrivateAudio, storeStorageKey, useSession } from "@pilot/shared"
 
 type Recording = { id: number; title: string; duration_ms: number; audio_url: string; available: boolean }
 type Page = { list: Recording[]; page: number; has_more: boolean }
@@ -24,8 +24,8 @@ export function VoicePicker({ value, onChange, onBusyChange }: {
 }) {
   const session = useSession("provider")
   const guardView = useViewGuard()
-  const legacyKey = storeStorageKey(`xa:voice-upload:v1:${session.user?.id || ""}`)
-  const pendingPrefix = storeStorageKey(`xa:voice-upload:v2:${session.user?.id || ""}:`)
+  const legacyKey = storeStorageKey(`pilot:voice-upload:v1:${session.user?.id || ""}`)
+  const pendingPrefix = storeStorageKey(`pilot:voice-upload:v2:${session.user?.id || ""}:`)
   const [pending, setPending] = useState<string | null>(() => readPending(pendingPrefix))
   useEffect(() => {
     // Preserve an unfinished upload from the earlier per-tab implementation。

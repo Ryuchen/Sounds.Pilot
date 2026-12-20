@@ -1,5 +1,5 @@
-import { COIN_UNIT } from "@xa/shared"
-import { Label } from "@xa/shared/ui"
+import { COIN_UNIT } from "@pilot/shared"
+import { Label } from "@pilot/shared/ui"
 import { useState } from "react"
 import { AdminFilters } from "@/components/AdminFilters"
 import {

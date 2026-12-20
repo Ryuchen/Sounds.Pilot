@@ -1,4 +1,4 @@
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatXaCoin, type CoinUnitsPerCoin } from "@xa/money"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatPilotCoin, type CoinUnitsPerCoin } from "@pilot/money"
 
 type Data = Record<string, unknown>
 
@@ -451,5 +451,5 @@ export function normalizeStaffSettlementBreakdown(payload: unknown, expectedOrde
 }
 
 export function settlementMoney(value: number | null, units?: CoinUnitsPerCoin): string {
-  return value === null ? "—" : formatXaCoin(value, units)
+  return value === null ? "—" : formatPilotCoin(value, units)
 }

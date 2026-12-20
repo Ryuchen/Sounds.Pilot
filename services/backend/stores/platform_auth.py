@@ -51,11 +51,11 @@ def authenticate_platform(username, password):
 
 
 def _sms_hash(challenge, code):
-    return salted_hmac('xa:platform:sms:v1', f'{challenge.pk}:{challenge.account_id}:{challenge.phone}:{code}', algorithm='sha256').hexdigest()
+    return salted_hmac('pilot:platform:sms:v1', f'{challenge.pk}:{challenge.account_id}:{challenge.phone}:{code}', algorithm='sha256').hexdigest()
 
 
 def _phone_hash(phone):
-    return salted_hmac('xa:platform:phone:v1', phone, algorithm='sha256').hexdigest()
+    return salted_hmac('pilot:platform:phone:v1', phone, algorithm='sha256').hexdigest()
 
 
 def start_challenge(account, *, use_sms=False):

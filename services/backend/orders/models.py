@@ -11,6 +11,16 @@ def default_settlement_mode():
     return getattr(settings, 'ORDER_SETTLEMENT_MODE', 'REPORT_APPROVAL')
 
 
+class PaymentRuleVersion(models.Model):
+    """Append-only store configuration. A revision can have only one successor."""
+    previous = models.PositiveBigIntegerField(unique=True)
+    policy = models.JSONField()
+    actor_id = models.PositiveBigIntegerField()
+    actor_cycle = models.PositiveIntegerField()
+    request_id = models.UUIDField(unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class OrderTimeoutConfig(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     minutes = models.PositiveSmallIntegerField(default=30, validators=[MinValueValidator(1), MaxValueValidator(1440)])
@@ -421,6 +431,7 @@ class Order(models.Model):
     gift_points_snapshot = models.JSONField(null=True, blank=True, editable=False)
     # NULL identifies legacy service payments, whose original source and
     # benefit terms must not be retroactively reconstructed.
+    wallet_split_snapshot = models.TextField(null=True, editable=False)
     funding_terms = models.JSONField(null=True, blank=True, editable=False)
     funding_confirmation = models.JSONField(null=True, blank=True, editable=False)
     funding_benefits_resolved_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -1723,6 +1734,11 @@ class AfterSaleWithdrawalHold(models.Model):
 
 
 class AfterSaleIncomeAdjustment(models.Model):
+    shop_reversal = models.OneToOneField('wallet.Transaction', null=True, editable=False,
+                                         on_delete=models.PROTECT, related_name='+')
+    refund_amount_hundredths = models.PositiveBigIntegerField(null=True, editable=False)
+    refund_request_id = models.CharField(max_length=64, null=True, editable=False)
+
     class Status(models.TextChoices):
         PENDING = 'PENDING', '待审核'
         APPROVED = 'APPROVED', '已通过'
@@ -1765,6 +1781,8 @@ class AfterSaleIncomeAdjustment(models.Model):
 
 
 class OrderRefund(models.Model):
+    approved_recovery = models.OneToOneField(AfterSaleIncomeAdjustment, on_delete=models.PROTECT,
+        null=True, editable=False, related_name='+')
     order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name='refund_records')
     customer_transaction = models.OneToOneField('wallet.Transaction', on_delete=models.PROTECT,
         null=True, blank=True, related_name='ordinary_customer_refund')

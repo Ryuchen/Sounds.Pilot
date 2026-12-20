@@ -29,7 +29,7 @@ from wallet.store_card_cash_proof import (
 )
 
 
-TRADE_NO = 'XA-ISOLATED-OFFLINE-01'
+TRADE_NO = 'PILOT-ISOLATED-OFFLINE-01'
 PAID_FEN = 1350
 PRODUCT_VERSION = 3
 
@@ -49,7 +49,7 @@ class StoreCardCashProofTest(TransactionTestCase):
         if connections['default'].vendor == 'mysql':
             for alias in self.databases:
                 require_disposable_mysql(connections[alias])
-        self.media_root = self.enterContext(TemporaryDirectory(prefix='xa-card-cash-proof-'))
+        self.media_root = self.enterContext(TemporaryDirectory(prefix='pilot-card-cash-proof-'))
         self.enterContext(override_settings(MEDIA_ROOT=self.media_root))
         self.received_at = timezone.now()
         self.first = self.store('shenglang', 'store_a' if settings.ISOLATED_CONTROL_PLANE else 'default')

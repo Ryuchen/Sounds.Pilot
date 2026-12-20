@@ -1,11 +1,11 @@
 import { DataValue } from "@/components/page-data-state"
 import { useState } from "react"
 import { toast } from "sonner"
-import { useCurrentStore, type StoreInfo } from "@xa/shared"
+import { useCurrentStore, type StoreInfo } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PlatformStoreStatus } from "@/components/PlatformStoreStatus"
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@xa/shared/ui"
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@pilot/shared/ui"
 import { Copy, Plus } from "@/components/ui/icons"
 import { StoreLogo } from "@/components/StoreLogo"
 import {
@@ -340,7 +340,7 @@ function StoreEditor({
         toast.success(
           value.id ? "门店已更新" : "门店与首位管理员已初始化"
         )
-        window.dispatchEvent(new Event("xa:store-updated"))
+        window.dispatchEvent(new Event("pilot:store-updated"))
         await onSaved()
       }}
     >

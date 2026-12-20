@@ -40,9 +40,9 @@ class PlatformStorePayrollConfirmMySQLTests(test_platform_store_payroll.Platform
         # The independent test-only settings pin two unique schemas and one
         # temporary loopback MySQL process; refuse any other test connection.
         db = connection.settings_dict
-        self.assertEqual(db['USER'], 'xa_test_payroll')
+        self.assertEqual(db['USER'], 'pilot_test_payroll')
         self.assertEqual(db['HOST'], '127.0.0.1')
-        self.assertTrue(db['NAME'].startswith('test_xa_test_payroll_'))
+        self.assertTrue(db['NAME'].startswith('test_pilot_test_payroll_'))
         with store_context(self.second):
             user = make_console_user([])
             employee = get_or_create_account_for_legacy_user(user)

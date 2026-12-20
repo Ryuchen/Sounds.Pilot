@@ -16,7 +16,7 @@ def seed_checkin_config(apps, schema_editor):
             'max_makeup_cards': 3,
             'full_attendance_reward_name': 'KOOK专属Tag',
             'full_attendance_reward_desc': '当月完成全部签到后自动获得 KOOK 专属身份 Tag',
-            'full_attendance_tag_code': 'XA-MONTH-FULL',
+            'full_attendance_tag_code': 'PILOT-MONTH-FULL',
         },
     )
     rewards = [10, 20, 30, 40, 50, 60, 200]
@@ -67,7 +67,7 @@ class Migration(migrations.Migration):
                 ('max_makeup_cards', models.PositiveSmallIntegerField(default=3)),
                 ('full_attendance_reward_name', models.CharField(default='KOOK专属Tag', max_length=100)),
                 ('full_attendance_reward_desc', models.CharField(blank=True, default='当月完成全部签到后自动获得', max_length=255)),
-                ('full_attendance_tag_code', models.CharField(default='XA-MONTH-FULL', max_length=100)),
+                ('full_attendance_tag_code', models.CharField(default='PILOT-MONTH-FULL', max_length=100)),
                 ('updated_at', models.DateTimeField(auto_now=True)),
             ],
             options={

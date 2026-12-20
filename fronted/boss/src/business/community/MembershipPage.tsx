@@ -1,11 +1,11 @@
-import { formatRmb, storeBrandLogo, useCurrentStore } from "@xa/shared"
+import { formatRmb, storeBrandLogo, useCurrentStore } from "@pilot/shared"
 import { Check, ChevronRight, Crown, Waves } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Progress } from "@xa/shared/ui"
+import { Progress } from "@pilot/shared/ui"
 import {
   api,
   BackLink,

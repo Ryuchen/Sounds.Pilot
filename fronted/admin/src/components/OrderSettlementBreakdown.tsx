@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react"
-import { coinUnit, type CoinUnitsPerCoin } from "@xa/shared"
+import { coinUnit, type CoinUnitsPerCoin } from "@pilot/shared"
 import { errorMessage, request } from "@/api/request"
 import { Feedback, type Row } from "@/components/business"
 import {

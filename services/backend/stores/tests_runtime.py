@@ -83,7 +83,7 @@ class StoreNamespaceTest(SimpleTestCase):
             await layer.flush()
         async_to_sync(check)()
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_context_restores_after_error_and_async_tasks_do_not_share_store(self):
         async def task(slug):
@@ -103,7 +103,7 @@ class StoreNamespaceTest(SimpleTestCase):
             self.assertEqual(current_database(), 'default')
         self.assertIs(current_store(), original)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_login_scene_roundtrip_fits_wechat_and_rejects_noncanonical_encoding(self):
         value = uuid.uuid4()
@@ -140,10 +140,10 @@ class StoreRuntimeDatabaseTest(TestCase):
             with store_context(store):
                 cls.accounts[store.slug] = ClubAccount.objects.create_account(
                     username='same-boss', account_type='BOSS', id=777000,
-                    account_no='XA777000', nickname=store.name)
+                    account_no='PILOT777000', nickname=store.name)
 
     def setUp(self):
-        folder = TemporaryDirectory(prefix='xa-store-runtime-')
+        folder = TemporaryDirectory(prefix='pilot-store-runtime-')
         self.addCleanup(folder.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=folder.name))
         self.client = APIClient()
@@ -164,7 +164,7 @@ class StoreRuntimeDatabaseTest(TestCase):
             self.assertEqual(account_for_claims(AccessToken(token)).nickname, self.branch.name)
             self.assertEqual(AccessToken(refresh_account_access_token(refresh))['store_slug'], self.branch.slug)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_api_rejects_cross_store_token_and_refresh_even_with_same_account_id(self):
         token, refresh = self.tokens(self.branch)
@@ -183,7 +183,7 @@ class StoreRuntimeDatabaseTest(TestCase):
         self.assertEqual(refreshed.status_code, 200)
         self.assertEqual(refreshed['X-Store-Slug'], self.branch.slug)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_unbound_claims_are_rejected_in_both_stores(self):
         _, raw = self.tokens(self.original)
@@ -198,7 +198,7 @@ class StoreRuntimeDatabaseTest(TestCase):
             with self.assertRaises(TokenError):
                 issue_account_tokens(self.accounts[self.branch.slug])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_media_paths_and_signed_capabilities_stay_in_their_store(self):
         urls, expected = {}, {}
@@ -234,7 +234,7 @@ class StoreRuntimeDatabaseTest(TestCase):
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
         self.assertEqual(self.client.post('/api/media/renew/', {'ticket': ticket}, format='json').status_code, 404)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_new_store_public_files_are_read_from_a_separate_directory(self):
         with store_context(self.original):
@@ -317,7 +317,7 @@ class StoreRuntimeDatabaseTest(TestCase):
             self.assertTrue(clearing.is_valid(), clearing.errors)
             self.assertEqual(clearing.validated_data['logo_url'], '')
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     @override_settings(WECHAT_H5_APPID='isolated-h5', WECHAT_H5_SECRET='isolated-test-only',
                        WECHAT_H5_ALLOWED_ORIGINS=['https://runtime-b.esports.club'])
@@ -337,7 +337,7 @@ class StoreRuntimeDatabaseTest(TestCase):
         self.assertEqual(hinted.status_code, 400)
         self.assertNotIn('X-Store-Slug', hinted)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_queued_task_restores_store_before_looking_up_overlapping_ids(self):
         class ReadName(StoreTask):
@@ -386,7 +386,7 @@ class StoreRuntimeDatabaseTest(TestCase):
         finally:
             task.pop_request()
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_periodic_broker_task_fans_out_without_replaying_record_specific_jobs(self):
         task = StoreTask()
@@ -428,7 +428,7 @@ class StoreRuntimeDatabaseTest(TestCase):
 class StoreRuntimeSocketTest(TransactionTestCase):
     databases = {'default', 'store_b'}
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_socket_uses_signed_store_and_observes_store_suspension(self):
         from channels.layers import get_channel_layer
@@ -443,7 +443,7 @@ class StoreRuntimeSocketTest(TransactionTestCase):
         original = resolve_store('shenglang')
         with store_context(branch):
             account = ClubAccount.objects.create_account(username='socket-boss',
-                account_type='BOSS', id=777001, account_no='XA777001')
+                account_type='BOSS', id=777001, account_no='PILOT777001')
             token, _ = issue_account_tokens(account)
         application = ClubAccountTokenAuthMiddleware(OrderConsumer.as_asgi())
 

@@ -19,7 +19,7 @@ from wallet.models import IncomeHold, ProviderReport, SystemConfig, Wallet
 from wallet.settlement_display import report_settlement_status
 
 
-@skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
             '结算时钟须客服指定双陪派单（已被抢单池取代）＋正式报单结算释放（18-盘点客服安排抢单/订单售后资金组合）；最终联调启用')
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False,

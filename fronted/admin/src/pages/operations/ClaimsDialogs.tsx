@@ -1,4 +1,4 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { toast } from "sonner"
 import { request } from "@/api/request"
 import {
@@ -18,7 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { enumLabel } from "@/lib/labels"
 
 const detailFieldLabels: Row = {
@@ -129,7 +129,7 @@ export function ClaimDetailDialog({
                             [
                               "到账余额",
                               typeof claim.balance_amount === "number"
-                                ? `${amountToXaCoin(claim.balance_amount, claim.coin_units_per_coin)} ${coinUnit()}`
+                                ? `${amountToPilotCoin(claim.balance_amount, claim.coin_units_per_coin)} ${coinUnit()}`
                                 : "待核对",
                             ],
                           ]

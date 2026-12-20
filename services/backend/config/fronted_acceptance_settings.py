@@ -2,7 +2,7 @@
 
 Secrets and fixtures live under the ignored .tools/fronted-acceptance directory.
 The private server substitutes only the authorized external WeChat/SMS transport.
-Never use this settings module for production or the xa_verify application DB.
+Never use this settings module for production or the pilot_verify application DB.
 """
 import json
 import os
@@ -16,15 +16,15 @@ _runtime_path = _folder / 'runtime.private.json'
 if not _runtime_path.is_file():
     raise ImproperlyConfigured('Run .tools/fronted-acceptance/bootstrap.py before local acceptance.')
 _runtime = json.loads(_runtime_path.read_text(encoding='utf-8'))
-_database_name = 'xa_test_fronted_acceptance_20261104'
+_database_name = 'pilot_test_fronted_acceptance_20261104'
 if _runtime.get('database') != _database_name:
-    raise ImproperlyConfigured('Frontend acceptance database must be the dedicated xa_test schema.')
+    raise ImproperlyConfigured('Frontend acceptance database must be the dedicated pilot_test schema.')
 os.environ.update({
-    'XA_TEST_MYSQL_DATABASE': _database_name,
-    'XA_TEST_MYSQL_HOST': '127.0.0.1',
-    'XA_TEST_MYSQL_PORT': '13306',
-    'XA_TEST_MYSQL_USER': _runtime['mysql_user'],
-    'XA_TEST_MYSQL_PASSWORD': _runtime['mysql_password'],
+    'PILOT_TEST_MYSQL_DATABASE': _database_name,
+    'PILOT_TEST_MYSQL_HOST': '127.0.0.1',
+    'PILOT_TEST_MYSQL_PORT': '13306',
+    'PILOT_TEST_MYSQL_USER': _runtime['mysql_user'],
+    'PILOT_TEST_MYSQL_PASSWORD': _runtime['mysql_password'],
     'DJANGO_SECRET_KEY': _runtime['django_secret_key'],
     'DJANGO_DEBUG': 'true',
     'DJANGO_CACHE_URL': '',
@@ -91,9 +91,9 @@ from config.test_isolation import (  # noqa: E402
 )
 _store_databases = _runtime.get('store_databases', {})
 for _store_config in _store_databases.values():
-    if (not str(_store_config.get('NAME', '')).startswith('xa_test_')
+    if (not str(_store_config.get('NAME', '')).startswith('pilot_test_')
             or _store_config.get('HOST', '127.0.0.1') != '127.0.0.1'):
-        raise ImproperlyConfigured('Additional acceptance stores must use local xa_test schemas.')
+        raise ImproperlyConfigured('Additional acceptance stores must use local pilot_test schemas.')
 STORE_DATABASE_ALIASES = install_store_databases(DATABASES, json.dumps(_store_databases))
 STORE_CHANNEL_LAYER = in_memory_channel_backend()
 CHANNEL_LAYERS = store_channel_layers()

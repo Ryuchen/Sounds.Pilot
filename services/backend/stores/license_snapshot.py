@@ -24,7 +24,7 @@ from .license_policy import (FEATURE_DEFAULTS, PREPAID_CARD_FEATURE, TIERS, Lice
                              feature_mode, validate_feature_overrides)
 
 logger = logging.getLogger(__name__)
-SALT = 'xa.store-license.snapshot.v1'
+SALT = 'pilot.store-license.snapshot.v1'
 
 
 def _canonical(payload):

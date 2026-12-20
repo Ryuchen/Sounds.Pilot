@@ -8,12 +8,12 @@ import random
 
 
 def generate_user_no() -> str:
-    """生成全系统人员编号：大写 XA + 6 位随机数字（如 XA042317）。
+    """生成全系统人员编号：大写 PILOT + 6 位随机数字（如 PILOT042317）。
 
     通过查库校验唯一，冲突则重新生成（生成时重试策略）。
     """
     while True:
-        code = 'XA' + f'{random.randint(0, 999999):06d}'
+        code = 'PILOT' + f'{random.randint(0, 999999):06d}'
         if not CustomUser.objects.filter(boss_no=code).exists():
             return code
 
@@ -145,7 +145,7 @@ class CustomUser(AbstractUser):
         ]
 
     def save(self, *args, **kwargs):
-        # 全系统人员统一编号：boss_no 为空时自动生成 XA+6 位随机数字
+        # 全系统人员统一编号：boss_no 为空时自动生成 PILOT+6 位随机数字
         if not self.boss_no:
             self.boss_no = generate_user_no()
         super().save(*args, **kwargs)
@@ -792,7 +792,7 @@ class CheckinRuleConfig(models.Model):
     full_attendance_reward_desc = models.CharField(
         max_length=255, blank=True, default='当月完成全部签到后自动获得',
     )
-    full_attendance_tag_code = models.CharField(max_length=100, default='XA-MONTH-FULL')
+    full_attendance_tag_code = models.CharField(max_length=100, default='PILOT-MONTH-FULL')
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

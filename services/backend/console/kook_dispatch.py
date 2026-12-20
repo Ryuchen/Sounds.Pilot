@@ -211,7 +211,7 @@ class KookProbeView(APIView):
             try:
                 card = build_card(text, provider_order_url=config.provider_order_url)  # 测试不提醒身份组。
                 result = KookClient(token=config.token).send_channel_message(
-                    channel_id=probe.channel_id, content=card, nonce='xa-test-' + str(request_id))
+                    channel_id=probe.channel_id, content=card, nonce='pilot-test-' + str(request_id))
                 probe.status, probe.message_id = 'SENT', result.message_id
             except KookDeliveryUnknown:
                 probe.status, probe.last_error = 'UNKNOWN', '测试发送结果未确认，请先核对频道内消息，不要重复发送'

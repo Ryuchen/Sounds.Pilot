@@ -1,5 +1,5 @@
 import { Store } from "lucide-react"
-import { useCurrentStore } from "@xa/shared"
+import { useCurrentStore } from "@pilot/shared"
 
 export function ProviderStoreSwitcher() {
   const store = useCurrentStore()

@@ -1,11 +1,11 @@
 {
-  "name": "@xa/money",
+  "name": "@pilot/money",
   "version": "1.0.0",
   "private": true,
   "license": "UNLICENSED",
   "copyright": "Copyright (c) 2026 青岛声浪传媒有限公司. All rights reserved.",
   "author": "青岛声浪传媒有限公司",
-  "description": "XA 三端共享金额换算与浪花格式化工具（内部账务单位口径：10 = 1 浪花）",
+  "description": "领航（Pilot）三端共享金额换算与浪花格式化工具（内部账务单位口径：10 = 1 浪花）",
   "type": "module",
   "main": "./src/index.js",
   "module": "./src/index.js",

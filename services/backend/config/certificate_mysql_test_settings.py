@@ -11,7 +11,7 @@ from django.test.runner import DiscoverRunner
 from .isolated_control_test_settings import *  # noqa: F403
 from .test_isolation import in_memory_celery_settings
 
-_registry = Path(os.environ['XA_SA14_MYSQL_REGISTRATION'])
+_registry = Path(os.environ['PILOT_SA14_MYSQL_REGISTRATION'])
 _record = json.loads(_registry.read_text())
 _targets = _record['databases']
 _control = _record.get('control_instance')
@@ -29,8 +29,8 @@ SA14_TEST_REDIS = _record.get('redis')
 DATABASES = {}
 for _alias, _target in _targets.items():
     _name = _target['name']
-    if (not re.fullmatch(r'xa_test_[a-z0-9_]+', _name) or _target['test_name'] != 'test_' + _name
-            or not re.fullmatch(r'xa_test_[a-z0-9_]+', _target['user']) or not _target['password']):
+    if (not re.fullmatch(r'pilot_test_[a-z0-9_]+', _name) or _target['test_name'] != 'test_' + _name
+            or not re.fullmatch(r'pilot_test_[a-z0-9_]+', _target['user']) or not _target['password']):
         raise ImproperlyConfigured('SA14 MySQL 库名、账号及派生测试库须独立登记')
     DATABASES[_alias] = {
         'ENGINE': 'django.db.backends.mysql', 'NAME': _name, 'USER': _target['user'],

@@ -22,10 +22,10 @@ from users.test_pass_history import ALIASES, PassHistoryFixtures
 from wallet.models import IdempotencyKey, Transaction, get_platform_wallet
 
 
-@skipUnless(os.environ.get('XA_PASS_HISTORY_BROWSER') == '1' and settings.ISOLATED_CONTROL_PLANE
+@skipUnless(os.environ.get('PILOT_PASS_HISTORY_BROWSER') == '1' and settings.ISOLATED_CONTROL_PLANE
             and ALIASES <= settings.DATABASES.keys(), '需要隔离双店、陪玩构建和 Playwright')
 @override_settings(ALLOWED_HOSTS=['*'], LOGIN_OTP_REQUIRED=False, LEGACY_FORCE_AUTH_COMPAT=False,
-                   STORE_HOST_BINDINGS={'sl.xa.localhost': 'shenglang', 'xa.xa.localhost': 'xinan'},
+                   STORE_HOST_BINDINGS={'sl.pilot.localhost': 'shenglang', 'xa.pilot.localhost': 'xinan'},
                    PROVIDER_PASS_POINTS_PAYMENT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True)
 class PassHistoryBrowserTests(PassHistoryFixtures, LiveServerTestCase):
     databases = ALIASES & settings.DATABASES.keys()
@@ -52,7 +52,7 @@ class PassHistoryBrowserTests(PassHistoryFixtures, LiveServerTestCase):
             config()
             save_points_terms(group_point_hundredths=10_000, group_coin_units=10, max_ratio_basis_points=5_000,
                               version=0, audit=lambda *_: None)
-            sibling_client = APIClient(HTTP_HOST='sl.xa.localhost', HTTP_AUTHORIZATION='Bearer ' + self.sibling_token)
+            sibling_client = APIClient(HTTP_HOST='sl.pilot.localhost', HTTP_AUTHORIZATION='Bearer ' + self.sibling_token)
             # Use the purchase-row response fields from before historical refunds (1c759b09).
             def legacy_row(purchase, **kwargs):
                 row = pass_purchase_data(purchase, **kwargs)
@@ -73,8 +73,8 @@ class PassHistoryBrowserTests(PassHistoryFixtures, LiveServerTestCase):
             shop.refresh_from_db()
             before = {'owner_wallet': self.wallet.balance, 'owner_points_hundredths': points.points_balance,
                       'store_wallet': shop.balance, 'sibling_wallet': queued.transaction.wallet.balance}
-        actors = {'owner': self.actor('sl.xa.localhost', self.token), 'sibling': self.actor('sl.xa.localhost', self.sibling_token),
-                  'neighbor': self.actor('xa.xa.localhost', self.neighbor_token)}
+        actors = {'owner': self.actor('sl.pilot.localhost', self.token), 'sibling': self.actor('sl.pilot.localhost', self.sibling_token),
+                  'neighbor': self.actor('xa.pilot.localhost', self.neighbor_token)}
         script = Path(__file__).resolve().parents[3] / 'scripts' / 'provider-pass-history-browser.cjs'
         check = subprocess.run(['node', str(script)], input=json.dumps({
             'backend': self.live_server_url, 'actors': actors, 'oldest': self.refunded.pk, 'queued': queued.pk,
@@ -116,6 +116,6 @@ class PassHistoryBrowserTests(PassHistoryFixtures, LiveServerTestCase):
             self.assertFalse(IdempotencyKey.objects.exists())
             proof['xinan'] = {'owner': self.neighbor_wallet.account_id, 'wallet': self.neighbor_wallet.balance,
                               'coin_units_per_coin': self.neighbor_wallet.coin_units_per_coin, 'new_receipts': 0}
-        if evidence := os.environ.get('XA_PASS_BROWSER_EVIDENCE'):
+        if evidence := os.environ.get('PILOT_PASS_BROWSER_EVIDENCE'):
             (Path(evidence) / 'requests.json').write_text(json.dumps(proof, indent=2) + '\n')
         print(json.dumps(proof))

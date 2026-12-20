@@ -1,4 +1,4 @@
-import { COIN_UNIT, type CoinUnitsPerCoin } from "@xa/shared"
+import { COIN_UNIT, type CoinUnitsPerCoin } from "@pilot/shared"
 import type { Row } from "@/components/business"
 import { parseRuleCoinAmount } from "@/lib/format"
 

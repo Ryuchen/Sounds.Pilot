@@ -546,7 +546,7 @@ class FollowupPreviewTests(APITestCase):
 
     @override_settings(NEGOTIATION_FOLLOWUP_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True,
                        ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
     def test_second_refund_deposit_gap_is_repaid_by_next_real_order(self):
         from unittest.mock import patch
@@ -769,7 +769,7 @@ class FollowupPreviewTests(APITestCase):
         self.assertFalse(NegotiationFollowupLink.objects.exists())
 
     @override_settings(NEGOTIATION_FOLLOWUP_ENABLED=True)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '多笔退款后的正式结算入口仍在接线（18-盘点积分后续退款/普通退款补充），门禁保持关闭；最终联调启用')
     def test_followup_settlement_entry_uses_linked_receipts_even_after_flag_disabled(self):
         from unittest.mock import patch
@@ -955,7 +955,7 @@ class FollowupPreviewTests(APITestCase):
                 transaction.set_rollback(True)
 
     @override_settings(NEGOTIATION_FOLLOWUP_ENABLED=True)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '多笔退款后的正式结算入口仍在接线（18-盘点积分后续退款/普通退款补充），门禁保持关闭；最终联调启用')
     def test_confirmation_worker_settles_then_awards_only_net_principal(self):
         from unittest.mock import patch

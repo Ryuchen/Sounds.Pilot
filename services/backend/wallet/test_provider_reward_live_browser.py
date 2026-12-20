@@ -21,7 +21,7 @@ class ProviderRewardLiveBrowserTest(APITransactionTestCase):
         self.run_wallet_flow(gift=True)
 
     def run_wallet_flow(self, *, gift):
-        node, database, root = shutil.which('node'), os.environ.get('XA_ASGI_NETWORK_TEST_DB'), os.environ.get('XA_PROVIDER_CHAT_H5_ROOT')
+        node, database, root = shutil.which('node'), os.environ.get('PILOT_ASGI_NETWORK_TEST_DB'), os.environ.get('PILOT_PROVIDER_CHAT_H5_ROOT')
         if not node or not database or connection.settings_dict['NAME'] != database or not root:
             self.skipTest('Requires an isolated file database, ASGI and provider H5 build')
         provider, staff = make_provider(), make_console_user(['escort:dispose', 'order:view', 'order:refund'])

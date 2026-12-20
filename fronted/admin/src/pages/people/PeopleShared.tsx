@@ -20,7 +20,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { useAdminAuth } from "@/lib/auth"
 import { formatDateTime } from "@/lib/format"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 
 export function ProviderVerification({ value }: { value?: boolean | null }) {
   return (

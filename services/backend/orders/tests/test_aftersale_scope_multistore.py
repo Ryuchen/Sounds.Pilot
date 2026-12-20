@@ -20,7 +20,7 @@ from stores.models import Store
 class AfterSaleScopeStoreBoundaryTests(APITestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '售后窗口条件/门店边界 JsonResponse/售后实时通知属正式契约深水区（18-盘点 售后资金组合/门店隔离待联调）；最终联调启用')
     def test_same_order_and_account_ids_only_affect_current_store(self):
         original = resolve_store()

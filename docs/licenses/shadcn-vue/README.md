@@ -1,4 +1,4 @@
-# XA shadcn-vue components
+# Pilot shadcn-vue components
 
 > Historical notice: the retired Vue component source has been removed. This notice and the original licenses are retained for attribution.
 

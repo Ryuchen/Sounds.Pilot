@@ -10,23 +10,23 @@
 | API | https://api.xaesports.club/api | 三域健康检查通过，DEBUG与模拟微信登录关闭 |
 | 实时连接 | wss://api.xaesports.club/ws/orders/ | 管理员及陪玩两个身份的公网ping/pong通过 |
 
-当前发布目录 `/opt/xa-redeploy-20261006`，入口 `/opt/xa-current` 指向该目录。Web两个副本、Worker、Beat及积分监听服务使用同一镜像：`sha256:40372afbc984eacb0916552dea73c32a0306fb194ade40395c13148510641e80`。前端按生产地址构建，实际公开HTML、JavaScript和CSS与发布目录逐文件SHA-256一致。
+当前发布目录 `/opt/pilot-redeploy-20261006`，入口 `/opt/pilot-current` 指向该目录。Web两个副本、Worker、Beat及积分监听服务使用同一镜像：`sha256:40372afbc984eacb0916552dea73c32a0306fb194ade40395c13148510641e80`。前端按生产地址构建，实际公开HTML、JavaScript和CSS与发布目录逐文件SHA-256一致。
 
 ## 清空范围与最终状态
 
-停写后备份原数据库、上传文件、运行配置和旧前端，再重新创建应用数据库 `xa_db`，执行完整迁移并清除迁移自带的示例/运营数据。上传卷 `xa_backend_media` 已清空，项目专用Redis已清空。服务端签名密钥已轮换，旧JWT经公网验证返回401；旧账号、订单、钱包流水、充值、提现、报单、图片、商品、玩法、优惠券、公告、消息、客服名片及运营配置已移除。
+停写后备份原数据库、上传文件、运行配置和旧前端，再重新创建应用数据库 `pilot_db`，执行完整迁移并清除迁移自带的示例/运营数据。上传卷 `pilot_backend_media` 已清空，项目专用Redis已清空。服务端签名密钥已轮换，旧JWT经公网验证返回401；旧账号、订单、钱包流水、充值、提现、报单、图片、商品、玩法、优惠券、公告、消息、客服名片及运营配置已移除。
 
-验收结束时仅保留2个可登录业务账户：`xa_super_admin`与`xa_provider`。超级管理员关联`super_admin`角色，拥有全部84项业务权限，兼容用户同时具有Django的staff/superuser标志。陪玩账号已启用并认证，资料、可接服务、等级和通行证从空状态开始。
+验收结束时仅保留2个可登录业务账户：`pilot_super_admin`与`pilot_provider`。超级管理员关联`super_admin`角色，拥有全部84项业务权限，兼容用户同时具有Django的staff/superuser标志。陪玩账号已启用并认证，资料、可接服务、等级和通行证从空状态开始。
 
 另保留应用自动创建的系统结算用户及钱包，该用户禁止登录且密码不可用。两个业务钱包和系统钱包均为0余额、0冻结额、0累计充值。业务表非零记录仅为2个业务账号、2条兼容映射、1个管理员角色、1个管理员身份及角色关联、1个陪玩资料和3个钱包；Django迁移、内容类型与权限元数据保留。商品、订单、资金流水、客服名片、运营配置及OTP绑定/挑战均为0条，上传目录为空。接口会在首次配置时使用代码默认值。
 
 微信AppSecret、数据库连接配置和HTTPS证书继续用于当前系统。商品、游戏、陪玩服务资格、客服和运营规则需由新管理员重新配置，未导入测试老板、虚拟陪玩、示例商品或示例资金。
 
-清空前受限备份保存在 `/var/backups/xa/daily/run-20261006T073750Z-M9Gt5F`，校验和检查通过。该备份仍含历史业务数据，保持受限访问，未作永久擦除。日常备份继续使用当前发布入口。
+清空前受限备份保存在 `/var/backups/pilot/daily/run-20261006T073750Z-M9Gt5F`，校验和检查通过。该备份仍含历史业务数据，保持受限访问，未作永久擦除。日常备份继续使用当前发布入口。
 
 ## 登录资料与验证器
 
-两个账号使用不同的随机密码，交付清单位于本机 `.tools/tencent-deploy/redeploy-20261006/accounts.json`，Git忽略且ACL仅授予当前桌面用户。服务器交付清单位于 `/etc/xa/fresh-access-20261006.json`，权限600；当前管理账号资料同步到`/etc/xa/admin-access.json`。
+两个账号使用不同的随机密码，交付清单位于本机 `.tools/tencent-deploy/redeploy-20261006/accounts.json`，Git忽略且ACL仅授予当前桌面用户。服务器交付清单位于 `/etc/pilot/fresh-access-20261006.json`，权限600；当前管理账号资料同步到`/etc/pilot/admin-access.json`。
 
 首次登录按页面提示绑定验证器并保存恢复码。公网验收使用了临时OTP凭据，结束后删除；交付时两账号均未预绑定验证器，验证生成的挑战和业务默认记录已清理。密码、OTP密钥、令牌和微信AppSecret未写入本文。
 
@@ -47,6 +47,6 @@
 
 公网联调发现此前OTP登录改动遗漏了WebSocket复查使用的`otp_verified`和`otp_version`。JWT在初次解析时通过OTP校验，随后消费者因缺少验证标记拒绝连接。本次保留经过验签的两项声明，并对不需要OTP的老板身份采用可选字段处理。新增测试覆盖后台/陪玩正常连接与推送、验证器版本变化使旧连接失效、缺少OTP标记的令牌拒绝，以及老板身份正常连接。
 
-证据位于本机 `.tools/tencent-deploy/redeploy-20261006/verification.json`、`runtime-verification.json`、`manifest.json`和微信上传结果；云端完整回归日志为`/opt/xa-current/regression-ws.log`。本次微信体验版本由用户手动设置确认；重新清空后未自动建立真机老板测试账号或执行实际收款/打款。
+证据位于本机 `.tools/tencent-deploy/redeploy-20261006/verification.json`、`runtime-verification.json`、`manifest.json`和微信上传结果；云端完整回归日志为`/opt/pilot-current/regression-ws.log`。本次微信体验版本由用户手动设置确认；重新清空后未自动建立真机老板测试账号或执行实际收款/打款。
 
 （微信小程序相关内容已按用户 2026-11-17 决定删除，git 历史可追溯。）

@@ -2,7 +2,7 @@
 
 ## 部署脚本固化复验（2026-11-06）
 
-后续标准入口为 `deploy/dev.ps1`，详见 [开发环境部署](../README.md)。18106 已交由版本化 `scripts/serve-backend.py` 与 `backend.ps1` 管理，不再依赖交互会话或 `.tools` 中的运行代码。
+当时的标准入口为 `deploy/dev.ps1`，详见 [开发环境部署](../README.md)。18106 已交由版本化 `scripts/serve-backend.py` 与 `backend.ps1` 管理，不再依赖交互会话或 `.tools` 中的运行代码。
 
 - 连续两次 `Up`（其中一次从仓库父目录调用）成功，运行中四个容器 ID/启动时间及后端 PID 不变，hosts 修改时间与共享 MySQL/Redis 容器 ID 不变。证据 `.runtime/repeat-up-result.json`。
 - `Up -Hmr` 五入口全部收到实际 CSS 更新且内容散列不变；Nginx `Reload` 先校验再重载通过。
@@ -23,7 +23,7 @@
 
 ## 数据与运行范围
 
-沿用两套独立测试数据库 `xa_test_fronted_acceptance_20261104` 与 `xa_test_store_preview_b_20261104`，未复制客户或资金。后台数据库仍由统一业务服务按已验证身份选择；域名代理不接受用户提供的数据库名称。
+沿用两套独立测试数据库 `pilot_test_fronted_acceptance_20261104` 与 `pilot_test_store_preview_b_20261104`，未复制客户或资金。后台数据库仍由统一业务服务按已验证身份选择；域名代理不接受用户提供的数据库名称。
 
 后端运行在本机 `18106`，保留原 `18105` 与原三个前端预览进程。新前端由容器运行。老板端测试只替换微信与短信的外部传输，票据、短信校验和账号鉴权执行真实业务代码；不代表真实微信生产登录已验收。
 

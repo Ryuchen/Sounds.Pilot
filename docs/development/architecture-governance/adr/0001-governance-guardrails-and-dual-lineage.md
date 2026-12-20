@@ -1,12 +1,12 @@
 # ADR 0001：架构治理快速守卫、字节兼容棘轮、零迁移深模块与双谱系隔离策略
 
 日期：2026-12-11
-状态：已采纳（约束 XA #52 本地候选谱系）
-相关：[README.md](../README.md) · [01-baseline-inventory-and-task-pool.md](../01-baseline-inventory-and-task-pool.md) · [02-progress-and-lineage.md](../02-progress-and-lineage.md) · [旧轮次 ADR 0001](../../topics/architecture/decisions/0001-canonical-digest.md)
+状态：已采纳（约束 Pilot #52 本地候选谱系）
+相关：[README.md](../README.md) · [初始审计](../README.md#audit-01) · [分支验证](../README.md#audit-02) · [旧轮次 ADR 0001](../../topics/architecture/decisions/0001-canonical-digest.md)
 
 ## 背景
 
-在完成 Batch 1 只读全仓盘点（`4265b51d`）后，XA #52 进入按切片（Slice）收敛阶段。盘点暴露出五类需要同步明确工程取舍的问题：
+在完成 Batch 1 只读全仓盘点（`4265b51d`）后，Pilot #52 进入按切片（Slice）收敛阶段。盘点暴露出五类需要同步明确工程取舍的问题：
 
 1. **守卫位置错配**：`config/test_architecture_baseline.py` 虽然存在，却被埋在包含 `1,053` 条已知失败基线的慢套件里，未接入 `.github/workflows/ci.yml` 的快速 `backend` job；同理，`fronted/shared` 未纳入 `tsc --noEmit` 与 `eslint-baseline.mjs`。若不先把防回退守卫立起来，后续清理边改边漏。
 2. **摘要守卫存在盲区且凭证字节高度敏感**：先前的正则守卫只捕获单行 `sha256(json.dumps(...))`，漏掉 **37 个生产文件**中的分步赋值写法；但全仓部分凭证/外部签名依赖特定历史字节形态（如 `DjangoJSONEncoder` 与腾讯云 TC3 线序），盲目改写会导致历史凭证静默失效。
@@ -70,4 +70,4 @@
 1. 任何新增 `*_notice.py` 必须复用 `site_messages/delivery.py`，不得重抄事务加锁与 `notify_messages_after_commit` 骨架（由 AST 守卫拦截）。
 2. 任何生产代码新增 `json.dumps` 流入 `sha256` / `salted_hmac` 均须走 `common.canonical_json` 并附带字节等价验证；6 处棘轮例外禁止静默扩编。
 3. 三端不得重新复制已收口的 8 个 `fronted/shared/src/ui/` 基础组件；新增跨端共享 UI 必须同步确认三端构建产物 CSS 类完整。
-4. 治理台账（[02-progress-and-lineage.md](../02-progress-and-lineage.md)）更新时必须严格区分后端谱系与前端谱系、已验证项与未验证边界，不得在未执行合流测试前宣称合流通过。
+4. 治理台账（[分支验证](../README.md#audit-02)）更新时必须严格区分后端谱系与前端谱系、已验证项与未验证边界，不得在未执行合流测试前宣称合流通过。

@@ -1,4 +1,4 @@
-# XA 三端样式系统
+# 领航（Pilot）三端样式系统
 
 > 历史资料：下述旧 Sass 主题包已退役。当前设计标准见 [DESIGN_SYSTEM.md](../../DESIGN_SYSTEM.md) 及仓库根目录 [DESIGN.md](../../../DESIGN.md)。（微信小程序相关内容已按用户 2026-11-17 决定删除）
 
@@ -9,9 +9,9 @@
 
 业务代码只允许使用语义名称，例如：
 
-- `--xa-color-primary`
-- `--xa-color-surface-card`
-- `--xa-color-text-secondary`
+- `--pilot-color-primary`
+- `--pilot-color-surface-card`
+- `--pilot-color-text-secondary`
 - `$spacing-md`
 - `$radius-lg`
 
@@ -27,11 +27,11 @@
 
 ## 单位策略
 
-- 管理后台：`px`，但颜色、字体和动效使用相同的 `--xa-*` CSS 变量。
+- 管理后台：`px`，但颜色、字体和动效使用相同的 `--pilot-*` CSS 变量。
 
 ## 迁移兼容
 
-旧的 `--c-*`、`--primary` 等变量暂由适配层映射到 `--xa-*`。新代码不得继续使用旧命名；
+旧的 `--c-*`、`--primary` 等变量暂由适配层映射到 `--pilot-*`。新代码不得继续使用旧命名；
 迁移完成后可删除适配层而无需修改设计系统。
 
 ## 页面编写约束

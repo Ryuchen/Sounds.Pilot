@@ -25,7 +25,7 @@ class GrabNegotiatedRefundFactsTest(APITransactionTestCase):
     login = fixture.ProviderAfterSaleStatusTest.login
     ok = fixture.ProviderAfterSaleStatusTest.ok
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
     def test_single_provider_actual_partial_refund_reduces_original_price(self):
         from orders.tests.factories import make_boss_type

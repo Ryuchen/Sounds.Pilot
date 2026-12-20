@@ -1,8 +1,8 @@
-import { clearSession, isAdminEntry } from "@xa/shared"
+import { clearSession, isAdminEntry } from "@pilot/shared"
 import { withdrawalIntentKey } from "./withdrawal-intent.ts"
 
-const key = "xa:fronted:platform:session:v1"
-export const PLATFORM_AUTHORIZATION_DENIED_EVENT = "xa:platform-authorization-denied"
+const key = "pilot:fronted:platform:session:v1"
+export const PLATFORM_AUTHORIZATION_DENIED_EVENT = "pilot:platform-authorization-denied"
 
 export type PlatformRole = "SUPER_ADMIN" | "FINANCE" | "ORDER_VIEWER" | "ORDER_OPERATOR"
 export type PlatformCapability =

@@ -1,5 +1,5 @@
 {
-  "name": "xa-fronted",
+  "name": "pilot-fronted",
   "version": "1.0.0",
   "private": true,
   "license": "UNLICENSED",
@@ -18,9 +18,9 @@
     "lint": "node eslint-baseline.mjs",
     "lint:update": "node eslint-baseline.mjs --update",
     "dev": "vite boss --config boss/vite.config.ts",
-    "dev:admin": "npm run dev --workspace @xa/fronted-admin",
-    "dev:boss": "npm run dev --workspace @xa/fronted-boss",
-    "dev:provider": "npm run dev --workspace @xa/fronted-provider",
+    "dev:admin": "npm run dev --workspace @pilot/fronted-admin",
+    "dev:boss": "npm run dev --workspace @pilot/fronted-boss",
+    "dev:provider": "npm run dev --workspace @pilot/fronted-provider",
     "test": "node --experimental-strip-types --import ./test-loader.mjs --test shared/tests/*.test.ts admin/src/lib/*.test.ts admin/tests/*.test.ts boss/tests/*.test.ts provider/src/lib/*.test.ts"
   },
   "engines": {

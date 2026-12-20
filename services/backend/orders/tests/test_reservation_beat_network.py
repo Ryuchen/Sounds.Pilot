@@ -24,10 +24,10 @@ from site_messages.models import Message
 from wallet.models import Transaction
 
 
-@skipUnless(os.environ.get('XA_RESERVATION_BEAT_TEST') == '1', 'Requires isolated Redis and real worker/beat opt-in')
+@skipUnless(os.environ.get('PILOT_RESERVATION_BEAT_TEST') == '1', 'Requires isolated Redis and real worker/beat opt-in')
 class ReservationBeatNetworkTest(TransactionTestCase):
     def test_beat_expires_pending_and_confirmed_without_a_read(self):
-        database = os.environ.get('XA_ASGI_NETWORK_TEST_DB')
+        database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if not database or connection.settings_dict['NAME'] != database:
             self.fail('Test requires its explicitly isolated file-backed SQLite database')
         boss, provider = make_user(), make_provider()
@@ -61,12 +61,12 @@ class ReservationBeatNetworkTest(TransactionTestCase):
             port = probe.getsockname()[1]
         password = secrets.token_hex(16)
         token = secrets.token_hex(10)
-        container_name = 'xa-reservation-beat-' + token
-        docker = ['wsl.exe', '-d', 'XA-Ubuntu-24.04', '-u', 'root', '--', 'docker']
+        container_name = 'pilot-reservation-beat-' + token
+        docker = ['wsl.exe', '-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--', 'docker']
         repo = Path(settings.BASE_DIR).parent.parent
         broker = f'redis://:{password}@127.0.0.1:{port}/0'
         env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'config.reservation_beat_test_settings',
-               'XA_RESERVATION_TEST_BROKER': broker, 'KOOK_ENABLED': 'false', 'WECOM_DISPATCH_ENABLED': 'false',
+               'PILOT_RESERVATION_TEST_BROKER': broker, 'KOOK_ENABLED': 'false', 'WECOM_DISPATCH_ENABLED': 'false',
                'WECHAT_APPID': '', 'WECHAT_SECRET': ''}
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         processes = []

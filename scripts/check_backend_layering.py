@@ -1,8 +1,6 @@
-#!/usr/bin/env python3
 """后端模块依赖守卫：冻结现有跨 app 依赖，拦住新增。
 
-为什么用基线而不是直接禁止：当前 20 个 app 之间几乎两两互相引用（顶层 import
-6754 处、函数体内延迟 import 7915 处），一步改成单向依赖不可能完成。这里改为
+各应用间已有双向引用，实际数量用 --report 核对。当前规则是
 「已经存在的依赖边只许减少，不许新增」，让后续每一轮治理的下降量可度量。
 
 用法：
@@ -14,7 +12,7 @@
 
 口径（2026-12-08 修订，见 ADR 0010）：
 - 只统计 app 之间的 import，app 内 import 不记。
-- 测试文件（test_*.py、tests/、conftest.py、以及 *_test.py）不统计：
+- 测试文件（test_*.py、tests/、conftest.py）不统计：
   测试引用多个 app 是正常的，计进去会淹没真实耦合。
 - **阻断的是「依赖关系」本身**：A→B 只要有 import 就算一条边，基线里没有这条边就失败。
 - **延迟 import 单独计数并只许减少**：函数体内 import 是绕开循环依赖的补救手段，
@@ -53,7 +51,8 @@ def is_test_file(path: Path) -> bool:
     """测试文件不参与统计。"""
     if path.name in ('conftest.py',):
         return True
-    if path.name.startswith('test_') or path.name.endswith('_test.py'):
+    # orders/*_test.py 被下单、预约和报单入口导入，属于受检查模块。
+    if path.name.startswith('test_'):
         return True
     return 'tests' in path.parts
 

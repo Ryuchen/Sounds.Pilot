@@ -1,4 +1,4 @@
-import { loadProviderApplications } from "@xa/shared"
+import { loadProviderApplications } from "@pilot/shared"
 import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"

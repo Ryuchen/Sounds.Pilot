@@ -318,7 +318,8 @@ def serialize(proposal, *, actor, staff=False):
     burden_base = provider_burden_base(proposal.refund_units, points_values)
     from wallet.money import LEGACY_COIN_UNITS, convert_coin_units
     from .precise_negotiation import project_amounts, terms_unit
-    rounding = (0 if subsidy else convert_coin_units(sum(item['burden_units'] for item in proposal.provider_terms),
+    linear = (proposal.precise_basis or {}).get('refund_split')
+    rounding = (0 if subsidy or linear else convert_coin_units(sum(item['burden_units'] for item in proposal.provider_terms),
                 terms_unit(proposal.precise_basis), LEGACY_COIN_UNITS) - burden_base)
     from .points_negotiation_termination import available_for_order as points_termination_available
     points_execution_available = points_termination_available(proposal.case.order, refund_units=proposal.refund_units)

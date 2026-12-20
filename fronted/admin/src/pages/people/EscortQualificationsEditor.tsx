@@ -1,4 +1,4 @@
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { request } from "@/api/request"
 import {
   Feedback,

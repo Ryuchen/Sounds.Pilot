@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ApiError } from "@xa/shared"
+import { ApiError } from "@pilot/shared"
 import {
   createH5WriteIntent,
   h5PublicUrl,

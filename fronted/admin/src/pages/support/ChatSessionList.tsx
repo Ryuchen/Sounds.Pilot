@@ -2,7 +2,7 @@ import { AdminPageSkeleton } from "@/components/AdminPageSkeleton"
 import { MessageCircleMore, Search, X } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Avatar, AvatarFallback, AvatarImage, Label } from "@xa/shared/ui"
+import { Avatar, AvatarFallback, AvatarImage, Label } from "@pilot/shared/ui"
 import { Feedback, type Row } from "@/components/business"
 import { formatDateTime } from "@/lib/format"
 

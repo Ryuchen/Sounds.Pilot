@@ -30,7 +30,7 @@ class Command(BaseCommand):
                     'service_category': category,
                     'game_category': None,
                     'commission_rate': 20,
-                    'cover_url': f'https://picsum.photos/seed/xa-gift-{sort_order}/320/260',
+                    'cover_url': f'https://picsum.photos/seed/pilot-gift-{sort_order}/320/260',
                     'highlights': ['即时送达', '陪玩可见', '钱包自动结算'],
                     'sort_order': 20 + sort_order,
                     'is_active': True,

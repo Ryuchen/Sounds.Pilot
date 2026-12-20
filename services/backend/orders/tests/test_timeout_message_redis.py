@@ -10,14 +10,14 @@ from django.test import override_settings
 from . import test_timeout_message_realtime as baseline
 
 
-REDIS_URL = os.environ.get('XA_TIMEOUT_MESSAGE_REDIS_URL', '')
+REDIS_URL = os.environ.get('PILOT_TIMEOUT_MESSAGE_REDIS_URL', '')
 
 
-@skipUnless(REDIS_URL, 'XA_TIMEOUT_MESSAGE_REDIS_URL must point to isolated Redis')
+@skipUnless(REDIS_URL, 'PILOT_TIMEOUT_MESSAGE_REDIS_URL must point to isolated Redis')
 @override_settings(CHANNEL_LAYERS={
     'default': {
         'BACKEND': 'channels_redis.core.RedisChannelLayer',
-        'CONFIG': {'hosts': [REDIS_URL], 'prefix': 'xa_timeout_message_integration'},
+        'CONFIG': {'hosts': [REDIS_URL], 'prefix': 'pilot_timeout_message_integration'},
     },
 })
 class TimeoutMessageRedisTest(baseline.TimeoutMessageRealtimeTest):

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatXaCoin } from "@xa/money"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatPilotCoin } from "@pilot/money"
 import { ApiError, createApiClient } from "./client"
 import { coinUnit, getStoreSlug } from "./store"
 import { getSession } from "./session"
@@ -41,7 +41,7 @@ export function NegotiationProposalPanel({ role, orderId, names = {} }: {
 }) {
   const api = useMemo(() => createApiClient(role), [role])
   const path = `/orders/orders/${orderId}/negotiation-proposal/`
-  const key = `xa:negotiation-decision:${getStoreSlug()}:${role}:${getSession(role).user?.id}:${orderId}`
+  const key = `pilot:negotiation-decision:${getStoreSlug()}:${role}:${getSession(role).user?.id}:${orderId}`
   const sequence = useRef(0)
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [error, setError] = useState("")
@@ -109,7 +109,7 @@ export function NegotiationProposalPanel({ role, orderId, names = {} }: {
     } finally { setBusy(false) }
   }
   if (!proposal && !error && !unknown) return null
-  const money = (value: number) => formatXaCoin(value, proposal?.coin_units_per_coin ?? COIN_UNIT)
+  const money = (value: number) => formatPilotCoin(value, proposal?.coin_units_per_coin ?? COIN_UNIT)
   return <section className="space-y-3 rounded-lg border p-4 text-sm" aria-label="协商方案">
     <h3 className="font-semibold">协商方案 {proposal ? `· 第 ${proposal.version} 版` : ""}</h3>
     {error && <p role="alert" className="text-destructive">{error}</p>}

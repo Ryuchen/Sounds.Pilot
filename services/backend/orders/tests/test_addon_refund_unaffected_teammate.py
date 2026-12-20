@@ -66,3 +66,14 @@ class AddonRefundUnaffectedTeammateTests(TestCase):
         self.assertEqual((refund.addon_pending_deduction, refund.main_pending_deduction), (400, 100))
         self.assertEqual(refund.payment.intent.provider_id, base.b_account.pk)
         self.assertEqual(base.order.refund_records.count(), 1)
+        from orders.reconciliation import reconcile_order
+        from stores.context import resolve_store, store_context
+
+        store = resolve_store()
+        with store_context(store):
+            evidence = reconcile_order(store.slug, order_id=base.order.pk)
+        self.assertEqual(len(evidence['refunds']), 1)
+        addon, = evidence['addons']
+        self.assertEqual((addon['id'], addon['refunds'][0]['amount']), (payment_id, 5000))
+        self.assertEqual(sum(r['returned'] for r in addon['sources']), 5000)
+        self.assertFalse([d for d in evidence['ledger']['differences'] if d['key'].startswith('addon.')])

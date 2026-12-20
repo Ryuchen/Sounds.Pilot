@@ -1,6 +1,6 @@
 import { feedGiftReceiptScope } from "./gifts"
 import { accountCycle } from "./provider-feed"
-import { AddonRefundProposals, coinText, coinUnit, HUNDREDTH_COIN_UNIT, TRIAL_ORDER_PATHS, useCurrentStore, PrivateAudio, NegotiationProposalPanel, OrderJourney, OrderSource, OrderSyncBar, DualHourlyCompletion, useSession } from "@xa/shared"
+import { AddonRefundProposals, coinText, coinUnit, HUNDREDTH_COIN_UNIT, TRIAL_ORDER_PATHS, useCurrentStore, PrivateAudio, NegotiationProposalPanel, OrderJourney, OrderSource, OrderSyncBar, DualHourlyCompletion, useSession } from "@pilot/shared"
 import { formatProviderName, ProviderName } from "./provider-name"
 import { RoomCompletionPanel } from "./room-completion"
 import { matchesWalletCancellation } from "./wallet-cancellation"
@@ -13,7 +13,7 @@ import {
   orderStatusText,
   paymentStatusLabel,
   schedulePendingOrderRefresh,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"

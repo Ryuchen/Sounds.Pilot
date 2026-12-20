@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import CatalogImage from "@/components/CatalogImage"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import {
   Feedback,
   Field,

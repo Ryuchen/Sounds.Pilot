@@ -20,7 +20,7 @@ import {
   Wallet,
   X,
 } from "lucide-react"
-import type { StoreInfo } from "@xa/shared"
+import type { StoreInfo } from "@pilot/shared"
 import { AdminStoreSwitcher } from "@/components/AdminStoreSwitcher"
 import { StoreLogo } from "@/components/StoreLogo"
 import { Button } from "@/components/ui/button"

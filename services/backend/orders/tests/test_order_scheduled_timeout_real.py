@@ -15,10 +15,10 @@ from orders.models import Order, OrderTimeoutConfig
 from orders.tests.factories import make_console_user, make_coupon, make_service, make_user, make_wallet
 
 
-@skipUnless(os.environ.get('XA_ORDER_ETA_TEST') == '1', 'Requires an isolated Redis and Celery worker')
+@skipUnless(os.environ.get('PILOT_ORDER_ETA_TEST') == '1', 'Requires an isolated Redis and Celery worker')
 class OrderScheduledTimeoutTest(APITransactionTestCase):
     def test_zero_order_expires_at_real_deadline_and_returns_coupon(self):
-        self.assertEqual(settings.DATABASES['default']['NAME'], os.environ['XA_ASGI_NETWORK_TEST_DB'])
+        self.assertEqual(settings.DATABASES['default']['NAME'], os.environ['PILOT_ASGI_NETWORK_TEST_DB'])
         OrderTimeoutConfig.objects.update_or_create(pk=1, defaults={'minutes': 1})
         boss = make_user()
         account = get_or_create_account_for_legacy_user(boss)

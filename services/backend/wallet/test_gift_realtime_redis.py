@@ -7,13 +7,13 @@ from channels.layers import get_channel_layer
 from channels_redis.core import RedisChannelLayer
 from wallet import test_recharge_live_workflow
 
-REDIS_URL = os.environ.get('XA_GIFT_REDIS_URL', '')
+REDIS_URL = os.environ.get('PILOT_GIFT_REDIS_URL', '')
 
 
-@skipUnless(REDIS_URL, 'XA_GIFT_REDIS_URL must point to isolated Redis')
+@skipUnless(REDIS_URL, 'PILOT_GIFT_REDIS_URL must point to isolated Redis')
 @override_settings(CHANNEL_LAYERS={'default': {
     'BACKEND': 'channels_redis.core.RedisChannelLayer',
-    'CONFIG': {'hosts': [REDIS_URL], 'prefix': 'xa_gift_integration'},
+    'CONFIG': {'hosts': [REDIS_URL], 'prefix': 'pilot_gift_integration'},
 }})
 class GiftRealtimeRedisTest(test_recharge_live_workflow.RechargeLiveWorkflowTest):
     def test_gift_basket_updates_boss_provider_and_wallet_reviewer(self):

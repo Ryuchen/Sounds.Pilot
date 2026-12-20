@@ -1,4 +1,4 @@
-"""Dual-store Boss trial order and store-local visibility tests (XA #51).
+"""Dual-store Boss trial order and store-local visibility tests (Pilot #51).
 
 Verifies per-store positive flow (password-login with SMS challenge,
 stores/current, orders/quote, orders/create, orders list & detail) for both
@@ -182,6 +182,8 @@ class DualStoreBossTrialFlowTest(TestCase):
                 }
                 quote_resp = client.post('/api/orders/quote/', quote_payload, format='json')
                 self.assertEqual(quote_resp.status_code, 200, quote_resp.content)
+                self.assertEqual(quote_resp.get('Cache-Control'), 'no-store')
+                self.assertEqual(quote_resp.get('Pragma'), 'no-cache')
                 self.assertEqual(quote_resp.data['code'], 0)
                 self.assertEqual(quote_resp.data['data']['amount'], seeded['price'])
                 self.assertEqual(quote_resp.data['data']['wallet_balance'], seeded['initial_balance'])
@@ -241,9 +243,9 @@ class DualStoreBossTrialFlowTest(TestCase):
 
         # Confirm neither store's list surfaces the other store's order_no.
         sl_list_text = json.dumps(created_by_store['shenglang']['client'].get('/api/orders/orders/').data)
-        xa_list_text = json.dumps(created_by_store['xinan']['client'].get('/api/orders/orders/').data)
+        pilot_list_text = json.dumps(created_by_store['xinan']['client'].get('/api/orders/orders/').data)
         self.assertNotIn(created_by_store['xinan']['order_no'], sl_list_text)
-        self.assertNotIn(created_by_store['shenglang']['order_no'], xa_list_text)
+        self.assertNotIn(created_by_store['shenglang']['order_no'], pilot_list_text)
 
     def test_bidirectional_cross_store_isolation_and_zero_state_change(self):
         """Cross-store reads and writes return 401 and leave target store state untouched."""
@@ -330,6 +332,9 @@ class DualStoreBossTrialFlowTest(TestCase):
                     format='json',
                 )
                 self.assertEqual(create_resp.status_code, 401, create_resp.content)
+                self.assertEqual(create_resp.get('Cache-Control'), 'no-store')
+                self.assertEqual(create_resp.get('Pragma'), 'no-cache')
+                self.assertEqual(create_resp.data['errorCode'], 'UNAUTHORIZED')
                 self.assertIn('门店', str(self._error_detail(self._envelope(create_resp))))
 
         # Zero state change across both stores after all cross-store attempts.

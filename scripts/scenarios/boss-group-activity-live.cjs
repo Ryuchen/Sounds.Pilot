@@ -6,7 +6,7 @@ const path = require('node:path')
 const { chromium } = require('playwright')
 
 const endpoint = '/api/chat/user-groups/mine/'
-const hosts = { 'sl.xa.localhost': 'shenglang', 'xa.xa.localhost': 'xinan' }
+const hosts = { 'sl.pilot.localhost': 'shenglang', 'xa.pilot.localhost': 'xinan' }
 const build = path.resolve(__dirname, '../../fronted/boss/dist')
 const mediaTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
@@ -50,7 +50,7 @@ async function openScene(browser, port, input, scene) {
       const url = new URL(route.request().url())
       return Object.hasOwn(hosts, url.hostname) && url.port === String(port) ? route.continue() : route.abort()
     })
-    const key = `xa:store:${hosts[scene.host]}:xa:fronted:boss:session:v1`
+    const key = `pilot:store:${hosts[scene.host]}:pilot:fronted:boss:session:v1`
     await context.addInitScript(({ key, session }) => {
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(session))
     }, { key, session: scene.session })
@@ -158,7 +158,7 @@ async function main() {
   const server = await localEntry(input.backend)
   let browser
   try {
-    browser = await chromium.launch({ executablePath: process.env.XA_BOSS_TEST_CHROME || undefined,
+    browser = await chromium.launch({ executablePath: process.env.PILOT_BOSS_TEST_CHROME || undefined,
       headless: true, args: ['--no-proxy-server', '--disable-background-networking'] })
     for (const scene of input.scenes) {
       const result = await openScene(browser, server.address().port, input, scene)

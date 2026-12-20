@@ -88,7 +88,7 @@ export function StoreEntryStatusPage({ role, entryName, issue, checking, onRetry
   const [copyResult, setCopyResult] = useState<{ copied: boolean } | null>(null);
   const [dark] = useState(() => {
     try {
-      const saved = localStorage.getItem(role === "boss" ? "xa:boss:web:theme" : "xa_fronted_provider_theme");
+      const saved = localStorage.getItem(role === "boss" ? "pilot:boss:web:theme" : "pilot_fronted_provider_theme");
       if (saved === "dark" || saved === "light") return saved === "dark";
     } catch { /* The entrance also works without browser storage. */ }
     return document.documentElement.classList.contains("dark") || window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -121,10 +121,10 @@ export function StoreEntryStatusPage({ role, entryName, issue, checking, onRetry
   }
 
   return (
-    <div className={`xa-store-closed${dark ? " dark" : ""}`}>
-      <div className="xa-store-closed-wrap">
-        <header className="xa-store-closed-header">
-          <div className="xa-store-closed-identity">
+    <div className={`pilot-store-closed${dark ? " dark" : ""}`}>
+      <div className="pilot-store-closed-wrap">
+        <header className="pilot-store-closed-header">
+          <div className="pilot-store-closed-identity">
             {storeName && brandSlug
               ? <img src={storeBrandLogo({ slug: brandSlug }, import.meta.env.BASE_URL)} alt="" width="40" height="40" />
               : <Gamepad2 aria-hidden="true" size={28} />}
@@ -133,30 +133,30 @@ export function StoreEntryStatusPage({ role, entryName, issue, checking, onRetry
               <span>{entryName}</span>
             </div>
           </div>
-          <span className="xa-store-closed-host" dir="ltr"><Globe2 aria-hidden="true" size={15} />{hostname}</span>
+          <span className="pilot-store-closed-host" dir="ltr"><Globe2 aria-hidden="true" size={15} />{hostname}</span>
         </header>
 
-        <main className="xa-store-closed-main">
-          <div className={`xa-store-closed-hero${showArt ? " xa-store-closed-hero-with-art" : ""}`}>
-            <div className="xa-store-closed-copy">
+        <main className="pilot-store-closed-main">
+          <div className={`pilot-store-closed-hero${showArt ? " pilot-store-closed-hero-with-art" : ""}`}>
+            <div className="pilot-store-closed-copy">
               <h1>{presentation.title}</h1>
-              {issue && <p className="xa-store-closed-description" role={presentation.alert ? "alert" : undefined}>{presentation.description}</p>}
-              {notOpen && <p className="xa-store-closed-schedule">
+              {issue && <p className="pilot-store-closed-description" role={presentation.alert ? "alert" : undefined}>{presentation.description}</p>}
+              {notOpen && <p className="pilot-store-closed-schedule">
                 <CalendarClock size={20} aria-hidden="true" />
                 <span>开放时间以门店通知为准</span>
               </p>}
-              {!issue && returnUrl && <p className="xa-store-closed-description">可先保存本店入口，稍后再来查看。</p>}
-              <div className="xa-store-closed-actions">
+              {!issue && returnUrl && <p className="pilot-store-closed-description">可先保存本店入口，稍后再来查看。</p>}
+              <div className="pilot-store-closed-actions">
                 <button type="button" aria-disabled={checking} onClick={retryStatus}>
                   <RefreshCw size={17} aria-hidden="true" />
                   {checking ? "正在检查…" : presentation.retryLabel}
                 </button>
-                {returnUrl && <button className="xa-store-closed-copy-link" type="button" onClick={() => copyLink(returnUrl)}>
+                {returnUrl && <button className="pilot-store-closed-copy-link" type="button" onClick={() => copyLink(returnUrl)}>
                   {copyResult?.copied ? <Check size={17} aria-hidden="true" /> : <Copy size={17} aria-hidden="true" />}
                   复制入口链接
                 </button>}
               </div>
-              <div className="xa-store-closed-feedback">
+              <div className="pilot-store-closed-feedback">
                 <p role="status" aria-atomic="true">
                   {checking ? "正在查询门店状态…" : issue && <>
                     {presentation.checkedLabel} <time dateTime={issue.checkedAt.toISOString()}>{issue.checkedAt.toLocaleTimeString("zh-CN", { hour12: false })}</time>
@@ -168,16 +168,16 @@ export function StoreEntryStatusPage({ role, entryName, issue, checking, onRetry
                 </p>}
               </div>
               {returnUrl && copyResult && !copyResult.copied && <input
-                className="xa-store-closed-address" ref={address} aria-label="门店入口链接"
+                className="pilot-store-closed-address" ref={address} aria-label="门店入口链接"
                 aria-describedby={copyStatusId} dir="ltr" type="text" readOnly value={returnUrl}
               />}
             </div>
-            {showArt && <div className="xa-store-closed-art">
+            {showArt && <div className="pilot-store-closed-art">
               <img src={headsetImage} width="900" height="1125" alt="" decoding="async" />
             </div>}
           </div>
-          <div className="xa-store-closed-details">
-            <section className="xa-store-closed-help">
+          <div className="pilot-store-closed-details">
+            <section className="pilot-store-closed-help">
               <h2><MessageCircle size={20} aria-hidden="true" />{helpTitle}</h2>
               <p>{help}</p>
               <dl>
@@ -185,10 +185,10 @@ export function StoreEntryStatusPage({ role, entryName, issue, checking, onRetry
                 <dd>{helpDetails}</dd>
               </dl>
             </section>
-            {notOpen && returnUrl && <section className="xa-store-closed-return">
+            {notOpen && returnUrl && <section className="pilot-store-closed-return">
               <h2><CalendarClock size={20} aria-hidden="true" />收到开放通知后</h2>
               <p>{returnGuide}</p>
-              <a className="xa-store-closed-return-link" href={returnUrl}>
+              <a className="pilot-store-closed-return-link" href={returnUrl}>
                 <Link2 size={18} aria-hidden="true" />
                 <span>
                   <strong>{entryName}</strong>
@@ -197,7 +197,7 @@ export function StoreEntryStatusPage({ role, entryName, issue, checking, onRetry
                 <ArrowRight size={16} aria-hidden="true" />
               </a>
             </section>}
-            {notOpen && <section className="xa-store-closed-services">
+            {notOpen && <section className="pilot-store-closed-services">
               <h2>开放后可使用</h2>
               <ul role="list">
                 {services.map(([Icon, label, description]) => <li key={label}>
@@ -207,7 +207,7 @@ export function StoreEntryStatusPage({ role, entryName, issue, checking, onRetry
               </ul>
             </section>}
           </div>
-          {notOpen && showOtherEntry && <footer className="xa-store-closed-footer">
+          {notOpen && showOtherEntry && <footer className="pilot-store-closed-footer">
             <a href={otherEntry.path}>{otherEntry.label}<ArrowRight size={16} aria-hidden="true" /></a>
           </footer>}
         </main>

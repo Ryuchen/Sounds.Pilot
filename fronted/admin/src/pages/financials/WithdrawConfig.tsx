@@ -1,4 +1,4 @@
-import { COIN_UNIT, coinText, type CoinUnitsPerCoin } from "@xa/shared"
+import { COIN_UNIT, coinText, type CoinUnitsPerCoin } from "@pilot/shared"
 import { useState } from "react"
 import { toast } from "sonner"
 import { request } from "@/api/request"

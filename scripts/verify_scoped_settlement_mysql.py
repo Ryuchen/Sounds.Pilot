@@ -19,7 +19,7 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.fronted_acceptance_setti
 
 import django
 django.setup()
-logging.getLogger('xa.money').setLevel(logging.ERROR)
+logging.getLogger('pilot.money').setLevel(logging.ERROR)
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -42,7 +42,7 @@ from wallet.models import ProviderReport, ProviderReportImage, Transaction
 from wallet.services import get_wallet
 
 
-EXPECTED = {'default': 'xa_test_fronted_acceptance_20261104', 'store_b': 'xa_test_store_preview_b_20261104'}
+EXPECTED = {'default': 'pilot_test_fronted_acceptance_20261104', 'store_b': 'pilot_test_store_preview_b_20261104'}
 if settings.SETTINGS_MODULE != 'config.fronted_acceptance_settings':
     raise RuntimeError('仅允许已登记的本地隔离开发配置')
 for alias, expected in EXPECTED.items():
@@ -137,7 +137,7 @@ def run_store(slug, domain):
     print(f'{slug}: isolated transaction rolled back; scoped settlement and void passed')
 
 
-with tempfile.TemporaryDirectory(prefix='xa-scoped-settlement-') as media, override_settings(
+with tempfile.TemporaryDirectory(prefix='pilot-scoped-settlement-') as media, override_settings(
         MEDIA_ROOT=media, CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
         CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}},
         LOGIN_OTP_REQUIRED=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False):

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, getSession, getStoreSlug, toCoin, parseCoinAmount, formatMoney, type CoinUnitsPerCoin } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, getSession, getStoreSlug, toCoin, parseCoinAmount, formatMoney, type CoinUnitsPerCoin } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Feedback, MutationDialog, useLoad, type Row } from "@/components/business"
 import { request, requestId } from "@/api/request"
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { useAdminAuth } from "@/lib/auth"
 import { fundingQuery, matchesFundingPreview, type FundingPreview } from "@/lib/negotiation-funding"
 import { toast } from "sonner"
@@ -42,7 +42,7 @@ function readPending(key: string): Pending | "invalid" | null {
 
 export function NegotiationProposalEditor({ticket, onClose, onSaved}: {ticket:Row; onClose:() => void; onSaved:() => void}) {
   const auth = useAdminAuth()
-  const key = `xa:negotiation:${getStoreSlug()}:${getSession("admin").user?.id}:${ticket.id}`
+  const key = `pilot:negotiation:${getStoreSlug()}:${getSession("admin").user?.id}:${ticket.id}`
   const [pending, setPending] = useState<Pending | "invalid" | null>(() => readPending(key))
   // 输入各自记一份增量，默认值由服务端读回的上次方案派生，不需要在 effect 里灌初值。
   const [refundInput, setRefund] = useState<string | undefined>(undefined)

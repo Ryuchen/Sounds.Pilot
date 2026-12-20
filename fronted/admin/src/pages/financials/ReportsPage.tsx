@@ -1,7 +1,7 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { useState } from "react"
 import { Link, useSearchParams } from "react-router"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { AdminFilters } from "@/components/AdminFilters"
 import DefaultCommission from "@/components/CommissionEditor"
 import {

@@ -1,4 +1,4 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { useState } from "react"
 import { toast } from "sonner"
 import { request } from "@/api/request"
@@ -12,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 import { hasMoneyAmount } from "@/lib/payroll"
 import { displayCoin } from "./FinancialShared"
 
@@ -87,7 +87,7 @@ export function GiftDecisionDialog({
   return (
     <MutationDialog
       title={giftDecision.decision === "APPROVED" ? "通过赠送调整" : "驳回赠送调整"}
-      description={`充值 #${giftDecision.row.id} · ${giftDecision.row.nickname || giftDecision.row.username}。标准赠送 ${amountToXaCoin(giftDecision.row.gift_approval.standard_amount, giftDecision.row.coin_units_per_coin)} ${coinUnit()}，申请赠送 ${amountToXaCoin(giftDecision.row.gift_approval.requested_amount, giftDecision.row.coin_units_per_coin)} ${coinUnit()}；${giftDecision.decision === "APPROVED" ? "通过后发放申请金额" : "驳回后发放标准金额"}。`}
+      description={`充值 #${giftDecision.row.id} · ${giftDecision.row.nickname || giftDecision.row.username}。标准赠送 ${amountToPilotCoin(giftDecision.row.gift_approval.standard_amount, giftDecision.row.coin_units_per_coin)} ${coinUnit()}，申请赠送 ${amountToPilotCoin(giftDecision.row.gift_approval.requested_amount, giftDecision.row.coin_units_per_coin)} ${coinUnit()}；${giftDecision.decision === "APPROVED" ? "通过后发放申请金额" : "驳回后发放标准金额"}。`}
       disabled={unknown}
       onClose={onClose}
       onSubmit={async () => {

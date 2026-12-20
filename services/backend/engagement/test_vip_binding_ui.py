@@ -9,7 +9,7 @@ from orders.tests.factories import make_boss_type, make_console_user, make_servi
 from .models import VipTier
 
 
-@skipUnless(os.environ.get('XA_VIP_BINDING_UI') == '1', 'Requires built admin UI')
+@skipUnless(os.environ.get('PILOT_VIP_BINDING_UI') == '1', 'Requires built admin UI')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class VipBindingUITest(LiveServerTestCase):
     def test_admin_selects_only_eligible_services(self):

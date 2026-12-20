@@ -48,7 +48,7 @@ class PaymentEvidenceTest(unittest.TestCase):
                 'Wechatpay-Nonce': 'nonce', 'Wechatpay-Signature': base64.b64encode(signature).decode()}
 
     def payload(self):
-        return {'appid': 'wx-test', 'mchid': '123456', 'out_trade_no': 'XA-order123',
+        return {'appid': 'wx-test', 'mchid': '123456', 'out_trade_no': 'PILOT-order123',
                 'transaction_id': 'wx-transaction', 'trade_type': 'JSAPI', 'trade_state': 'SUCCESS',
                 'success_time': '2026-10-27T18:30:45+08:00', 'payer': {'openid': 'test-openid'},
                 'amount': {'total': 10000, 'payer_total': 9000, 'currency': 'CNY', 'payer_currency': 'CNY'},
@@ -69,7 +69,7 @@ class PaymentEvidenceTest(unittest.TestCase):
 
     def query(self, notification=None):
         return query_payment_evidence(self.gateway, intent_mchid='123456', intent_appid='wx-test',
-                                      out_trade_no='XA-order123', notification=notification)
+                                      out_trade_no='PILOT-order123', notification=notification)
 
     def test_notice_and_signed_query_preserve_actual_payer_amount_and_event_id(self):
         notice = parse_payment_notification(self.notice(self.payload()))
@@ -78,7 +78,7 @@ class PaymentEvidenceTest(unittest.TestCase):
         self.assertEqual(result.notification_id, 'notice-123')
         p = result.verified_payment
         self.assertEqual((p.appid, p.mchid, p.merchant_order_no, p.transaction_id, p.openid),
-                         ('wx-test', '123456', 'XA-order123', 'wx-transaction', 'test-openid'))
+                         ('wx-test', '123456', 'PILOT-order123', 'wx-transaction', 'test-openid'))
         self.assertEqual((p.amount_fen, p.payer_total_fen, p.currency), (10000, 9000, 'CNY'))
         self.assertEqual((p.payer_currency, p.promotion_detail), ('CNY', [{'coupon_id': 'voucher', 'name': 'coupon', 'amount': 1000}]))
         self.assertEqual(p.paid_at.isoformat(), '2026-10-27T18:30:45+08:00')
@@ -95,7 +95,7 @@ class PaymentEvidenceTest(unittest.TestCase):
 
     def test_each_business_identity_or_amount_mismatch_is_rejected(self):
         notice = parse_payment_notification(self.notice(self.payload()))
-        changes = [ {'appid': 'other'}, {'mchid': 'other'}, {'out_trade_no': 'XA-other'},
+        changes = [ {'appid': 'other'}, {'mchid': 'other'}, {'out_trade_no': 'PILOT-other'},
                     {'transaction_id': 'other'}, {'payer': {'openid': 'other'}},
                     {'amount': {'total': 10001, 'payer_total': 9000, 'currency': 'CNY', 'payer_currency': 'CNY'}},
                     {'amount': {'total': 10000, 'payer_total': 8999, 'currency': 'CNY', 'payer_currency': 'CNY'}},
@@ -140,7 +140,7 @@ class PaymentEvidenceTest(unittest.TestCase):
     def test_wrong_gateway_snapshot_is_refused_before_network(self):
         for appid, mchid in (('other', '123456'), ('wx-test', 'other')):
             with self.assertRaises(WeChatPayInputError):
-                query_payment_evidence(self.gateway, intent_mchid=mchid, intent_appid=appid, out_trade_no='XA-order123')
+                query_payment_evidence(self.gateway, intent_mchid=mchid, intent_appid=appid, out_trade_no='PILOT-order123')
         self.assertEqual(self.transport.calls, [])
 
     def test_unsigned_query_and_tampered_notification_rejected(self):

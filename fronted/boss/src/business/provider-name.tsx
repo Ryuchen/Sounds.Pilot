@@ -1,4 +1,4 @@
-import { useCurrentStore } from "@xa/shared"
+import { useCurrentStore } from "@pilot/shared"
 import { providerNameParts } from "./provider-name-format"
 export { formatProviderName } from "./provider-name-format"
 

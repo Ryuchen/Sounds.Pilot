@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { Link } from "react-router"
-import { getStoreSlug } from "@xa/shared"
+import { getStoreSlug } from "@pilot/shared"
 import { errorMessage, request, requestId } from "@/api/request"
 import { DataPageState, DataTable, Details, Feedback, Pagination, RefreshButton, Status, useList, useLiveReload, type Row } from "@/components/business"
 import { Button } from "@/components/ui/button"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Textarea } from "@/components/ui/textarea"
 import { useAdminAuth } from "@/lib/auth"
 import { formatDateTime } from "@/lib/format"
@@ -13,7 +13,7 @@ import { parseReviewIntent, submitRoomCompletionReview, type ReviewDecision, typ
 /** Mounted only for order:view + support:edit; the server rechecks store and STAFF authority. */
 export default function RoomCompletionRequests({ onReviewed }: { onReviewed: () => void }) {
   const auth = useAdminAuth()
-  const storageKey = `xa:store:${getStoreSlug()}:admin:room-review:${auth.profile?.id}`
+  const storageKey = `pilot:store:${getStoreSlug()}:admin:room-review:${auth.profile?.id}`
   const [restored] = useState(() => {
     try { return { intent: parseReviewIntent(sessionStorage.getItem(storageKey)), error: "" } }
     catch (cause) { return { intent: null, error: errorMessage(cause) } }

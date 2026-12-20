@@ -3,7 +3,7 @@ import { DataRegion, DataValue } from "@/components/page-data-state"
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ReceiptText, CircleMinus } from "@/components/ui/icons"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { platformRequest, platformSession } from "@/lib/platform-session"
 import { PlatformPassRepaymentActions } from "@/components/PlatformPassRepaymentActions"
 
@@ -18,7 +18,7 @@ export type Reconciliation = { status: "OK" | "PENDING" | "REVIEW"; currency_nam
     result: { refund_id?: number; amount?: number } | null; rejection_message: string | null }[] }
 
 function money(amount: number | null | undefined, currency: string) {
-  return amount == null || !Number.isFinite(amount) ? "待核对" : `${amountToXaCoin(amount)} ${currency}`
+  return amount == null || !Number.isFinite(amount) ? "待核对" : `${amountToPilotCoin(amount)} ${currency}`
 }
 
 export function PlatformPassRepaymentRead({ slug }: { slug: string }) {
@@ -58,7 +58,7 @@ export function PlatformPassRepaymentRead({ slug }: { slug: string }) {
   const clearMatchingPending = (kind: "claim" | "operation", id: string) => {
       try {
         const actor = session?.profile.id || ""
-        const key = `xa:pass-repayment:pending:${actor}:${slug}`
+        const key = `pilot:pass-repayment:pending:${actor}:${slug}`
         const saved = JSON.parse(sessionStorage.getItem(key) || "null")
         const claim = kind === "claim" ? data?.claims.find(row => row.claim_id === id) : null
         const operation = kind === "operation" ? data?.operations.find(row => row.operation_id === id) : null

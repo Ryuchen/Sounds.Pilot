@@ -28,7 +28,7 @@ class VoiceRecordingStoreIsolationTests(TransactionTestCase):
     reset_sequences = True
 
     def setUp(self):
-        folder = TemporaryDirectory(prefix='xa-voice-stores-')
+        folder = TemporaryDirectory(prefix='pilot-voice-stores-')
         self.addCleanup(folder.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=folder.name))
 

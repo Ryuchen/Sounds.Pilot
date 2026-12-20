@@ -16,7 +16,7 @@ def parse_store_integrations(raw):
     try:
         values = json.loads(raw or '{}')
     except (TypeError, ValueError) as exc:
-        raise ImproperlyConfigured('XA_STORE_INTEGRATIONS must be a JSON object') from exc
+        raise ImproperlyConfigured('PILOT_STORE_INTEGRATIONS must be a JSON object') from exc
     if (not isinstance(values, dict) or any(
             not isinstance(slug, str) or not isinstance(config, dict)
             or any(not isinstance(key, str) or not key.startswith(

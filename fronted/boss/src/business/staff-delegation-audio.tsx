@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { ApiError, getSession, getStoreSlug, privateMediaTicket, sessionChangedError } from "@xa/shared"
+import { ApiError, getSession, getStoreSlug, privateMediaTicket, sessionChangedError } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { api } from "./ui"
 

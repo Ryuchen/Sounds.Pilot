@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@pilot/shared"
 import CatalogRichContent from "@/components/CatalogRichContent"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
@@ -12,7 +12,7 @@ import {
 import { request } from "@/api/request"
 import { useAdminAuth } from "@/lib/auth"
 import { couponAmountPayload } from "@/lib/coupon-amounts"
-import { parseRuleCoinAmount, xaCoinToAmount } from "@/lib/format"
+import { parseRuleCoinAmount, pilotCoinToAmount } from "@/lib/format"
 import { bossTypeNumberError, SourceFormSection } from "./CatalogFormControls"
 import { ResourceEditorField } from "./ResourceEditorField"
 import { ResourcePreview } from "./ResourcePreview"
@@ -197,7 +197,7 @@ export function ResourceEditor({
           }
           data.coin_units_per_coin = units
         } else {
-          for (const key of spec.money || []) data[key] = xaCoinToAmount(data[key])
+          for (const key of spec.money || []) data[key] = pilotCoinToAmount(data[key])
         }
         const submitted = spec.resource === "coupons" ? couponAmountPayload(data, initial, editedCouponAmounts) : data
         const payload = spec.transform ? spec.transform(submitted, form) : submitted

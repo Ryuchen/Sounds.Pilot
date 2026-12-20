@@ -226,7 +226,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
                     self.assertEqual(list(traces.values_list('amount', 'balance_before', 'balance_after')),
                                      [(tax, platform_before, platform_before + tax)] if tax else [])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_store_initial_and_platform_final_do_not_pay_until_recorded(self):
         pk = self.apply(); self.initial(pk)
@@ -496,7 +496,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
         self.assertEqual(restored.status_code, 200, restored.data)
         self.assertEqual(restored.data['data']['results'][0]['id'], pk)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_paid_event_audit_recovery_preserves_actor_and_never_repays(self):
         from stores.models import PlatformAuditEvent, PlatformWithdrawalAuditReceipt
@@ -741,7 +741,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
         with store_context(self.second):
             self.assertEqual(get_wallet(account=self.account).frozen_amount, 20000)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     @override_settings(WITHDRAWAL_NOTICE_RECOVERY_ENABLED=True)
     def test_review_and_payment_notices_follow_real_transitions_without_duplicates(self):
@@ -762,7 +762,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
             self.assertFalse(Message.objects.filter(title='提现已登记打款').exists())
         self.assertEqual(self.p.get('/api/messages/').data['data']['total'], 5)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_message_failure_does_not_change_committed_payment_outcome(self):
         pk = self.apply(); self.initial(pk)
@@ -814,7 +814,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
             row = WithdrawRequest.objects.get(pk=pk); wallet = get_wallet(account=self.account)
             self.assertEqual((row.status, wallet.frozen_amount, row.transaction.status), ('PENDING', 20000, 'PENDING'))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_reused_batch_reference_requires_explicit_acknowledgement(self):
         for suffix in ('one', 'two'):
@@ -969,7 +969,7 @@ class PlatformWithdrawalCommitRecoveryTest(TransactionTestCase):
         store = self.second
         with store_context(store):
             boss = ClubAccount.objects.create_account(
-                username='closure-withdraw-zero-balance', account_type='BOSS', account_no='XA809110',
+                username='closure-withdraw-zero-balance', account_type='BOSS', account_no='PILOT809110',
             )
             Wallet.objects.create(account=boss)
             MemberProfile.objects.create(account=boss, points_balance=0)

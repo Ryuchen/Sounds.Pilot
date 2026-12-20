@@ -10,7 +10,7 @@ from club_accounts.tokens import issue_account_tokens
 from orders.tests.factories import make_console_user
 
 
-@skipUnless(os.environ.get('XA_KOOK_WARNING_BROWSER') == '1', 'Requires isolated admin build')
+@skipUnless(os.environ.get('PILOT_KOOK_WARNING_BROWSER') == '1', 'Requires isolated admin build')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, KOOK_BOT_TOKEN='')
 class KookTemplateWarningBrowserTest(LiveServerTestCase):
     def test_custom_legacy_wording_is_visible_to_editor(self):

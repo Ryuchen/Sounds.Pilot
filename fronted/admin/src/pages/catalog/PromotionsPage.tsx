@@ -1,4 +1,4 @@
-import { coinText } from "@xa/shared"
+import { coinText } from "@pilot/shared"
 import { formatDateTime } from "@/lib/format"
 import { ResourcePage } from "./ResourcePage"
 import { activeField, stateColumn, type ResourceSpec } from "./catalog-shared"

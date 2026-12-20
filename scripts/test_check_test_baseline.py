@@ -56,6 +56,43 @@ class BaselineTests(unittest.TestCase):
                     self.assertEqual(guard.main(), result)
                 self.assertEqual(baseline.read_text(), known + '\n')
 
+    def test_write_needs_complete_inventory_and_confirmed_pass(self):
+        names = {'app.C.test_ok', 'app.C.test_skip', 'app.C.test_open'}
+        baseline = self.log.with_name('baseline.txt')
+        confirmed = self.log.with_name('confirmed.txt')
+        original = ''.join(name + '\n' for name in sorted(names))
+        baseline.write_text(original)
+        self.log.write_text(
+            "Found 3 test(s).\ntest_ok (app.C.test_ok) ... ok\n"
+            "test_skip (app.C.test_skip) ... skipped 'requires MySQL'\n"
+            "test_open (app.C.test_open) ... ok\nRan 3 tests in 0.1s\n\nOK (skipped=1)\n")
+        args = ['guard', '--log', str(self.log), '--exit-code', '0', '--write-baseline']
+        with (patch.object(guard, 'BASELINE', baseline),
+              contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO())):
+            with patch('sys.argv', args):
+                self.assertEqual(guard.main(), 2)
+            for inventory, name in [(names | {'app.C.test_missing'}, 'app.C.test_ok'),
+                                    (names, 'app.C.test_skip'), (names, 'app.C.test_external')]:
+                confirmed.write_text(name)
+                with (patch.object(guard, 'discover_sqlite_ids', return_value=inventory),
+                      patch('sys.argv', [*args, '--fixed-ids', str(confirmed)])):
+                    self.assertEqual(guard.main(), 2)
+                    self.assertEqual(baseline.read_text(), original)
+            confirmed.write_text('app.C.test_ok')
+            with (patch.object(guard, 'discover_sqlite_ids', return_value=names),
+                  patch('sys.argv', [*args, '--fixed-ids', str(confirmed)])):
+                self.assertEqual(guard.main(), 0)
+                self.assertEqual(set(baseline.read_text().split()), names - {'app.C.test_ok'})
+
+    def test_verbose_results_distinguish_subtests_and_repeated_methods(self):
+        log = ('test_x (app.C.test_x) ... \n  test_x (app.C.test_x) (store=1) ... FAIL\n'
+               'test_x (app.C.test_x) ... FAIL\ntest_y (app.C.test_y)\n说明 ... 日志\nok\n')
+        rows = guard.verbose_results(log)
+        self.assertNotEqual(rows['app.C.test_x'], 'ok')
+        self.assertEqual(rows['app.C.test_y'], 'ok')
+        with self.assertRaises(ValueError):
+            guard.verbose_results(log + 'test_y (app.C.test_y) ... ok\n')
+
 
 if __name__ == '__main__':
     unittest.main()

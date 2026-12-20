@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useSearchParams } from "react-router"
-import { useCurrentStore } from "@xa/shared"
+import { useCurrentStore } from "@pilot/shared"
 import { ArrowRight, ChartColumn, ChevronRight, ClipboardCheck, Package, Send, Users, Wallet, type LucideIcon } from "lucide-react"
 import { request } from "@/api/request"
 import { Button } from "@/components/ui/button"
@@ -18,6 +18,7 @@ import DictionaryItems from "@/pages/DictionaryItems"
 import GameCommissionDraft from "@/pages/GameCommissionDraft"
 import OrderConfig from "@/pages/OrderConfig"
 import OrderAccountFields from "@/pages/OrderAccountFields"
+import { PaymentRules } from "@/pages/financials/PaymentRules"
 import { WithdrawConfig } from "@/pages/Financials"
 
 const groupIcons: Record<string, LucideIcon> = {
@@ -131,6 +132,7 @@ export default function DictionariesPage() {
     {page}
     {visibleEditor === "order-account-fields" && <OrderAccountFields onClose={close} />}
     {visibleEditor === "game-commission" && <CommissionDraftEntry onClose={close} />}
+    {visibleEditor === "payment-rules" && <PaymentRules onClose={close} />}
     {visibleEditor === "withdraw" && <WithdrawConfig onClose={close} />}
     {visibleEditor === "commission" && <DefaultCommission onClose={close} />}
     {(visibleEditor === "capacity" || visibleEditor === "grab" || visibleEditor === "timeout" || visibleEditor === "traffic") && <OrderConfig kind={visibleEditor} onClose={close} />}

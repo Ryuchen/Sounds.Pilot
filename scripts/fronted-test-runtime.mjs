@@ -132,7 +132,7 @@ export async function adminControllers() {
   await import('../fronted/test-loader.mjs');
   globalThis.window ||= new EventTarget();
   registerHooks({ resolve(specifier, context, nextResolve) {
-    if (specifier === '@xa/shared') return { url: new URL('./fronted-shared-node.mjs', import.meta.url).href, shortCircuit: true };
+    if (specifier === '@pilot/shared') return { url: new URL('./fronted-shared-node.mjs', import.meta.url).href, shortCircuit: true };
     if (specifier.startsWith('@/')) return { url: new URL('../fronted/admin/src/' + specifier.slice(2) + '.ts', import.meta.url).href, shortCircuit: true };
     return nextResolve(specifier, context);
   } });

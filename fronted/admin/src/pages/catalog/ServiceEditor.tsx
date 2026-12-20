@@ -1,8 +1,8 @@
 import { useState } from "react"
 import { toast } from "sonner"
-import type { CoinUnitsPerCoin } from "@xa/shared"
+import type { CoinUnitsPerCoin } from "@pilot/shared"
 import RichTextEditor from "@/components/RichTextEditor"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Field,

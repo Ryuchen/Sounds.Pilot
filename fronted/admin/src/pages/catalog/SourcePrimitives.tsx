@@ -6,7 +6,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@xa/shared/ui"
+} from "@pilot/shared/ui"
 import {
   Table,
   TableBody,
@@ -38,10 +38,10 @@ export function useSourceReviewState(prefix: string) {
   useEffect(() => {
     const update = () => setReviews(pendingReviews())
     update()
-    window.addEventListener("xa:admin-reviews", update)
+    window.addEventListener("pilot:admin-reviews", update)
     window.addEventListener("storage", update)
     return () => {
-      window.removeEventListener("xa:admin-reviews", update)
+      window.removeEventListener("pilot:admin-reviews", update)
       window.removeEventListener("storage", update)
     }
   }, [prefix])

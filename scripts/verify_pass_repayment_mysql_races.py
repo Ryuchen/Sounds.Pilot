@@ -34,7 +34,7 @@ from users.models import (PassRefundRepaymentAction, PassRefundRepaymentAllocati
                           ProviderPassPurchase, ProviderPassRefund)  # noqa: E402
 from wallet.models import Transaction  # noqa: E402
 
-EXPECTED = {'default': 'xa_test_fronted_acceptance_20261104', 'store_b': 'xa_test_store_preview_b_20261104'}
+EXPECTED = {'default': 'pilot_test_fronted_acceptance_20261104', 'store_b': 'pilot_test_store_preview_b_20261104'}
 for alias, expected in EXPECTED.items():
     db = connections[alias]
     if db.vendor != 'mysql' or db.settings_dict['HOST'] != '127.0.0.1' or str(db.settings_dict['PORT']) != '13306':
@@ -57,7 +57,7 @@ original = {model: (model._meta.db_table, model._meta.constraints) for model in 
 created = []
 workers = []
 for index, model in enumerate(all_models):
-    model._meta.db_table = f'xa_tmp_pr_{nonce}_{index}'
+    model._meta.db_table = f'pilot_tmp_pr_{nonce}_{index}'
     constraints = [constraint.clone() for constraint in model._meta.constraints]
     for number, constraint in enumerate(constraints):
         constraint.name = f'pr_{nonce}_{index}_{number}'
@@ -495,9 +495,9 @@ try:
 finally:
     # Drop only names generated in this process, after verifying the target DB.
     if any(thread.is_alive() for thread in workers):
-        raise RuntimeError(f'测试线程仍在运行，保留前缀 xa_tmp_pr_{nonce}_ 的本次测试表以免影响事务')
+        raise RuntimeError(f'测试线程仍在运行，保留前缀 pilot_tmp_pr_{nonce}_ 的本次测试表以免影响事务')
     for alias, model in reversed(created):
-        if not model._meta.db_table.startswith(f'xa_tmp_pr_{nonce}_'):
+        if not model._meta.db_table.startswith(f'pilot_tmp_pr_{nonce}_'):
             raise RuntimeError('测试表名不属于本次运行，拒绝清理')
         if table_exists(alias, model):
             with connections[alias].schema_editor() as editor:

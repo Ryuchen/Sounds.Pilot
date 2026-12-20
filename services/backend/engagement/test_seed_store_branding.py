@@ -19,7 +19,7 @@ class SeedClubEngagementBrandingTests(TestCase):
     databases = {'default', 'store_b'}
 
     def seed(self):
-        # 这条命令平时只允许在 xa_verify 库执行；用例验证的是写入到哪家门店，
+        # 这条命令平时只允许在 pilot_verify 库执行；用例验证的是写入到哪家门店，
         # 所以只在确认是隔离测试库后放行这一次。
         with patch('orders.management.commands.seed_club_catalog.validate_import_database'):
             call_command('seed_club_engagement', apply=True, stdout=io.StringIO())

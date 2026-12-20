@@ -48,7 +48,7 @@ class ReportNoticeNavigationTest(APITransactionTestCase):
         node = shutil.which('node')
         if node:
             repo = Path(settings.BASE_DIR).parent.parent
-            env = {**os.environ, 'XA_REPORT_NOTICE': json.dumps(detail, ensure_ascii=False)}
+            env = {**os.environ, 'PILOT_REPORT_NOTICE': json.dumps(detail, ensure_ascii=False)}
             result = subprocess.run([node, '--test', str(repo / 'scripts/fronted-message-contracts.test.mjs')],
                                     env=env, capture_output=True, text=True, encoding='utf-8', timeout=30, cwd=repo)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

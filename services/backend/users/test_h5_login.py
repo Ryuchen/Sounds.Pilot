@@ -38,12 +38,12 @@ class H5LoginTests(APITestCase):
             'code': 'external-h5-code', 'state': query['state'][0],
         })
         self.assertEqual(response.status_code, 200, response.content.decode())
-        self.assertIn(b'xa-wechat-h5', response.content)
+        self.assertIn(b'pilot-wechat-h5', response.content)
         return self.client.get('/api/users/h5-login/status/', {
             'ticket': flow['ticket'], 'poll_token': flow['poll_token'],
         })
 
-    @skipUnless(os.environ.get('XA_WECHAT_H5_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_WECHAT_H5_FORMAL') == '1',
                 '真实微信 H5 登录链待最终联调（18-盘点真实第三方）；断言保留')
     def test_provider_binds_h5_identity_then_uses_quick_login(self):
         token, _ = issue_account_tokens(self.account, auth_method='password_sms')
@@ -67,7 +67,7 @@ class H5LoginTests(APITestCase):
         quick = self.start()
         self.assertEqual(self.authorize(quick).data['data']['status'], 'CONFIRMED')
 
-    @skipUnless(os.environ.get('XA_WECHAT_H5_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_WECHAT_H5_FORMAL') == '1',
                 '真实微信 H5 登录链待最终联调（18-盘点真实第三方）；断言保留')
     def test_unbound_provider_is_not_created_by_h5_login(self):
         before = ClubAccount.objects.count()

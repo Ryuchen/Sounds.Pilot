@@ -1,4 +1,4 @@
-import { mutateAndReload, providerApplicationPresentation } from "@xa/shared"
+import { mutateAndReload, providerApplicationPresentation } from "@pilot/shared"
 import { CalendarClock, ChevronRight } from "lucide-react"
 import { useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router"

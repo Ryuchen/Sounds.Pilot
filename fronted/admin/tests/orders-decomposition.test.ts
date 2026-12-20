@@ -40,16 +40,16 @@ test("Orders.tsx stays a thin facade (<60 LOC) with isolated orders/* submodules
     maxFacadeLoc: 60,
     maxPrivateFileLoc: 500,
     disallowEslintDisable: "all",
-    allowedSharedTypeModules: ["@xa/shared"],
+    allowedSharedTypeModules: ["@pilot/shared"],
     expectedValueExports: ["default"],
     expectedTypeExports: ["OrderStatus", "PaymentStatus"],
   })
   assert.ok(result.privateFiles.length > 0)
 })
 
-test("Orders.tsx preserves default export identity, @xa/shared contract, and status-log copy", () => {
+test("Orders.tsx preserves default export identity, @pilot/shared contract, and status-log copy", () => {
   const source = readFileSync(resolve(pagesDir, "Orders.tsx"), "utf8")
-  assert.match(source, /from\s+["']@xa\/shared["']/)
+  assert.match(source, /from\s+["']@pilot\/shared["']/)
   assert.equal(typeof ordersMod.default, "function")
   assert.equal(ordersMod.default, ordersPageMod.default)
   assert.deepEqual(Object.keys(ordersMod), ["default"])

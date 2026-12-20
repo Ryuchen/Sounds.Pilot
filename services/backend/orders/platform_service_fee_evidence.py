@@ -20,7 +20,8 @@ LICENSE_TERMS_SALT = 'orders.platform-service-fee.license-terms.v2'
 
 
 def _license_facts(store_slug, order_id, payment, settled_at, terms):
-    return [store_slug, order_id, payment.pk, payment.created_at.astimezone(UTC).isoformat(),
+    identity = payment.pk if isinstance(payment, Transaction) else ['CARD_PRINCIPAL', payment.pk]
+    return [store_slug, order_id, identity, payment.created_at.astimezone(UTC).isoformat(),
             settled_at.astimezone(UTC).isoformat(), terms]
 
 
@@ -41,12 +42,13 @@ def accrued_license_matches(fee):
     if fee.status != PlatformServiceFeeAccrual.Status.ACCRUED:
         return True
     try:
+        payment = fee.card_payment if fee.card_payment_id else fee.payment
         terms = fee.license_terms
         if fee.policy_version == POLICY_VERSION:
             unsigned = {key: value for key, value in terms.items() if key != 'signature'}
             store = current_store()
             slug = store.slug if store else default_store_slug()
-            facts = _license_facts(slug, fee.order_id, fee.payment, fee.settled_at, unsigned)
+            facts = _license_facts(slug, fee.order_id, payment, fee.settled_at, unsigned)
             if (terms.get('settlement_license', terms)['id'] != fee.settlement_license_reference
                     or signing.Signer(salt=LICENSE_TERMS_SALT).unsign_object(terms['signature']) != facts):
                 return False
@@ -55,7 +57,7 @@ def accrued_license_matches(fee):
         if terms['id'] != fee.license_reference:
             return False
         effective, ends = _grant_interval(terms)
-        if not effective <= fee.payment.created_at < ends or fee.payment.created_at > fee.settled_at:
+        if not effective <= payment.created_at < ends or payment.created_at > fee.settled_at:
             return False
         if 'settlement_license' not in terms:
             return 'intermediate_renewals' not in terms and fee.settled_at < ends
@@ -67,7 +69,7 @@ def accrued_license_matches(fee):
             next_effective, next_end = _grant_interval(renewal)
             grant = UUID(renewal['id'])
             if (grant in grants or renewal['kind'] != 'RENEW' or renewal['tier'] != terms['tier']
-                    or not max(effective, fee.payment.created_at) < next_effective <= ends or next_end <= ends):
+                    or not max(effective, payment.created_at) < next_effective <= ends or next_end <= ends):
                 return False
             grants.add(grant)
             effective, ends = next_effective, next_end
@@ -130,6 +132,9 @@ def _legacy_settlement_matches(fee):
 def accrued_amount(fee, *, team_period_end=None):
     from .platform_service_fee_points import fee_for_settled_points
 
+    if fee.card_payment_id:
+        from .platform_service_fee_card import verified_amount
+        return verified_amount(fee)
     order, payment = fee.order, fee.payment
     if fee.cancellation_refund_id:
         from .platform_service_fee_cancellation import accrued_cancellation_amount

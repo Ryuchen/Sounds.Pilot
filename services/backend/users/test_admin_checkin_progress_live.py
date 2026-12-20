@@ -12,11 +12,11 @@ from orders.tests.test_release_flow import screenshot
 from users.models import CheckinRecord
 
 
-@skipUnless(os.environ.get('XA_ADMIN_CHECKIN_ROOT'), 'Requires isolated admin build and Redis')
+@skipUnless(os.environ.get('PILOT_ADMIN_CHECKIN_ROOT'), 'Requires isolated admin build and Redis')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, REQUIRE_RECHARGE_PROOF=True)
 class AdminCheckinProgressLiveTest(LiveServerTestCase):
     def test_staff_page_updates_after_boss_checkin(self):
-        media = TemporaryDirectory(prefix='xa-admin-checkin-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-admin-checkin-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, provider, staff = make_user(nickname='实时签到老板'), make_provider(), make_console_user(['wallet:recharge','checkin:view','checkin:edit'])
         accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, provider, staff)]

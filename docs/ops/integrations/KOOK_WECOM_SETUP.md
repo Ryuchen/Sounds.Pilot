@@ -15,7 +15,7 @@
 ## 一、开通 KOOK 派单机器人
 
 1. 用俱乐部负责人的 KOOK 账号登录 [KOOK 开发者中心](https://developer.kookapp.cn/)，按平台要求完成开发者资料，创建机器人，可命名为“兴安电竞派单助手”。
-2. 在机器人配置中取得 **Bot Token / 机器人 Token**。只把 Token 本身保存到私有配置，XA 会自动加上 HTTP 的 `Bot` 鉴权前缀。不要填 OAuth Client Secret 或 Verify Token。鉴权方式见 [官方 API 说明](https://developer.kookapp.cn/doc/reference)。
+2. 在机器人配置中取得 **Bot Token / 机器人 Token**。只把 Token 本身保存到私有配置，领航（Pilot）会自动加上 HTTP 的 `Bot` 鉴权前缀。不要填 OAuth Client Secret 或 Verify Token。鉴权方式见 [官方 API 说明](https://developer.kookapp.cn/doc/reference)。
 3. 通过机器人提供的邀请入口，将它加入俱乐部服务器。先建一个专门的“派单联调”**文字频道**，只让参与验收的人员和机器人可见；允许机器人查看频道、发送消息。
 4. KOOK 客户端进入“用户设置 → 高级设置”，打开“开发者模式”；右键该文字频道，选择“复制 ID”。这就是 `KOOK_DISPATCH_CHANNEL_ID`，不是服务器 ID 或邀请链接。操作见 [KOOK 官方帮助](https://help.kookapp.cn/71dc/e7b6)。
 5. 如需提醒陪玩身份组，在服务器的角色权限中复制角色 ID，检查该身份组能否被机器人提及；填入可选的 `KOOK_DISPATCH_MENTION_ROLE_IDS`，多个 ID 用英文逗号分隔。首次联调可留空。
@@ -42,13 +42,13 @@ KOOK_REQUEST_TIMEOUT=8
 
 ## 三、企业微信群派单是可选项
 
-只有还希望在**企业微信群**里自动发派单消息时，才需要给目标群添加群机器人，保存完整 Webhook，并配置 `WECOM_DISPATCH_WEBHOOK` 和 `WECOM_DISPATCH_ENABLED`。微信客服名片不依赖此项，Webhook 不能填进 `wecom_service_url`。本项目相关规则见 [群派单说明](../../development/topics/grab/GROUP_DISPATCH.md)。
+只有还希望在**企业微信群**里自动发派单消息时，才需要给目标群添加群机器人，保存完整 Webhook，并配置 `WECOM_DISPATCH_WEBHOOK` 和 `WECOM_DISPATCH_ENABLED`。微信客服名片不依赖此项，Webhook 不能填进 `wecom_service_url`。本项目相关规则见 [群派单说明](../../development/topics/README.md#group_dispatch)。
 
 ## 四、开通后怎样验收
 
 | 操作 | 应看到的结果 |
 | --- | --- |
-| 指定测试频道，生成一笔符合广播条件的已支付订单 | KOOK 收到一张派单卡片；XA 发送记录显示成功 |
+| 指定测试频道，生成一笔符合广播条件的已支付订单 | KOOK 收到一张派单卡片；领航（Pilot）发送记录显示成功 |
 | 陪玩 H5 抢单、履约、报单 | 状态同步，KOOK 通知不代替服务端的抢单资格与并发校验 |
 | 陪玩拒单回池 | 符合条件时通知新轮次，同一轮次不重复发送 |
 | 打开已配置的微信客服入口 | 真机进入预定客服账号；指定接待人员能收发咨询 |

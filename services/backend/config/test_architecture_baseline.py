@@ -10,6 +10,8 @@
 """
 import ast
 import json
+import re
+from functools import cache
 import unittest
 from pathlib import Path
 
@@ -26,31 +28,52 @@ def _iter_modules():
         if path.name.startswith('test_'):
             continue
         try:
-            tree = ast.parse(path.read_text(encoding='utf-8'))
+            source = path.read_text(encoding='utf-8')
+            tree = ast.parse(source)
         except SyntaxError:  # 非本应用管辖的文件不动它
             continue
-        yield rel, tree
+        yield rel, source, tree
 
 
-def _legacy_error_bodies(tree):
-    total = 0
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        name = func.id if isinstance(func, ast.Name) else getattr(func, 'attr', '')
-        if name not in ('Response', 'JsonResponse') or not node.args:
-            continue
-        payload = node.args[0]
-        if not isinstance(payload, ast.Dict):
-            continue
-        keys = [k.value if isinstance(k, ast.Constant) else None for k in payload.keys]
-        if 'code' not in keys or 'msg' not in keys:
-            continue
-        code = payload.values[keys.index('code')]
-        if isinstance(code, ast.Constant) and isinstance(code.value, int) and 100 <= code.value < 600:
-            total += 1
-    return total
+@cache
+def _source_findings():
+    """五项规则共用一次源码扫描。只保留计数和位置，逐文件释放语法树。"""
+    counts, responses, helpers, tables, truthy = {}, [], [], [], []
+    pattern = re.compile(r"in \{?'(1|true|True)',")
+    for rel, source, tree in _iter_modules():
+        name = str(rel)
+        if name != 'common/booleans.py':
+            tables.extend(f'{rel}:{n}' for n, line in enumerate(source.splitlines(), 1)
+                          if pattern.search(line))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef):
+                if node.name in ('_truthy', '_is_truthy') and name != 'common/params.py':
+                    truthy.append(f'{rel}:{node.lineno}')
+                if node.name in ('_response', '_error'):
+                    body = [n for n in node.body if not isinstance(n, ast.Expr)]
+                    if (len(body) == 1 and isinstance(body[0], ast.Return)
+                            and isinstance(body[0].value, ast.Call) and len(body[0].value.args) <= 1):
+                        helpers.append(f'{rel}:{node.lineno}')
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            called = func.id if isinstance(func, ast.Name) else getattr(func, 'attr', '')
+            if (called == 'JsonResponse' and rel.parts[0] != 'common'
+                    and name != 'wallet/wechat_recharge_views.py'):
+                responses.append(f'{rel}:{node.lineno}')
+            if called not in ('Response', 'JsonResponse') or not node.args or not isinstance(node.args[0], ast.Dict):
+                continue
+            payload = node.args[0]
+            keys = [k.value if isinstance(k, ast.Constant) else None for k in payload.keys]
+            if 'code' in keys and 'msg' in keys:
+                code = payload.values[keys.index('code')]
+                if isinstance(code, ast.Constant) and isinstance(code.value, int) and 100 <= code.value < 600:
+                    counts[name] = counts.get(name, 0) + 1
+    return dict(counts=counts, responses=responses, helpers=helpers, tables=tables, truthy=truthy)
+
+
+def tearDownModule():
+    _source_findings.cache_clear()
 
 
 class LegacyErrorBodyBaselineTest(unittest.TestCase):
@@ -59,11 +82,10 @@ class LegacyErrorBodyBaselineTest(unittest.TestCase):
     def test_no_new_legacy_error_bodies(self):
         baseline = json.loads(BASELINE.read_text(encoding='utf-8'))['legacy_error_bodies']
         grown = {}
-        for rel, tree in _iter_modules():
-            count = _legacy_error_bodies(tree)
-            allowed = baseline.get(str(rel), 0)
+        for rel, count in _source_findings()['counts'].items():
+            allowed = baseline.get(rel, 0)
             if count > allowed:
-                grown[str(rel)] = {'baseline': allowed, 'now': count}
+                grown[rel] = {'baseline': allowed, 'now': count}
         self.assertEqual(
             grown, {},
             '这些文件新写入了旧式错误体，请改用 common.api_envelope.error_response/fail，'
@@ -71,22 +93,8 @@ class LegacyErrorBodyBaselineTest(unittest.TestCase):
         )
 
     #: 微信 MP 服务器消息协议不是本仓库 API 外壳，保留 `{'code': 'FAIL', 'message': ...}`。
-    JSONRESPONSE_ALLOWED = {'wallet/wechat_recharge_views.py'}
-
     def test_never_uses_django_jsonresponse_outside_common(self):
-        offenders = []
-        for rel, tree in _iter_modules():
-            if rel.parts and rel.parts[0] == 'common':
-                continue
-            if str(rel) in self.JSONRESPONSE_ALLOWED:
-                continue
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                name = func.id if isinstance(func, ast.Name) else getattr(func, 'attr', '')
-                if name == 'JsonResponse':
-                    offenders.append(f'{rel}:{node.lineno}')
+        offenders = _source_findings()['responses']
         self.assertEqual(
             offenders, [],
             '中间件/纯 Django 视图请用 common.api_envelope.django_error_response；'
@@ -101,20 +109,7 @@ class LegacyErrorBodyBaselineTest(unittest.TestCase):
         `wallet/store_card_admin.py::_response(request, data)` 打业务审计标记、
         `users/provider_registration.py::_error(message, status, fields)` 带字段级错误。
         """
-        offenders = []
-        for rel, tree in _iter_modules():
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.FunctionDef) or node.name not in ('_response', '_error'):
-                    continue
-                body = [n for n in node.body if not isinstance(n, (ast.Expr,))]  # 去掉 docstring
-                is_pure = (
-                    len(body) == 1
-                    and isinstance(body[0], ast.Return)
-                    and isinstance(body[0].value, ast.Call)
-                    and len(body[0].value.args) <= 1
-                )
-                if is_pure:
-                    offenders.append(f'{rel}:{node.lineno}')
+        offenders = _source_findings()['helpers']
         self.assertEqual(offenders, [], '纯外壳转发请直接用 common.api_envelope，不要再包一层。')
 
 
@@ -126,33 +121,15 @@ class BooleanParsingTest(unittest.TestCase):
     `common.params.truthy()` / `parse_flag()`，字面量在 `common/booleans.py`。
     """
 
-    #: 允许出现对照表的文件（定义处本身）。
-    ALLOWED = {'common/booleans.py'}
-
     def test_no_local_boolean_token_tables(self):
-        import re
-        pattern = re.compile(r"in \{?'(1|true|True)',")
-        offenders = []
-        for rel, tree in _iter_modules():
-            if str(rel) in self.ALLOWED:
-                continue
-            source = (BASE_DIR / rel).read_text(encoding='utf-8')
-            for lineno, line in enumerate(source.splitlines(), 1):
-                if pattern.search(line):
-                    offenders.append(f'{rel}:{lineno}')
+        offenders = _source_findings()['tables']
         self.assertEqual(
             offenders, [],
             '开关写法请用 common.params.truthy()/parse_flag()，字面量在 common/booleans.py。',
         )
 
     def test_no_local_truthy_helper_definitions(self):
-        offenders = []
-        for rel, tree in _iter_modules():
-            if str(rel) == 'common/params.py':
-                continue
-            for node in ast.walk(tree):
-                if isinstance(node, ast.FunctionDef) and node.name in ('_truthy', '_is_truthy'):
-                    offenders.append(f'{rel}:{node.lineno}')
+        offenders = _source_findings()['truthy']
         self.assertEqual(offenders, [], '本地 truthy 帮手请直接改用 common.params.truthy()。')
 
 
@@ -354,13 +331,13 @@ class TestIsolationSettingsTest(unittest.TestCase):
         self.assertFalse(multi['WECOM_DISPATCH_ENABLED'])
 
         for bad_url in ('', 'http://127.0.0.1:6379/0', 'redis://:pw@10.0.0.1:6379/0', 'redis://127.0.0.1:6379/0'):
-            with patch.dict(os.environ, {'XA_GUARD_REDIS_URL': bad_url}, clear=False):
+            with patch.dict(os.environ, {'PILOT_GUARD_REDIS_URL': bad_url}, clear=False):
                 with self.assertRaises(RuntimeError):
-                    test_isolation.require_loopback_redis_url('XA_GUARD_REDIS_URL', 'loopback required')
+                    test_isolation.require_loopback_redis_url('PILOT_GUARD_REDIS_URL', 'loopback required')
         good_url = 'redis://:secret@127.0.0.1:16379/0'
-        with patch.dict(os.environ, {'XA_GUARD_REDIS_URL': good_url}, clear=False):
+        with patch.dict(os.environ, {'PILOT_GUARD_REDIS_URL': good_url}, clear=False):
             self.assertEqual(
-                test_isolation.require_loopback_redis_url('XA_GUARD_REDIS_URL', 'loopback required'),
+                test_isolation.require_loopback_redis_url('PILOT_GUARD_REDIS_URL', 'loopback required'),
                 good_url,
             )
 

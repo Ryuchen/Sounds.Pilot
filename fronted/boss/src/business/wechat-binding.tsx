@@ -1,5 +1,5 @@
 import { ArrowRight, MessageCircle } from "lucide-react"
-import { isWechatBrowser, useH5Auth } from "@xa/shared"
+import { isWechatBrowser, useH5Auth } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 
 export function WechatBindingButton({ onBound }: { onBound: () => void }) {

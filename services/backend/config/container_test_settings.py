@@ -11,4 +11,4 @@ globals().update(plain_in_memory_isolation())
 
 # The web container also mounts the application's media volume. Test uploads
 # belong to this test process and must never share that persistent directory.
-MEDIA_ROOT = isolated_temp_media_root('xa-container-test-media-')
+MEDIA_ROOT = isolated_temp_media_root('pilot-container-test-media-')

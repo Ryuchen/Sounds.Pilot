@@ -1,4 +1,4 @@
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@xa/money"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@pilot/money"
 import { randomUuid } from "./ids.ts"
 import { getStoreSlug, storeStorageKey } from "./store.ts"
 
@@ -118,7 +118,7 @@ export function reservationRequestStorageKey(
   store = getStoreSlug(),
 ): string {
   return storeStorageKey(
-    `xa:${role}:web:reservation-request:${accountId ?? "signed-out"}:${reservationId}`,
+    `pilot:${role}:web:reservation-request:${accountId ?? "signed-out"}:${reservationId}`,
     store,
   )
 }

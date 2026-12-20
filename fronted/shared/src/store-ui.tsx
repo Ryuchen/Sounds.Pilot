@@ -129,8 +129,8 @@ export function StoreGate({ role, children }: { role: Role; children: ReactNode 
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const refresh = () => setRetry((value) => value + 1);
-    window.addEventListener("xa:store-updated", refresh);
-    return () => window.removeEventListener("xa:store-updated", refresh);
+    window.addEventListener("pilot:store-updated", refresh);
+    return () => window.removeEventListener("pilot:store-updated", refresh);
   }, []);
   useEffect(() => {
     const controller = new AbortController();

@@ -11,7 +11,7 @@ from orders.capacity import current_capacity_rules
 from orders.tests.factories import make_console_user
 
 
-@skipUnless(os.environ.get('XA_CAPACITY_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_CAPACITY_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class CapacityConfigBrowserTest(LiveServerTestCase):
     def test_admin_updates_store_capacity_through_real_page(self):

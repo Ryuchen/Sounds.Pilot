@@ -7,7 +7,7 @@ import {
   parseCoinAmount,
   refundRoundingText,
   type CoinUnitsPerCoin,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { useState } from "react"
 import { toast } from "sonner"
 import { request, requestId, reviewedFundRequest } from "@/api/request"
@@ -19,7 +19,7 @@ import {
   type Row,
 } from "@/components/business"
 import { Button } from "@/components/ui/button"
-import { xaCoinToAmount } from "@/lib/format"
+import { pilotCoinToAmount } from "@/lib/format"
 import {
   pendingDepositRefund,
   pendingEscortActionReview,
@@ -189,7 +189,7 @@ export function EscortMutation({
             kind === "deposit-refund" && form.refund_all
               ? depositPaid
               : units === COIN_UNIT && kind === "dispose"
-                ? xaCoinToAmount(form.amount)
+                ? pilotCoinToAmount(form.amount)
                 : parseCoinAmount(String(form.amount), units)
           if (
             amount == null ||

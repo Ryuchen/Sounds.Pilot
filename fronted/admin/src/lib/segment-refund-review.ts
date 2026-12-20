@@ -1,4 +1,4 @@
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, parseCoinAmount, type CoinUnitsPerCoin } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, parseCoinAmount, type CoinUnitsPerCoin } from "@pilot/shared"
 
 export function segmentRefundPreviewUnits(data: unknown): CoinUnitsPerCoin | null {
   const route = (data as {segment_refund_preview?: {kind?: unknown; coin_units_per_coin?: unknown}} | null)?.segment_refund_preview

@@ -1,4 +1,4 @@
-import { coinText } from "@xa/shared"
+import { coinText } from "@pilot/shared"
 import {
   CircleDollarSign as PointsBalance,
   Gift as PointsGift,

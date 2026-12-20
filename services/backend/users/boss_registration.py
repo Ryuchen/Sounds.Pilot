@@ -34,7 +34,7 @@ def _phone(value):
 
 
 def _digest(row, code):
-    return salted_hmac('xa:boss-registration:sms:v1',
+    return salted_hmac('pilot:boss-registration:sms:v1',
         f'{row.phone}:{row.nonce}:{code}', algorithm='sha256').hexdigest()
 
 

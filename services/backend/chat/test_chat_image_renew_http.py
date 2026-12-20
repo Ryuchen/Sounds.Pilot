@@ -54,7 +54,7 @@ class ChatImageRenewHTTPTest(LiveServerTestCase):
             status, body = http(url, headers=request_headers, data=data)
             return status, json.loads(body)
 
-        with TemporaryDirectory(prefix='xa-chat-renew-') as media_root, override_settings(MEDIA_ROOT=media_root):
+        with TemporaryDirectory(prefix='pilot-chat-renew-') as media_root, override_settings(MEDIA_ROOT=media_root):
             boundary = 'isolated' + uuid4().hex
             body = (f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="chat.png"\r\n'
                     'Content-Type: image/png\r\n\r\n').encode() + image + f'\r\n--{boundary}--\r\n'.encode()

@@ -1,4 +1,4 @@
-import { coinText, type CoinUnitsPerCoin } from "@xa/shared"
+import { coinText, type CoinUnitsPerCoin } from "@pilot/shared"
 import type { Row } from "@/components/business"
 import { amountToCoinNumber, parseRuleCoinAmount } from "@/lib/format"
 import { activeField, sortField, type ResourceField } from "./catalog-shared"

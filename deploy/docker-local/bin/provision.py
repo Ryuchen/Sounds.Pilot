@@ -17,7 +17,7 @@ def provision_store(slug, name, host, alias, phone, password_env):
     args = {
         'slug': slug, 'name': name, 'database': alias,
         'boss_url': f'{base}/boss/', 'provider_url': f'{base}/player/',
-        'admin_url': 'http://admin.xa.localhost:18080/',
+        'admin_url': 'http://admin.pilot.localhost:18080/',
     }
     store = Store.objects.filter(slug=slug).first()
     if store and store.initialized_at is not None:
@@ -29,21 +29,21 @@ def provision_store(slug, name, host, alias, phone, password_env):
 
 
 if os.environ.get('DJANGO_SETTINGS_MODULE') != 'config.docker_dev_settings':
-    raise RuntimeError('Provisioning is only available in the XA Docker development stack.')
+    raise RuntimeError('Provisioning is only available in the Pilot Docker development stack.')
 
 call_command('migrate', database='default', interactive=False, verbosity=0)
 call_command('check_mysql_readiness')
-provision_store('shenglang', '声浪电竞', 'sl.xa.localhost', 'tenant_shenglang',
-                '10000000001', 'XA_SHENGLANG_ADMIN_PASSWORD')
-provision_store('xinan', '兴安电竞', 'xa.xa.localhost', 'tenant_xinan',
-                '10000000002', 'XA_XINAN_ADMIN_PASSWORD')
+provision_store('shenglang', '声浪电竞', 'sl.pilot.localhost', 'tenant_shenglang',
+                '10000000001', 'PILOT_SHENGLANG_ADMIN_PASSWORD')
+provision_store('xinan', '兴安电竞', 'xa.pilot.localhost', 'tenant_xinan',
+                '10000000002', 'PILOT_XINAN_ADMIN_PASSWORD')
 
-if not PlatformAccount.objects.filter(username='xa-local-platform').exists():
+if not PlatformAccount.objects.filter(username='pilot-local-platform').exists():
     # Supply generated bootstrap input without opening an external channel or printing the password.
     with (patch.object(sys.stdin, 'isatty', return_value=True),
           patch.object(bootstrap_platform_admin, 'getpass',
-                       return_value=os.environ['XA_PLATFORM_ADMIN_PASSWORD'])):
-        call_command('bootstrap_platform_admin', username='xa-local-platform',
+                       return_value=os.environ['PILOT_PLATFORM_ADMIN_PASSWORD'])):
+        call_command('bootstrap_platform_admin', username='pilot-local-platform',
                      phone='10000000003', nickname='本机平台管理员')
 
 call_command('collectstatic', interactive=False, verbosity=0)

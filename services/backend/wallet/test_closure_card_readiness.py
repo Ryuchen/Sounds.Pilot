@@ -52,11 +52,11 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
         second, second_opening = self.open_card(other_store)
         with store_context(self.store):
             first_card = first_opening.receipt.card
-            early_sale = self.seed_renewal(first, first_card, 'XA-CLOSURE-SAME-RENEWAL', 14_333)
+            early_sale = self.seed_renewal(first, first_card, 'PILOT-CLOSURE-SAME-RENEWAL', 14_333)
             early_credit = self.credit(early_sale, 'closure-card-early')
-            late_credit = self.credit(self.seed_renewal(first, first_card, 'XA-CLOSURE-LATE', 16_000),
+            late_credit = self.credit(self.seed_renewal(first, first_card, 'PILOT-CLOSURE-LATE', 16_000),
                                       'closure-card-late')
-            unposted = self.seed_renewal(first, first_card, 'XA-CLOSURE-UNPOSTED', 12_000)
+            unposted = self.seed_renewal(first, first_card, 'PILOT-CLOSURE-UNPOSTED', 12_000)
             self.assertEqual(unposted.proof.status, 'VERIFIED')
         with store_context(other_store):
             second_early = self.seed_renewal(second, second_opening.receipt.card, early_sale.entry.trade_no, 12_231)
@@ -85,7 +85,7 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
             self.assertNotIn(value, projected)
 
         with store_context(self.store):
-            reversal = self.record_reversal(early_sale, 'XA-CLOSURE-EARLY-REVERSAL', paid_fen=100)
+            reversal = self.record_reversal(early_sale, 'PILOT-CLOSURE-EARLY-REVERSAL', paid_fen=100)
         registered, = self.read(self.store)['cards']
         self.assertEqual(registered['review_reasons'], ['PC04', 'CARD_BANK_REVERSAL_REVIEW'])
         self.assertEqual([(row['recorded_reversal_fen'], row['checked_reversal_fen'])
@@ -107,7 +107,7 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
         self.set_feature_mode('FULL')
         sale, opening = self.open_card(self.store)
         with store_context(self.store):
-            reversal = self.record_reversal(sale, 'XA-CLOSURE-FULL-REVERSAL')
+            reversal = self.record_reversal(sale, 'PILOT-CLOSURE-FULL-REVERSAL')
             verify_store_card_bank_reversal(sale.clerk, **self.confirm_fields(reversal))
             sale.proof.refresh_from_db()
             self.assertEqual((sale.proof.status, sale.proof.version), ('REVERSED', 3))
@@ -203,9 +203,9 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
         card = opening.receipt.card
         self.assertEqual(card.pk, other_credit.receipt.card_id)
         with store_context(self.store):
-            renewed = self.seed_renewal(sale, card, 'XA-CLOSURE-CREDITED-RENEWAL', 15_000)
+            renewed = self.seed_renewal(sale, card, 'PILOT-CLOSURE-CREDITED-RENEWAL', 15_000)
             renewal_credit = self.credit(renewed, 'closure-card-renewal')
-            unposted = self.seed_renewal(sale, card, 'XA-CLOSURE-KEEP-ORIGINAL', 14_333)
+            unposted = self.seed_renewal(sale, card, 'PILOT-CLOSURE-KEEP-ORIGINAL', 14_333)
             card.refresh_from_db()
             before = (StoreCardPurchaseOrder.objects.count(), StoreCardCredit.objects.count(),
                       card.principal_hundredths)
@@ -220,7 +220,7 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
                                                          ('RENEWAL', card, 14_333)):
                         with self.assertRaises(ClosureError) as denied:
                             prepare_store_card_purchase(
-                                sale.clerk, order_no=f'XA-CLOSURE-NEW-{kind}', boss=sale.boss,
+                                sale.clerk, order_no=f'PILOT-CLOSURE-NEW-{kind}', boss=sale.boss,
                                 product=sale.tier, product_version=sale.tier.version,
                                 expected_fen=amount, card=selected_card,
                             )
@@ -233,7 +233,7 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
                     self.assertEqual(self.credit(sale, 'closure-card-opening').pk, opening.pk)
                     self.assertEqual(self.credit(renewed, 'closure-card-renewal').pk, renewal_credit.pk)
                     with self.assertRaises(ClosureError) as denied:
-                        self.credit(unposted, 'xa-closure-unposted')
+                        self.credit(unposted, 'pilot-closure-unposted')
                     self.assertEqual(denied.exception.code, 'STORE_CLOSURE_RESTRICTED')
                     card.refresh_from_db()
                     self.assertEqual(
@@ -243,7 +243,7 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
                     )
             with store_context(other_store):
                 prepared = prepare_store_card_purchase(
-                    other_sale.clerk, order_no='XA-CLOSURE-NEW-OPENING', boss=other_sale.boss,
+                    other_sale.clerk, order_no='PILOT-CLOSURE-NEW-OPENING', boss=other_sale.boss,
                     product=other_sale.tier, product_version=other_sale.tier.version, expected_fen=OPENING_FEN,
                 )
                 self.assertEqual(prepared.store_slug, other_store.slug)
@@ -254,9 +254,9 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
         sale, opening = self.open_card(self.store)
         other_sale, other_credit = self.open_card(other_store)
         with store_context(self.store):
-            renewal = self.seed_renewal(sale, opening.receipt.card, 'XA-CLOSURE-API-RENEWAL', 14_333)
+            renewal = self.seed_renewal(sale, opening.receipt.card, 'PILOT-CLOSURE-API-RENEWAL', 14_333)
             renewal_credit = self.credit(renewal, 'closure-api-renewal')
-            reversal = self.record_reversal(renewal, 'XA-CLOSURE-API-REVERSAL', paid_fen=100)
+            reversal = self.record_reversal(renewal, 'PILOT-CLOSURE-API-REVERSAL', paid_fen=100)
         self.assertEqual(opening.receipt_id, other_credit.receipt_id)
         self.assertEqual(sale.entry.trade_no, other_sale.entry.trade_no)
 
@@ -375,7 +375,7 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
             self.assertNotIn('data', affected.json())
             self.assertNotIn('合成的门店库断开详情', affected.content.decode())
 
-            Store.objects.filter(pk=self.store.pk).update(database_alias='xa_test_missing_card_store')
+            Store.objects.filter(pk=self.store.pk).update(database_alias='pilot_test_missing_card_store')
             missing = finance.get(url, extended)
             self.assertEqual(missing.status_code, 503, missing.content)
             self.assertEqual(missing.json()['errorCode'], 'CLOSURE_READINESS_UNAVAILABLE')

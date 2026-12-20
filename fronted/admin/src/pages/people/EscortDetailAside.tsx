@@ -1,4 +1,4 @@
-import { coinText, coinUnit } from "@xa/shared"
+import { coinText, coinUnit } from "@pilot/shared"
 import type { Row } from "@/components/business"
 import { DataRegion, DataValue } from "@/components/page-data-state"
 import PrivateImage from "@/components/PrivateImage"
@@ -10,7 +10,7 @@ import {
   ShieldAlert,
   WalletCards,
 } from "@/components/ui/icons"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { RecordSection as FormSection } from "../OrderRecordVisual"
 import { depositCoins, pendingDepositRefund } from "./people-helpers"
 
@@ -195,7 +195,7 @@ export function EscortDetailAside({
                   <dd className="text-success">
                     <DataValue known={row.total_reward != null}>
                       +
-                      {amountToXaCoin(
+                      {amountToPilotCoin(
                         row.total_reward,
                         row.dispose_coin_units_per_coin,
                       )}{" "}
@@ -207,7 +207,7 @@ export function EscortDetailAside({
                   <dt>累计罚款</dt>
                   <dd className="text-destructive">
                     <DataValue known={row.total_penalty != null}>
-                      {amountToXaCoin(
+                      {amountToPilotCoin(
                         -Number(row.total_penalty),
                         row.dispose_coin_units_per_coin,
                       )}{" "}

@@ -15,7 +15,7 @@ from orders.tests.test_staff_team_dispatch import screenshot
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_SEGMENT_SHORTFALL_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_SEGMENT_SHORTFALL_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 class SegmentShortfallBrowserTest(LiveServerTestCase):
     def test_staff_sees_unsettled_store_shortfall_after_team_transfer(self):
         boss = make_user(); buyer = get_or_create_account_for_legacy_user(boss)

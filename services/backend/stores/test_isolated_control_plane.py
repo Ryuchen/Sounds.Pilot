@@ -129,7 +129,7 @@ class StoreRoutingSnapshotTests(TransactionTestCase):
             self.assertEqual(neighbor_public.status_code, 200, neighbor_public.content)
             self.assertEqual(neighbor_public['X-Store-Slug'], neighbor.slug)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_signed_route_is_store_and_database_bound_and_cannot_undo_disable(self):
         from django.conf import settings
@@ -163,7 +163,7 @@ class StoreRoutingSnapshotTests(TransactionTestCase):
     @override_settings(LICENSE_BENEFIT_ENFORCEMENT_ENABLED=True, LICENSE_SNAPSHOT_CACHE_ENABLED=True,
                        LICENSE_ACCOUNT_ADMISSION_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=True,
                        KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_order_and_points_use_local_snapshots_when_control_reads_fail(self):
         from engagement.models import LicenseConsumptionPointsDecision, PointLedger
@@ -203,7 +203,7 @@ class StoreRoutingSnapshotTests(TransactionTestCase):
 class IsolatedControlPlaneTests(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'}
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_independent_mode_refuses_a_store_pointing_to_control(self):
         Store.objects.create(slug='invalid-control-store', name='错误配置', database_alias='default',
@@ -215,7 +215,7 @@ class IsolatedControlPlaneTests(TransactionTestCase):
                 call_command('migrate_stores', slug='invalid-control-store', verbosity=0)
             self.assertEqual(migrate.call_count, 1)  # control migration only; no tenant migration
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_independent_schemas_registration_and_domain_bound_accounts(self):
         control = set(connections['default'].introspection.table_names())

@@ -2,14 +2,14 @@
 
 ## 本轮续验入口（2026-11-04至11-05）
 
-当前多门店失败修复、双店浏览器逐页读取与明确实际提交，以[多门店与三端续验记录](../docs/ops/records/multitenancy-validation-20261104.md)及[逐页面证据矩阵](./verification-matrix.md#最新执行结果与证据层级)为准。矩阵按G/B/P/A共113个ID分层索引UI、真实HTTP/数据库和共享控制器证据；最后前端为64项共享测试及三端类型检查/生产构建通过，完整后端与网络总数由续验记录维护。
+当前多门店失败修复、双店浏览器逐页读取与明确实际提交，以[多门店与三端续验记录](../docs/ops/records/门店与经营.md#multitenancy-validation-20261104)及[逐页面证据矩阵](./verification-matrix.md#最新执行结果与证据层级)为准。矩阵按G/B/P/A共113个ID分层索引UI、真实HTTP/数据库和共享控制器证据；最后前端为64项共享测试及三端类型检查/生产构建通过，完整后端与网络总数由续验记录维护。
 
 以下内容为本轮之前形成的**历史阶段记录**，保留当时测试总数、失败、跳过及浏览器未完成状态，不改写成最新结果，也不以旧数字抵销续验范围。各节的“本轮”“已执行”按该历史阶段理解；真实外发与未覆盖权限排列仍不能据此视为通过。微信小程序桥接包及相关旧端已按用户 2026-11-17 决定删除，原文中的桥接编译/替代表述已相应移除，历史数字仅供追溯。
 
 ## 历史阶段记录（原文保留）
 
 
-日期：2026-11-04。源码来自官方 shadcn CLI 的独立 React 脚手架，真实业务迁移依据为 `apps/`；原型仅提供视觉基线。每端的 `MIGRATION.md` 列出页面及功能，不将路由存在或构建成功等同于完整业务验收。
+日期：2026-11-04。源码来自官方 shadcn CLI 的独立 React 脚手架，真实业务迁移依据为 `apps/`；原型仅提供视觉基线。[各端历史记录](#历史原型和迁移验证) 列出页面及功能，不将路由存在或构建成功等同于完整业务验收。
 
 ## 门店与多租户验收
 
@@ -24,7 +24,7 @@
 - 历史总套件包含已删除的`apps/provider-miniapp/tests`引用（相关旧小程序端已删除）、旧页面源码断言、事件首帧顺序假设等失效项；默认快速设置也不运行薪资字典种子迁移。本轮未通过恢复旧端、mock核心资金逻辑或删除失败断言来宣称全套绿色；采用完整迁移设置执行新增门店及薪资专项。
 - 完整迁移设置下的历史总套件实际执行2744项，当次结果为56失败、1错误、399跳过，未达到全套绿色。失败包括旧陪玩端脚本路径、旧邀请/旧账户映射预期、模拟直付看板预期、首帧事件顺序和套件内时钟/状态假设；SQLite错误来自旧测试在事务内进入schema_editor，相关所有者权限迁移已在MySQL专项通过。当次加载的直接支付投递配置替身兼容问题已修正并单独复验；未将未开放的模拟直付功能伪装成真实支付。原始日志为`.tools/multitenant-full-final.log`，不以专项通过替代该总套件结果。
 
-部署、模块隔离清单、初始化和独立平台授权见[多门店说明](../docs/ops/records/multitenancy-20261104.md)。脱敏证据为忽略目录 `.tools` 下的 `multitenant-mysql-final.log`、`multitenant-stores-final.log`、`multitenant-business-regression-final.log`、`multitenant-dispatch-final.log`、`multitenant-frontend-final.log` 与 `fronted-acceptance/stores-http-result.json`；账号、密码和OTP秘密只在忽略的私有文件中。
+部署、模块隔离清单、初始化和独立平台授权见[多门店说明](../docs/ops/records/门店与经营.md#multitenancy-20261104)。脱敏证据为忽略目录 `.tools` 下的 `multitenant-mysql-final.log`、`multitenant-stores-final.log`、`multitenant-business-regression-final.log`、`multitenant-dispatch-final.log`、`multitenant-frontend-final.log` 与 `fronted-acceptance/stores-http-result.json`；账号、密码和OTP秘密只在忽略的私有文件中。
 
 ## 新增薪资、投流、ROI与字典验收
 
@@ -36,12 +36,12 @@
 - 三端类型检查、生产构建及11项共享Node测试通过；最后导航及业务来源文案修复后后台再次类型检查和构建通过。主包体积警告保留（后台约1.27MB、gzip398KB）。
 - 明确区分未录成本和已核实0元、暂估和已确认工资；未归属佣金、缺夜班、未安排工资或退款成本凭据不明时不展示虚假的完整ROI。陪玩、推荐分佣及平台补贴计入业务成本，充值本金和押金不重复计入收入。核算不执行工资、奖金或对外打款。
 
-当前新功能预览为 `http://127.0.0.1:13103/#/operating-roi`。证据在忽略目录`.tools/fronted-acceptance`：`payroll-dictionary-final.log`、`operating-workflow-final.log`、`payroll-admin-final-build.log`、`payroll-browser-final.json`及`screenshots/payroll-20261104`。功能说明见[薪资与ROI](../docs/ops/records/payroll-roi-20261104.md)。原固定端口历史前端容器本轮未替换。
+当前新功能预览为 `http://127.0.0.1:13103/#/operating-roi`。证据在忽略目录`.tools/fronted-acceptance`：`payroll-dictionary-final.log`、`operating-workflow-final.log`、`payroll-admin-final-build.log`、`payroll-browser-final.json`及`screenshots/payroll-20261104`。功能说明见[薪资与ROI](../docs/ops/records/门店与经营.md#payroll-roi-20261104)。原固定端口历史前端容器本轮未替换。
 
 ## 环境
 
 - 新源码热更新：老板 `http://127.0.0.1:13101`，陪玩 `http://127.0.0.1:13102`，管理后台 `http://127.0.0.1:13103`。
-- 本轮验收后端：`http://127.0.0.1:18105`，独立 MySQL 库 `xa_test_fronted_acceptance_20261104`、独立 Redis `127.0.0.1:26379`。三端显示“隔离验收环境”标识。
+- 本轮验收后端：`http://127.0.0.1:18105`，独立 MySQL 库 `pilot_test_fronted_acceptance_20261104`、独立 Redis `127.0.0.1:26379`。三端显示“隔离验收环境”标识。
 - 微信身份/手机号外部响应和短信发送仅在该隔离服务中替代；票据、短信哈希/时效/冷却、确认、JWT、OTP、权限、业务 API、数据库、资金事务和私有媒体均执行真实代码。
 - 未调用真实支付、打款、KOOK/企微消息或实际寄送；没有触及原本地应用库、生产资金或真实接收人。账号、密码、令牌和外部替身证明仅在忽略的 `.tools/fronted-acceptance` 私有文件中。
 
@@ -74,11 +74,141 @@
 - 另一个历史双陪测试尾部依赖已不存在的 `apps/provider-miniapp/tests/order-report-actions.cjs`（相关旧小程序端已删除），整项不能运行通过；没有通过伪造该文件或跳过断言来宣称成功。该测试未计入上述8项。
 - 共享请求层8项 Node 测试覆盖角色隔离、401单次刷新、迟到响应、退出后刷新、原资金请求恢复、multipart边界和WebSocket订阅复用。
 - 后台37个主导航页在1366×1024的数据加载后基础渲染通过，无页面alert或整页横向溢出；评价筛选受控输入警告修复后已复验。老板账户10页、陪玩13个工作入口在390×844完成数据加载后检查，老板资料文件控件的横向溢出已局部修复。基础渲染不扩展为每个按钮、权限和异常组合全部验收。
-- 原18080本地后端已使用当前源码重建镜像并应用`users.0036`，健康、18081/18082旧容器与28083原型均返回200。重建前备份在WSL `/var/lib/xa-local-validation/backups/fronted-auth-20261104-082455/xa_verify.sql`，旧镜像标签保留为`xa-local/xa-backend:before-fronted-20261104`；沿用原微信配置，没有输出凭据。
+- 原18080本地后端已使用当前源码重建镜像并应用`users.0036`，健康、18081/18082旧容器与28083原型均返回200。重建前备份在WSL `/var/lib/pilot-local-validation/backups/fronted-auth-20261104-082455/pilot_verify.sql`，旧镜像标签保留为`pilot-local/pilot-backend:before-fronted-20261104`；沿用原微信配置，没有输出凭据。
 - 独立界面复核查看两端桌面/手机与后台平板5张浅色代表页，提出手机主要触控和老板抽屉焦点2项修复。修复后手机主要按钮实际40px；关闭侧栏焦点节点0、打开焦点循环、Esc关闭并返回菜单按钮均实际验证。复核verdict为`ship`，仅覆盖这2项修复及所给截图，不扩大为全业务或全部权限验收。单次静态检测唯一的中性blockquote边线提示判为语义误报，未为清零改样式。
 
-详细脱敏证据、原请求私有journal和截图留在 `.tools/fronted-acceptance`；可共享的页面迁移说明在各端 `MIGRATION.md`。
+详细脱敏证据、原请求私有journal和截图留在 `.tools/fronted-acceptance`；可共享的页面迁移说明见[各端历史记录](#历史原型和迁移验证)。
 
 ## 仍须真实环境联调的范围
 
 微信公众号网页授权回调域名、短信模板与实际送达、手机可访问HTTPS及合法域名，需要对应真实配置后联调。外部支付/打款、KOOK/企微投递和真实交付未执行。尚未逐个覆盖所有权限组合和每项管理写场景；完整清单以各端迁移表为准。现有 `apps/` 与原固定端口容器保留，新源码预览独立运行。
+
+<a id="saas-delivery"></a>
+
+## 2026-11-11 三端 SaaS 前端交付记录
+
+### 本次内置浏览器预览检查（2026-11-11）
+
+已在当前聊天打开并保留三端实时预览：后台 `http://admin.esports.club/`、老板H5 `http://sl.esports.club/boss/`、陪玩 `http://sl.esports.club/player/`。后台与陪玩通过既有隔离测试账号及测试短信传输完成真实登录；老板端本次以游客检查服务选购入口，未绕过微信登录。未创建门店、购买模块、发布品牌、提交订单或付款。
+
+| 步骤 | 本次实际观察 | 明确状态/后续对接 |
+| --- | --- | --- |
+| 1. 俱乐部管理 | 当前有权访问的门店管理入口读取声浪、兴安两家门店，分别展示独立业务库、浪花/星辉、状态与域名入口 | **列表可用**。新建表单提示无可用空业务库，实际新店初始化**待配置并验收**；本次未创建或接管数据库。该页面不等于已验收独立平台身份下全部跨店操作。 |
+| 2. H5购买与定制 | “模块与品牌”显示后台/陪玩固定、H5独立购买；修改名称/欢迎语会更新客户侧草稿预览 | **草稿预览可用，未发布**。授权显示待核对；模块购买/开通、配置保存、需求受理/记录**待接口接入**，相关提交按钮禁用。 |
+| 3. 客服派单 | 快捷派单入口进入 `/orders?dispatch=quick`，订单页返回“暂时无法读取数据”并提供重试 | **现有订单接口异常阻塞**。当前错误页还阻断了派单表单展示，未进入报价/分配/真实资金操作，不能称两端联调通过。 |
+| 4. 老板自主下单 | 首页→全部服务进入商城；筛选与搜索入口可见，服务目录返回读取失败 | **现有商品目录接口异常阻塞**。不能选择真实服务进入报价/支付；本次也未完成真实微信登录，不宣称自主下单成功。 |
+| 5. 陪玩承接 | 真实登录后可进入接单工作台，显示本人范围、统一派单口径与刷新入口，但业务区读取失败 | **订单/统计接口异常阻塞**。未验证实际接单、入场、履约、报单及结算同步。 |
+
+当次截图位于本机 .tools/saas-preview-review-20261111/，仓库未收录。
+
+操作反馈与可用性：上述失败页均有明确错误与重试入口；H5草稿和未开放动作没有冒称保存成功。本次未作完整键盘、读屏与手机真机验收。另发现门店页“复制入口保留门店参数”的旧说明，与已确认的域名隔离口径不一致，应改为域名绑定说明；不据此推断接口已发生跨店访问。完整跨端主链路需在商品/订单接口恢复及新增能力接入后重新验收。
+
+### 验证结果
+
+| 验证 | 结果与边界 |
+| --- | --- |
+| 三端TypeScript | 通过（生产构建同时执行各端 `tsc -b`） |
+| 三端生产构建 | 通过；沿用现有Vite构建，未改变依赖或部署方式 |
+| 共享测试 | 107/107通过，包含新增状态、来源、品牌白名单和回执边界；既有测试夹具显式登记其店币，未改变产品默认币种规则 |
+| 新增UI契约检查 | 8组通过：品牌/边界、统一订单/指派请求、代单报价/创建请求、失败重载防重、平台财务权限、未开放能力、H5品牌与下单入口隔离、两端订单详情手机/桌面布局 |
+| 真实环境只读检查 | 真实已登录三端业务入口可渲染，错误反馈可操作，浏览器运行时异常为0；订单、预约/统计实际数据受到下述后端500阻塞，不作为成功业务验收 |
+| WSL/Docker五入口 | `deploy/dev.ps1 Verify -Hmr`通过；两店四个业务入口和统一后台均HTTP200且是Vite |
+| 浏览器HMR | 五入口均 `realHmr=true`、`sourceContentUnchanged=true`；未重建镜像、未重启后端 |
+| 环境资源 | 原登记MySQL/Redis复用；后端18106受控进程和租户绑定检查正常，外部传输为隔离测试替身 |
+
+执行命令（仓库根目录；Windows没有独立npm时使用现有容器）：
+
+```powershell
+wsl -d PILOT-Ubuntu-24.04 -u root -- docker exec pilot-esports-local-admin-1 npm run build
+wsl -d PILOT-Ubuntu-24.04 -u root -- docker exec pilot-esports-local-admin-1 npm test
+node fronted/tests/saas-ui.cjs
+./deploy/dev.ps1 Verify -Hmr
+```
+
+契约检查只验证前端渲染及请求，不执行业务逻辑或真实资金写入。样例身份/订单标记为“接口契约样例，非真实业务验收”；真实环境脚本只放行读取和原有身份刷新，拦截业务写入。
+
+浏览器结果和截图生成于 `.tools/saas-frontend-20261111/`，包括：
+
+- `ui-results.json`：分列契约检查、真实只读结果和后端异常。
+- `contract-modules-brand-preview.png`、`contract-platform-overview.png`、`contract-platform-order-detail.png`。
+- `contract-boss-module-gate-390.png`；`contract-boss-order-journey-390/1366.png`。
+- `contract-provider-order-journey-390/1366.png`。
+- `real-admin-1366.png`、`real-admin-order-error-1366.png`，及两端390/1366截图。
+
+### 留给后端的需求与阻塞
+
+以下为当次观察。现行要求见 [PRD 34](../docs/prd/34-SaaS产品模块与三端前端闭环.md)，未验项见[开发 18](../docs/development/18-后端剩余任务盘点.md)。
+
+本次只读测试时现有接口返回500：`/api/admin/orders/`、`/api/orders/orders/`、`/api/orders/reservations/`、`/api/users/provider-stats/`。受控后端日志显示隔离库缺少 `orders_order.room_required_snapshot`，另有 `orders_serviceitem.room_enabled` 缺列。需要后端负责者核对当前源码和登记测试库的结构迁移；本轮没有执行数据库迁移或修改业务后端。
+
+## 历史原型和迁移验证
+
+按端追溯 2026 年 11 月的映射和当时实际覆盖。现行验收项查[页面定义](../docs/prd/08-页面接口追踪.md)，浏览器、接口和数据库证据分别查[验收矩阵](verification-matrix.md)。
+
+<a id="boss"></a>
+
+### 老板端
+
+原型的 40 组 363 种状态用于核对交互。重点区分报价、扣款、查询原单和退款。旧版微信登录与切店演示已过期。
+
+[迁移与实测](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/boss/MIGRATION.md) · [原型逐项映射](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/boss/VISUAL-MAPPING.md) · [当时的差异](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/boss/PROTOTYPE-TODO.md)
+
+2026-11-17 用户决定删除全部微信小程序内容：原 `fronted/wechat-bridge` 最小桥接包与 `web-login` 小程序码流程已移除，微信授权统一走公众号网页授权（H5），现行登录规则见 `../AUTHENTICATION.md`。本文保留 React 迁移记录；历史原生编译与桥接联调记录仅供追溯，不代表要继续交付任何小程序包。
+
+- 微信原生分享菜单、图片预览由浏览器 URL/原图入口承接；没有模拟微信授权、微信分享 SDK 或付款成功。登录与手机号授权使用公众号网页授权与短信验证；原最小微信桥接方案已按用户决定删除。
+
+<a id="provider"></a>
+
+### 陪玩端
+
+按接单、服务、报单、收益和提现核对手机与桌面。旧原型的报名演示不能证明真实资格或支付。
+
+[迁移与实测](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/provider/MIGRATION.md) · [原型逐项映射](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/provider/VISUAL-MAPPING.md) · [当时的差异](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/provider/PROTOTYPE-TODO.md)
+
+<a id="admin"></a>
+
+### 后台
+
+按岗位核对导航、表格、审批和报错。逐页打开与静态结构检查不能代替写入、平台身份或跨店验证。
+
+[迁移与实测](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/admin/MIGRATION.md) · [原型逐项映射](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/admin/VISUAL-MAPPING.md) · [当时的差异](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/admin/PROTOTYPE-TODO.md)
+
+## 界面复核
+
+后台 59 个入口曾按 1366×1024 检查，其中 13 个实际接口读取异常。读态检查只证明页面结构与反馈，不等于业务数据可用。平台授权需独立验收。
+
+<a id="admin-design-review"></a>
+
+### [后台设计原则落实与逐页复核](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/ADMIN-DESIGN-REVIEW.md)
+
+<a id="filter-design-review"></a>
+
+### [后台筛选与页面层级修订](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/FILTER-DESIGN-REVIEW.md)
+
+<a id="navigation-update"></a>
+
+### [后台业务导航归类与去重](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/NAVIGATION-UPDATE.md)
+
+<a id="page-headers"></a>
+
+### [后台业务页头统一](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/PAGE-HEADERS.md)
+
+<a id="page-state-audit"></a>
+
+### [后台逐页加载、空结果与异常态审查](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/PAGE-STATE-AUDIT.md)
+
+<a id="sidebar-update"></a>
+
+### [后台侧边栏实施记录](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/SIDEBAR-UPDATE.md)
+
+<a id="visual-update"></a>
+
+### [三端视觉更新 · 2026-11-05](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/fronted/VISUAL-UPDATE.md)
+
+用户要求：根据 `design-demos/app/` 新版原型更新整体视觉，使用同款 theme，严格沿用高保真原型的设计标准与逻辑，精简注释性描述，原型不符合实际需求的部分按现有功能统一扩展。
+
+当前按用户要求反复逐页细化三端，陪玩端优先吸收实时预览反馈；老板端和后台继续按各自原型及现有业务核对。静态状态映射与页面读取不等同于全部业务流程已经执行验收。原型中尚未具备真实接口的功能也需迁移界面，并记录到各端 `PROTOTYPE-TODO.md`，禁止模拟成功。
+
+- 入场弹窗以 `HomePage.tsx` 的 popup 为准，固定“近期活动/下单须知”两个44px等宽页签。活动为Trophy36、p24、24px/600标题与蓝950→slate900卡片；须知为Shield28、p20、18px/600标题。欢迎行12px/16，弹窗标题20px/500；底部只有一个全宽44px/500按钮。保留用户要求的独立标题关闭区、滚动正文和固定底栏、小圆角。当前门店真实活动/规则/权益接入源卡，不再用通用海报浏览器、动态多页签和“查看详情”副按钮替代。只有明确关闭/“知道了”保存原门店内容版本记忆。
+
+最后一轮细化补齐积分英雄卡/规则入口/KOOK身份块/80px商品图标区/独立权益与明细、礼物收礼区/分类/选中清单/独立固定件数和金额栏、预约摘要与真实全局进行中数、签到日历及结果核对提示。用户要求较多分类不换行，老板钱包10个真实类型在手机采用原型5项可视密度的单行横滑，选中项只滚动自身容器。积分英雄卡补海军蓝底色，避免浅色模式左侧透明渐变使白字过浅。

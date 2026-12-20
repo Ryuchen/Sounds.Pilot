@@ -37,8 +37,8 @@ from .models import WebLoginSession
 from .views import _wechat_http_get
 
 
-STATE_SALT = 'xa.wechat-h5.login.v1'
-BIND_SALT = 'xa.console.wechat-bind.v1'
+STATE_SALT = 'pilot.wechat-h5.login.v1'
+BIND_SALT = 'pilot.console.wechat-bind.v1'
 H5_CHANNEL = 'OFFICIAL_H5'
 
 
@@ -336,7 +336,7 @@ def new_h5_boss(proof):
 
 
 def callback_page(origin, success, message):
-    payload = json.dumps({'type': 'xa-wechat-h5', 'status': 'CONFIRMED' if success else 'ERROR'}, ensure_ascii=False)
+    payload = json.dumps({'type': 'pilot-wechat-h5', 'status': 'CONFIRMED' if success else 'ERROR'}, ensure_ascii=False)
     origin_json = json.dumps(origin, ensure_ascii=False)
     title = '微信授权已完成' if success else '微信授权未完成'
     detail = '请返回原页面继续操作，本页可以关闭。' if success else message

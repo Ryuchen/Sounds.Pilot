@@ -18,8 +18,8 @@ class Command(BaseCommand):
             grade=next((g for g,label in GRADES.items() if item.catalog_variant.startswith(label+' · ')),None)
             if not grade or grade=='OPEN' or item.platform not in ('PC','MOBILE'):raise CommandError('陪玩目录存在无法识别的规格，停止写入')
             plan.append((item,grade))
-        profiles=list(EscortProfile.objects.filter(account__username__startswith='xa_ui_test_20261007_').select_related('account').order_by('account__username')) if opts['fixtures'] else []
-        expected=['xa_ui_test_20261007_%02d'%i for i in range(1,11)]
+        profiles=list(EscortProfile.objects.filter(account__username__startswith='pilot_ui_test_20261007_').select_related('account').order_by('account__username')) if opts['fixtures'] else []
+        expected=['pilot_ui_test_20261007_%02d'%i for i in range(1,11)]
         if opts['fixtures'] and [p.account.username for p in profiles]!=expected:raise CommandError('必须找到原有10个测试账号，禁止创建重复账号或修改其他账号')
         game_ids={item.game_category_id for item,_ in plan}
         if opts['fixtures'] and len(game_ids)!=1:raise CommandError('测试目录游戏范围需要人工核对')

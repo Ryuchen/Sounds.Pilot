@@ -63,7 +63,7 @@ class AccountOnlyNativeReservationTest(LiveServerTestCase):
         wallet.refresh_from_db(); self.assertEqual(wallet.balance,40000)
         self.assertEqual(Transaction.objects.filter(wallet=wallet,order=reservation.order,tx_type='PAY').count(),1)
         self.assertFalse(LegacyAccountMap.objects.filter(account=boss).exists())
-        media=TemporaryDirectory(prefix='xa-account-native-aftersale-'); self.addCleanup(media.cleanup)
+        media=TemporaryDirectory(prefix='pilot-account-native-aftersale-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         provider_client=APIClient(); provider_client.credentials(HTTP_AUTHORIZATION='Bearer '+issue_account_tokens(provider_account)[0])
         from PIL import Image

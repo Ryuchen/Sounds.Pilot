@@ -7,15 +7,15 @@ const fixture = JSON.parse(fs.readFileSync(0, 'utf8'))
 const backend = new URL(fixture.backend)
 assert.equal(backend.hostname, '127.0.0.1')
 const origins = {
-  shenglang: 'http://sl.xa.localhost:' + backend.port,
-  xinan: 'http://xa.xa.localhost:' + backend.port,
+  shenglang: 'http://sl.pilot.localhost:' + backend.port,
+  xinan: 'http://xa.pilot.localhost:' + backend.port,
 }
 const dist = path.resolve(__dirname, '../fronted/provider/dist')
 const pass = '/api/users/provider-pass/'
-const evidence = process.env.XA_PASS_BROWSER_EVIDENCE
-const sessionKey = slug => 'xa:store:' + slug + ':xa:fronted:provider:session:v1'
+const evidence = process.env.PILOT_PASS_BROWSER_EVIDENCE
+const sessionKey = slug => 'pilot:store:' + slug + ':pilot:fronted:provider:session:v1'
 const session = name => JSON.stringify({ ...fixture.actors[name], sessionId: 'isolated-pass-' + name })
-const legacyKey = 'xa:store:shenglang:xa:fronted:fund:provider:' + fixture.actors.sibling.user.id
+const legacyKey = 'pilot:store:shenglang:pilot:fronted:fund:provider:' + fixture.actors.sibling.user.id
   + ':/users/provider-pass/:{"days":1,"tier":"BRONZE"}'
 const receiptButton = page => page.getByRole('button', { name: '按原号查回', exact: true })
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -106,7 +106,7 @@ async function buy(page, withPoints) {
 }
 
 async function main() {
-  const browser = await chromium.launch({ executablePath: process.env.XA_BROWSER_CHROMIUM || undefined,
+  const browser = await chromium.launch({ executablePath: process.env.PILOT_BROWSER_CHROMIUM || undefined,
     args: ['--no-proxy-server'] })
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'zh-CN',
     reducedMotion: 'reduce', serviceWorkers: 'block', storageState: { cookies: [], origins: [
@@ -200,7 +200,7 @@ async function main() {
     await row(page, bought.purchase).getByText('已生效', { exact: true }).waitFor()
 
     stage = 'conflicting-saved-payload'
-    const changedKey = 'xa:store:shenglang:xa:fronted:fund:provider:' + fixture.actors.owner.user.id
+    const changedKey = 'pilot:store:shenglang:pilot:fronted:fund:provider:' + fixture.actors.owner.user.id
       + ':/users/provider-pass/:{"days":1,"tier":"SILVER"}'
     await twin.evaluate(([key, id]) => localStorage.setItem(key, id), [changedKey, purchaseRequest])
     await receiptButton(page).click()

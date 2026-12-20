@@ -1994,6 +1994,10 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         row = AfterSale.objects.select_for_update().get(pk=initial.pk)
         if row.status != 'OPEN':
             raise serializers.ValidationError('该售后已处理')
+        if order.wallet_split_snapshot is not None:
+            used = order.refund_records.exclude(approved_recovery=None).values_list('approved_recovery_id', flat=True)
+            if row.income_adjustments.filter(status__in=['PENDING', 'APPROVED']).exclude(pk__in=used).exists():
+                raise serializers.ValidationError('原退款追缴仍待审批或核销，不能结案')
         if has_pending_waiver(order):
             raise WaiverConflict('原免单待补款，请沿原审批办理')
         if row.addon_payment_id is not None and row.addon_payment.refund_proposals.filter(

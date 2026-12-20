@@ -3,13 +3,13 @@ import {
   getStoreSlug,
   useCurrentStore,
   useSession,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { api as guaranteeApi } from "./api"
 import { useEffect, useState } from "react"
 import { AlertCircle, RefreshCw, ShieldCheck } from "lucide-react"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
-import { Skeleton } from "@xa/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 import {
   completeStoreGuaranteeLoad,
   emptyStoreGuaranteeState,

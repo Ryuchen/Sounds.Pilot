@@ -1,6 +1,6 @@
-# XA 海报技能
+# 领航（Pilot）海报技能
 
-在 XA 仓库中用 `$esports-club-posters` 指定[电竞俱乐部海报技能](skills/esports-club-posters/SKILL.md)。例如“用 $esports-club-posters 按附件价格表做一张端游绝密价目页”。脚本只在本机生成文件，分享和发布另行决定。
+在 Pilot 仓库中用 `$esports-club-posters` 指定[电竞俱乐部海报技能](skills/esports-club-posters/SKILL.md)。例如“用 $esports-club-posters 按附件价格表做一张端游绝密价目页”。脚本只在本机生成文件，分享和发布另行决定。
 
 ## 0. 环境准备
 

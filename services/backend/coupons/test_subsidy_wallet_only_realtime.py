@@ -19,7 +19,7 @@ from orders.tests.test_release_flow import screenshot
 from wallet.models import get_platform_wallet
 
 
-@skipUnless(os.environ.get('XA_WALLET_ONLY_SUBSIDY_REALTIME') == '1', 'Requires isolated ASGI and Redis')
+@skipUnless(os.environ.get('PILOT_WALLET_ONLY_SUBSIDY_REALTIME') == '1', 'Requires isolated ASGI and Redis')
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
@@ -29,7 +29,7 @@ class WalletOnlySubsidyRealtimeTest(LiveServerTestCase):
     ok = CouponAvailabilityWorkflowTest.ok
 
     def test_pending_total_refreshes_without_order_permission(self):
-        media = TemporaryDirectory(prefix='xa-wallet-only-subsidy-')
+        media = TemporaryDirectory(prefix='pilot-wallet-only-subsidy-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         service = make_service(name='钱包权限安全箱', price=10000, benefit_kind='SAFEBOX_33', platform='PC', commission_rate=20)

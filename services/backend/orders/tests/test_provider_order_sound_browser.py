@@ -17,7 +17,7 @@ from users.models import EscortProfile
 from wallet.models import SystemConfig, Wallet
 
 
-@skipUnless(os.environ.get('XA_PROVIDER_SOUND_BROWSER') == '1', 'Requires isolated QA database')
+@skipUnless(os.environ.get('PILOT_PROVIDER_SOUND_BROWSER') == '1', 'Requires isolated QA database')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
                    GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_SINGLE_WINDOW_ENABLED=True,
                    GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True)

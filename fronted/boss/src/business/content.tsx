@@ -1,16 +1,16 @@
 import { ProviderFeed } from "./provider-feed"
-import { readChatPending, saveChatPending, clearChatPending } from "@xa/shared"
+import { readChatPending, saveChatPending, clearChatPending } from "@pilot/shared"
 import {
   bossMessageDestination,
   deliverChatMessage,
   lookupChatMessage,
   mayMarkMessagesRead,
-} from "@xa/shared"
-import { renewPrivateMedia } from "@xa/shared"
-import { chatDraftKey, readChatDraft, saveChatDraft } from "@xa/shared"
+} from "@pilot/shared"
+import { renewPrivateMedia } from "@pilot/shared"
+import { chatDraftKey, readChatDraft, saveChatDraft } from "@pilot/shared"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
-import { useSession } from "@xa/shared"
+import { useSession } from "@pilot/shared"
 import { toast } from "sonner"
 import { Bell, BookOpenText, CalendarDays, ChevronRight, Clock3, Crown, FileText, FileCheck2, ShieldCheck, Headphones, Megaphone, MessageSquareText, Pin, Sparkles, Trophy, WalletCards, AudioLines, ImagePlus, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"

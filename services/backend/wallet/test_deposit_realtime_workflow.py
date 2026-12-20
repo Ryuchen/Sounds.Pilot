@@ -44,11 +44,11 @@ def single_asgi():
         except subprocess.TimeoutExpired: process.kill(); process.wait(timeout=10)
 
 
-@skipUnless(os.environ.get('XA_DEPOSIT_REALTIME') == '1', 'Requires isolated ASGI and Redis')
+@skipUnless(os.environ.get('PILOT_DEPOSIT_REALTIME') == '1', 'Requires isolated ASGI and Redis')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, REQUIRE_RECHARGE_PROOF=True)
 class DepositRealtimeWorkflowTest(LiveServerTestCase):
     def test_deposit_and_admin_refund_update_provider_wallet(self):
-        media = TemporaryDirectory(prefix='xa-deposit-live-')
+        media = TemporaryDirectory(prefix='pilot-deposit-live-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         provider = make_provider(deposit_mode='CASH', deposit_required=3000, deposit_paid=0)
@@ -68,7 +68,7 @@ class DepositRealtimeWorkflowTest(LiveServerTestCase):
             'remark': '核对后调账', 'client_request_id': 'deposit-live-adjust'}, format='json')
         self.assertEqual(result.data['code'], 0, result.data)
         from orders.tests.test_provider_vue_team_progress_http import isolated_realtime
-        backend = single_asgi if os.environ.get('XA_DEPOSIT_SINGLE_ASGI') == '1' else isolated_realtime
+        backend = single_asgi if os.environ.get('PILOT_DEPOSIT_SINGLE_ASGI') == '1' else isolated_realtime
         with backend() as (base, ws_base):
             repo = Path(settings.BASE_DIR).parent.parent
             result = subprocess.run(['node', str(repo / 'scripts/deposit-realtime-workflow.cjs')], cwd=repo,

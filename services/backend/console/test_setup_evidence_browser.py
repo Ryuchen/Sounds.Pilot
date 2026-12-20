@@ -11,7 +11,7 @@ from orders.tests.factories import make_console_user
 from wallet.models import SystemConfig
 
 
-@skipUnless(os.environ.get('XA_SETUP_EVIDENCE_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_SETUP_EVIDENCE_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class SetupEvidenceBrowserTest(LiveServerTestCase):
     def test_real_screen_shows_evidence_and_respects_view_permissions(self):

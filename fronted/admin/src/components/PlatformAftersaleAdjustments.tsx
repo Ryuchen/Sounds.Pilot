@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react"
-import { HUNDREDTH_COIN_UNIT, randomUuid, useResource } from "@xa/shared"
+import { HUNDREDTH_COIN_UNIT, randomUuid, useResource } from "@pilot/shared"
 import { MutationDialog } from "@/components/business"
 import { ReadErrorNotice } from "@/components/page-data-state"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { PlatformRequestError, platformRequest, platformSession, type PlatformStore } from "@/lib/platform-session"
 
 type Status = "PENDING" | "APPROVED" | "REJECTED"
@@ -47,7 +47,7 @@ export function PlatformAftersaleAdjustments({ stores, revision }: { stores: Pla
   const [storageVersion, setStorageVersion] = useState(0)
   const session = platformSession()
   const canRead = stores.some(row => row.slug === store)
-  const key = session && canRead ? `xa:platform-aftersale-review:${session.profile.id}:${session.sessionId}:${store}` : ""
+  const key = session && canRead ? `pilot:platform-aftersale-review:${session.profile.id}:${session.sessionId}:${store}` : ""
   const intent = useMemo(() => {
     try {
       const pending = key ? readPending(key) : []
@@ -152,7 +152,7 @@ export function PlatformAftersaleAdjustments({ stores, revision }: { stores: Pla
         </tr></thead>
         <tbody>{data.results.map(row => <tr key={row.id} className="border-b last:border-0">
           <td className="p-3">申请 #{row.id} · 工单 #{row.case_id}<br />账号 #{row.provider_account_id} · 原流水 #{row.income_transaction_id}</td>
-          <td>{row.coin_units_per_coin === HUNDREDTH_COIN_UNIT ? amountToXaCoin(row.amount, HUNDREDTH_COIN_UNIT) : "待核对"}</td>
+          <td>{row.coin_units_per_coin === HUNDREDTH_COIN_UNIT ? amountToPilotCoin(row.amount, HUNDREDTH_COIN_UNIT) : "待核对"}</td>
           <td>{row.offline_reference}<br />{row.reason}</td>
           <td>{row.status === "PENDING" ? <div className="flex gap-2">
             <Button size="sm" disabled={intent.pending.some(item => item.rowId === row.id) || !!intent.error} onClick={() => open({store, rowId: row.id, decision: "APPROVE"})}>通过</Button>
@@ -171,7 +171,7 @@ export function PlatformAftersaleAdjustments({ stores, revision }: { stores: Pla
       description={`${selectedStore.name} · 申请 #${selection.rowId}${selectedRow ? ` · 账号 #${selectedRow.provider_account_id}` : ""}`}
       onClose={() => setSelection(null)} onSubmit={submit}
       submitText={original ? "重试原审核" : selection.decision === "APPROVE" ? "确认扣账" : "确认驳回"}>
-      {selectedRow && <p>原流水 #{selectedRow.income_transaction_id} · 线下凭证 {selectedRow.offline_reference} · 拟扣 {amountToXaCoin(selectedRow.amount, HUNDREDTH_COIN_UNIT)} 店币</p>}
+      {selectedRow && <p>原流水 #{selectedRow.income_transaction_id} · 线下凭证 {selectedRow.offline_reference} · 拟扣 {amountToPilotCoin(selectedRow.amount, HUNDREDTH_COIN_UNIT)} 店币</p>}
       <label className="block space-y-2"><span className="block">审核原因</span>
         <Textarea name="reason" required minLength={2} maxLength={255} readOnly={!!original} value={reason}
           onChange={event => setReason(event.target.value)} />

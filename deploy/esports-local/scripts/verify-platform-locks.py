@@ -20,13 +20,13 @@ from stores.models import PlatformAccount, PlatformAuditEvent, PlatformOtpCreden
 from stores.platform_accounts import AccountChangeError, update_account  # noqa: E402
 from stores.platform_auth import PlatformAuthError, issue_tokens, start_challenge, verify_challenge  # noqa: E402
 
-if (settings.DATABASES['default']['NAME'] != 'xa_test_fronted_acceptance_20261104'
+if (settings.DATABASES['default']['NAME'] != 'pilot_test_fronted_acceptance_20261104'
         or settings.DATABASES['default']['HOST'] != '127.0.0.1'
         or str(settings.DATABASES['default']['PORT']) != '13306'):
     raise SystemExit('Isolated acceptance boundary mismatch')
 with connection.cursor() as cursor:
     cursor.execute('SELECT DATABASE()')
-    if cursor.fetchone()[0] != 'xa_test_fronted_acceptance_20261104':
+    if cursor.fetchone()[0] != 'pilot_test_fronted_acceptance_20261104':
         raise SystemExit('Unexpected database')
 active_supers = lambda: PlatformRoleGrant.objects.filter(role='SUPER_ADMIN', scope_slug='*', is_active=True, account__is_active=True)
 if active_supers().exists():

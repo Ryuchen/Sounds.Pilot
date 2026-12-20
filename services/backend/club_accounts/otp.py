@@ -20,7 +20,7 @@ def otp_required(account):
     return settings.LOGIN_OTP_REQUIRED and account.account_type in ('STAFF','PROVIDER')
 
 def _cipher(key):
-    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(('xa:login-otp:v1:'+key).encode()).digest()))
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(('pilot:login-otp:v1:'+key).encode()).digest()))
 
 def encrypt_secret(secret):
     return _cipher(settings.SECRET_KEY).encrypt(secret.encode()).decode()
@@ -46,7 +46,7 @@ def matching_counter(secret,code,last_counter=-1):
     return None
 
 def recovery_hash(code,key=None):
-    return salted_hmac('xa:otp:recovery:v1',code.replace('-','').replace(' ','').upper(),secret=key or settings.SECRET_KEY,algorithm='sha256').hexdigest()
+    return salted_hmac('pilot:otp:recovery:v1',code.replace('-','').replace(' ','').upper(),secret=key or settings.SECRET_KEY,algorithm='sha256').hexdigest()
 
 
 def consume_bound_otp(credential, code):
@@ -118,7 +118,7 @@ def otp_login_gate(account,data,scope,*,existing_only=False,setup_only=False):
                 expires_at=timezone.now()+timedelta(minutes=10))
             payload={'requiresOTP':True,'requiresOTPSetup':credential is None,'otpChallenge':str(challenge.pk),'expiresIn':600}
             if secret:
-                issuer='XA Esports'
+                issuer='Pilot Esports'
                 label=f'{issuer}:{scope}:{account.username}'
                 payload['otpSecret']=secret
                 payload['otpUri']='otpauth://totp/'+quote(label,safe='')+'?'+urlencode({'secret':secret,'issuer':issuer,'algorithm':'SHA1','digits':6,'period':30})

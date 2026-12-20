@@ -42,60 +42,84 @@ from wallet.services import get_wallet
 class DoublePointsTransferTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     setUp = fixture.PointsFundingPlatformRecoveryTests.setUp
-    payload = fixture.PointsFundingPlatformRecoveryTests.payload
     quoted_payload = fixture.PointsFundingPlatformRecoveryTests.quoted_payload
     create_assigned_points_order = fixture.PointsFundingPlatformRecoveryTests.create_assigned_points_order
     verify = fixture.PointsFundingPlatformRecoveryTests.verify
     fund = fixture.PointsFundingPlatformRecoveryTests.fund
 
-    def test_returned_team_member_must_supply_new_segment_completion(self):
+    def payload(self):
+        # 报价和下单均由老板选队，不进入自动抢单池。
+        return {**fixture.PointsFundingPlatformRecoveryTests.payload(self),
+                'dispatch_route': 'PUBLIC', 'dispatch_mode': 'BOSS_SELECT'}
+
+    def create_team_order(self):
         from console.points_redemption_config import save_points_terms
         from orders.points_redemption_config import current_rules
+
+        user = make_user()
+        self.account = get_or_create_account_for_legacy_user(user)
+        self.account.boss_type = make_boss_type(discount_rate=90)
+        self.account.save(update_fields=['boss_type'])
+        cashier = make_console_user(['wallet:recharge'])
+        staff = get_or_create_account_for_legacy_user(cashier)
+        cashier.admin_membership.account = staff
+        cashier.admin_membership.save(update_fields=['account'])
+        agent = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
+        key = f'double-transfer-recharge-{self.account.pk}'
+        recharge = agent.post('/api/admin/wallets/recharge/', {
+            'account_id': self.account.pk, 'amount': 25000, 'gift_amount': 0,
+            'trade_no': key, 'client_request_id': key, 'proof_image': screenshot(),
+        }, format='multipart')
+        self.assertEqual(recharge.data['code'], 0, recharge.data)
+        self.wallet = get_wallet(user=user, account=self.account)
+        self.assertEqual(self.wallet.balance, 25000)
+        self.profile = MemberProfile.objects.create(account=self.account, points_balance=15000)
+        self.service = make_service(price=10000, billing_provider_count=2, fulfillment_provider_count=2,
+                                    commission_policy='REGULAR')
+        self.client = APIClient(HTTP_HOST='xa.esports.club',
+                                HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(self.account)[0])
+        save_points_terms(group_point_hundredths=10000, group_coin_units=4000,
+                          max_ratio_basis_points=5000, version=current_rules()['version'], audit=lambda *_: None)
+        response = self.client.post('/api/orders/create/', self.quoted_payload(), format='json')
+        self.assertEqual(response.data['code'], 0, response.data)
+        order = Order.objects.get(pk=response.data['data']['id'])
+        Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(hours=1))
+        return self.client, order
+
+    def start_team(self, prefix):
+        boss, order = self.create_team_order()
+        users, accounts, players = [], [], []
+        for rate in (20, 30):
+            provider = make_provider(deposit_mode='EARNINGS')
+            account = get_or_create_account_for_legacy_user(provider)
+            level = EscortLevel.objects.create(name=f'{prefix}-{rate}', commission_rate=rate)
+            EscortProfile.objects.filter(user=provider).update(account=account, level=level)
+            users.append(provider); accounts.append(account)
+            players.append(APIClient(HTTP_HOST='xa.esports.club',
+                HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0]))
+        recordings = [fixture.upload_recording(player) for player in players]
+        response = players[0].post(f'/api/orders/orders/{order.pk}/grab/',
+            {'team_size': 2, 'partner_id': accounts[1].pk, 'recording_id': recordings[0]}, format='json')
+        self.assertEqual(response.data['code'], 0, response.data)
+        application = OrderApplication.objects.get(order=order, applicant=accounts[0])
+        response = players[1].post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/action/',
+            {'action': 'CONFIRM_TEAM', 'recording_id': recordings[1]}, format='json')
+        self.assertEqual(response.data['code'], 0, response.data)
+        response = boss.post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/select/', {}, format='json')
+        self.assertEqual(response.data['code'], 0, response.data)
+        for client in players:
+            response = client.post(f'/api/orders/orders/{order.pk}/start/',
+                {'entry_image': screenshot()}, format='multipart')
+            self.assertEqual(response.data['code'], 0, response.data)
+        return boss, order, users, accounts, players
+
+    def test_returned_team_member_must_supply_new_segment_completion(self):
         from orders.points_funding_evidence import verify_order_funding
         from orders.services import settle_order
         from engagement.confirmation import process_order
-        with TemporaryDirectory(prefix='xa-double-points-return-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-double-points-return-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
-                user = make_user()
-                self.account = get_or_create_account_for_legacy_user(user)
-                self.account.boss_type = make_boss_type(discount_rate=90)
-                self.account.save(update_fields=['boss_type'])
-                self.wallet = get_wallet(user=user, account=self.account)
-                self.wallet.balance = 25000; self.wallet.save(update_fields=['balance'])
-                self.profile = MemberProfile.objects.create(account=self.account, points_balance=15000)
-                self.service = make_service(price=10000)
-                self.service.billing_provider_count = 2; self.service.commission_policy = 'REGULAR'
-                self.service.save(update_fields=['billing_provider_count', 'commission_policy'])
-                boss = APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(self.account)[0])
-                self.client = boss
-                save_points_terms(group_point_hundredths=10000, group_coin_units=4000,
-                                  max_ratio_basis_points=5000, version=current_rules()['version'], audit=lambda *_: None)
-                response = boss.post('/api/orders/create/', self.quoted_payload(), format='json')
-                self.assertEqual(response.data['code'], 0, response.data)
-                order = Order.objects.get(pk=response.data['data']['id'])
-                Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(hours=1))
-                users, accounts, players = [], [], []
-                for rate in (20, 30):
-                    provider = make_provider(deposit_mode='EARNINGS')
-                    account = get_or_create_account_for_legacy_user(provider)
-                    level = EscortLevel.objects.create(name=f'double-return-{rate}', commission_rate=rate)
-                    EscortProfile.objects.filter(user=provider).update(account=account, level=level)
-                    users.append(provider); accounts.append(account)
-                    players.append(APIClient(HTTP_HOST='xa.esports.club',
-                        HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0]))
-                response = players[0].post(f'/api/orders/orders/{order.pk}/grab/',
-                    {'team_size': 2, 'partner_id': accounts[1].pk}, format='json')
-                self.assertEqual(response.data['code'], 0, response.data)
-                application = OrderApplication.objects.get(order=order, applicant=accounts[0])
-                response = players[1].post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/action/',
-                    {'action': 'CONFIRM_TEAM'}, format='json')
-                self.assertEqual(response.data['code'], 0, response.data)
-                response = boss.post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/select/', {}, format='json')
-                self.assertEqual(response.data['code'], 0, response.data)
-                for client in players:
-                    response = client.post(f'/api/orders/orders/{order.pk}/start/',
-                        {'entry_image': screenshot()}, format='multipart')
-                    self.assertEqual(response.data['code'], 0, response.data)
+                boss, order, users, accounts, players = self.start_team('double-return')
                 response = players[0].post(f'/api/orders/orders/{order.pk}/complete/',
                     {'completion_image': screenshot()}, format='multipart')
                 self.assertEqual(response.data['code'], 0, response.data)
@@ -195,53 +219,12 @@ class DoublePointsTransferTests(TestCase):
                 self.assertEqual(ConsumptionConfirmation.objects.get(order=order).amount, 11000)
 
     def test_double_transfer_preserves_segments_and_completes_after_each_current_member(self):
-        from console.points_redemption_config import save_points_terms
-        from orders.points_redemption_config import current_rules
         from orders.points_funding_evidence import verify_order_funding
         from orders.points_funding_release import receipt_points_used_locked
         from users.models import PassRefundRepaymentReceipt
-        with TemporaryDirectory(prefix='xa-double-points-transfer-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-double-points-transfer-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
-                user = make_user()
-                self.account = get_or_create_account_for_legacy_user(user)
-                self.account.boss_type = make_boss_type(discount_rate=90)
-                self.account.save(update_fields=['boss_type'])
-                self.wallet = get_wallet(user=user, account=self.account)
-                self.wallet.balance = 25000; self.wallet.save(update_fields=['balance'])
-                self.profile = MemberProfile.objects.create(account=self.account, points_balance=15000)
-                self.service = make_service(price=10000)
-                self.service.billing_provider_count = 2; self.service.commission_policy = 'REGULAR'
-                self.service.save(update_fields=['billing_provider_count', 'commission_policy'])
-                boss = APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(self.account)[0])
-                self.client = boss
-                save_points_terms(group_point_hundredths=10000, group_coin_units=4000,
-                                  max_ratio_basis_points=5000, version=current_rules()['version'], audit=lambda *_: None)
-                response = boss.post('/api/orders/create/', self.quoted_payload(), format='json')
-                self.assertEqual(response.data['code'], 0, response.data)
-                order = Order.objects.get(pk=response.data['data']['id'])
-                Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(hours=1))
-                old_accounts, old_users, old_clients = [], [], []
-                for rate in (20, 30):
-                    provider = make_provider(deposit_mode='EARNINGS')
-                    account = get_or_create_account_for_legacy_user(provider)
-                    level = EscortLevel.objects.create(name=f'double-transfer-{rate}', commission_rate=rate)
-                    EscortProfile.objects.filter(user=provider).update(account=account, level=level)
-                    old_users.append(provider); old_accounts.append(account)
-                    old_clients.append(APIClient(HTTP_HOST='xa.esports.club',
-                        HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0]))
-                response = old_clients[0].post(f'/api/orders/orders/{order.pk}/grab/',
-                    {'team_size': 2, 'partner_id': old_accounts[1].pk}, format='json')
-                self.assertEqual(response.data['code'], 0, response.data)
-                application = OrderApplication.objects.get(order=order, applicant=old_accounts[0])
-                response = old_clients[1].post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/action/',
-                    {'action': 'CONFIRM_TEAM'}, format='json')
-                self.assertEqual(response.data['code'], 0, response.data)
-                response = boss.post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/select/', {}, format='json')
-                self.assertEqual(response.data['code'], 0, response.data)
-                for client in old_clients:
-                    response = client.post(f'/api/orders/orders/{order.pk}/start/',
-                        {'entry_image': screenshot()}, format='multipart')
-                    self.assertEqual(response.data['code'], 0, response.data)
+                boss, order, old_users, old_accounts, old_clients = self.start_team('double-transfer')
                 # A former member's completion image must not satisfy either
                 # replacement's completion action.
                 response = old_clients[1].post(f'/api/orders/orders/{order.pk}/complete/',

@@ -56,7 +56,7 @@ class ProviderStaleGrabHTTPTest(LiveServerTestCase):
         self.assertEqual(pool.data['code'], 0, pool.data)
         self.assertIn(order.pk, [row['id'] for row in pool.data['data']], pool.data)
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_PROVIDER_STALE_GRAB_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_PROVIDER_STALE_GRAB_HTTP': json.dumps({
             'base': self.live_server_url, 'providerToken': tokens[0], 'otherToken': tokens[1],
             'orderId': order.pk, 'orderNo': order.order_no,
         })}

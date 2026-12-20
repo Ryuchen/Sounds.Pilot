@@ -15,7 +15,7 @@ from wallet.services import get_wallet
 from wallet.test_deposit_realtime_workflow import single_asgi
 
 
-@skipUnless(os.environ.get('XA_REWARD_WALLET_REALTIME') == '1', 'Requires isolated ASGI')
+@skipUnless(os.environ.get('PILOT_REWARD_WALLET_REALTIME') == '1', 'Requires isolated ASGI')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class BalanceRewardWalletRealtimeTest(LiveServerTestCase):
     def test_shop_redemption_is_blocked_and_lottery_updates_boss_wallet(self):

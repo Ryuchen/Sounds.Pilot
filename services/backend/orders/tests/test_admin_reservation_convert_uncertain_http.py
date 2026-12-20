@@ -17,7 +17,7 @@ from wallet.models import Transaction
                    CELERY_TASK_ALWAYS_EAGER=False)
 class AdminReservationConvertUncertainHTTPTest(LiveServerTestCase):
     def exercise(self, rejected=False):
-        root = os.environ.get('XA_RESERVATION_BUILD')
+        root = os.environ.get('PILOT_RESERVATION_BUILD')
         if not root:
             self.skipTest('requires isolated admin build')
         boss, provider = make_user(), make_provider()

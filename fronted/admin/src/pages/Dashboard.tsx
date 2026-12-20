@@ -1,5 +1,5 @@
 import { DataValue, DataRegion } from "@/components/page-data-state"
-import { coinText, coinUnit, ORDER_STATES, orderStatusText, useCurrentStore, type OrderStatus } from "@xa/shared"
+import { coinText, coinUnit, ORDER_STATES, orderStatusText, useCurrentStore, type OrderStatus } from "@pilot/shared"
 import { useState } from "react"
 import { useNavigate } from "react-router"
 import {
@@ -18,10 +18,10 @@ import {
 } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@xa/shared/ui"
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@pilot/shared/ui"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { BarChart, Bar, CartesianGrid, XAxis, YAxis } from "recharts"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
@@ -39,15 +39,15 @@ import {
 import { dashboardApi, playerDashboardApi } from "@/api/modules"
 import { useAdminAuth } from "@/lib/auth"
 import {
-  amountToXaCoin,
+  amountToPilotCoin,
   formatDateTime,
   numberText,
   providerNames,
 } from "@/lib/format"
 import { GENDER } from "@/lib/dict"
 
-const money = (value: unknown, units?: Parameters<typeof amountToXaCoin>[1]) =>
-  value == null ? "—" : amountToXaCoin(value as number, units)
+const money = (value: unknown, units?: Parameters<typeof amountToPilotCoin>[1]) =>
+  value == null ? "—" : amountToPilotCoin(value as number, units)
 
 type Queue = {
   label: string
@@ -184,7 +184,7 @@ export default function DashboardPage() {
     finance: [
       { label: "待审核提现", icon: Wallet, value: numberText(data.pending_withdraw_total), unit: "笔", note: `未领取 ${numberText(data.pending_withdraw_unclaimed)} · 我已领取 ${numberText(data.pending_withdraw_mine)}`, path: "/withdrawals?status=PENDING", permission: "withdraw:view" },
       { label: "今日订单退款", icon: RotateCcw, value: money(data.today_refund_amount, data.order_coin_units_per_coin), unit: coinUnit(), note: `${numberText(data.today_refund_orders)} 单 / ${numberText(data.today_refund_operations)} 次 · 退回老板余额`, path: today ? `/orders?refund_day=${today}&exclude_direct_test=1` : "", permission: "order:view" },
-      { label: "平台补贴净支出", icon: HandCoins, value: Number.isFinite(data.today_subsidy_paid) && Number.isFinite(data.today_subsidy_recovered) ? amountToXaCoin(data.today_subsidy_paid - data.today_subsidy_recovered, data.today_subsidy_coin_units_per_coin) : "—", unit: coinUnit(), note: "已支付减已追回 · 非平台利润", path: "/wallets", permission: "wallet:view" },
+      { label: "平台补贴净支出", icon: HandCoins, value: Number.isFinite(data.today_subsidy_paid) && Number.isFinite(data.today_subsidy_recovered) ? amountToPilotCoin(data.today_subsidy_paid - data.today_subsidy_recovered, data.today_subsidy_coin_units_per_coin) : "—", unit: coinUnit(), note: "已支付减已追回 · 非平台利润", path: "/wallets", permission: "wallet:view" },
       { label: "待结算平台补贴", icon: Hourglass, value: numberText(data.pending_subsidy_total), unit: "单", note: `${money(data.pending_subsidy_amount, data.pending_subsidy_coin_units_per_coin)} ${coinUnit()} · 等待审核或售后期`, path: "/wallets", permission: "wallet:view" },
     ],
   }
@@ -227,7 +227,7 @@ export default function DashboardPage() {
           <Card><CardHeader><CardTitle className="text-base">当前订单状态</CardTitle><CardDescription>全部历史订单的当前状态快照</CardDescription></CardHeader><CardContent className="space-y-4">{(Object.keys(ORDER_STATES) as OrderStatus[]).map((status) => {const known=!!data.order_status,count=known ? Number(data.order_status[status] ?? 0) : null,pct=statusTotal && count != null ? count/statusTotal*100 : 0;return <button type="button" key={status} disabled={!hasPerm("order:view")} onClick={() => navigate(`/orders?order_status=${status}&exclude_direct_test=1`)} className="grid min-h-8 w-full grid-cols-[72px_minmax(60px,1fr)_36px_42px] items-center gap-2 text-left disabled:opacity-50"><Status value={status} label={orderStatusText(status, "admin")} /><span className="h-2 overflow-hidden rounded-full bg-muted"><span className={"block h-full rounded-full " + (status === "COMPLETED" ? "bg-success" : status === "PENDING" ? "bg-warning" : status === "IN_SERVICE" ? "bg-primary" : "bg-muted-foreground/40")} style={{width:`${pct}%`}} /></span><strong className="text-right text-xs tabular-nums">{numberText(count)}</strong><span className="text-right text-xs text-muted-foreground"><DataValue known={known}>{Math.round(pct)}%</DataValue></span></button>})}</CardContent></Card>
         </div>
         <Card className="min-w-0 overflow-hidden"><CardHeader className="flex-row items-center justify-between space-y-0"><div><CardTitle className="text-base">最近创建的订单</CardTitle><CardDescription className="mt-1">最近 <DataValue known={Array.isArray(data.recent_orders)}>{Math.min(data.recent_orders?.length || 0,4)}</DataValue> 笔 · 订单金额已计优惠，未扣退款</CardDescription></div>{hasPerm("order:view") && <Button variant="outline" size="sm" onClick={() => navigate("/orders")}>查看全部<ChevronRight className="size-3.5" /></Button>}</CardHeader>
-          <div className="overflow-x-auto border-t"><Table className="min-w-[900px]"><TableHeader><TableRow><TableHead>订单号</TableHead><TableHead>老板</TableHead><TableHead>陪玩</TableHead><TableHead>服务</TableHead><TableHead className="text-right">订单金额</TableHead><TableHead>订单状态</TableHead><TableHead>支付状态</TableHead><TableHead>下单时间</TableHead></TableRow></TableHeader><TableBody>{recentOrders.map((row:Row) => <TableRow key={row.id}><TableCell className="min-w-60"><button type="button" disabled={!hasPerm("order:view")} className="text-xs whitespace-nowrap text-primary hover:underline disabled:text-muted-foreground" onClick={() => navigate(`/orders?detail=${row.id}`)}>{row.entity_no || row.order_no}</button></TableCell><TableCell>{row.customer_name}</TableCell><TableCell>{providerNames(row)}</TableCell><TableCell className="max-w-52 truncate" title={row.service_name_snapshot}>{row.service_name_snapshot}</TableCell><TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{amountToXaCoin(row.amount, row.coin_units_per_coin)} {coinUnit()}</TableCell><TableCell><Status value={row.status} label={row.status_display} /></TableCell><TableCell><Status value={row.payment_status} /></TableCell><TableCell className="whitespace-nowrap text-muted-foreground">{formatDateTime(row.created_at)}</TableCell></TableRow>)}{!recentOrders.length && <TableRow><TableCell colSpan={8} className="h-40 text-center text-muted-foreground"><DataRegion label="最近订单" loading={result.loading} hasSnapshot={!!result.data} error={result.error} retry={result.reload}><span>暂无最近订单</span></DataRegion></TableCell></TableRow>}</TableBody></Table></div>
+          <div className="overflow-x-auto border-t"><Table className="min-w-[900px]"><TableHeader><TableRow><TableHead>订单号</TableHead><TableHead>老板</TableHead><TableHead>陪玩</TableHead><TableHead>服务</TableHead><TableHead className="text-right">订单金额</TableHead><TableHead>订单状态</TableHead><TableHead>支付状态</TableHead><TableHead>下单时间</TableHead></TableRow></TableHeader><TableBody>{recentOrders.map((row:Row) => <TableRow key={row.id}><TableCell className="min-w-60"><button type="button" disabled={!hasPerm("order:view")} className="text-xs whitespace-nowrap text-primary hover:underline disabled:text-muted-foreground" onClick={() => navigate(`/orders?detail=${row.id}`)}>{row.entity_no || row.order_no}</button></TableCell><TableCell>{row.customer_name}</TableCell><TableCell>{providerNames(row)}</TableCell><TableCell className="max-w-52 truncate" title={row.service_name_snapshot}>{row.service_name_snapshot}</TableCell><TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{amountToPilotCoin(row.amount, row.coin_units_per_coin)} {coinUnit()}</TableCell><TableCell><Status value={row.status} label={row.status_display} /></TableCell><TableCell><Status value={row.payment_status} /></TableCell><TableCell className="whitespace-nowrap text-muted-foreground">{formatDateTime(row.created_at)}</TableCell></TableRow>)}{!recentOrders.length && <TableRow><TableCell colSpan={8} className="h-40 text-center text-muted-foreground"><DataRegion label="最近订单" loading={result.loading} hasSnapshot={!!result.data} error={result.error} retry={result.reload}><span>暂无最近订单</span></DataRegion></TableCell></TableRow>}</TableBody></Table></div>
         </Card>
       </>}
     </div>
@@ -251,7 +251,7 @@ export function PlayerDashboardPage() {
           <p className="flex items-center justify-between gap-2 text-xs text-muted-foreground">{label}<Icon size={16} className="shrink-0 text-primary" /></p>
           <p className="mt-3 text-xl font-semibold tabular-nums">
             <DataValue known={source?.[key] != null} loading={result.loading}>
-              {amountToXaCoin(source?.[key], source?.coin_units_per_coin)}
+              {amountToPilotCoin(source?.[key], source?.coin_units_per_coin)}
             </DataValue>
             <small className="ml-1 text-xs font-normal">{coinUnit()}</small>
           </p>
@@ -414,7 +414,7 @@ export function PlayerDashboardPage() {
                             render: (row) =>
                               key === "count"
                                 ? `${numberText(row.value)} 单`
-                                : `${amountToXaCoin(row.value, key === "income" ? data.income_coin_units_per_coin : data.kpi?.coin_units_per_coin)} ${coinUnit()}`,
+                                : `${amountToPilotCoin(row.value, key === "income" ? data.income_coin_units_per_coin : data.kpi?.coin_units_per_coin)} ${coinUnit()}`,
                           },
                         ]}
                       />
@@ -459,7 +459,7 @@ function ShareChart({
   title: string
   first: unknown
   second: unknown
-  units?: Parameters<typeof amountToXaCoin>[1]
+  units?: Parameters<typeof amountToPilotCoin>[1]
   labels: [string, string]
   hint?: string
 }) {
@@ -486,7 +486,7 @@ function ShareChart({
               <div>
                 <p className="text-xs text-muted-foreground">{coinText("合计浪花")}</p>
                 <p className="mt-1 text-sm font-semibold">
-                  {amountToXaCoin(total, units)}
+                  {amountToPilotCoin(total, units)}
                 </p>
               </div>
             </div>
@@ -507,7 +507,7 @@ function ShareChart({
                   {label}
                 </span>
                 <span>
-                  {amountToXaCoin(Number(value), units)} {coinText(" 浪花 ·")}{" "}
+                  {amountToPilotCoin(Number(value), units)} {coinText(" 浪花 ·")}{" "}
                   {Number(percent).toFixed(1)}%
                 </span>
               </div>

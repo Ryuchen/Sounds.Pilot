@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react"
-import { useCurrentStore } from "@xa/shared"
+import { useCurrentStore } from "@pilot/shared"
 import { useAdminAuth } from "@/lib/auth"
 import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/business"
@@ -81,7 +81,7 @@ export default function WorkspacePage() {
       <PageHeader title="我的工作台" tag={store.name}>
         <span className="text-sm text-blue-100">{auth.profile?.nickname || auth.profile?.username}</span>
       </PageHeader>
-      <div className="xa-role-scope">
+      <div className="pilot-role-scope">
         <strong>
           {auth.profile?.is_superuser
             ? "俱乐部管理员 / 经营者"

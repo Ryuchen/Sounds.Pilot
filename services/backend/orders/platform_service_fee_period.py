@@ -31,6 +31,10 @@ def _charge_for_order(order, fees, start, end):
     payments = set(order.transactions.filter(tx_type=Transaction.TxType.PAY, status=Transaction.Status.SUCCESS,
         reversal_of__isnull=True, amount__lt=0).values_list('pk', flat=True))
     addons = list(OrderAddonPayment.objects.filter(intent__order=order).select_related('intent', 'buyer_transaction__wallet'))
+    if any(fee.card_payment_id for fee in fees):
+        if payments or addons or len(fees) != 1 or not start <= fees[0].settled_at < end:
+            return None
+        return accrued_amount(fees[0])
     plan = getattr(order, 'precise_settlement', None)
     if addons and plan and team_addons_supported(order, plan):
         period_fees = [fee for fee in fees if start <= fee.settled_at < end]
@@ -108,7 +112,9 @@ def _period_candidates(complete_months, start, end):
             .order_by('pk').values_list('settlement__order_id', 'pk', 'posted_at'))
         cancellations = list(OrderRefund.objects.filter(benefit_effects__has_key=CANCELLATION_MARKER).filter(
             Q(customer_transaction__created_at__gte=start, customer_transaction__created_at__lt=end)
-            | Q(customer_transaction__isnull=True, created_at__gte=start, created_at__lt=end)
+            | Q(customer_transaction__isnull=True, order__store_card_payment__isnull=True,
+                created_at__gte=start, created_at__lt=end)
+            | Q(order__store_card_payment__isnull=False, order__refunded_at__gte=start, order__refunded_at__lt=end)
         ).order_by('pk').values_list('order_id', 'pk', 'customer_transaction_id', 'customer_transaction__created_at',
                                     'customer_transaction__amount', 'customer_transaction__coin_units_per_coin', 'amount'))
         late = _late_return_events(settled, start, end)
@@ -159,6 +165,8 @@ def _reversed_in_period(order, fees, start, end):
     amounts = []
     verified_ids = set()
     for fee in fees:
+        if fee.card_payment_id:
+            return None
         if not fee.addon_settlement_id and fee.payment.order_id is None:
             continue  # There is no settled add-on charge to adjust.
         if accrued_amount(fee) is None:

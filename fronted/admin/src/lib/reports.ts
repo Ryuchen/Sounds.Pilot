@@ -1,5 +1,5 @@
-import { coinUnit, COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@xa/shared"
-import { amountToXaCoin } from "./format"
+import { coinUnit, COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@pilot/shared"
+import { amountToPilotCoin } from "./format"
 type Report = Record<string, any>
 export function validReportAmount(amount: unknown): number | null {
   if (
@@ -26,14 +26,14 @@ export function reportPayoutDisplay(row: Report) {
       : (precise.posted_income ?? precise.expected_income))
     if (precise.coin_units_per_coin !== HUNDREDTH_COIN_UNIT || amount === null) return "收益待核对"
     const label = posted ? (amount === 0 ? "已结算" : "已入账") : row.status === "PENDING" ? "预计" : "核定收益"
-    return `${label} ${amountToXaCoin(amount, HUNDREDTH_COIN_UNIT)} ${coinUnit()}`
+    return `${label} ${amountToPilotCoin(amount, HUNDREDTH_COIN_UNIT)} ${coinUnit()}`
   }
   const value = validReportAmount(
     row.status === "PENDING" ? row.expected_income : reportPayoutValue(row)
   )
   const units = row.coin_units_per_coin === undefined ? COIN_UNIT : row.coin_units_per_coin
   if (value === null || (units !== COIN_UNIT && units !== HUNDREDTH_COIN_UNIT)) return "收益待核对"
-  if (row.status === "PENDING") return `预计 ${amountToXaCoin(value, units)} ${coinUnit()}`
+  if (row.status === "PENDING") return `预计 ${amountToPilotCoin(value, units)} ${coinUnit()}`
   const refunded = ["PARTIALLY_REFUNDED", "REFUNDED"].includes(
     row.order_payment_status
   )
@@ -47,7 +47,7 @@ export function reportPayoutDisplay(row: Report) {
       : refunded
         ? "原核定收益"
         : "核定收益"
-  return `${label} ${amountToXaCoin(value, units)} ${coinUnit()}`
+  return `${label} ${amountToPilotCoin(value, units)} ${coinUnit()}`
 }
 export function reportSettlementLabel(row: Report) {
   if (row.status !== "APPROVED")

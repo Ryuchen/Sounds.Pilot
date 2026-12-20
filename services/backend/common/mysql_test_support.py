@@ -22,10 +22,10 @@ def require_disposable_mysql(connection):
     if (connection.vendor != 'mysql'
             or module not in {'config.mysql_test_settings', 'config.multitenant_mysql_test_settings',
                               'config.certificate_mysql_test_settings', 'config.container_test_settings'}
-            or not str(database.get('NAME', '')).startswith('test_xa_test_')
-            or not str(database.get('USER', '')).startswith('xa_test')
+            or not str(database.get('NAME', '')).startswith('test_pilot_test_')
+            or not str(database.get('USER', '')).startswith('pilot_test')
             or database.get('HOST') not in {'127.0.0.1', 'localhost', 'db'}):
-        raise AssertionError('Requires an explicitly isolated xa_test MySQL test database and account: '
+        raise AssertionError('Requires an explicitly isolated pilot_test MySQL test database and account: '
                              f'vendor={connection.vendor!r}, settings={module!r}, '
                              f'database={database.get("NAME")!r}, user={database.get("USER")!r}, '
                              f'host={database.get("HOST")!r}')

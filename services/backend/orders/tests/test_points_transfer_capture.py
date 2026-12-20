@@ -46,7 +46,7 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
     def test_historical_fixed_and_changed_commission_use_each_entry_snapshot(self):
         from tempfile import TemporaryDirectory
         from orders.points_transfer_history import plan_historic_points_transfer
-        with TemporaryDirectory(prefix='xa-points-transfer-fixed-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-points-transfer-fixed-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 order = Order.objects.get(pk=self.order.pk)
                 old = OrderProvider.objects.get(order=order, released_at__isnull=True).provider_account
@@ -95,7 +95,7 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
 
     def test_real_transfer_uses_deal_before_points_and_recalculates_funding(self):
         from tempfile import TemporaryDirectory
-        with TemporaryDirectory(prefix='xa-points-transfer-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-points-transfer-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 order = Order.objects.get(pk=self.order.pk)
                 assignment = OrderProvider.objects.get(order=order, released_at__isnull=True)
@@ -305,7 +305,7 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
         from django.utils import timezone
         from orders.models import OrderSegmentPersonSettlement, OrderSegmentSettlementManifest
         from orders.services import settle_order
-        with TemporaryDirectory(prefix='xa-points-transfer-settle-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-points-transfer-settle-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 order = Order.objects.get(pk=self.order.pk)
                 old = OrderProvider.objects.get(order=order, released_at__isnull=True).provider_account

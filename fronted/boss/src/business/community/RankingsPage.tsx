@@ -1,4 +1,4 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { Crown, Trophy } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"

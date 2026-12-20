@@ -36,7 +36,7 @@ class TeamRefundFixtures:
 
     def setUp(self):
         partial.PartialRefundTest.setUp(self)
-        media = tempfile.TemporaryDirectory(prefix='xa-team-refund-')
+        media = tempfile.TemporaryDirectory(prefix='pilot-team-refund-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         role = self.admin_user.admin_membership.roles.first()
@@ -118,7 +118,7 @@ class TeamRefundFixtures:
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', LEGACY_FORCE_AUTH_COMPAT=False,
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True)
 class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_unequal_actual_credits_override_unchanged_team_bases(self):
         order = self.team(incomes=(4000, 3000))
@@ -126,7 +126,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
         self.assertEqual(self.recovered(order), [800, 600, 600])
         self.assertEqual(list(order.providers.order_by('pk').values_list('settlement_base', flat=True)), [6500, 3500])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_each_mixed_direction_uses_only_own_hold_or_available_income(self):
         for available in (self.provider_wallet, self.other_wallet):
@@ -150,7 +150,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
                 self.ok(self.pay_refund(order))
                 self.assertEqual(self.recovered(order), [5200, 2800, 2000])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_one_raw_multiple_refunds_match_independent_midpoint_prefix_and_final_cap(self):
         order = self.team(amount=43, bases=(28, 15), incomes=(23, 12), hold=0)
@@ -174,7 +174,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
         self.assertEqual(self.recovered(order), [23, 12, 8])
         self.assertEqual(sum(OrderRefund.objects.filter(order=order).values_list('amount', flat=True)), 43)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_second_provider_shortfall_rolls_back_every_row_and_protects_foreign_and_withdraw_funds(self):
         foreign, foreign_holds = self.frozen_foreign()
@@ -201,7 +201,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
         self.assertEqual(list(IncomeHold.objects.filter(income_transaction__order=foreign).order_by('pk').values()), foreign_holds)
         self.assertEqual(self.recovered(order), [52000, 28000, 20000])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_refund_notifies_both_wallet_owners_once_only_after_commit(self):
         order = self.team()
@@ -219,7 +219,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
                 self.ok(self.pay_refund(order, 1000, key='team-committed'))
             self.assertEqual(replay, [])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_http_and_private_events_have_only_each_providers_own_financial_summary(self):
         order = self.team()
@@ -254,7 +254,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
         self.assertEqual(sum(group == f'account_{self.provider_account.pk}' for group, _ in layer.sent), 1)
         self.assertEqual(sum(group == f'account_{self.other_account.pk}' for group, _ in layer.sent), 1)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_legacy_secondary_map_is_resolved_without_guessing_equal_numeric_ids(self):
         original_account_id = self.other_account.pk
@@ -275,7 +275,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
         self.assertEqual(own[0]['expected_income'], 2800)
         self.assertNotIn(f'account_{original_account_id}', [group for group, _ in layer.sent])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_failed_primary_channel_does_not_block_secondary_or_boss(self):
         order = self.team()
@@ -372,7 +372,7 @@ class TeamPartialRefundConcurrencyTest(TeamRefundFixtures, APITransactionTestCas
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, LOGIN_OTP_REQUIRED=False,
                    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
 class TeamOrderWebSocketTest(TeamRefundFixtures, APITransactionTestCase):
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_real_private_sockets_receive_own_full_payload_once_and_recheck_active_account(self):
         order = self.team()

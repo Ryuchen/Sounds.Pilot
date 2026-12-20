@@ -1,4 +1,4 @@
-import { coinText, coinUnit, OtpSetupPanel, type CoinUnitsPerCoin } from "@xa/shared"
+import { coinText, coinUnit, OtpSetupPanel, type CoinUnitsPerCoin } from "@pilot/shared"
 import {
   evaluationFocus,
   loadProviderEvaluations,
@@ -8,7 +8,7 @@ import {
   providerAccountPresentation,
   updateProviderStatus,
   mutateAndReload,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { Link, useSearchParams } from "react-router"
 import {
@@ -34,7 +34,7 @@ import {
   MessageCircle,
   type LucideIcon,
 } from "lucide-react"
-import { clearSession, isWechatBrowser, updateProfile, useH5Auth, useSession } from "@xa/shared"
+import { clearSession, isWechatBrowser, updateProfile, useH5Auth, useSession } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"

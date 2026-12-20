@@ -381,17 +381,17 @@ export function resolveModuleSpecifier(
   knownFiles: ReadonlySet<string>,
   workspaces: readonly WorkspaceUnit[] = WORKSPACE_UNITS,
 ): string | null {
-  if (specifier === "@xa/shared") {
+  if (specifier === "@pilot/shared") {
     return matchCandidateFile(resolve(frontedDir, "shared/src/index.ts"), knownFiles)
   }
-  if (specifier === "@xa/shared/ui") {
+  if (specifier === "@pilot/shared/ui") {
     return matchCandidateFile(resolve(frontedDir, "shared/src/ui/index.ts"), knownFiles)
   }
-  if (specifier.startsWith("@xa/shared/")) {
-    const subpath = specifier.slice("@xa/shared/".length)
+  if (specifier.startsWith("@pilot/shared/")) {
+    const subpath = specifier.slice("@pilot/shared/".length)
     return matchCandidateFile(resolve(frontedDir, "shared/src", subpath), knownFiles)
   }
-  if (specifier === "@xa/money") {
+  if (specifier === "@pilot/money") {
     return matchCandidateFile(resolve(repoRoot, "packages/money/src/index.js"), knownFiles)
   }
 

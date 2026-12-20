@@ -20,7 +20,7 @@ class ManualRechargeStoresTest(TestCase):
     databases = {'default', 'store_b'}
 
     def test_receipt_replays_within_store_but_is_independent_between_stores(self):
-        media = self.enterContext(TemporaryDirectory(prefix='xa-manual-recharge-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-manual-recharge-'))
         self.enterContext(override_settings(MEDIA_ROOT=media))
         stores = (resolve_store(), xinan_store())
         buyers = []

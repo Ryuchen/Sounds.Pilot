@@ -62,13 +62,13 @@ const fixture = await createDomFixture({
   storage: true,
   location: {
     protocol: "http:",
-    hostname: "admin.xa.localhost",
-    host: "admin.xa.localhost",
+    hostname: "admin.pilot.localhost",
+    host: "admin.pilot.localhost",
     port: "",
     pathname: "/",
     search: "",
     hash: "#/dashboard",
-    href: "http://admin.xa.localhost/#/dashboard",
+    href: "http://admin.pilot.localhost/#/dashboard",
   },
   globals: {
     MutationObserver: FakeMutationObserver,
@@ -90,11 +90,11 @@ const server = await createServer({
   configFile: false,
   logLevel: "silent",
   resolve: { alias: { "@": resolve(rootDir, "src") } },
-  ssr: { noExternal: ["@xa/shared", "react-router", "sonner"] },
+  ssr: { noExternal: ["@pilot/shared", "react-router", "sonner"] },
   server: { middlewareMode: true, watch: { ignored: ["**/*"] } },
 })
 
-const sharedMod = await server.ssrLoadModule("@xa/shared")
+const sharedMod = await server.ssrLoadModule("@pilot/shared")
 const notificationsMod = await server.ssrLoadModule("/src/components/Notifications.tsx")
 const { createStaffDispatchNotice } = await server.ssrLoadModule("/src/lib/staffDispatchNotice.ts")
 const { MemoryRouter, useLocation, useNavigate } = await server.ssrLoadModule("react-router")
@@ -493,7 +493,7 @@ test("store and account changes invalidate stale in-flight responses and trigger
   assert.equal(pendingRetrieves.length, 1)
 
   await act(async () => {
-    loginAdmin({ id: 30, username: "xa_staff", token: "tok-xa", storeSlug: "xinan" })
+    loginAdmin({ id: 30, username: "pilot_staff", token: "tok-xa", storeSlug: "xinan" })
   })
   await flush()
   assert.equal(pendingLists.length, 3)

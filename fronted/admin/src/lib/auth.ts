@@ -1,4 +1,4 @@
-import { useSession, type SessionUser } from "@xa/shared"
+import { useSession, type SessionUser } from "@pilot/shared"
 
 export type AdminProfile = SessionUser
 

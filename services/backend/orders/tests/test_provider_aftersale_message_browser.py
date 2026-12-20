@@ -9,7 +9,7 @@ from orders.models import Order
 from orders.tests import test_provider_aftersale_status as flow
 
 
-@skipUnless(os.environ.get('XA_AFTERSALE_PROVIDER_BROWSER') == '1', 'Requires isolated H5 build and database')
+@skipUnless(os.environ.get('PILOT_AFTERSALE_PROVIDER_BROWSER') == '1', 'Requires isolated H5 build and database')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False,

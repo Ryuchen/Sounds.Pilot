@@ -1,4 +1,4 @@
-import { createPrivateMediaRecovery, pageBounds } from "@xa/shared"
+import { createPrivateMediaRecovery, pageBounds } from "@pilot/shared"
 import {
   Children,
   cloneElement,
@@ -22,8 +22,8 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { Card } from "@xa/shared/ui"
-import { Skeleton } from "@xa/shared/ui"
+import { Card } from "@pilot/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 import { Badge } from "@/components/ui/badge"
 import {
   Dialog,

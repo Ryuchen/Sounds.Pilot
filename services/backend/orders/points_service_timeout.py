@@ -29,9 +29,9 @@ def _require_isolated_test(*, customer_cancel=False):
     memory_test = (module in ('config.test_settings', 'config.migration_test_settings', 'config.multitenant_test_settings')
                    and (getattr(connection, 'alias', None), database.get('NAME')) in safe_memory)
     file_test = False
-    file_name = os.environ.get('XA_ASGI_NETWORK_TEST_DB', '')
+    file_name = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB', '')
     if (customer_cancel and module == 'config.asgi_network_test_settings'
-            and os.environ.get('XA_SERVICE_POINTS_CANCEL_BROWSER') == '1' and file_name):
+            and os.environ.get('PILOT_SERVICE_POINTS_CANCEL_BROWSER') == '1' and file_name):
         expected = Path(file_name).resolve()
         file_test = (getattr(connection, 'alias', None) == 'default' and expected == Path(database.get('NAME', '')).resolve()
                      and expected.parent == (Path(settings.BASE_DIR).parent.parent / '.tools').resolve()

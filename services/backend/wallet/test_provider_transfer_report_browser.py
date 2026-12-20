@@ -12,7 +12,7 @@ from orders.tests.factories import make_provider
 from wallet.models import ProviderReport
 
 
-@skipUnless(os.environ.get('XA_PROVIDER_REPORT_ROOT'), 'Requires an isolated provider build')
+@skipUnless(os.environ.get('PILOT_PROVIDER_REPORT_ROOT'), 'Requires an isolated provider build')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)

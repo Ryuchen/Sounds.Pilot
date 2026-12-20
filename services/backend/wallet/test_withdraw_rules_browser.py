@@ -10,7 +10,7 @@ from wallet.models import SystemConfig, WithdrawalAccount, WithdrawRequest
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_WITHDRAW_RULES_BROWSER') == '1', 'Requires isolated ASGI and provider Vite')
+@skipUnless(os.environ.get('PILOT_WITHDRAW_RULES_BROWSER') == '1', 'Requires isolated ASGI and provider Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class WithdrawalRulesBrowserTest(LiveServerTestCase):
     def test_zero_payout_then_updated_rule_on_provider_page(self):

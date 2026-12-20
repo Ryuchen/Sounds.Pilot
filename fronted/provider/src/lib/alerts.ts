@@ -4,7 +4,7 @@ import {
   useRealtime,
   useSession,
   getStoreSlug,
-} from "@xa/shared"
+} from "@pilot/shared"
 
 export function useOrderAlerts() {
   const session = useSession("provider"),
@@ -13,7 +13,7 @@ export function useOrderAlerts() {
   // 开关状态由控制器自身持有，避免 effect 依赖它导致反复重建
   const [enabled, setEnabled] = useState(() => {
     try {
-      return localStorage.getItem("xa_fronted_provider_sound") !== "off"
+      return localStorage.getItem("pilot_fronted_provider_sound") !== "off"
     } catch {
       return true
     }
@@ -31,7 +31,7 @@ export function useOrderAlerts() {
       enabled,
       isVisible: () => !document.hidden,
       persistEnabled: (value) =>
-        localStorage.setItem("xa_fronted_provider_sound", value ? "on" : "off"),
+        localStorage.setItem("pilot_fronted_provider_sound", value ? "on" : "off"),
       onEnabledChange: setEnabled,
       audio: {
         isRunning: () => audio?.state === "running",

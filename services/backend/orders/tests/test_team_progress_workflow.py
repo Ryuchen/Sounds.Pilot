@@ -60,7 +60,7 @@ class TeamProgressWorkflowTest(APITransactionTestCase):
                 self.assertEqual(order.status_logs.count(), logs_before)
                 self.assertFalse(Transaction.objects.filter(order=order, tx_type__in=('INCOME', 'SHOP_INCOME')).exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_staff_dispatch_handoff_and_reports_use_the_same_progress(self):
         second = make_provider(display_name='客服指派队友', deposit_paid=40000, wechat_avatar_legacy_exempt=True)
@@ -147,7 +147,7 @@ class TeamProgressWorkflowTest(APITransactionTestCase):
         self.assertIsNone(Order.objects.get(pk=order_id).settled_at)
         self.assertFalse(Transaction.objects.filter(order_id=order_id, tx_type='INCOME').exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_actual_two_person_entry_and_completion_are_visible_to_each_role(self):
         second = make_provider(display_name='第二陪玩', deposit_paid=40000, wechat_avatar_legacy_exempt=True)

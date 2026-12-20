@@ -6,7 +6,7 @@ export const dictionaryTypes = [
 ] as const
 
 export type DictionaryType = typeof dictionaryTypes[number]["code"]
-export type ConfigEditor = "order-account-fields" | "capacity" | "grab" | "timeout" | "traffic" | "commission" | "game-commission" | "withdraw"
+export type ConfigEditor = "order-account-fields" | "capacity" | "grab" | "timeout" | "traffic" | "commission" | "game-commission" | "payment-rules" | "withdraw"
 export type Shortcut = { title: string; description: string } & ({ to: string } | { editor: ConfigEditor })
 interface CatalogEntry { id: string; can_view: boolean; permission: string }
 export interface QuickCatalog { legacy?: CatalogEntry[]; policies?: CatalogEntry[] }
@@ -56,6 +56,7 @@ export function quickConfigGroups(catalog: QuickCatalog | null, setup: boolean, 
     (setup ? hasPerm("deposit_rule:view") : permitted("deposit-rules")) && { title: "押金与结款规则", description: "核对押金目标、单抵比例和收益冻结时限。", to: "/deposit-rules" },
     (setup || permitted("withdraw")) && hasPerm("withdraw:config") && { title: "提现规则", description: "设置单笔最低额、余额门槛和扣除比例。", editor: "withdraw" },
     !setup && permitted("payment-fee") && { title: "微信支付费率", description: "查看或修订本店支付手续费率。", to: "/payment-fee" },
+    !setup && hasPerm("order:payment_rules") && { title: "资金规则", description: "设置赔偿比例和推荐佣金，按责任席位试算退款。", editor: "payment-rules" },
     !setup && permitted("commission") && hasPerm("report:audit") && { title: "订单默认抽成", description: "维护报单使用的默认分账规则。", editor: "commission" },
     !setup && { title: "游戏抽成草稿", description: "按游戏维护抽成草稿并核对服务覆盖。", editor: "game-commission" },
   ])

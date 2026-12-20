@@ -34,7 +34,7 @@ def remaining_recovery_codes(credential, row, source):
 
 
 class Command(BaseCommand):
-    help = '仅为100个xa_virtual测试账号配置独立OTP密钥，真实陪玩/管理账号由本人首次登录绑定'
+    help = '仅为100个pilot_virtual测试账号配置独立OTP密钥，真实陪玩/管理账号由本人首次登录绑定'
 
     def add_arguments(self, parser):
         parser.add_argument('--plan', required=True)
@@ -47,7 +47,7 @@ class Command(BaseCommand):
             raise CommandError('仅支持本次100个测试账号清单')
         with transaction.atomic():
             for n, (row, source) in enumerate(zip(rows, plan), 1):
-                username = f'xa_virtual_{n:03d}'
+                username = f'pilot_virtual_{n:03d}'
                 if row.get('username') != username or source.get('username') != username:
                     raise CommandError('测试账号清单顺序不匹配')
                 account = ClubAccount.objects.select_for_update().get(

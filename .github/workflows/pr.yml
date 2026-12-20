@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: xa-pr-${{ github.event.pull_request.number }}
+  group: pilot-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 # 保留仓库保护规则绑定的检查名。完整构建和回归在 develop → main 的 PR 上执行。

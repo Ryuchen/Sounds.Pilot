@@ -1,4 +1,4 @@
-"""Regression cases for the XA local cache maintenance command."""
+"""Regression cases for the Pilot local cache maintenance command."""
 import contextlib
 import importlib.util
 import io
@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 
 path = Path(__file__).resolve().parents[1] / 'deploy/clean-build-cache.py'
-spec = importlib.util.spec_from_file_location('xa_cache', path)
+spec = importlib.util.spec_from_file_location('pilot_cache', path)
 cache = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cache)
 
@@ -71,7 +71,7 @@ class CacheTests(unittest.TestCase):
         self.assertTrue(self.dep.exists())
 
     def test_live_volume_is_not_mounted_for_cleanup(self):
-        name = 'xa-docker-local_admin_modules'
+        name = 'pilot-docker-local_admin_modules'
         attrs = [{'Driver': 'local', 'Labels': {'com.docker.compose.project': cache.PROJECT,
                                                'com.docker.compose.volume': 'admin_modules'}}]
         with patch.object(cache, 'docker', side_effect=[name, json.dumps(attrs), 'live-id']) as docker:
@@ -79,7 +79,7 @@ class CacheTests(unittest.TestCase):
         self.assertFalse(any(c.args[0] == 'run' for c in docker.call_args_list))
 
     def test_foreign_volume_is_refused(self):
-        name = 'xa-docker-local_admin_modules'
+        name = 'pilot-docker-local_admin_modules'
         attrs = [{'Driver': 'local', 'Labels': {'com.docker.compose.project': cache.PROJECT,
                                                'com.docker.compose.volume': 'media'}}]
         with patch.object(cache, 'docker', side_effect=[name, json.dumps(attrs)]):

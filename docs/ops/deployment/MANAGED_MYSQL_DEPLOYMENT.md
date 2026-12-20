@@ -7,7 +7,7 @@
 托管方式使用仓库根目录 `deploy/compose/docker-compose.managed.yml`，**单独使用此文件**，不叠加原有 remote/release 编排。没有内置数据库服务或 `mysql_data` 卷，也不需要云数据库 root 密码。Redis、媒体和静态资源仍按原部署方案运行；Web 为两个实例，Beat 为一个。
 
 1. 在与 CVM 同地域、同 VPC 的数据库实例创建应用库和专用非 root 账号。授予该库所需的建表、迁移和业务读写权限；账号限制到应用来源，启用实例 TLS，并要求该账号使用 TLS。
-2. 从数据库平台取得 CA 公钥证书，保存到服务器受控目录，例如 `/etc/xa/mysql-ca.pem`。确认数据库访问地址能从 CVM 解析和连通，并与服务器证书中的身份匹配；应用会验证证书链与主机身份，不关闭校验来规避不匹配。
+2. 从数据库平台取得 CA 公钥证书，保存到服务器受控目录，例如 `/etc/pilot/mysql-ca.pem`。确认数据库访问地址能从 CVM 解析和连通，并与服务器证书中的身份匹配；应用会验证证书链与主机身份，不关闭校验来规避不匹配。
 
 | 配置 | 内容 |
 | --- | --- |
@@ -26,7 +26,7 @@ docker compose --env-file .env.release -f deploy/compose/docker-compose.managed.
 docker compose --env-file .env.release -f deploy/compose/docker-compose.managed.yml exec -T web python manage.py check_mysql_readiness
 ```
 
-脚本化部署使用已有 `deploy/deploy-release.sh`，执行环境额外设置 `XA_DATABASE_MODE=managed`，其余 `DEPLOY_COMMIT`、`XA_IMAGE_TAG`、`DOCKERHUB_NAMESPACE` 规则不变。GitHub 自动部署在仓库 **Variables** 中设置 `XA_DATABASE_MODE=managed`；未设置时继续选择原来的内置数据库模式。这个选择由部署脚本/工作流环境控制，仅在 `.env.release` 添加同名变量不会切换脚本使用的 Compose 文件。
+脚本化部署使用已有 `deploy/deploy-release.sh`，执行环境额外设置 `PILOT_DATABASE_MODE=managed`，其余 `DEPLOY_COMMIT`、`PILOT_IMAGE_TAG`、`DOCKERHUB_NAMESPACE` 规则不变。GitHub 自动部署在仓库 **Variables** 中设置 `PILOT_DATABASE_MODE=managed`；未设置时继续选择原来的内置数据库模式。这个选择由部署脚本/工作流环境控制，仅在 `.env.release` 添加同名变量不会切换脚本使用的 Compose 文件。
 
 ## 启动顺序和连接要求
 
@@ -56,7 +56,7 @@ docker compose --env-file .env.release -f deploy/compose/docker-compose.managed.
 
 配置检查 4 项、部署脚本 7 项通过；后端数据库配置与原启动检查合计 27 项通过。
 
-另建隔离的 `xa-managed-db-test` 数据库项目与 `xa-managed-validation` 应用项目，使用本地生成的短期 CA/服务器证书、专用非 root 账号和 `REQUIRE SSL`。数据库不属于应用的 Compose 服务，两个项目通过专用 Docker 网络连接。
+另建隔离的 `pilot-managed-db-test` 数据库项目与 `pilot-managed-validation` 应用项目，使用本地生成的短期 CA/服务器证书、专用非 root 账号和 `REQUIRE SSL`。数据库不属于应用的 Compose 服务，两个项目通过专用 Docker 网络连接。
 
 | 实际检查 | 结果 |
 | --- | --- |
@@ -70,10 +70,10 @@ docker compose --env-file .env.release -f deploy/compose/docker-compose.managed.
 | Redis 与异步任务 | 真实队列 → Worker 执行超时扫描 → 结果查询通过 |
 | 三端入口与收尾 | 临时 API、管理端、陪玩端入口均返回 200；验收容器已停止，数据卷保留，原有 18080/18081/18082 入口继续正常 |
 
-56 项使用单独的 `test_xa_test_managed` 测试库、内存通知/任务和临时上传目录，没有使用现有本地业务库。它是 TLS 部署专项，不与历史 955 项全量回归相加计算覆盖率，也不宣称已执行最新全量回归。
+56 项使用单独的 `test_pilot_test_managed` 测试库、内存通知/任务和临时上传目录，没有使用现有本地业务库。它是 TLS 部署专项，不与历史 955 项全量回归相加计算覆盖率，也不宣称已执行最新全量回归。
 
 首次启动时，验证夹具的 `mysqladmin ping` 过早把 MySQL 初始化临时进程视为就绪；夹具改为经 TCP、使用真实账号执行 `SELECT 1` 后继续通过，沿用同一数据卷和配置，未重置数据库。
 
-证据：`.tools/wsl-setup/managed-compose-tests.log`、`managed-deploy-script-tests.log`、`managed-mysql-drill.log`、`managed-mysql-stack.log`。临时数据库配置与证书保存在 WSL `/var/lib/xa-local-validation/managed-mysql-*` 的受限目录；短期证书仅用于本地验证，不能移用到云端。
+证据：`.tools/wsl-setup/managed-compose-tests.log`、`managed-deploy-script-tests.log`、`managed-mysql-drill.log`、`managed-mysql-stack.log`。临时数据库配置与证书保存在 WSL `/var/lib/pilot-local-validation/managed-mysql-*` 的受限目录；短期证书仅用于本地验证，不能移用到云端。
 
 （微信小程序相关内容已按用户 2026-11-17 决定删除，git 历史可追溯。）

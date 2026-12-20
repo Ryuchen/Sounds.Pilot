@@ -9,6 +9,7 @@ from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
 from club_accounts.models import LegacyAccountMap
+from .payment_calculation import RECOVERY_ORDER, waterfall
 from stores.db import transaction
 from users.models import EscortProfile
 from wallet.models import Wallet
@@ -226,18 +227,20 @@ def prepare_locked(case_id, proposal_id, *, operator):
         # Do not backfill a legacy wallet in a read-only preflight. A posting
         # operation must resolve its complete identity again before debiting.
         wallet = matches[0] if matches else None
-        pending = min(term['burden_units'], term['original_income_units'])
-        remaining = term['burden_units'] - pending
-        available = min(remaining, wallet.balance if wallet else 0)
-        remaining -= available
-        deposit = min(remaining, profile.deposit_paid)
         if native_refund:
+            # Native wallet amounts are already converted by the signed preview.
+            pending = min(term['burden_units'], term['original_income_units'])
             recovery = calculated['provider_recovery_preview'][0]
-            available, deposit = recovery['wallet_units'], recovery['deposit_units']
-            remaining = deposit + recovery['shortfall_units']
+            available, deposit, missing = recovery['wallet_units'], recovery['deposit_units'], recovery['shortfall_units']
+        else:
+            deductions, missing = waterfall(term['burden_units'], {
+                'PENDING': term['original_income_units'], 'WALLET': wallet.balance if wallet else 0,
+                'DEPOSIT': profile.deposit_paid,
+            }, RECOVERY_ORDER)
+            pending, available, deposit = deductions['PENDING'], deductions['WALLET'], deductions['DEPOSIT']
         plans.append({'account_id': account_id, 'assignment': assignment, 'profile': profile, 'wallet': wallet,
                       'pending_units': pending, 'wallet_units': available, 'deposit_units': deposit,
-                      'shortfall_units': remaining - deposit})
+                      'shortfall_units': missing})
     if any(item['shortfall_units'] for item in plans):
         raise ValidationError('陪玩待结算收益、可用余额及押金不足，本次不能退款')
     return {'order': order, 'case': case, 'proposal': proposal, 'calculation': calculated,

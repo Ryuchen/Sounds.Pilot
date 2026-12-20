@@ -276,7 +276,7 @@ class ChatSessionNotificationRegressionTest(TestCase):
 @override_settings(**CHAT_OVERRIDES)
 class ChatImageRegressionTest(APITestCase):
     def setUp(self):
-        media = TemporaryDirectory(prefix='xa-chat-read-image-regression-')
+        media = TemporaryDirectory(prefix='pilot-chat-read-image-regression-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         self.boss = ClubAccount.objects.create_account(username='image-rules-boss', account_type='BOSS')
@@ -356,7 +356,7 @@ class ChatReadImageStoreBoundaryTest(APITestCase):
                                       status=Store.Status.ACTIVE)
         clients = {}
         message_ids = {}
-        media = TemporaryDirectory(prefix='xa-chat-two-store-images-')
+        media = TemporaryDirectory(prefix='pilot-chat-two-store-images-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         for store in (original, branch):

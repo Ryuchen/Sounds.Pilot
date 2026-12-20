@@ -15,12 +15,12 @@ from orders.tests.factories import make_console_user, make_order, make_provider,
 from wallet.models import ProviderReport
 
 
-@skipUnless(os.environ.get('XA_PROVIDER_REPORT_ROOT'), 'Requires isolated provider build and Redis')
+@skipUnless(os.environ.get('PILOT_PROVIDER_REPORT_ROOT'), 'Requires isolated provider build and Redis')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class ProviderReportPaginationLiveTest(LiveServerTestCase):
     def test_open_report_updates_when_provider_changes_evidence_elsewhere(self):
         from orders.tests.test_release_flow import screenshot
-        media = TemporaryDirectory(prefix='xa-report-evidence-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-report-evidence-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         provider, boss = make_provider(), make_user()
         reviewer = make_console_user(['report:view'])
@@ -66,7 +66,7 @@ class ProviderReportPaginationLiveTest(LiveServerTestCase):
         self.assertEqual(report.result_images.count(), 0)
 
     def test_old_order_link_and_live_new_report_preserve_history(self):
-        media=TemporaryDirectory(prefix='xa-report-pages-'); self.addCleanup(media.cleanup)
+        media=TemporaryDirectory(prefix='pilot-report-pages-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         provider,boss=make_provider(),make_user()
         account=get_or_create_account_for_legacy_user(provider); link_legacy_relations(provider,account)

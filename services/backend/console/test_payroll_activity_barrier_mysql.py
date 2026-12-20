@@ -28,8 +28,8 @@ class PayrollLateDispatchRefundBarrierMySQLTest(TransactionTestCase):
 
     def setUp(self):
         db = connection.settings_dict
-        if (db['USER'] != 'xa_test_payroll' or db['HOST'] != '127.0.0.1'
-                or not db['NAME'].startswith('test_xa_test_payroll_')):
+        if (db['USER'] != 'pilot_test_payroll' or db['HOST'] != '127.0.0.1'
+                or not db['NAME'].startswith('test_pilot_test_payroll_')):
             self.fail('仅允许独立临时测试数据库')
         self.store = resolve_store()
         with store_context(self.store):

@@ -24,14 +24,14 @@ class Command(BaseCommand):
             self.stdout.write('已有100个测试账号，保持账号和密码不变');return
         levels=list(EscortLevel.objects.filter(is_active=True).order_by('sort_order','id'))
         if len(levels)!=5: raise CommandError('需核对五档陪玩等级后再创建')
-        if ClubAccount.objects.filter(username__startswith='xa_virtual_').exists() or CustomUser.objects.filter(username__startswith='xa_virtual_').exists():
+        if ClubAccount.objects.filter(username__startswith='pilot_virtual_').exists() or CustomUser.objects.filter(username__startswith='pilot_virtual_').exists():
             raise CommandError('测试账号前缀已存在，拒绝改写账号密码')
         tiers=['BLACK','GOLD','SILVER','BRONZE','']
         expires=timezone.now()+timedelta(days=7)
         services=list(ServiceItem.objects.filter(is_active=True).exclude(service_category__is_gift=True))
         games=list(GameCategory.objects.filter(is_active=True))
         plan=json.loads(Path(options['plan']).read_text(encoding='utf-8')) if options.get('plan') else None
-        if plan is not None and (not isinstance(plan,list) or len(plan)!=100 or any(not isinstance(r,dict) or r.get('username')!=f'xa_virtual_{n+1:03d}' or not isinstance(r.get('password'),str) or not 12<=len(r['password'])<=128 for n,r in enumerate(plan))):
+        if plan is not None and (not isinstance(plan,list) or len(plan)!=100 or any(not isinstance(r,dict) or r.get('username')!=f'pilot_virtual_{n+1:03d}' or not isinstance(r.get('password'),str) or not 12<=len(r['password'])<=128 for n,r in enumerate(plan))):
             raise CommandError('预生成测试清单不符合100个账号和口令要求')
         rows=[]
         with transaction.atomic():
@@ -39,7 +39,7 @@ class Command(BaseCommand):
             lock_pass_config()
             for index in range(100):
                 level=levels[(index//5)%5];tier=tiers[index%5]
-                username=f'xa_virtual_{index+1:03d}'
+                username=f'pilot_virtual_{index+1:03d}'
                 password=plan[index]['password'] if plan is not None else secrets.token_urlsafe(12)
                 name=f'虚拟测试陪玩{index+1:03d}'
                 account=ClubAccount.objects.create_account(username=username,password=password,account_type='PROVIDER',nickname=name)

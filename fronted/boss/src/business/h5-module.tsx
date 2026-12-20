@@ -6,7 +6,7 @@ import {
   h5OrderingBlocked,
   SAAS_CAPABILITIES,
   useCurrentStore,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 
 export function useBossBrand() {
@@ -38,7 +38,7 @@ export function BossModuleNotice() {
   )
     return null
   return (
-    <div className="xa-role-scope" role="status">
+    <div className="pilot-role-scope" role="status">
       <strong>自主下单暂未开放</strong>
       <span>
         既有订单与权益仍可查看。

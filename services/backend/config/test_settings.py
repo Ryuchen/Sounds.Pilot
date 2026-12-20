@@ -13,7 +13,7 @@ from .test_isolation import (
 DEBUG = True
 COMPLIANCE_ALLOW_BUILTIN_BOOTSTRAP = True
 ISOLATED_CONTROL_PLANE = False
-SECRET_KEY = 'xa-test-only-secret-key-not-for-production-use'
+SECRET_KEY = 'pilot-test-only-secret-key-not-for-production-use'
 ALLOWED_HOSTS = ['*']
 
 # 官方套件由 StoreContextRunner 建立声浪目录行与夹具侧门店上下文；
@@ -26,7 +26,7 @@ STORE_HOST_BINDINGS = {'sl.esports.club': 'shenglang', 'xa.esports.club': 'xinan
 # Unit tests and the default CI job run without a database or Redis service.
 # Migration/MySQL settings override DATABASES for their separate checks.
 DATABASES = sqlite_memory_databases('default', 'store_a', 'store_b', 'store_new')
-# 宿主机可能导出 XA_STORE_DATABASES，使基础 settings 注入门店别名；
+# 宿主机可能导出 PILOT_STORE_DATABASES，使基础 settings 注入门店别名；
 # 单测无门店库服务，必须随 DATABASES 一并重置，否则系统检查找不到连接。
 STORE_DATABASE_ALIASES = ()
 # 单测不连 Redis：默认层与门店层都用内存，否则 STORE_CHANNEL_LAYER 会继承

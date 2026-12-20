@@ -6,7 +6,7 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'))
   const browser = await chromium.launch({ headless: true, args: ['--no-proxy-server'] })
   try {
     const context = await browser.newContext({ viewport: { width: 1366, height: 1024 } })
-    await context.addInitScript(user => sessionStorage.setItem('xa:fronted:platform:session:v1', JSON.stringify({
+    await context.addInitScript(user => sessionStorage.setItem('pilot:fronted:platform:session:v1', JSON.stringify({
       token: user.token, refresh: user.refresh, sessionId: 'finance-repayment-recovery-test',
       profile: { id: user.id, username: user.username, identity_type: 'platform',
         grants: [{ role: 'FINANCE', scope_slug: 'shenglang' }], capabilities: ['PLATFORM_PASS_REPAYMENT_V1'] },

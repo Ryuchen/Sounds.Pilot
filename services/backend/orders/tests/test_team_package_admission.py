@@ -90,7 +90,7 @@ class TeamPackageAdmissionTest(APITestCase):
         self.auth(self.accounts[1])
         self.assertEqual(self.client.post(f'/api/orders/orders/{order.pk}/applications/{row.pk}/action/', {'action':'WITHDRAW'}).data['code'],0)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_double_rejects_single_application_and_direct_single_grab(self):
         order = self.order(self.double, escort_mode='DOUBLE')
@@ -113,7 +113,7 @@ class TeamPackageAdmissionTest(APITestCase):
         self.assertFalse(OrderSerializer(order).data['can_team_apply'])
         self.assertEqual(self.apply(order,2,self.accounts[1]).data['code'],400)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_original_double_snapshot_does_not_downgrade_when_catalog_changes(self):
         order = self.order(self.double)
@@ -122,7 +122,7 @@ class TeamPackageAdmissionTest(APITestCase):
         self.double.save(update_fields=['billing_provider_count', 'fulfillment_provider_count'])
         self.assertEqual(OrderSerializer(order).data['required_team_size'],2)
         self.assertTrue(OrderSerializer(order).data['can_team_apply'])
-        media = self.enterContext(TemporaryDirectory(prefix='xa-package-audition-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-package-audition-'))
         self.enterContext(override_settings(MEDIA_ROOT=media))
         self.auth(self.accounts[0])
         uploaded = self.client.post('/api/users/recordings/', {'audio': audio_file(), 'title': '原双陪试音',
@@ -165,7 +165,7 @@ class TeamPackageAdmissionTest(APITestCase):
         self.assertFalse(Transaction.objects.exists())
         self.assertEqual(Wallet.objects.get(user=self.boss).balance,100000)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_both_single_assignment_routes_reject_original_double_package(self):
         order = self.order(self.double)
@@ -180,7 +180,7 @@ class TeamPackageAdmissionTest(APITestCase):
                 self.assertIn('抢单池自动分发', response.data['msg'])
                 self.assertFalse(order.providers.exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
     def test_double_self_quote_and_create_keep_two_seats_with_per_person_or_total_price(self):
         with patch('orders.views._schedule_auto_cancel'):

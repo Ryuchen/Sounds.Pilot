@@ -81,7 +81,7 @@ def _challenge(account, *, _protect_existing=False):
                     and account.account_type == ClubAccount.AccountType.PROVIDER))
         if not guarded or binding.business_cycle == account.business_cycle:
             raise ValidationError('此账号已绑定KOOK')
-    token='XA'+secrets.token_hex(8).upper()
+    token='PILOT'+secrets.token_hex(8).upper()
     KookBindingChallenge.objects.update_or_create(account=account, defaults={
         'code_hash':hashlib.sha256(token.encode()).hexdigest(), 'expires_at':timezone.now()+timedelta(minutes=10),
         'business_cycle':account.business_cycle})
@@ -496,7 +496,7 @@ def process_event(event, now=None, *, expected_revision=None):
     user_id = str(body.get('user_id', '')) if is_voice else str(event.get('author_id', ''))
     bindings = list(KookBinding.objects.filter(user_id=user_id).select_related('account')) if user_id else []
     content = str(event.get('content', '')).strip()
-    match = re.fullmatch(r'绑定\s+(XA[0-9A-F]{16})', content, re.I)
+    match = re.fullmatch(r'绑定\s+(PILOT[0-9A-F]{16})', content, re.I)
     challenges = (list(KookBindingChallenge.objects.filter(
         code_hash=hashlib.sha256(match[1].upper().encode()).hexdigest()).select_related('account')) if match else [])
     targets = [('binding', item) for item in bindings] + [('challenge', item) for item in challenges]
@@ -569,7 +569,7 @@ def _process_event(event, now=None, *, _provider_snapshot=None, expected_revisio
         binding.event_at=timestamp;binding.save()
         return True
     content=str(event.get('content','')).strip()
-    match=re.fullmatch(r'绑定\s+(XA[0-9A-F]{16})',content,re.I)
+    match=re.fullmatch(r'绑定\s+(PILOT[0-9A-F]{16})',content,re.I)
     if match:
         proof=KookBindingChallenge.objects.select_for_update().select_related('account').filter(
             code_hash=hashlib.sha256(match[1].upper().encode()).hexdigest(),expires_at__gte=now).first()

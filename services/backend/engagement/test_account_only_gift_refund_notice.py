@@ -17,7 +17,7 @@ from wallet.models import Wallet
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class AccountOnlyGiftRefundNoticeTest(LiveServerTestCase):
     def test_full_gift_refund_preserves_rights_for_account_without_legacy_mapping(self):
-        media = TemporaryDirectory(prefix='xa-gift-notice-')
+        media = TemporaryDirectory(prefix='pilot-gift-notice-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, provider, other = make_user(), make_provider(is_verified=True, deposit_mode='CASH'), make_user()

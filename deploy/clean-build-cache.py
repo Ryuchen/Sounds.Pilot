@@ -1,4 +1,4 @@
-"""Reclaim old XA build caches without stopping services. Preview unless --apply."""
+"""Reclaim old Pilot build caches without stopping services. Preview unless --apply."""
 import argparse
 import inspect
 import json
@@ -9,8 +9,8 @@ import sys
 import time
 
 ROOT = Path.cwd().resolve()
-CONTEXT = 'colima-xa-local'
-PROJECT = 'xa-docker-local'
+CONTEXT = 'colima-pilot-local'
+PROJECT = 'pilot-docker-local'
 MODULES = {'node_modules': '', 'admin_modules': 'admin', 'boss_modules': 'boss',
            'provider_modules': 'provider', 'shared_modules': 'shared'}
 AGE_HOURS = 168
@@ -84,25 +84,25 @@ def main():
     if (run('git', 'rev-parse', '--show-toplevel') != str(ROOT) or
             not (ROOT / 'deploy/docker-local/compose.yml').is_file() or
             run('git', 'remote', 'get-url', 'origin') not in
-            {'https://github.com/Ryuchen/XA.git', 'git@github.com:Ryuchen/XA.git'}):
-        raise ValueError('Run from the XA checkout')
+            {'https://github.com/Ryuchen/Sounds.Pilot.git', 'git@github.com:Ryuchen/Sounds.Pilot.git'}):
+        raise ValueError('Run from the Pilot checkout')
     local_caches(args.apply)
     if not shutil.which('docker') or CONTEXT not in run('docker', 'context', 'ls', '--format', '{{.Name}}').splitlines():
-        print('XA Docker context absent. Skipping Docker.')
+        print('Pilot Docker context absent. Skipping Docker.')
         return
     endpoint = docker('context', 'inspect', CONTEXT, '--format', '{{.Endpoints.docker.Host}}')
-    socket = Path.home() / '.colima/xa-local/docker.sock'
+    socket = Path.home() / '.colima/pilot-local/docker.sock'
     if endpoint != 'unix://' + str(socket):
         raise ValueError('Unexpected Docker endpoint')
     if not socket.is_socket():
-        print('XA VM stopped. Skipping Docker.')
+        print('Pilot VM stopped. Skipping Docker.')
         return
     if docker('info', '--format', '{{.Name}}') != CONTEXT:
         raise ValueError('Unexpected Docker engine')
     owners = docker('ps', '-a', '--filter', f'label=com.docker.compose.project={PROJECT}',
                     '--format', '{{.Label "com.docker.compose.project.working_dir"}}')
     if set(owners.splitlines()) - {''} != {str(ROOT / 'deploy/docker-local')}:
-        raise ValueError('Cannot confirm XA compose owner')
+        raise ValueError('Cannot confirm Pilot compose owner')
     volume_caches(args.apply)
     builder = docker('buildx', 'inspect', CONTEXT)
     fields = {line.split(':', 1)[0]: line.split(':', 1)[1].strip()

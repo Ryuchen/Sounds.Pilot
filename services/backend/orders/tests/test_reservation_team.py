@@ -220,7 +220,7 @@ class TeamReservationDomainTest(ReservationApiTestBase):
         }, format='json')
         self.assertEqual(result.data['code'], 0, result.data)
         order = Order.objects.get(pk=result.data['data']['order']['id'])
-        with TemporaryDirectory(prefix='xa-team-preview-') as folder, override_settings(MEDIA_ROOT=folder):
+        with TemporaryDirectory(prefix='pilot-team-preview-') as folder, override_settings(MEDIA_ROOT=folder):
             for member in self.members[:2]:
                 client = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(member)[0])
                 started = client.post(f'/api/orders/orders/{order.pk}/start/',
@@ -340,7 +340,7 @@ class TeamReservationDomainTest(ReservationApiTestBase):
                 confirm_dual_hourly_seat(order.pk, 1, actor=party, actual_seconds=3900)
         ready = prepare_dual_hourly_seat_refund(order.pk, 1)
         self.assertFalse(has_posted_return(order))
-        with TemporaryDirectory(prefix='xa-team-unaffected-') as folder, override_settings(MEDIA_ROOT=folder):
+        with TemporaryDirectory(prefix='pilot-team-unaffected-') as folder, override_settings(MEDIA_ROOT=folder):
             client = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(unaffected)[0])
             result = client.post(f'/api/orders/orders/{order.pk}/complete/',
                                  {'completion_image': screenshot()}, format='multipart')
@@ -519,7 +519,7 @@ class TeamReservationDomainTest(ReservationApiTestBase):
             buffer = BytesIO()
             Image.new('RGB', (2, 2), 'white').save(buffer, format='PNG')
             return SimpleUploadedFile('proof.png', buffer.getvalue(), content_type='image/png')
-        with TemporaryDirectory(prefix='xa-reservation-team-') as folder, override_settings(MEDIA_ROOT=folder):
+        with TemporaryDirectory(prefix='pilot-reservation-team-') as folder, override_settings(MEDIA_ROOT=folder):
             for index, account in enumerate(self.members[:2]):
                 client = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
                 response = client.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': evidence()}, format='multipart')

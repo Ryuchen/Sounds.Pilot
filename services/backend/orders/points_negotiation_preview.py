@@ -20,6 +20,7 @@ from wallet.models import Transaction
 from common.canonical_json import digest
 from .models import (AfterSale, Order, OrderPointsFundingAllocation, OrderPointsSettlement, OrderProvider,
                      PointsNegotiationTerms)
+from .payment_calculation import distribute, historical_referral
 from .points_checkout_test import require_isolated_checkout, settlement_enabled
 from .points_funding_allocation import PointsFundingAllocationError, plan_release
 from .points_funding_evidence import verify_order_funding
@@ -214,11 +215,10 @@ def funding_after_refund(*, principal_units, gift_units, compensation_units,
     net_coin = principal + gift + compensation
     income = provider_income_units - pending_deduction_units
     inviter_base = net_coin
-    inviter = inviter_base * inviter_rate // 100
-    cash_margin = principal + provider_external_units - income - inviter - rounding_reserved_units
-    required = max(-cash_margin, 0)
-    store = max(cash_margin, 0) + rounding_reserved_units
-    release, remaining = max(allocated_units - required, 0), max(required - allocated_units, 0)
+    inviter = historical_referral(inviter_base, inviter_rate)
+    cash = distribute(principal=principal, income=income, referral=inviter, recovered=provider_external_units,
+                      allocated=allocated_units, reserved=rounding_reserved_units)
+    required, store, release, remaining = cash.required, cash.shop, cash.release, cash.remaining
     if principal + provider_external_units + required != income + inviter + store:
         raise ValidationError('退款后资金不守恒')
     return RefundedFunding(net_coin, principal, gift, compensation, income, provider_external_units,

@@ -75,7 +75,7 @@ async function smsLogin(page, username, password, phone) {
     await rootSession.page.getByRole('heading', { name: '平台提现审核' }).waitFor();
     await rootSession.page.getByText('声浪电竞', { exact: true }).first().waitFor();
     await rootSession.page.getByText('兴安电竞', { exact: true }).first().waitFor();
-    const token = await rootSession.page.evaluate(() => JSON.parse(sessionStorage.getItem('xa:fronted:platform:session:v1')).token);
+    const token = await rootSession.page.evaluate(() => JSON.parse(sessionStorage.getItem('pilot:fronted:platform:session:v1')).token);
     const crossing = await rootSession.context.request.get('http://admin.esports.club/api/admin/auth/profile', { headers: { Authorization: `Bearer ${token}` } });
     assert.equal(crossing.status(), 401);
 
@@ -131,7 +131,7 @@ async function smsLogin(page, username, password, phone) {
     await shortfalls.getByRole('button', { name: '查看明细' }).click();
     await shortfalls.getByRole('heading', { name: '兴安电竞 · 退款缺口明细' }).waitFor();
     assert.equal(await financeSession.page.getByRole('heading', { name: '平台人员' }).count(), 0);
-    const financeToken = await financeSession.page.evaluate(() => JSON.parse(sessionStorage.getItem('xa:fronted:platform:session:v1')).token);
+    const financeToken = await financeSession.page.evaluate(() => JSON.parse(sessionStorage.getItem('pilot:fronted:platform:session:v1')).token);
     const denied = await financeSession.context.request.get('http://admin.esports.club/api/admin/platform/accounts', { headers: { Authorization: `Bearer ${financeToken}` } });
     assert.equal(denied.status(), 403);
     const otherStore = await financeSession.context.request.get('http://admin.esports.club/api/admin/platform/pass-refund-shortfalls/shenglang', { headers: { Authorization: `Bearer ${financeToken}` } });

@@ -45,9 +45,9 @@ class PayrollEventBarrierMySQLTest(TransactionTestCase):
     def setUp(self):
         require_disposable_mysql(connection)
         other = connections['store_b'].settings_dict
-        if (connections['store_b'].vendor != 'mysql' or not other['NAME'].startswith('test_xa_test_')
+        if (connections['store_b'].vendor != 'mysql' or not other['NAME'].startswith('test_pilot_test_')
                 or other['NAME'] == connection.settings_dict['NAME']
-                or not other['USER'].startswith('xa_test') or other['HOST'] not in ('127.0.0.1', 'localhost', 'db')):
+                or not other['USER'].startswith('pilot_test') or other['HOST'] not in ('127.0.0.1', 'localhost', 'db')):
             self.fail('Second store must be an independent disposable MySQL test schema')
         self.a = SimpleNamespace(database_alias='default')
         self.b = SimpleNamespace(database_alias='store_b')

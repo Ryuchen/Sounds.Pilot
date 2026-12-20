@@ -1,20 +1,22 @@
+name: pilot-dev
+
 # 后端公共环境：Web / worker / beat 共享同一套变量与镜像。
 # 使用 x- 扩展字段作锚点，compose 不会把它当真实服务启动。
 # 数据库与 Redis 主机名指向 compose 服务名，走容器内网。
 x-backend: &backend
   build:
     context: ../../services/backend
-  image: xa-backend:dev
+  image: pilot-backend:dev
   environment:
-    XA_STORE_DATABASES: ${XA_STORE_DATABASES:-}
-    XA_STORE_INTEGRATIONS: ${XA_STORE_INTEGRATIONS:-}
+    PILOT_STORE_DATABASES: ${PILOT_STORE_DATABASES:-}
+    PILOT_STORE_INTEGRATIONS: ${PILOT_STORE_INTEGRATIONS:-}
     DJANGO_DEBUG: ${DJANGO_DEBUG:-true}
-    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-xa-local-development-key-change-before-production}
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-pilot-local-development-key-change-before-production}
     DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-*}
     CORS_ALLOW_ALL_ORIGINS: ${CORS_ALLOW_ALL_ORIGINS:-true}
-    MYSQL_DATABASE: ${MYSQL_DATABASE:-xa_db}
+    MYSQL_DATABASE: ${MYSQL_DATABASE:-pilot_db}
     MYSQL_USER: ${MYSQL_USER:-root}
-    MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-xa_dev_password}
+    MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-pilot_dev_password}
     MYSQL_HOST: db
     MYSQL_PORT: 3306
     REDIS_HOST: redis
@@ -57,10 +59,10 @@ x-backend: &backend
 services:
   db:
     image: mysql:8.0
-    container_name: xa_django_mysql
+    container_name: pilot_django_mysql
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-xa_dev_password}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-xa_db}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-pilot_dev_password}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pilot_db}
     ports:
       - "3306:3306"
     volumes:
@@ -74,7 +76,7 @@ services:
 
   redis:
     image: redis:alpine
-    container_name: xa_django_redis
+    container_name: pilot_django_redis
     ports:
       - "6379:6379"
     healthcheck:
@@ -86,7 +88,7 @@ services:
   # 初始化任务：Web / worker 启动前完成迁移并收集 Admin 静态资源。
   migrate:
     <<: *backend
-    container_name: xa_backend_migrate
+    container_name: pilot_backend_migrate
     command: sh -c "python manage.py migrate_stores && python manage.py collectstatic --noinput"
     restart: "no"
     depends_on:
@@ -97,7 +99,7 @@ services:
 
   web:
     <<: *backend
-    container_name: xa_backend_web
+    container_name: pilot_backend_web
     command: python -m config.serve -b 0.0.0.0 -p 8000 config.asgi:application
     ports:
       - "8000:8000"
@@ -111,7 +113,7 @@ services:
 
   celery-worker:
     <<: *backend
-    container_name: xa_backend_worker
+    container_name: pilot_backend_worker
     command: celery -A config worker -l info
     depends_on:
       redis:
@@ -121,7 +123,7 @@ services:
 
   celery-beat:
     <<: *backend
-    container_name: xa_backend_beat
+    container_name: pilot_backend_beat
     command: celery -A config beat -l info
     depends_on:
       redis:

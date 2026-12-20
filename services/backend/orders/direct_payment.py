@@ -85,9 +85,9 @@ def _require_test_domain():
     isolated_sqlite = (engine == 'django.db.backends.sqlite3' and name in (
         ':memory:', 'file:memorydb_default?mode=memory&cache=shared'))
     isolated_mysql = (engine == 'django.db.backends.mysql'
-        and isinstance(name, str) and re.fullmatch(r'test_xa_test_[A-Za-z0-9_]+', name)
+        and isinstance(name, str) and re.fullmatch(r'test_pilot_test_[A-Za-z0-9_]+', name)
         and database.get('HOST') in ('127.0.0.1', 'localhost', '::1')
-        and isinstance(database.get('USER'), str) and database['USER'].startswith('xa_test'))
+        and isinstance(database.get('USER'), str) and database['USER'].startswith('pilot_test'))
     if (getattr(settings, 'WECHAT_DIRECT_DOMAIN_TESTING', False) is not True
             or module not in ('config.test_settings', 'config.migration_test_settings', 'config.mysql_test_settings')
             or not (isolated_sqlite or isolated_mysql)):
@@ -196,7 +196,7 @@ def prepare_direct_order(request, *, appid, mchid):
         )
         intent = DirectPaymentIntent.objects.create(
             order=order, account=account, client_request_id=request_id,
-            request_fingerprint=fingerprint, merchant_order_no='XA' + uuid.uuid4().hex[:30],
+            request_fingerprint=fingerprint, merchant_order_no='PILOT' + uuid.uuid4().hex[:27],
             appid=appid, mchid=mchid, openid=account.openid, amount_fen=quote.total_fen,
         )
         DirectPaymentQuote.objects.create(intent=intent, **snapshot_values(quote))

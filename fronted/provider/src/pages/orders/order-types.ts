@@ -1,4 +1,4 @@
-import type { CoinUnitsPerCoin } from "@xa/shared"
+import type { CoinUnitsPerCoin } from "@pilot/shared"
 
 export type Application = {
   id: number

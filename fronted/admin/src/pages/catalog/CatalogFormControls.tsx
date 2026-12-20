@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from "@/components/ui/icons"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Switch } from "@/components/ui/switch"
 import { Status, type Row } from "@/components/business"
 import { request } from "@/api/request"

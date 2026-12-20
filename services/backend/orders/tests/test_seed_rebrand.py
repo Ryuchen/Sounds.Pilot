@@ -1,7 +1,7 @@
 """New seed labels and compatibility with existing, unmodified records.
 
 These commands create data and one of them deletes demo-prefixed users. Run this
-module only in an explicitly guarded disposable xa_test MySQL database.
+module only in an explicitly guarded disposable pilot_test MySQL database.
 """
 import io
 from tempfile import TemporaryDirectory
@@ -29,7 +29,7 @@ class SeedRebrandTest(TestCase):
         call_command('seed_stage_test_data', customers=1, providers=1, stdout=io.StringIO())
 
     def seed_engagement(self):
-        # The command normally admits only the persistent xa_verify database.
+        # The command normally admits only the persistent pilot_verify database.
         # Override that guard only after verifying this is the isolated test DB.
         with patch('orders.management.commands.seed_club_catalog.validate_import_database'):
             call_command('seed_club_engagement', apply=True, stdout=io.StringIO())

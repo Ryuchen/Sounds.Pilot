@@ -6,7 +6,7 @@ import {
   useCurrentStore,
   useRealtime,
   useSession,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { Link, useSearchParams } from "react-router"
@@ -256,7 +256,7 @@ export function OrdersPage() {
         </Button>
       </PageHeader>
       <Notice>{notice}</Notice>
-      <div className="xa-role-scope">
+      <div className="pilot-role-scope">
         <strong>本人接单与履约</strong>
         <span>客服派单与公开接单统一追踪 · 提交报名后等待分配结果</span>
       </div>

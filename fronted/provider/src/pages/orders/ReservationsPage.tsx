@@ -10,7 +10,7 @@ import {
   type ReservationRequestAction,
   type ReservationRequestIntent,
   type ReservationRequestSnapshot,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { ArrowLeft, CalendarClock, ChevronRight } from "lucide-react"
 import { useMemo, useState } from "react"
 import { Link, useSearchParams } from "react-router"

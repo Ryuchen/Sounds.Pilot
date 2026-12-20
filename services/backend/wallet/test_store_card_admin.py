@@ -38,7 +38,7 @@ BANK = FUNDING + 'bank-entries/'
 VERIFY = BANK + 'verify/'
 VERIFY_REVERSAL = BANK + 'verify-reversal/'
 POST = FUNDING + 'post/'
-API_TRADE = 'XA-PC01-API-ORIGINAL'
+API_TRADE = 'PILOT-PC01-API-ORIGINAL'
 
 
 @store_card_test_settings
@@ -135,7 +135,7 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
     def test_large_bank_evidence_serves_original_bytes_with_current_staff_access(self):
         staff = self.fixture()
         other = self.fixture(self.make_store('xinan', 'store_b'))
-        order = self.prepare(staff, 'XA-API-LARGE-EVIDENCE')
+        order = self.prepare(staff, 'PILOT-API-LARGE-EVIDENCE')
         image = BytesIO()
         Image.frombytes('RGB', (384, 384), Random(3).randbytes(384 * 384 * 3)).save(image, 'PNG')
         raw = image.getvalue()
@@ -178,7 +178,7 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
 
     def test_staff_api_opens_and_renews_from_independent_verified_receipts_once(self):
         staff = self.fixture()
-        order = self.prepare(staff, 'XA-API-OPEN-ORDER')
+        order = self.prepare(staff, 'PILOT-API-OPEN-ORDER')
         self.assertEqual(self.response_data(staff.reviewer.get(ORDERS, {'order_no': order['order_no']})), order)
         entry = self.register(staff, order)
         self.assertEqual((entry['recorded_by_id'], entry['recorded_cycle']),
@@ -218,8 +218,8 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
         current = self.response_data(staff.reviewer.get(BANK, {'trade_no': API_TRADE}))
         self.assertEqual(current['verification']['credit_id'], first['id'])
 
-        renewal = self.prepare(staff, 'XA-API-RENEWAL-ORDER', 14_333, card_id=first['card_id'])
-        renewal_entry = self.register(staff, renewal, 'XA-PC01-API-RENEWAL')
+        renewal = self.prepare(staff, 'PILOT-API-RENEWAL-ORDER', 14_333, card_id=first['card_id'])
+        renewal_entry = self.register(staff, renewal, 'PILOT-PC01-API-RENEWAL')
         renewal_proof = self.confirm(staff, renewal, renewal_entry)
         conflict = staff.reviewer.post(POST, self.post_fields(renewal_proof, 'api-open-request'), format='json')
         self.assertEqual(conflict.status_code, 409, conflict.content)
@@ -289,13 +289,13 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
     def test_same_original_number_and_evidence_are_scoped_by_store_token(self):
         first = self.fixture()
         second = self.fixture(self.make_store('xinan', 'store_b'))
-        first_order = self.prepare(first, 'XA-API-SAME-ORDER')
+        first_order = self.prepare(first, 'PILOT-API-SAME-ORDER')
         first_entry = self.register(first, first_order)
         self.assertEqual(second.reviewer.get(BANK, {'trade_no': API_TRADE}).status_code, 404)
         wrong_scope = first.reviewer.get(BANK, {'trade_no': API_TRADE}, HTTP_X_STORE_SLUG=second.store.slug)
         self.assertEqual(wrong_scope.status_code, 400, wrong_scope.content)
         self.assertNotEqual(self.evidence_response(first_entry['proof_image_url'], host='xa.esports.club').status_code, 200)
-        second_order = self.prepare(second, 'XA-API-SAME-ORDER')
+        second_order = self.prepare(second, 'PILOT-API-SAME-ORDER')
         second_entry = self.register(second, second_order)
         self.assertEqual((first_entry['id'], first_order['id'], first_order['boss_id']),
                          (second_entry['id'], second_order['id'], second_order['boss_id']))
@@ -318,14 +318,14 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
                 WalletBookWriteGate.objects.get_or_create(pk=1)
         self.enterContext(self.settings(WALLET_BOOK_WRITE_GATE_ENABLED=True))
 
-        opening = self.prepare(paused, 'XA-API-PAUSE-ORIGINAL')
+        opening = self.prepare(paused, 'PILOT-API-PAUSE-ORIGINAL')
         opening_proof = self.confirm(paused, opening, self.register(paused, opening))
         original = self.response_data(paused.reviewer.post(
             POST, self.post_fields(opening_proof, 'api-pause-opening'), format='json',
         ))
-        renewal = self.prepare(paused, 'XA-API-PAUSE-RENEWAL', 14_333, card_id=original['card_id'])
+        renewal = self.prepare(paused, 'PILOT-API-PAUSE-RENEWAL', 14_333, card_id=original['card_id'])
         other_order = self.prepare(other, renewal['order_no'])
-        trade_no, request_id = 'XA-PC01-API-PAUSED-TRADE', 'api-pause-credit'
+        trade_no, request_id = 'PILOT-PC01-API-PAUSED-TRADE', 'api-pause-credit'
         pause_id = 'pc01-bank-api-wallet-pause'
         with store_context(paused.store):
             self.assertTrue(pause_wallet_writes(pause_id))
@@ -373,10 +373,10 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
 
     def test_reversal_and_wallet_first_claim_block_posting(self):
         staff = self.fixture()
-        order = self.prepare(staff, 'XA-API-REVERSAL-ORDER')
+        order = self.prepare(staff, 'PILOT-API-REVERSAL-ORDER')
         entry = self.register(staff, order)
         proof = self.confirm(staff, order, entry)
-        reverse = self.response_data(staff.finance.post(BANK, self.bank_fields(staff, 'XA-API-REVERSAL') | {
+        reverse = self.response_data(staff.finance.post(BANK, self.bank_fields(staff, 'PILOT-API-REVERSAL') | {
             'reverses_trade_no': API_TRADE, 'settled_at': timezone.now().isoformat(), 'proof_image': proof_image('navy'),
         }, format='multipart'))
         self.assertEqual((reverse['settlement'], reverse['version'], reverse['reverses_trade_no']),
@@ -392,8 +392,8 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
                           original['verification']['status'], original['verification']['receipt_version']),
                          (OPENING_FEN, OPENING_FEN, 'REVERSED', 3))
 
-        second = self.prepare(staff, 'XA-API-WALLET-COLLISION')
-        second_entry = self.register(staff, second, 'XA-API-WALLET-COLLISION')
+        second = self.prepare(staff, 'PILOT-API-WALLET-COLLISION')
+        second_entry = self.register(staff, second, 'PILOT-API-WALLET-COLLISION')
         second_proof = self.confirm(staff, second, second_entry)
         with store_context(staff.store), transaction.atomic():
             self.assertTrue(claim_store_receipt(second_entry['trade_no'], purpose=StoreReceiptClaim.Purpose.WALLET))
@@ -411,7 +411,7 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
         saved_models = (StoreCardBankEntry, StoreCardPurchaseOrder, StoreCardCashProof, *money_models)
         for kind in ('OPENING', 'RENEWAL'):
             with self.subTest(reversed_credit=kind):
-                number = f'XA-API-HOLD-{kind}'
+                number = f'PILOT-API-HOLD-{kind}'
                 opened = self.post_bank_payment(staff, number + '-OPEN')
                 card_id = opened['card_id']
                 reversed_credit = opened
@@ -470,8 +470,8 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
 
         first = self.fixture()
         second = self.fixture(self.make_store('xinan', 'store_b'))
-        opening_no = 'XA-PC01-CREDIT-REPLAY-OPEN'
-        renewal_no = 'XA-PC01-CREDIT-REPLAY-RENEW'
+        opening_no = 'PILOT-PC01-CREDIT-REPLAY-OPEN'
+        renewal_no = 'PILOT-PC01-CREDIT-REPLAY-RENEW'
         receipts = []
         for staff, renewal_fen in ((first, 14_333), (second, 16_000)):
             opened = self.post_bank_payment(staff, opening_no)
@@ -488,7 +488,7 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
                 request = self.post_fields(original | {'policy_version': 1}, original['client_request_id'])
                 reversal_fen = original['paid_fen'] if target == 0 else 100
                 reversal = self.response_data(staff.finance.post(BANK, self.bank_fields(
-                    staff, 'XA-PC01-POSTED-REVERSAL', reversal_fen,
+                    staff, 'PILOT-PC01-POSTED-REVERSAL', reversal_fen,
                 ) | {'reverses_trade_no': original['trade_no'], 'proof_image': proof_image('navy')},
                     format='multipart'))
                 with store_context(staff.store):
@@ -512,12 +512,12 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
                                       risk['verification']['credit_id'], risk['verification']['receipt_version']),
                                      (reversal_fen, reversal_fen if checked else 0, original['id'],
                                       3 if checked and target == 0 else 2))
-                blocked = staff.reviewer.post(ORDERS, self.order_fields(staff, 'XA-PC01-DURING-HOLD', 10_000,
+                blocked = staff.reviewer.post(ORDERS, self.order_fields(staff, 'PILOT-PC01-DURING-HOLD', 10_000,
                                                                       card_id=card_id), format='json')
                 self.assertEqual(blocked.status_code, 409, blocked.content)
                 for changed in ({'receipt_version': request['receipt_version'] + 1}, {'policy_version': 2},
                                 {'trade_no': original_receipts[1 - target]['trade_no']},
-                                {'client_request_id': 'xa-pc01-new-credit-during-hold'}):
+                                {'client_request_id': 'pilot-pc01-new-credit-during-hold'}):
                     resp = staff.reviewer.post(POST, request | changed, format='json')
                     self.assertEqual(resp.status_code, 409, resp.content)
                 wrong_actor = alternate_client.post(POST, request, format='json')
@@ -546,15 +546,15 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
 
         first = self.fixture()
         other = self.fixture(self.make_store('xinan', 'store_b'))
-        opening_no = 'XA-PC01-OPENING-BINDING'
+        opening_no = 'PILOT-PC01-OPENING-BINDING'
         original = self.post_bank_payment(first, opening_no)
-        neighbor = self.post_bank_payment(first, 'XA-PC01-OPENING-NEIGHBOR')
+        neighbor = self.post_bank_payment(first, 'PILOT-PC01-OPENING-NEIGHBOR')
         other_original = self.post_bank_payment(other, opening_no)
         for field in ('id', 'card_id', 'receipt_id', 'trade_no', 'client_request_id'):
             self.assertEqual(original[field], other_original[field])
         request = self.post_fields(original | {'policy_version': 1}, original['client_request_id'])
         reversal = self.response_data(first.finance.post(BANK, self.bank_fields(
-            first, 'XA-PC01-OPENING-BINDING-REVERSAL', original['paid_fen'],
+            first, 'PILOT-PC01-OPENING-BINDING-REVERSAL', original['paid_fen'],
         ) | {'reverses_trade_no': original['trade_no'], 'proof_image': proof_image('navy')},
             format='multipart'))
         self.response_data(first.reviewer.post(VERIFY_REVERSAL, self.confirmation(reversal) |
@@ -579,13 +579,13 @@ class StoreCardBankAPITest(StoreCardIssuanceFixtures, TransactionTestCase):
                 receipt.update(card_id=original['card_id'])
         self.assertEqual(self.response_data(first.reviewer.post(POST, request, format='json')), original)
         blocked = first.reviewer.post(ORDERS, self.order_fields(
-            first, 'XA-PC01-OPENING-BINDING-HELD', 10_000, card_id=original['card_id'],
+            first, 'PILOT-PC01-OPENING-BINDING-HELD', 10_000, card_id=original['card_id'],
         ), format='json')
         self.assertEqual(blocked.status_code, 409, blocked.content)
 
     def test_failed_http_post_rolls_back_and_the_same_request_can_retry(self):
         staff = self.fixture()
-        order = self.prepare(staff, 'XA-API-RETRY-ORDER')
+        order = self.prepare(staff, 'PILOT-API-RETRY-ORDER')
         proof = self.confirm(staff, order, self.register(staff, order))
         fields = self.post_fields(proof, 'api-commit-retry')
         staff.reviewer.raise_request_exception = False

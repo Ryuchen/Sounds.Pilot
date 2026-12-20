@@ -92,7 +92,7 @@ class GiftSourceWorkflowTest(APITestCase):
         node = shutil.which('node')
         if node:
             repo = Path(settings.BASE_DIR).parent.parent
-            env = {**os.environ, 'XA_REAL_GIFT_WALLET_JSON': json.dumps(data, ensure_ascii=False)}
+            env = {**os.environ, 'PILOT_REAL_GIFT_WALLET_JSON': json.dumps(data, ensure_ascii=False)}
             result = subprocess.run([node, '--test', '--test-name-pattern', 'renders actual gift source wallet response',
                 str(repo / 'scripts/fronted-wallet-contracts.test.mjs')], cwd=repo, env=env,
                 text=True, encoding='utf-8', capture_output=True, timeout=45)

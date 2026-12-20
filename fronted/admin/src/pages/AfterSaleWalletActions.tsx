@@ -1,12 +1,12 @@
 import { useId, useState } from "react"
-import { HUNDREDTH_COIN_UNIT, parseCoinAmount } from "@xa/shared"
+import { HUNDREDTH_COIN_UNIT, parseCoinAmount } from "@pilot/shared"
 import { MutationDialog, useLoad, type Row } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Textarea } from "@/components/ui/textarea"
 import { request, requestId } from "@/api/request"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { pendingReviews, storeReviewKey, trackReview } from "@/lib/reviews"
 import { toast } from "sonner"
 
@@ -120,7 +120,7 @@ function AfterSaleWalletDialog({ mode, order, ticket, close }: { mode: Mode; ord
     {!!history.data?.length && <ul className="space-y-2 text-sm" aria-label="处理记录">
       {history.data.map(row => <li key={row.id} className="rounded-md border p-2">
         {label(row.provider_account_id)} · {"active" in row ? (row.active ? "提现受限" : "本轮限制已解除")
-          : `${amountToXaCoin(row.amount, HUNDREDTH_COIN_UNIT)} · ${adjustmentStates[row.status] || "状态待核对"}`}
+          : `${amountToPilotCoin(row.amount, HUNDREDTH_COIN_UNIT)} · ${adjustmentStates[row.status] || "状态待核对"}`}
         {"adjustment_transaction_id" in row && row.adjustment_transaction_id && <p>调账流水 #{row.adjustment_transaction_id}</p>}
       </li>)}
     </ul>}

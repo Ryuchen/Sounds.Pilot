@@ -1,4 +1,4 @@
-import { parseRmbFen } from "@xa/money"
+import { parseRmbFen } from "@pilot/money"
 
 export type RechargeAttempt = { client_request_id: string; amount_fen: number; id?: number }
 export type RechargeStatus = "PAYABLE" | "PENDING" | "UNSUBMITTED" | "UNPAID" | "RETRYABLE"

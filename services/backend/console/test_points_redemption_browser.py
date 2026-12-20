@@ -11,7 +11,7 @@ from orders.points_redemption_config import current_rules
 from orders.tests.factories import make_console_user
 
 
-@skipUnless(os.environ.get('XA_POINTS_CONFIG_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_POINTS_CONFIG_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class PointsConfigBrowserTest(LiveServerTestCase):
     def test_editor_saves_decimal_terms_and_viewer_cannot_edit(self):

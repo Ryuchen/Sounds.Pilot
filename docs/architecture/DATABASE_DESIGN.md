@@ -1,4 +1,4 @@
-# XA 企业级数据库设计规范
+# 领航（Pilot）企业级数据库设计规范
 
 最后更新：2026-11-04（门店隔离补充；后文保留既有表设计规则）
 
@@ -8,7 +8,7 @@ ORM：Django 6
 
 门店使用独立业务库，不给所有历史表强行追加 `tenant_id`。默认库包含原门店业务以及中央 `stores_store` / `stores_storeplatformgrant`；新增门店库保存同一套业务表，不创建中央目录。中央授权以默认库业务账户ID显式关联，其他门店即使账户ID相同也不获权。跨库不建立业务外键，账户、钱包、订单和幂等键均在门店内唯一；引用业务记录时必须同时明确门店上下文。
 
-所有业务ORM由 `StoreRouter` 路由，事务、提交回调和原始SQL使用 `stores.db`；新增业务代码不可只路由查询而继续在默认库开启资金事务。历史迁移也在目标数据库上下文执行，发布使用 `migrate_stores` 升级全部已初始化门店。平台登记状态、物理库独占检查、初始化及备份规则见[门店说明](../ops/records/multitenancy-20261104.md)。
+所有业务ORM由 `StoreRouter` 路由，事务、提交回调和原始SQL使用 `stores.db`；新增业务代码不可只路由查询而继续在默认库开启资金事务。历史迁移也在目标数据库上下文执行，发布使用 `migrate_stores` 升级全部已初始化门店。平台登记状态、物理库独占检查、初始化及备份规则见[门店说明](../ops/records/门店与经营.md#multitenancy-20261104)。
 
 ## 1. 设计目标
 
@@ -81,42 +81,6 @@ ORM：Django 6
 
 不要为每个字段机械建索引。上线后应结合慢查询日志和 `EXPLAIN ANALYZE` 调整；删除索引前先确认没有外键依赖和查询回退。
 
-## 5. 本次迁移
+## 迁移与验收
 
-本次结构升级由以下迁移组成：
-
-- `chat.0003`
-- `club_accounts.0002`
-- `coupons.0005`
-- `orders.0023`
-- `site_messages.0003`
-- `users.0026`
-- `wallet.0018`
-
-`wallet.0018` 会先把历史提现记录的 `actual_amount` 回填为
-`amount - tax_amount`，再启用金额守恒约束。
-
-## 6. 发布流程
-
-```bash
-cd services/backend
-python manage.py check
-python manage.py makemigrations --check --dry-run
-python manage.py migrate --plan
-python manage.py migrate
-python manage.py verify_business_account_relations
-python manage.py test --settings=config.test_settings
-```
-
-生产发布前应完成实例级备份并验证恢复流程。对于大表新增索引，应在影子库测量锁表时间；超过可接受窗口时改用 MySQL 在线 DDL 或专用在线变更工具。
-
-## 7. 后续演进
-
-当前保留旧用户外键是兼容策略，不是最终形态。待所有调用方切换到
-`ClubAccount` 且完成持续数据对账后，再分阶段执行：
-
-1. 将新账户外键补齐为非空；
-2. 停止双写并移除旧账户查询回退；
-3. 将交易历史中的旧账户外键改为 `SET_NULL` 或归档快照；
-4. 删除旧账户侧重复唯一约束与字段；
-5. 对订单、流水和审计日志按时间评估分区与冷热归档。
+所有结构变更使用 Django 迁移。逐店验证空库、已初始化库及失败重试，发布前备份并验证恢复。大表索引先在影子库验证锁表窗口，超限再评估在线 DDL。按[模型与迁移](../development/14-关键数据与事务方案.md#数据模型与迁移)和[逐店上线](../development/10-测试发布与回滚.md#4-逐店上线)核对。

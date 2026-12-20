@@ -300,7 +300,7 @@ class MaturedSettlementRealTest(APITestCase):
                     {image: flow.screenshot()}, format='multipart'))
         return order, second, shop
 
-    def _start_precise_team_refund(self, *, first_recharge=0):
+    def _start_precise_team_refund(self, *, first_recharge=0, charge=200):
         from engagement.models import DefaultPaymentSource
         from wallet.settlement_clocks import CONFIG_KEY
 
@@ -323,10 +323,10 @@ class MaturedSettlementRealTest(APITestCase):
         query = {'refund_units': 200, 'coin_units_per_coin': 100}
         preview = self.ok(self.client.get(f'{admin_path}/negotiation-preview/', query))
         self.assertEqual(preview['provider_terms'], [{'account_id': first_account, 'original_income_units': 1395,
-            'retained_units': 1195, 'burden_units': 200, 'additional_units': 0}])
+            'retained_units': 1395 - charge, 'burden_units': charge, 'additional_units': 0}])
         proposal = self.ok(self.client.post(f'{admin_path}/negotiation-proposal/', {
             'request_id': 'first-seat-refund-proposal', 'expected_version': 0,
-            'explanation': '第一席退回两个店币', 'provider_terms': [{'account_id': first_account, 'retained_units': 1195}],
+            'explanation': '第一席退回两个店币', 'provider_terms': [{'account_id': first_account, 'retained_units': 1395 - charge}],
             **query,
         }, format='json'))
         user_path = f'/api/orders/orders/{order.pk}/negotiation-proposal/'
@@ -529,6 +529,11 @@ class MaturedSettlementRealTest(APITestCase):
         self.assertEqual([(row['income_transaction_id'], row['recoverable_amount']) for row in choices],
                          [(original.pk, 1190)])
         self.assertIsNone(adjustment.order_id)
+        from orders.tests.test_order_reconciliation import read
+        from stores.context import resolve_store
+        evidence, = read(resolve_store(), order_id=order.pk)['adjustments']
+        self.assertEqual((evidence['income'], evidence['debit'], evidence['collected']),
+                         (original.pk, adjustment.pk, 205))
         self.assertEqual((order.transactions.count(), order.refund_records.count()), (before_count, 0))
         self.assertEqual(self.ok(self.client.get(f'/api/admin/orders/{order.pk}/'))['settlement_status'], 'SETTLED')
         over = self.client.post(submit, {**body, 'client_request_id': 'offline-adjustment-over',
@@ -635,6 +640,51 @@ class MaturedSettlementRealTest(APITestCase):
                        BOSS_FUNDING_SELECTION_ENABLED=False, PLATFORM_IDENTITY_ENABLED=True,
                        ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_precise_selected_team_one_refund_charges_both_original_seats(self):
+        self.exercise_team_split()
+
+    def test_native_config_preview(self):
+        url = '/api/admin/config/payment-rules'
+        self.login(self.provider)
+        for method in (self.client.get, self.client.post, self.client.put):
+            self.assertEqual(method(url).status_code, 403)
+        self.login(self.admin)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.publish_refund_policy(1000)
+        data = dict(refund_compensation_bps=1000, referral_bps=0, fee_phase='AFTER', referral_rounding='HALF_UP',
+                    paid=3000, refund=3000, seats=[dict(original=1000, kind='FIXED', cut=53, liable=True),
+                                                   dict(original=2000, kind='PERCENT', cut=20, liable=True)])
+        rows = self.ok(self.client.post(url, data, format='json'))['seats']
+        self.assertEqual([r['provider_due'] for r in rows], [1000, 1800])
+        data['seats'][0]['liable'] = False
+        self.assertEqual(self.client.post(url, data, format='json').status_code, 400)
+        self.assertEqual(self.ok(self.client.get(url))['fee_phase'], 'BEFORE')
+
+    def publish_refund_policy(self, rate):
+        from uuid import uuid4
+        self.login(self.admin)
+        role = self.admin.admin_membership.roles.first()
+        role.permissions = [*role.permissions, 'order:payment_rules']
+        role.save(update_fields=['permissions'])
+        url = '/api/admin/config/payment-rules'
+        state = self.ok(self.client.get(url))
+        self.assertTrue(state['can_publish'])
+        payload = dict(request_id=str(uuid4()), expected_revision=state['revision'], refund_compensation_bps=rate,
+                       referral_bps=0, fee_phase='BEFORE', referral_rounding='FLOOR')
+        row = self.ok(self.client.put(url, payload, format='json'))
+        self.assertEqual(self.ok(self.client.put(url, payload, format='json')), row)
+        self.assertEqual(self.client.put(url, {**payload, 'request_id': str(uuid4())}, format='json').status_code, 409)
+        self.assertEqual(self.ok(self.client.get(url))['refund_compensation_bps'], rate)
+        return row
+
+    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+                       BOSS_FUNDING_SELECTION_ENABLED=False, PLATFORM_IDENTITY_ENABLED=True,
+                       ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    def test_native_team_linear_rule(self):
+        self.publish_refund_policy(300)
+        self.exercise_team_split(linear=True)
+
+    def exercise_team_split(self, linear=False):
+        charge, retained = (240, 1155) if linear else (300, 1095)
         from rest_framework.exceptions import ValidationError
         from console.deposit_clearance import _verified_ordinary_negotiated_person
         from console.payroll_refund_performance import verify_refund_wallet_event
@@ -663,15 +713,15 @@ class MaturedSettlementRealTest(APITestCase):
         case_path = f'/api/admin/aftersales/{case["id"]}'
         query = {'refund_units': 500, 'coin_units_per_coin': 100}
         preview = self.ok(self.client.get(f'{case_path}/negotiation-preview/', query))
-        self.assertEqual(preview['rounding_to_store_units'], 100)
+        self.assertEqual(preview['rounding_to_store_units'], 0 if linear else 100)
         self.assertEqual(preview['provider_terms'], [
-            {'account_id': person, 'original_income_units': 1395, 'retained_units': 1095,
-             'burden_units': 300, 'additional_units': 0} for person in people
+            {'account_id': person, 'original_income_units': 1395, 'retained_units': retained,
+             'burden_units': charge, 'additional_units': 0} for person in people
         ])
         proposal = self.ok(self.client.post(f'{case_path}/negotiation-proposal/', {
             **query, 'request_id': 'both-seats-refund-proposal', 'expected_version': 0,
             'explanation': '按两席原价份额分摊',
-            'provider_terms': [{'account_id': person, 'retained_units': 1095} for person in people],
+            'provider_terms': [{'account_id': person, 'retained_units': retained} for person in people],
         }, format='json'))
         reply_path = f'/api/orders/orders/{order.pk}/negotiation-proposal/'
         for user in (self.boss, self.provider):
@@ -705,11 +755,11 @@ class MaturedSettlementRealTest(APITestCase):
                 self.assertFalse(order.platform_service_fees.exists())
         self.assertEqual(confirm_due_consumption(), 0)
         self.assertEqual(dict(order.transactions.filter(tx_type='INCOME').values_list('wallet__account_id', 'amount')),
-                         {person: 1095 for person in people})
+                         {person: retained for person in people})
         self.assertEqual(list(order.transactions.filter(tx_type='SHOP_INCOME').order_by('pk')
-                              .values_list('amount', 'coin_units_per_coin')), [(210, 100), (100, 100)])
+                              .values_list('amount', 'coin_units_per_coin')), [(190, 100)] if linear else [(210, 100), (100, 100)])
         shop.refresh_from_db()
-        self.assertEqual(shop.balance, 310)
+        self.assertEqual(shop.balance, 190 if linear else 310)
         fee = order.platform_service_fees.get()
         self.assertEqual((fee.net_original_coin_hundredths, fee.fee_coin_hundredths), (2500, 25))
         self.assertEqual(self.ok(self.client.get(execute, payload)), receipt)
@@ -719,6 +769,10 @@ class MaturedSettlementRealTest(APITestCase):
             admit.assert_not_called()
         order.refresh_from_db()
         refund = order.refund_records.get()
+        if linear:
+            self.assertEqual(verify_refund_wallet_event(refund).amount, 500)
+            self.assertEqual(list(refund.negotiation_execution.shares.values_list('burden', flat=True)), [240, 240])
+            return
         now = timezone.now()
         fact = verified_coin_refund(order, as_of=now)
         self.assertEqual(fact.refunded_units, 50)
@@ -923,11 +977,22 @@ class MaturedSettlementRealTest(APITestCase):
                        NEGOTIATION_FOLLOWUP_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
                        PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_precise_team_second_round_preserves_first_actual_refund_and_income(self):
+        self.exercise_team_followup()
+
+    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+                       NEGOTIATION_FOLLOWUP_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
+                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    def test_native_team_followup_rule(self):
+        self.publish_refund_policy(300)
+        self.exercise_team_followup(linear=True)
+
+    def exercise_team_followup(self, linear=False):
+        first, second_income, shop_income = (1203, 1107, 190) if linear else (1195, 1095, 210)
         from engagement.models import DefaultPaymentSource
         from stores.db import transaction
 
         self.authorize_platform_service_fee_store()
-        order, second, shop, case_id, first_payload, first_receipt = self._start_precise_team_refund(first_recharge=250)
+        order, second, shop, case_id, first_payload, first_receipt = self._start_precise_team_refund(first_recharge=250, charge=1395 - first)
         first_account, second_account = (self.accounts[provider.pk].pk for provider in (self.provider, second))
         case = self.ok(self.client.post('/api/admin/aftersales/open-negotiation/', {
             'order_id': order.pk, 'affected_provider_account_ids': [second_account],
@@ -938,12 +1003,12 @@ class MaturedSettlementRealTest(APITestCase):
         query = {'refund_units': 300, 'coin_units_per_coin': 100}
         preview = self.ok(self.client.get(f'{admin_path}/negotiation-preview/', query))
         self.assertEqual((preview['coin_units_per_coin'], preview['provider_terms']), (100, [{
-            'account_id': second_account, 'original_income_units': 1395, 'retained_units': 1095,
-            'burden_units': 300, 'additional_units': 0,
+            'account_id': second_account, 'original_income_units': 1395, 'retained_units': second_income,
+            'burden_units': 1395 - second_income, 'additional_units': 0,
         }]))
         proposal = self.ok(self.client.post(f'{admin_path}/negotiation-proposal/', {
             'request_id': 'second-seat-refund-proposal', 'expected_version': 1,
-            'explanation': '第二席退回三个店币', 'provider_terms': [{'account_id': second_account, 'retained_units': 1095}],
+            'explanation': '第二席退回三个店币', 'provider_terms': [{'account_id': second_account, 'retained_units': second_income}],
             **query,
         }, format='json'))
         user_path = f'/api/orders/orders/{order.pk}/negotiation-proposal/'
@@ -973,24 +1038,24 @@ class MaturedSettlementRealTest(APITestCase):
             self._approve_precise_report(order, provider)
             if provider == self.provider:
                 confirm_due_consumption()
-                self.assertEqual(list(order.transactions.filter(tx_type='INCOME').values_list('amount', flat=True)), [1195])
+                self.assertEqual(list(order.transactions.filter(tx_type='INCOME').values_list('amount', flat=True)), [first])
                 self.assertFalse(order.transactions.filter(tx_type='SHOP_INCOME').exists())
                 self.assertFalse(order.platform_service_fees.exists())
                 interim = self.ok(self.client.get(f'/api/admin/orders/{order.pk}/'))
-                self.assertEqual((interim['settlement_status'], interim['precise_income']['provider_income']), ('WAITING', 2290))
+                self.assertEqual((interim['settlement_status'], interim['precise_income']['provider_income']), ('WAITING', first + second_income))
                 self.assertEqual(self.ok(self.client.get(execute, first_payload)), first_receipt)
                 self.assertEqual(self.ok(self.client.get(execute, payload)), second_receipt)
         confirm_due_consumption()
         self.assertEqual(confirm_due_consumption(), 0)
         self.assertEqual(dict(order.transactions.filter(tx_type='INCOME').values_list('wallet__account_id', 'amount')),
-                         {first_account: 1195, second_account: 1095})
+                         {first_account: first, second_account: second_income})
         shop.refresh_from_db()
-        self.assertEqual(shop.balance, 210)
+        self.assertEqual(shop.balance, shop_income)
         self.assertEqual(self.ok(self.client.get(execute, first_payload)), first_receipt)
         self.assertEqual(self.ok(self.client.get(execute, payload)), second_receipt)
         self.assertEqual(order.transactions.count(), 6)
         detail = self.ok(self.client.get(f'/api/admin/orders/{order.pk}/'))
-        self.assertEqual((detail['settlement_status'], detail['precise_income']['shop_income']), ('SETTLED', 210))
+        self.assertEqual((detail['settlement_status'], detail['precise_income']['shop_income']), ('SETTLED', shop_income))
         fee = order.platform_service_fees.get()
         self.assertEqual((fee.payment_id, fee.original_coin_hundredths, fee.net_original_coin_hundredths,
                           fee.fee_coin_hundredths, fee.status), (order.precise_settlement.payment_id, 3000, 2500, 25, 'ACCRUED'))
@@ -1972,7 +2037,7 @@ class MaturedSettlementRealTest(APITestCase):
         self.service.commission_rate = 19
         self.service.save(update_fields=['commission_rate'])
         repeated = self.client.post('/api/orders/create/', payload, format='json')
-        self.assertEqual((repeated.status_code, repeated.data['errorCode']), (200, 'FUND_ALREADY_PROCESSED'))
+        self.assertEqual((repeated.status_code, repeated.data['errorCode']), (409, 'FUND_ALREADY_PROCESSED'))
         self.assertEqual(repeated.data['fundResult']['data'], result)
         role = self.admin.admin_membership.roles.first()
         role.permissions = [*role.permissions, 'player_dashboard:view']
@@ -2225,7 +2290,7 @@ class MaturedSettlementRealTest(APITestCase):
                 verify(*args)
                 SystemConfig.objects.filter(key=TYPE_KEY).update(value='FIXED')
 
-            with patch('orders.paid_service_scope.verify', side_effect=change_rule_before_checkout_lock):
+            with patch('orders.views.verify_paid_scope', side_effect=change_rule_before_checkout_lock):
                 changed = self.client.post('/api/orders/create/', payload, format='json')
             self.assertEqual((changed.status_code, changed.data['errorCode']), (409, 'COMMISSION_CHANGED'), changed.data)
             mixed = self.client.post('/api/orders/create/', {**payload, 'gift_balance_amount': 100}, format='json')
@@ -2252,7 +2317,7 @@ class MaturedSettlementRealTest(APITestCase):
         else:
             SystemConfig.objects.filter(key=FIXED_KEY).update(value='99')
         replay = self.client.post('/api/orders/create/', payload, format='json')
-        self.assertEqual((replay.status_code, replay.data['errorCode']), (200, 'FUND_ALREADY_PROCESSED'), replay.data)
+        self.assertEqual((replay.status_code, replay.data['errorCode']), (409, 'FUND_ALREADY_PROCESSED'), replay.data)
         self.assertEqual(replay.data['fundResult']['data'], result)
         self.finish(order)
         self.login(self.admin)
@@ -2341,7 +2406,13 @@ class MaturedSettlementRealTest(APITestCase):
     def test_precise_fixed_commission_partial_refund_keeps_exact_retained_income(self):
         self.exercise_precise_partial_refund(fixed_commission=73)
 
-    def exercise_precise_partial_refund(self, *, fixed_commission=None):
+    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+                       REFUND_DEPOSIT_DEFICIT_ENFORCE_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    def test_native_fixed_linear_rule(self):
+        self.publish_refund_policy(1000)
+        self.exercise_precise_partial_refund(fixed_commission=73, expected_charge=123)
+
+    def exercise_precise_partial_refund(self, *, fixed_commission=None, expected_charge=200):
         from engagement.models import DefaultPaymentSource
         from orders.models import NegotiationExecution, OrderRefund
         from orders.tests.factories import make_order
@@ -2356,7 +2427,8 @@ class MaturedSettlementRealTest(APITestCase):
         self.service.price, self.service.commission_rate = 150, 7
         cut = fixed_commission * 10 if fixed_commission is not None else 105
         original_income = 1500 - cut
-        retained = original_income - 200
+        retained = original_income - expected_charge
+        net_shop = cut - (200 - expected_charge)
         if fixed_commission is not None:
             self.service.commission_type = 'FIXED'
             self.service.commission_override = True
@@ -2410,7 +2482,7 @@ class MaturedSettlementRealTest(APITestCase):
                                           {'refund_units': 200, 'coin_units_per_coin': 100}))
         terms = preview['provider_terms'][0]
         self.assertEqual((terms['original_income_units'], terms['burden_units'], terms['retained_units'],
-                          preview['rounding_to_store_units']), (original_income, 200, retained, 0))
+                          preview['rounding_to_store_units']), (original_income, expected_charge, retained, 0))
         body = {'request_id': 'precise-partial-proposal', 'expected_version': 0,
                 'refund_units': 200, 'coin_units_per_coin': 100, 'explanation': '保留已完成部分服务',
                 'provider_terms': [{'account_id': provider_account.pk, 'retained_units': retained}]}
@@ -2434,7 +2506,7 @@ class MaturedSettlementRealTest(APITestCase):
         execution = NegotiationExecution.objects.get(pk=result['execution_id'])
         share = execution.shares.get()
         self.assertEqual((share.coin_units_per_coin, share.pending_deduction, share.retained_income,
-                          share.wallet_deduction, share.deposit_deduction), (100, 200, retained, 0, 0))
+                          share.wallet_deduction, share.deposit_deduction), (100, expected_charge, retained, 0, 0))
         order.refresh_from_db()
         self.assertEqual((order.payment_status, Wallet.objects.get(pk=buyer.pk).balance), ('PARTIALLY_REFUNDED', 208700))
         recipient.refresh_from_db()
@@ -2479,10 +2551,10 @@ class MaturedSettlementRealTest(APITestCase):
         confirm_due_consumption()
         self.assertEqual(confirm_due_consumption(), 0)
         self.assertEqual(list(order.transactions.order_by('pk').values_list('tx_type', 'amount', 'coin_units_per_coin')),
-                         [('PAY', -1500, 100), ('REFUND', 200, 100), ('INCOME', retained, 100), ('SHOP_INCOME', cut, 100)])
+                         [('PAY', -1500, 100), ('REFUND', 200, 100), ('INCOME', retained, 100), ('SHOP_INCOME', net_shop, 100)])
         recipient.refresh_from_db()
         shop.refresh_from_db()
-        self.assertEqual((recipient.balance, recipient.frozen_amount, shop.balance), (17 + retained, 5000, cut))
+        self.assertEqual((recipient.balance, recipient.frozen_amount, shop.balance), (17 + retained, 5000, net_shop))
         self.assertEqual(self.ok(self.client.get(execute, payload)), result)
         share.refresh_from_db()
         with transaction.atomic():
@@ -2499,7 +2571,7 @@ class MaturedSettlementRealTest(APITestCase):
         self.assertEqual((confirmed.amount, confirmed.refunded_amount), (150, 20))
         admin = self.ok(self.client.get(f'/api/admin/orders/{order_id}/'))
         self.assertEqual((admin['settlement_status'], admin['precise_income']['provider_income'],
-                          admin['precise_income']['shop_income']), ('SETTLED', retained, cut))
+                          admin['precise_income']['shop_income']), ('SETTLED', retained, net_shop))
         posted_board = self.ok(self.client.get('/api/admin/dashboard/player'))
         self.assertEqual((posted_board['income_coin_units_per_coin'], posted_board['rank']['income'][0]['value']), (100, retained))
         with transaction.atomic():
@@ -2515,7 +2587,7 @@ class MaturedSettlementRealTest(APITestCase):
         day = timezone.localdate(execution.customer_transaction.created_at).isoformat()
         roi = self.ok(self.client.get('/api/admin/operating-roi/', {'start_date': day, 'end_date': day}))
         self.assertEqual((roi['roas']['net_consumption_fen'], roi['operating']['provider_cost_fen'],
-                          roi['operating']['realized_shop_income_fen']), (130, retained // 10, cut // 10))
+                          roi['operating']['realized_shop_income_fen']), (130, retained // 10, net_shop // 10))
         self.login(self.provider)
         detail = self.ok(self.client.get(f'/api/orders/orders/{order_id}/'))
         self.assertEqual((detail['settlement_status'], detail['precise_income']['posted_income'],
@@ -2541,7 +2613,13 @@ class MaturedSettlementRealTest(APITestCase):
                          ('SETTLED', 200))
         return order
 
-    def exercise_precise_full_negotiation(self, *, complete_before_agreement=False, commission_rate=0, fixed_commission=None):
+    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+                       BOSS_FUNDING_SELECTION_ENABLED=False)
+    def test_native_fixed_full_rule(self):
+        self.publish_refund_policy(1000)
+        self.exercise_precise_full_negotiation(fixed_commission=73, expected_extra=150)
+
+    def exercise_precise_full_negotiation(self, *, complete_before_agreement=False, commission_rate=0, fixed_commission=None, expected_extra=None):
         from console.payroll_refund_performance import verify_refund_wallet_event
         from console.roi_period import ordinary_negotiation_cost, period_revenue
         from engagement.models import DefaultPaymentSource
@@ -2554,6 +2632,9 @@ class MaturedSettlementRealTest(APITestCase):
         precise_burden = fixed_commission is not None or commission_rate > 0
         deduction = fixed_commission * 10 if fixed_commission is not None else 1500 * commission_rate // 100
         pending = 1500 - deduction if precise_burden else 150
+        if expected_extra is not None:
+            deduction = expected_extra
+        liability = pending + deduction if precise_burden else 1500
         self.service.price, self.service.commission_rate = 150, commission_rate
         if fixed_commission is not None:
             self.service.commission_type = 'FIXED'
@@ -2618,8 +2699,8 @@ class MaturedSettlementRealTest(APITestCase):
         preview = self.ok(self.client.get(path.replace('negotiation-proposal', 'negotiation-preview'),
                                           {'refund_units': 1500, 'coin_units_per_coin': 100}))
         self.assertEqual((preview['refund_units'], preview['coin_units_per_coin'],
-                          preview['provider_terms'][0]['burden_units']), (1500, 100, 1500))
-        self.assertEqual(preview['provider_terms'][0]['original_income_units'], 1500 - deduction)
+                          preview['provider_terms'][0]['burden_units']), (1500, 100, liability))
+        self.assertEqual(preview['provider_terms'][0]['original_income_units'], pending if precise_burden else 1500)
         self.assertNotEqual(self.client.post(path, {**body, 'refund_units': 1000}, format='json').status_code, 200)
         proposal = self.ok(self.client.post(path, body, format='json'))
         self.assertEqual((proposal['refund_units'], proposal['coin_units_per_coin']), (1500, 100))
@@ -2698,7 +2779,7 @@ class MaturedSettlementRealTest(APITestCase):
                 self.assertIsNone(period['net_units'])
                 transaction.set_rollback(True)
         self.assertEqual(ordinary_negotiation_cost(order, tx.created_at, tx.created_at + timedelta(seconds=1)),
-                         {'provider': -1500, 'coin_units_per_coin': 100, 'referral': 0, 'gift_compensation': 0}
+                         {'provider': -liability, 'coin_units_per_coin': 100, 'referral': 0, 'gift_compensation': 0}
                          if precise_burden else {'provider': -150, 'referral': 0, 'gift_compensation': 0})
         day = timezone.localdate(tx.created_at).isoformat()
         roi = self.ok(self.client.get('/api/admin/operating-roi/', {'start_date': day, 'end_date': day}))['operating']
@@ -2748,7 +2829,7 @@ class MaturedSettlementRealTest(APITestCase):
         if precise_burden:
             details = provider['refund_summary']
             self.assertEqual((details['negotiated_provider_burden'], details['recovered_amount'],
-                              details['net_income'], details['income_coin_units_per_coin']), (1500, deduction, -deduction, 100))
+                              details['net_income'], details['income_coin_units_per_coin']), (liability, deduction, -deduction, 100))
         self.login(self.boss)
         customer = self.ok(self.client.get(f'/api/orders/orders/{order_id}/'))
         self.assertEqual(customer['settlement_status'], 'SETTLED')
@@ -5602,6 +5683,16 @@ class MaturedSettlementRealTest(APITestCase):
                        ORDER_CONTINUATION_REWARD_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
                        NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
     def test_vip_continuation_partial_refund_preserves_original_split_and_reprices_fee(self):
+        self.exercise_vip_partial()
+
+    @override_settings(PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
+                       ORDER_CONTINUATION_REWARD_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
+                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    def test_native_vip_partial_rule(self):
+        self.publish_refund_policy(10000)
+        self.exercise_vip_partial()
+
+    def exercise_vip_partial(self):
         from console.payroll_refund_performance import verify_refund_wallet_event
         from console.roi_period import period_revenue
         from orders.models import OrderContinuation, OrderContinuationReward

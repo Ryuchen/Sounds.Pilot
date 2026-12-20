@@ -1,5 +1,5 @@
-import { formatRmb, parseRmbFen } from "@xa/shared"
-import { Label } from "@xa/shared/ui"
+import { formatRmb, parseRmbFen } from "@pilot/shared"
+import { Label } from "@pilot/shared/ui"
 import { useState } from "react"
 import { toast } from "sonner"
 import { request, requestId } from "@/api/request"

@@ -25,7 +25,7 @@ class TeamReviewRejectJourneyTest(APITransactionTestCase):
     ok = flow.ReleaseFlowTest.ok
     recharge = flow.ReleaseFlowTest.recharge
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '团队报单拒绝旅程被陪玩押金能力闸门拦截属正式契约深水区（18-盘点 押金/结算待联调）；最终联调启用')
     def test_one_rejection_blocks_both_income_and_boss_confirmation_until_corrected(self):
         second = make_provider(display_name='待补证队友')

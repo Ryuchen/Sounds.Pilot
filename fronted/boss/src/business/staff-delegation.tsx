@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router"
-import { ApiError, coinUnit, getSession, useCurrentStore } from "@xa/shared"
+import { ApiError, coinUnit, getSession, useCurrentStore } from "@pilot/shared"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { accountFieldLabels, requiredAccountFields, validateAccountFields, type AccountField } from "./account-fields"

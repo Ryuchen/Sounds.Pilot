@@ -10,18 +10,18 @@ import {
   listCoordinatedPendingFundRequests,
   retryPendingFundRequest,
   type PendingFundRequest,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { errorMessage, request } from "@/api/request"
 import { DataTable, Details, Feedback, FormSection, Status, useLiveReload, useLoad } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
-import { Skeleton } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useAdminAuth } from "@/lib/auth"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import {
   matchesStaffAuditionReceipt,
   parseStaffAuditionGroup,
@@ -405,7 +405,7 @@ function AuditionDetail({ row, staffId, groups, close, refreshList, discardBoard
           <h4 className="font-medium">老板最新确认 #{item.confirmation.id}</h4>
           <p>报名 #{item.confirmation.candidate_id}{offer ? ` · ${offer.members.map(member => member.nickname || `#${member.account_id}`).join("、")}` : ""}</p>
           <p className="text-muted-foreground">{formatDateTime(item.confirmation.confirmed_at)}</p>
-          <p>确认金额 {currentReview ? `${amountToXaCoin(currentReview.amount, currentReview.units)} ${coinUnit()}` : "待核对"}</p>
+          <p>确认金额 {currentReview ? `${amountToPilotCoin(currentReview.amount, currentReview.units)} ${coinUnit()}` : "待核对"}</p>
         </div>}
         {orderId && <div role="status" className="space-y-2">
           {receipt && <p>{receipt.payment ? `原付款流水 #${receipt.payment.transaction_id}` : "已核对原订单"}</p>}

@@ -17,7 +17,7 @@ const originalFetch = globalThis.fetch
 const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location")
 const originalSessionStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage")
 const originalDispatchEvent = Object.getOwnPropertyDescriptor(globalThis, "dispatchEvent")
-const sessionKey = "xa:fronted:platform:session:v1"
+const sessionKey = "pilot:fronted:platform:session:v1"
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } })

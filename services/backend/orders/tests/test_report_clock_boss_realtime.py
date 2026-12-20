@@ -175,7 +175,7 @@ class ReportClockBossRealtimeTest(APITransactionTestCase):
         async_to_sync(verify)()
 
     def test_three_roles_over_real_local_websocket(self):
-        node, database = shutil.which('node'), os.environ.get('XA_ASGI_NETWORK_TEST_DB')
+        node, database = shutil.which('node'), os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if not node or not database or connection.settings_dict['NAME'] != database:
             self.skipTest('requires explicitly isolated file-backed ASGI database')
         order_id, report_id = self.prepare_order()

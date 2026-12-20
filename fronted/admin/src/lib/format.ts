@@ -1,8 +1,8 @@
-import { LEGACY_AMOUNT_LIMIT } from "@xa/money"
-import { COIN_UNIT, formatMoney, formatDateTime, parseCoinAmount, parseRmbFen, toCoin, toRawAmount, type CoinUnitsPerCoin } from "@xa/shared"
-export const amountToXaCoin = formatMoney
+import { LEGACY_AMOUNT_LIMIT } from "@pilot/money"
+import { COIN_UNIT, formatMoney, formatDateTime, parseCoinAmount, parseRmbFen, toCoin, toRawAmount, type CoinUnitsPerCoin } from "@pilot/shared"
+export const amountToPilotCoin = formatMoney
 export const amountToCoinNumber = toCoin
-export const xaCoinToAmount = toRawAmount
+export const pilotCoinToAmount = toRawAmount
 export { formatDateTime }
 export function parseRuleCoinAmount(value: number | string, units: CoinUnitsPerCoin) {
   const text = String(value).trim()

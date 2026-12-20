@@ -571,7 +571,7 @@ class NegotiationTerminationActualOrderTest(APITransactionTestCase):
     ok = flow.ok
 
     @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
     def test_actual_refund_deducts_deposit_and_next_paid_order_replenishes_it(self):
         from engagement.confirmation import process_order
@@ -644,7 +644,7 @@ class NegotiationTerminationActualOrderTest(APITransactionTestCase):
         self.assertIsNotNone(costs)
         self.assertEqual(costs['provider'], -1000)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
     def test_real_order_refund_terminates_service_at_agreement_time(self):
         from orders.models import NegotiationProposal
@@ -768,7 +768,7 @@ class NegotiationTerminationActualTeamTest(APITransactionTestCase):
     ok = flow.ReleaseFlowTest.ok
     recharge = flow.ReleaseFlowTest.recharge
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
     def test_scoped_case_stays_open_while_other_provider_settles_then_refund_completes(self):
         from club_accounts.services import get_or_create_account_for_legacy_user
@@ -839,7 +839,7 @@ class NegotiationTerminationActualTeamTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.filter(order_id=order_id, tx_type='INCOME', wallet__account=other_account).count(), 1)
         self.assertEqual(Transaction.objects.filter(order_id=order_id, tx_type='REFUND', amount__gt=0).count(), 1)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
     def test_actual_team_remaining_member_completes_after_refund(self):
         from club_accounts.services import get_or_create_account_for_legacy_user

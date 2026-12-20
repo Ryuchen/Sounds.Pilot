@@ -75,7 +75,7 @@ class VipDeferredTest(APITestCase):
     def resume(self, token):
         return self.client.put('/api/admin/club-config/', {'vip_enabled': True, 'vip_resume_token': token}, format='json')
 
-    @skipUnless(os.environ.get('XA_VIP_BENEFIT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
                 'VIP 升级权益配额发放属 VIP 权益正式契约深水区（18-盘点 VIP 等级停用和门槛调整待联调）；最终联调启用')
     def test_known_baseline_resume_recalculates_and_awards_only_new_tiers(self):
         self.disable()
@@ -189,7 +189,7 @@ class VipDeferredTest(APITestCase):
         self.assertFalse(RewardClaim.objects.filter(account=self.account, reward=self.reward).exists())
         self.assertFalse(UserCoupon.objects.filter(account=self.account, coupon__grant_key__startswith='vip-safe:').exists())
 
-    @skipUnless(os.environ.get('XA_VIP_BENEFIT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
                 'VIP 升级权益配额发放属 VIP 权益正式契约深水区（18-盘点 VIP 等级停用和门槛调整待联调）；最终联调启用')
     def test_manual_issue_is_idempotent_and_audited(self):
         from console.models import AdminAuditLog

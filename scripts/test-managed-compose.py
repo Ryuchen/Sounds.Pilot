@@ -14,10 +14,10 @@ class ManagedComposeTests(unittest.TestCase):
     def model(self, *files, omit=(), extra_env=None):
         env = {'PATH': os.environ.get('PATH', os.defpath)}
         values = {'DJANGO_SECRET_KEY': 'compose-test-only-not-a-real-key-00000000',
-                  'DJANGO_ALLOWED_HOSTS': 'api.test', 'XA_API_DOMAIN': 'api.test', 'XA_ADMIN_DOMAIN': 'admin.test',
-                  'XA_SL_DOMAIN': 'sl.esports.club', 'XA_XA_DOMAIN': 'xa.esports.club',
+                  'DJANGO_ALLOWED_HOSTS': 'api.test', 'PILOT_API_DOMAIN': 'api.test', 'PILOT_ADMIN_DOMAIN': 'admin.test',
+                  'PILOT_SL_DOMAIN': 'sl.esports.club', 'PILOT_XINAN_DOMAIN': 'xa.esports.club',
                   'MYSQL_HOST': 'mysql.internal.test', 'MYSQL_PORT': '3307',
-                  'MYSQL_USER': 'xa_test', 'MYSQL_PASSWORD': 'compose-test-only', 'MYSQL_DATABASE': 'xa_test',
+                  'MYSQL_USER': 'pilot_test', 'MYSQL_PASSWORD': 'compose-test-only', 'MYSQL_DATABASE': 'pilot_test',
                   'MYSQL_SSL_CA_FILE': '/dev/null'}
         if 'deploy/compose/docker-compose.remote.yml' in files:
             values['MYSQL_ROOT_PASSWORD'] = 'compose-test-root-only'
@@ -99,12 +99,16 @@ class ManagedComposeTests(unittest.TestCase):
         for files in [('deploy/compose/docker-compose.managed.yml',),
                       ('deploy/compose/docker-compose.remote.yml', 'deploy/compose/docker-compose.release.yml')]:
             with self.subTest(files=files):
-                services = self.model(*files)['services']
+                model = self.model(*files)
+                self.assertEqual(model['name'], 'pilot-release')
+                for volume in model['volumes'].values():
+                    self.assertTrue(volume['name'].startswith('pilot-release_'))
+                services = model['services']
                 for name, app in [('admin-web', 'admin'), ('provider-h5', 'provider'), ('boss-web', 'boss')]:
                     build = services[name]['build']
                     self.assertEqual(Path(build['context']).resolve(), ROOT)
                     self.assertTrue((ROOT / build['dockerfile']).is_file())
-                    self.assertEqual(build['args']['XA_APP'], app)
+                    self.assertEqual(build['args']['PILOT_APP'], app)
                     self.assertFalse(services[name].get('ports'))
                 environment = services['web']['environment']
                 for hostname in ('sl.esports.club', 'xa.esports.club', 'admin.test'):

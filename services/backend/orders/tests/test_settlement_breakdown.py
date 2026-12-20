@@ -925,7 +925,7 @@ class SettlementBreakdownStoresTest(APITransactionTestCase):
         first_client, first_order, first_income, first_token = self.make_store_fact(
             resolve_store(), 'sl.esports.club', 3200, 'SL-SAME-001')
         second_client, second_order, second_income, _ = self.make_store_fact(
-            xinan_store(), 'xa.esports.club', 4800, 'XA-SAME-001')
+            xinan_store(), 'xa.esports.club', 4800, 'PILOT-SAME-001')
         self.assertEqual(first_order.pk, second_order.pk)
         url = f'/api/orders/orders/{first_order.pk}/settlement-breakdown/'
 
@@ -936,7 +936,7 @@ class SettlementBreakdownStoresTest(APITransactionTestCase):
         self.assertEqual(first.data['data']['store_slug'], 'shenglang')
         self.assertEqual(second.data['data']['store_slug'], 'xinan')
         self.assertEqual(first.data['data']['order_no'], 'SL-SAME-001')
-        self.assertEqual(second.data['data']['order_no'], 'XA-SAME-001')
+        self.assertEqual(second.data['data']['order_no'], 'PILOT-SAME-001')
         self.assertEqual(first.data['data']['totals']['net_income_raw'], 3200)
         self.assertEqual(second.data['data']['totals']['net_income_raw'], 4800)
         self.assertEqual(first.data['data']['person_settlement']['income_transaction']['id'], first_income.pk)

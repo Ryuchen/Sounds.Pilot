@@ -50,7 +50,7 @@ class Command(BaseCommand):
                     'amount': amount, 'original_amount': amount, 'provider_income': income,
                     'shop_income': amount - income, 'commission_rate': 20,
                     'game_rounds': rounds, 'game_region': region,
-                    'game_nickname': '今晚一定上分', 'game_uid': f'XA-DEMO-{index + 1:02d}',
+                    'game_nickname': '今晚一定上分', 'game_uid': f'PILOT-DEMO-{index + 1:02d}',
                     'remark': remark, 'status': status,
                     'payment_status': Order.PaymentStatus.PAID,
                     'auto_cancel_at': now + timedelta(days=7) if status == Order.Status.PENDING else None,

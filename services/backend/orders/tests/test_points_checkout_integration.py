@@ -277,7 +277,7 @@ class PointsCheckoutIntegrationTests(TestCase):
 
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                        SERVICE_POINTS_ASSIGN_TESTING=True)
-    @skipUnless(os.environ.get('XA_POINTS_GRAB_RECEIPT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_POINTS_GRAB_RECEIPT_FORMAL') == '1',
                 '抢单收件时钟链须独立最外层事务（18-盘点正式 MySQL 收件时钟待最终联调）；断言保留')
     def test_verified_funding_counts_gift_and_compensation_as_store_cost(self):
         from orders.points_funding_plan import plan_verified_order
@@ -874,7 +874,7 @@ class PointsReportTwoStoreTests(TestCase):
 class PointsFundingTwoStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
-    @skipUnless(os.environ.get('XA_POINTS_GRAB_RECEIPT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_POINTS_GRAB_RECEIPT_FORMAL') == '1',
                 '抢单收件时钟链须独立最外层事务（18-盘点正式 MySQL 收件时钟待最终联调）；断言保留')
     def test_equal_order_and_receipt_ids_never_share_allocated_funds(self):
         from uuid import uuid4
@@ -883,7 +883,7 @@ class PointsFundingTwoStoreTests(TestCase):
         platform_tests.PlatformPassRepaymentTests.setUp(self)
         ids = []
         for store, host, reference, allocated in ((self.first, 'sl.esports.club', 'SL-BANK', 1000),
-                                                   (self.second, 'xa.esports.club', 'XA-BANK', 1500)):
+                                                   (self.second, 'xa.esports.club', 'PILOT-BANK', 1500)):
             with store_context(store):
                 user = make_user(); account = get_or_create_account_for_legacy_user(user)
                 wallet = get_wallet(user=user, account=account); wallet.balance = 10000; wallet.save(update_fields=['balance'])
@@ -1223,7 +1223,7 @@ class PointsFundingPlatformRecoveryTests(TestCase):
             with self.assertRaises(PointsFundingPlanError):
                 verify_order_funding(self.order.pk)
 
-    @skipUnless(os.environ.get('XA_POINTS_GRAB_RECEIPT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_POINTS_GRAB_RECEIPT_FORMAL') == '1',
                 '收件对账 REVIEW 判定随正式收件时钟接线变化（18-盘点待最终联调）；断言保留')
     def test_reconciliation_rejects_missing_action_table_after_migration(self):
         from orders.models import OrderPointsFundingAction
@@ -1789,7 +1789,7 @@ class PointsSettlementTwoStoreTests(TestCase):
                 assert_formal_display('REVIEW', None)
 
     @override_settings(SERVICE_POINTS_CONSUMPTION_TESTING=True)
-    @skipUnless(os.environ.get('XA_POINTS_GRAB_RECEIPT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_POINTS_GRAB_RECEIPT_FORMAL') == '1',
                 '抢单收件时钟链须独立最外层事务（18-盘点正式 MySQL 收件时钟待最终联调）；断言保留')
     def test_gift_funding_and_referral_conserve_real_order_sources(self):
         import tempfile

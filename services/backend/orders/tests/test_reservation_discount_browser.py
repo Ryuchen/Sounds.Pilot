@@ -22,7 +22,7 @@ from wallet.services import get_wallet
 from wallet.test_deposit_realtime_workflow import single_asgi
 
 
-@skipUnless(os.environ.get('XA_DISCOUNT_BROWSER') == '1', 'Requires isolated ASGI and Vite')
+@skipUnless(os.environ.get('PILOT_DISCOUNT_BROWSER') == '1', 'Requires isolated ASGI and Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class ReservationDiscountBrowserTest(LiveServerTestCase):
     def setup_reservation(self):

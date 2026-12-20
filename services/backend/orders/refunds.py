@@ -229,6 +229,14 @@ def replay_refund(order,request_id,amount,reason,allocation=None,*,operator_acco
                 verify_staff_prestart_refund(existing, order, include_legacy=verify_legacy_prestart)
             except ValidationError as exc:
                 raise RefundError('开工前原退款凭证待核对', code='REFUND_RECEIPT_REVIEW') from exc
+        if order.wallet_split_snapshot is not None and order.settled_at:
+            if not operator_account or existing.operator_account_id != operator_account.pk:
+                raise RefundError('请使用原经办账号核对退款', code='REFUND_REQUEST_CONFLICT')
+            from .wallet_split import refund_approval
+            try:
+                refund_approval(order, order.refund_records.order_by('pk'), 0, writing=False)
+            except (SettlementError, ValueError) as exc:
+                raise RefundError(str(exc), code='REFUND_RECEIPT_REVIEW') from exc
         from .precise_discount import verify_prestart_return
         try:
             verify_prestart_return(order, existing)
@@ -479,7 +487,26 @@ def build_refund_plan(order,*,refund_amount=None,lock=False,exclude_refund_id=No
     for row in reversals:
         reversed_totals[row.reversal_of_id] += -row.amount
     weights = {row.pk:row.amount for row in credits}
-    if negotiated is not None:
+    switched = settled and order.wallet_split_snapshot is not None
+    approval = None
+    if switched:
+        from .wallet_split import refund_approval
+        if negotiated is not None:
+            raise RefundError('该分账版本不支持另行指定责任比例', code='REFUND_LEDGER_INCOMPLETE')
+        try:
+            approval, part, previous_shop = refund_approval(order, prior_rows, amount, writing=lock)
+            shop = [row for row in credits if row.tx_type == 'SHOP_INCOME']
+            previous_targets = dict.fromkeys(weights, 0)
+            if previous_shop or part.shop_return:
+                if len(shop) != 1:
+                    raise SettlementError('门店原分账不唯一')
+                previous_targets[shop[0].pk] = previous_shop + convert_coin_units(
+                    part.shop_return, COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
+            # Finance already collected both parts. No new wallet debit at refund time.
+            targets = previous_targets
+        except (SettlementError, ValueError) as exc:
+            raise RefundError(str(exc), code='REFUND_LEDGER_INCOMPLETE') from exc
+    elif negotiated is not None:
         if not settled or prior or set(negotiated['recovery']) != set(weights):
             raise RefundError('协商退款原收益流水已变化，请重新核对',code='REFUND_LEDGER_INCOMPLETE')
         previous_targets = {pk:0 for pk in weights}
@@ -496,7 +523,7 @@ def build_refund_plan(order,*,refund_amount=None,lock=False,exclude_refund_id=No
         from django.core.exceptions import ValidationError as DjangoValidationError
         try:
             referral = paid_referral_credits(order, credits, expected_amount=order.inviter_commission)
-            if referral and prior_rows:
+            if referral and prior_rows and not switched:
                 verify_referral_history(order, credits, referral, prior_rows, read_only=not lock)
         except (ReferralEvidenceError, DjangoValidationError) as exc:
             raise RefundError(str(exc), code='REFUND_REFERRAL_EVIDENCE_REQUIRED') from exc
@@ -653,6 +680,8 @@ def build_refund_plan(order,*,refund_amount=None,lock=False,exclude_refund_id=No
              'profiles':[(pk,r.deposit_paid) for pk,r in sorted(profiles.items())],
              'holds':[(r.pk,r.amount,r.recovered_amount,str(r.released_at),str(r.cancelled_at),str(r.release_at)) for r in holds],
              'recoveries':recoveries}
+    if switched:
+        facts['wallet_split'] = [order.wallet_split_snapshot, approval.pk, approval.adjustment_id, approval.refund_request_id]
     if negotiated is not None:
         facts['negotiated'] = negotiated['fingerprint']
     if legacy_return:
@@ -668,12 +697,12 @@ def build_refund_plan(order,*,refund_amount=None,lock=False,exclude_refund_id=No
     public = {'order_id':order.pk,'is_settled':settled,'eligible':bool(valid and not shortfalls),
               'original_amount':order.amount,'refunded_amount':prior,'remaining_amount':order.amount-prior,
               'refund_amount':amount,'remaining_after_refund':order.amount-prior-amount,'full_refund':prior+amount == order.amount,
-              'recovery_total':sum(deltas.values()),'referral_store_funding':referral_funding_amount,
+              'recovery_total':amount if approval else sum(deltas.values()),'referral_store_funding':referral_funding_amount,
               'recoveries':recoveries,'shortfalls':shortfalls,
               **({'wallet_credit_amount': convert_coin_units(amount, LEGACY_COIN_UNITS, COIN_HUNDREDTHS),
                   'wallet_coin_units_per_coin': COIN_HUNDREDTHS} if legacy_return else {}),
               'plan_token':signing.dumps(signed, salt=PLAN_SALT, compress=True)}
-    return public,{'wallets':wallets,'credits':credits,'deltas':deltas,'hold_freezes':hold_freezes,
+    return public,{'approval':approval,'wallets':wallets,'credits':credits,'deltas':deltas,'hold_freezes':hold_freezes,
                   'deposit_pairs':deposit_pairs,'fingerprint':fingerprint,'referral_funding':referral_funding}
 
 def recover_settlement(order,refund,*,plan_token,operator,operator_account,negotiated=None,funded_recovery=None,
@@ -705,6 +734,15 @@ def recover_settlement(order,refund,*,plan_token,operator,operator_account,negot
                           code='REFUND_DEPOSIT_ORDER_REVIEW')
     if before_post is not None:
         before_post()
+    if state.get('approval'):
+        if state['approval'].refund_request_id != refund.client_request_id:
+            raise RefundError('本次退款与原审批请求不符', code='REFUND_REQUEST_CONFLICT')
+        refund.approved_recovery = state['approval']
+        debit = refund.approved_recovery.shop_reversal
+        if debit:
+            RefundRecoveryLine.objects.create(refund=refund, original_transaction_id=debit.reversal_of_id,
+                reversal_transaction=debit, wallet_id=debit.wallet_id, source='COMMISSION', amount=debit.amount)
+        refund.save(update_fields=['approved_recovery'])
     refund.plan_fingerprint = state['fingerprint']
     if state.get('gift_cutover'):
         refund._gift_cutover = state['gift_cutover']
@@ -984,7 +1022,10 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
         actor = current_refund_staff(operator_account)
 
         def return_principal(locked):
-            refund = OrderRefund.objects.create(order=locked, amount=locked.amount, reason=reason,
+            from .platform_service_fee_cancellation import CANCELLATION_MARKER
+            effects = ({CANCELLATION_MARKER: {'card_payment_id': payment.pk}}
+                       if settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED else {})
+            refund = OrderRefund.objects.create(order=locked, amount=locked.amount, reason=reason, benefit_effects=effects,
                 operator=operator, operator_account=actor, client_request_id=client_request_id,
                 request_fingerprint=request_fingerprint(locked.amount, reason))
             try:
@@ -1000,6 +1041,9 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
             update_fields=['cancel_reason', 'payment_status', 'refunded_at'])
         refresh_escort_status(provider_ids=[order.provider_id], account_ids=[order.provider_account_id],
                               exclude_order_ids=[order.pk])
+        if settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED:
+            from .platform_service_fee_card import record_card_fee
+            record_card_fee(order, cancellation=order.refund_records.get())
         schedule_refund_notices(order, order.amount, partial=False, original_card=True)
         if notify:
             transaction.on_commit(lambda: notify_order_update(order))

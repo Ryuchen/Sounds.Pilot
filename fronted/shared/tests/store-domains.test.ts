@@ -33,14 +33,14 @@ test("canonical tenant entry removes store selectors but preserves the route and
 });
 
 test("Docker loopback domains bind the same stores and keep admin login neutral", () => {
-  for (const [host, slug] of [["sl.xa.localhost", "shenglang"], ["xa.xa.localhost", "xinan"]]) {
+  for (const [host, slug] of [["sl.pilot.localhost", "shenglang"], ["xa.pilot.localhost", "xinan"]]) {
     Object.assign(globalThis, { location: { hostname: host, search: "?store=foreign", hash: "" } });
     assert.equal(getStoreSlug(), slug);
     assert.equal(storeUrl(`http://${host}:18080/boss/?store=foreign`, slug), `http://${host}:18080/boss/`);
   }
-  assert.equal(hostStoreSlug("unknown.xa.localhost"), "");
-  Object.assign(globalThis, { location: { hostname: "admin.xa.localhost", port: "18080", search: "?store=xinan" } });
+  assert.equal(hostStoreSlug("unknown.pilot.localhost"), "");
+  Object.assign(globalThis, { location: { hostname: "admin.pilot.localhost", port: "18080", search: "?store=xinan" } });
   assert.equal(isAdminEntry(), true);
   assert.equal(getStoreSlug(), "");
-  assert.equal(storeUrl("http://admin.xa.localhost:18080/?store=xinan"), "http://admin.xa.localhost:18080/");
+  assert.equal(storeUrl("http://admin.pilot.localhost:18080/?store=xinan"), "http://admin.pilot.localhost:18080/");
 });

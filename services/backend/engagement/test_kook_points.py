@@ -51,7 +51,9 @@ class KookPointsTests(TestCase):
     def bind(self):return KookBinding.objects.create(account=self.account,user_id='kook-user',business_cycle=self.account.business_cycle)
     def points(self):return MemberProfile.objects.get(account=self.account).points_balance
     def test_only_real_owner_message_consumes_challenge(self):
-        token=challenge(self.account);e=self.msg('绑定 '+token);e['extra']['author']['bot']=True
+        token=challenge(self.account)
+        self.assertRegex(token, r'^PILOT[0-9A-F]{16}$')
+        e=self.msg('绑定 '+token);e['extra']['author']['bot']=True
         self.assertFalse(process_event(e,self.now));self.assertFalse(KookBinding.objects.exists())
         e['extra']['author']['bot']=False;e['msg_id']='m2'
         self.assertTrue(process_event(e,self.now));self.assertTrue(KookBinding.objects.filter(account=self.account,user_id='kook-user').exists())
@@ -71,7 +73,7 @@ class KookPointsTests(TestCase):
         self.bind();process_event(self.msg(),self.now)
         tomorrow=self.now+timedelta(days=1);process_event(self.msg(id='m2',at=tomorrow),tomorrow)
         self.assertEqual(self.points(),1000)
-    @skipUnless(os.environ.get('XA_KOOK_POINTS_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_KOOK_POINTS_FORMAL') == '1',
                 'KOOK 语音在线积分须可核对的在线规则凭证与 verified presence（18-盘点 KOOK 积分待联调）；最终联调启用')
     def test_cumulative_remainder_survives_two_sessions_and_retry(self):
         binding=self.bind();process_event(self.voice(),self.now)
@@ -82,7 +84,7 @@ class KookPointsTests(TestCase):
         checkpoint(at+timedelta(seconds=1800))
         self.assertEqual(self.points(),100);binding.refresh_from_db()
         self.assertEqual(binding.awarded_points,1);self.assertGreaterEqual(binding.online_milliseconds,7200000)
-    @skipUnless(os.environ.get('XA_KOOK_POINTS_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_KOOK_POINTS_FORMAL') == '1',
                 'KOOK 语音在线积分须可核对的在线规则凭证与 verified presence（18-盘点 KOOK 积分待联调）；最终联调启用')
     def test_disconnect_gap_does_not_generate_points(self):
         self.bind();reset_presence({'kook-user':'voice'},self.now)
@@ -90,7 +92,7 @@ class KookPointsTests(TestCase):
         binding=KookBinding.objects.get();self.assertEqual(binding.online_milliseconds,0)
         reset_presence({'kook-user':'voice'},self.now+timedelta(hours=4));checkpoint(self.now+timedelta(hours=4,seconds=30))
         binding.refresh_from_db();self.assertEqual(binding.online_milliseconds,30000)
-    @skipUnless(os.environ.get('XA_KOOK_POINTS_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_KOOK_POINTS_FORMAL') == '1',
                 'KOOK 语音在线积分须可核对的在线规则凭证与 verified presence（18-盘点 KOOK 积分待联调）；最终联调启用')
     def test_newly_readable_channel_starts_now_without_backfilling_missing_permission_time(self):
         binding=self.bind();binding.accounted_at=self.now-timedelta(hours=3);binding.save()

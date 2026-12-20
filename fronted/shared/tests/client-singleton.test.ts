@@ -1,25 +1,12 @@
 import assert from "node:assert/strict"
-import { readdirSync, readFileSync } from "node:fs"
-import { join, relative, resolve, dirname } from "node:path"
+import { readFileSync } from "node:fs"
+import { relative, resolve, dirname } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import { walkSourceFiles } from "./source-files.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const frontedDir = resolve(here, "../..")
-
-function walkSourceFiles(dir: string): string[] {
-  const result: string[] = []
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === "dist") continue
-      result.push(...walkSourceFiles(fullPath))
-    } else if (/\.(?:ts|tsx)$/.test(entry.name) && !/\.test\.(?:ts|tsx)$/.test(entry.name)) {
-      result.push(fullPath)
-    }
-  }
-  return result
-}
 
 const targets = [
   { app: "boss", expectedFile: "src/business/api.ts" },

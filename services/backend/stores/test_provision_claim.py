@@ -26,7 +26,7 @@ class ProvisioningClaimTest(TestCase):
         self.claim = StoreProvisioningClaim.objects.create(store=self.store, database_fingerprint='a' * 64)
 
     def test_real_file_creation_and_retry_preserves_business_data(self):
-        with TemporaryDirectory(prefix='xa-claim-owned-') as folder:
+        with TemporaryDirectory(prefix='pilot-claim-owned-') as folder:
             path = str(Path(folder) / 'new.sqlite3')
             create_or_verify_sqlite(path, self.claim)
             with closing(sqlite3.connect(path)) as db, db:
@@ -35,11 +35,11 @@ class ProvisioningClaimTest(TestCase):
             create_or_verify_sqlite(path, self.claim)
             with closing(sqlite3.connect(path)) as db:
                 self.assertEqual(db.execute('SELECT value FROM test_record').fetchall(), [('preserved',)])
-                self.assertEqual(db.execute('SELECT id, token, store_id, slug FROM xa_store_provision_identity').fetchall(),
+                self.assertEqual(db.execute('SELECT id, token, store_id, slug FROM pilot_store_provision_identity').fetchall(),
                                  [expected_marker(self.claim)])
 
     def test_existing_unmarked_or_wrong_marker_never_modified(self):
-        with TemporaryDirectory(prefix='xa-claim-unowned-') as folder:
+        with TemporaryDirectory(prefix='pilot-claim-unowned-') as folder:
             path = str(Path(folder) / 'other.sqlite3')
             with closing(sqlite3.connect(path)) as db, db:
                 db.execute('CREATE TABLE customer (name TEXT)')
@@ -48,19 +48,19 @@ class ProvisioningClaimTest(TestCase):
                 create_or_verify_sqlite(path, self.claim)
             with closing(sqlite3.connect(path)) as db:
                 self.assertEqual(db.execute('SELECT name FROM customer').fetchall(), [('original',)])
-                self.assertFalse(db.execute("SELECT name FROM sqlite_master WHERE name='xa_store_provision_identity'").fetchall())
+                self.assertFalse(db.execute("SELECT name FROM sqlite_master WHERE name='pilot_store_provision_identity'").fetchall())
             with closing(sqlite3.connect(path)) as db, db:
-                db.execute('CREATE VIEW xa_store_provision_identity AS SELECT 1 AS id, "wrong" AS token, 1 AS store_id, "wrong" AS slug')
+                db.execute('CREATE VIEW pilot_store_provision_identity AS SELECT 1 AS id, "wrong" AS token, 1 AS store_id, "wrong" AS slug')
             with self.assertRaisesMessage(CommandError, '归属无法核实'):
                 create_or_verify_sqlite(path, self.claim)
             owned = str(Path(folder) / 'wrong.sqlite3')
             create_or_verify_sqlite(owned, self.claim)
             with closing(sqlite3.connect(owned)) as db, db:
-                db.execute("UPDATE xa_store_provision_identity SET token='wrong'")
+                db.execute("UPDATE pilot_store_provision_identity SET token='wrong'")
             with self.assertRaisesMessage(CommandError, '归属不匹配'):
                 create_or_verify_sqlite(owned, self.claim)
             with closing(sqlite3.connect(owned)) as db:
-                self.assertEqual(db.execute('SELECT token FROM xa_store_provision_identity').fetchone(), ('wrong',))
+                self.assertEqual(db.execute('SELECT token FROM pilot_store_provision_identity').fetchone(), ('wrong',))
 
     def test_mysql_existing_schema_only_reads_marker(self):
         server, cursor = MagicMock(), MagicMock()
@@ -80,7 +80,7 @@ class ProvisioningClaimTest(TestCase):
         self.assertEqual(len(cursor.execute.call_args_list), 3)
 
     def test_claim_binds_config_and_admin_intent(self):
-        with TemporaryDirectory(prefix='xa-claim-config-') as folder:
+        with TemporaryDirectory(prefix='pilot-claim-config-') as folder:
             configs = {'default': settings.DATABASES['default'],
                 'candidate': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(Path(folder) / 'new.sqlite3')}}
             self.claim.delete()

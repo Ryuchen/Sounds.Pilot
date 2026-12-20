@@ -1,4 +1,4 @@
-import { ApiError, COIN_UNIT, createApiClient, fundRequest, HUNDREDTH_COIN_UNIT, matchesReservationPayment, requestId as sharedRequestId, type CoinUnitsPerCoin } from "@xa/shared"
+import { ApiError, COIN_UNIT, createApiClient, fundRequest, HUNDREDTH_COIN_UNIT, matchesReservationPayment, requestId as sharedRequestId, type CoinUnitsPerCoin } from "@pilot/shared"
 import { clearReview, reviewDescriptor, storeReviewKey, trackReview } from "../lib/reviews"
 import { matchesStaffWalletCancellation } from "../lib/order-cancellation"
 

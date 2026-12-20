@@ -11,7 +11,7 @@ from wallet.models import Wallet
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_NEGOTIATION_EXECUTION_BROWSER') == '1', 'Requires isolated ASGI and the local admin web')
+@skipUnless(os.environ.get('PILOT_NEGOTIATION_EXECUTION_BROWSER') == '1', 'Requires isolated ASGI and the local admin web')
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
                    NEGOTIATION_ZERO_EXECUTION_ENABLED=True,
                    BOSS_FUNDING_SELECTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,

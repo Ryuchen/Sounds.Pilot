@@ -11,7 +11,7 @@ from orders.models import PaymentFeePolicy, PaymentFeePolicyHistory
 from orders.tests.factories import make_console_user
 
 
-@skipUnless(os.environ.get('XA_PAYMENT_FEE_BROWSER') == '1', 'Requires isolated browser and database')
+@skipUnless(os.environ.get('PILOT_PAYMENT_FEE_BROWSER') == '1', 'Requires isolated browser and database')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class PaymentFeeBrowserTest(LiveServerTestCase):
     def test_landscape_configuration_preview_and_history(self):

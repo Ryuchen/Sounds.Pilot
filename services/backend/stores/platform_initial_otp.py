@@ -10,7 +10,7 @@ from console.models import AdminAuditLog, AdminMembership
 from .models import Store, StoreProvisioningClaim
 from .platform_store_setup import PlatformSetupBase, SetupError
 
-SALT = 'xa.initial-admin-otp.v1'
+SALT = 'pilot.initial-admin-otp.v1'
 
 def fingerprint(account):
     return hashlib.sha256(account.password.encode()).hexdigest()

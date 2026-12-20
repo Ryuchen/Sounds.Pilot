@@ -4,12 +4,12 @@ export const STORE_HOSTS: Record<string, string> = {
   "xa.esports.club": "xinan",
 };
 const LOCAL_STORE_HOSTS: Record<string, string> = {
-  "sl.xa.localhost": "shenglang",
-  "xa.xa.localhost": "xinan",
+  "sl.pilot.localhost": "shenglang",
+  "xa.pilot.localhost": "xinan",
 };
-const ADMIN_HOSTS = new Set(["admin.esports.club", "admin.xa.localhost"]);
+const ADMIN_HOSTS = new Set(["admin.esports.club", "admin.pilot.localhost"]);
 const storeBrandNames: Partial<Record<string, string>> = { shenglang: "声浪电竞", xinan: "兴安电竞" };
-const ADMIN_STORE_KEY = "xa:fronted:admin:active-store:v1";
+const ADMIN_STORE_KEY = "pilot:fronted:admin:active-store:v1";
 /** 去掉端口和结尾的点，返回小写主机名；未知门店判断一律基于这个值。 */
 function hostNameOnly(host: string): string {
   return (host.split(":")[0] ?? "").toLowerCase().replace(/\.$/, "");
@@ -48,7 +48,7 @@ export function hostStoreSlug(host: string): string | undefined {
   if (bound !== undefined) return bound;
   // An unknown tenant domain must never fall back to the default business DB.
   if (hostname === "esports.club" || hostname.endsWith(".esports.club") ||
-      hostname === "xa.localhost" || hostname.endsWith(".xa.localhost")) return "";
+      hostname === "pilot.localhost" || hostname.endsWith(".pilot.localhost")) return "";
   return undefined;
 }
 export function hostStoreBrandName(host: string): string | undefined {
@@ -84,7 +84,7 @@ export function getStoreSlug(): string {
 }
 
 export function storeStorageKey(key: string, slug = getStoreSlug()): string {
-  return `xa:store:${slug}:${key}`;
+  return `pilot:store:${slug}:${key}`;
 }
 
 export function storeUrl(url: string, slug = getStoreSlug()): string {
@@ -111,7 +111,7 @@ export function switchStore(slug: string): void {
   const bound = hostStoreSlug(target.hostname);
   if (bound !== undefined) {
     if (/^\/(boss|player)(\/|$)/.test(target.pathname)) throw new Error("请通过所属门店的专属入口登录");
-    const hosts = target.hostname.endsWith(".localhost") || target.hostname === "xa.localhost"
+    const hosts = target.hostname.endsWith(".localhost") || target.hostname === "pilot.localhost"
       ? LOCAL_STORE_HOSTS : STORE_HOSTS;
     const hostname = Object.keys(hosts).find(host => hosts[host] === slug);
     if (!hostname) throw new Error("该门店尚未配置专属域名");
@@ -143,7 +143,7 @@ export function canonicalizeStoreUrl(): void {
 /** Move legacy pending writes only into the original store, preserving retries. */
 export function adoptLegacyStoreStorage(): void {
   if (getStoreSlug() !== DEFAULT_STORE_SLUG) return;
-  const prefixes = ["xa:fronted:fund:", "xa:fronted:admin:review:", "xa:fronted:admin:message-pending:", "xa:boss:web:intent:", "xa:boss:web:checkout:", "xa:boss:web:chat:", "xa:boss:web:reservation-pending:", "xa:provider:chat-pending:", "xa:provider:chat-draft:", "xa:provider:points-pending:"];
+  const prefixes = ["pilot:fronted:fund:", "pilot:fronted:admin:review:", "pilot:fronted:admin:message-pending:", "pilot:boss:web:intent:", "pilot:boss:web:checkout:", "pilot:boss:web:chat:", "pilot:boss:web:reservation-pending:", "pilot:provider:chat-pending:", "pilot:provider:chat-draft:", "pilot:provider:points-pending:"];
   for (const storage of [localStorage, sessionStorage]) {
     const pending: string[] = [];
     for (let index = 0; index < storage.length; index++) {

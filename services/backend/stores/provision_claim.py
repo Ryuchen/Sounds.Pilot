@@ -11,7 +11,7 @@ from .database_identity import (assert_distinct_store_database, database_identit
                                 identity_fingerprint, lock_store_registration)
 from .models import Store, StoreProvisioningClaim
 
-MARKER = 'xa_store_provision_identity'
+MARKER = 'pilot_store_provision_identity'
 
 
 class StoreAlreadyInitialized(CommandError):

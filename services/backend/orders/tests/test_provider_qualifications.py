@@ -29,7 +29,7 @@ class ProviderQualificationRulesTest(APITestCase):
         Order.objects.filter(pk=order.pk).update(created_at=timezone.now()-timedelta(hours=1));order.refresh_from_db();return order
 
     def apply_with_recording(self, order):
-        with TemporaryDirectory(prefix='xa-qualification-voice-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-qualification-voice-') as media, override_settings(MEDIA_ROOT=media):
             voice = self.client.post('/api/users/recordings/', {
                 'audio': audio_file(), 'title': '资格测试试音', 'client_request_id': f'qualification-voice-{order.pk}',
             }, format='multipart')

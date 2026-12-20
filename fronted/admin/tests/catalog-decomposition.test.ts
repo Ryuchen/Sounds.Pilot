@@ -13,13 +13,13 @@ const fixture = await createDomFixture({
   storage: true,
   location: {
     protocol: "http:",
-    hostname: "admin.xa.localhost",
-    host: "admin.xa.localhost",
+    hostname: "admin.pilot.localhost",
+    host: "admin.pilot.localhost",
     port: "",
     pathname: "/",
     search: "",
     hash: "#/service-items",
-    href: "http://admin.xa.localhost/#/service-items",
+    href: "http://admin.pilot.localhost/#/service-items",
   },
 })
 Object.assign(fixture.window, { setTimeout, clearTimeout })
@@ -248,11 +248,11 @@ const server = await createServer({
   logLevel: "silent",
   plugins: [uiWrapperStubPlugin],
   resolve: { alias: { "@": resolve(rootDir, "src") } },
-  ssr: { noExternal: ["@xa/shared", "react-router", "sonner"] },
+  ssr: { noExternal: ["@pilot/shared", "react-router", "sonner"] },
   server: { middlewareMode: true, watch: { ignored: ["**/*"] } },
 })
 
-const sharedMod = await server.ssrLoadModule("@xa/shared")
+const sharedMod = await server.ssrLoadModule("@pilot/shared")
 const catalogMod = await server.ssrLoadModule("/src/pages/Catalog.tsx")
 const primitivesMod = await server.ssrLoadModule("/src/pages/catalog/SourcePrimitives.tsx")
 const resourcePageMod = await server.ssrLoadModule("/src/pages/catalog/ResourcePage.tsx")
@@ -427,7 +427,7 @@ test("useSourceReviewState scopes locking and sending state to the matching revi
   await fixture.mount(createElement(ReviewProbe, { prefix: "/admin/promotions/" }), 4)
   assert.deepEqual(observed, { locked: false, sending: false })
 
-  const promoStorageKey = "xa:store:shenglang:xa:fronted:admin:review:10:/admin/promotions/1/"
+  const promoStorageKey = "pilot:store:shenglang:pilot:fronted:admin:review:10:/admin/promotions/1/"
   localStorage.setItem(
     promoStorageKey,
     JSON.stringify({
@@ -439,14 +439,14 @@ test("useSourceReviewState scopes locking and sending state to the matching revi
     }),
   )
   await act(async () => {
-    window.dispatchEvent(new DomEvent("xa:admin-reviews"))
+    window.dispatchEvent(new DomEvent("pilot:admin-reviews"))
     await settle()
   })
   assert.equal(observed.locked, true)
 
   localStorage.removeItem(promoStorageKey)
   localStorage.setItem(
-    "xa:store:shenglang:xa:fronted:admin:review:10:/admin/banners/1/",
+    "pilot:store:shenglang:pilot:fronted:admin:review:10:/admin/banners/1/",
     JSON.stringify({
       key: "/admin/banners/1/",
       storeSlug: "shenglang",
@@ -715,7 +715,7 @@ test("ServicesPage preserves gameplay deep link first request, dual-provider dis
   assert.equal(nodeText(selectTrigger), "8", "selecting gameplay 8 must update displayed selection even with ?gameplay=7 in URL")
   const serviceReqsAfterSelect = requests.slice(reqCountBeforeSelect).filter((url) => url.includes("/admin/service-items/"))
   assert.ok(
-    serviceReqsAfterSelect.some((url) => new URL(url, "http://admin.xa.localhost").searchParams.get("gameplay") === "8"),
+    serviceReqsAfterSelect.some((url) => new URL(url, "http://admin.pilot.localhost").searchParams.get("gameplay") === "8"),
     `expected /admin/service-items/ GET with gameplay=8 after selection, got ${JSON.stringify(serviceReqsAfterSelect)}`,
   )
   await roMount.close()
@@ -963,7 +963,7 @@ test("ServicesPage gameplay filter handles unfiltered selection, prefilled switc
     return requests
       .slice(offset)
       .filter((url) => url.includes("/admin/service-items/"))
-      .map((url) => new URL(url, "http://admin.xa.localhost"))
+      .map((url) => new URL(url, "http://admin.pilot.localhost"))
   }
 
   function gameplaySelectTrigger(): DomElement {

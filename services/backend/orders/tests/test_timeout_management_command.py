@@ -47,7 +47,7 @@ class TimeoutManagementCommandTests(TestCase):
         self.assertFalse(Transaction.objects.filter(order=self.order, tx_type='REFUND').exists())
         self.assertIn('共 1 笔，已取消 0 笔', output.getvalue())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '资金来源多店结算开放/付款来源快照/抢单窗口/补贴三方结算/VIP折扣重定价/店币消息属正式契约深水区（18-盘点 资金来源/结算/补贴/VIP待联调）；最终联调启用')
     def test_expired_order_is_refunded_once(self):
         output = StringIO()

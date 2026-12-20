@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link, useSearchParams } from "react-router"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { AdminFilters } from "@/components/AdminFilters"
 import { AdminPageSkeleton } from "@/components/AdminPageSkeleton"
 import { WeChatRechargeReview } from "@/components/WeChatRechargeReview"

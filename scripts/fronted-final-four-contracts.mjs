@@ -140,7 +140,7 @@ export async function poolAlerts(input) {
   let plays = 0, running = false, poolReads = 0, latest = [], events = 0, refreshes = 0, error;
   const readPool = async () => { latest = rows(await provider.get('/orders/orders/', { status: 'pending', role: 'provider' })); poolReads++; return latest; };
   const alerts = createProviderOrderAlerts({ readPool, isVisible: () => true,
-    enabled: true, persistEnabled: enabled => localStorage.setItem('xa_fronted_provider_sound', enabled ? 'on' : 'off'),
+    enabled: true, persistEnabled: enabled => localStorage.setItem('pilot_fronted_provider_sound', enabled ? 'on' : 'off'),
     audio: { isRunning: () => running, unlock: () => { running = true; }, play: () => { plays++; } } });
   await alerts.unlock(); await alerts.start();
   assert.equal(plays, 0, 'initial pool history must not play a new-order alert');
@@ -167,7 +167,7 @@ export async function poolAlerts(input) {
       assert.equal(plays, 1, index ? 'muted new orders must not request audio playback' : 'one new order plays exactly once');
       if (!index) {
         assert.equal(alerts.toggle(), false);
-        assert.equal(localStorage.getItem('xa_fronted_provider_sound'), 'off');
+        assert.equal(localStorage.getItem('pilot_fronted_provider_sound'), 'off');
       }
     }
     assert.equal(alerts.toggle(), true);

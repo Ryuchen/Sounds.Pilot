@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 状态：已采纳（`Ryuchen/xa-52-loading-lifecycle @ f13bd87c` 独立 QA PASS）
-相关：[README.md](../README.md) · [02-progress-and-lineage.md](../02-progress-and-lineage.md) · [03-remaining-scope-and-combined-validation-plan.md](../03-remaining-scope-and-combined-validation-plan.md) · [ADR 0001](0001-governance-guardrails-and-dual-lineage.md)
+相关：[README.md](../README.md) · [分支验证](../README.md#audit-02) · [组合复核](../README.md#audit-03) · [ADR 0001](0001-governance-guardrails-and-dual-lineage.md)
 
 ## 背景
 

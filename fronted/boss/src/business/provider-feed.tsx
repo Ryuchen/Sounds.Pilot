@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { getStoreSlug, useSession } from "@xa/shared"
+import { getStoreSlug, useSession } from "@pilot/shared"
 import { Link } from "react-router"
 import { Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"

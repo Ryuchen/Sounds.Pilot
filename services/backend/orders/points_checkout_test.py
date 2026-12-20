@@ -21,16 +21,16 @@ def require_isolated_checkout(*, allow_default_principal=False, existing_order=N
     module = os.environ.get('DJANGO_SETTINGS_MODULE')
     if module == 'config.ordinary_followup_mysql_test_settings':
         import re
-        run_id = os.environ.get('XA_FOLLOWUP_MYSQL_RUN_ID', '')
+        run_id = os.environ.get('PILOT_FOLLOWUP_MYSQL_RUN_ID', '')
         suffix = {'default': 'a', 'store_b': 'b'}.get(connection.alias)
-        expected_host = f'xa-followup-mysql-{run_id}'
+        expected_host = f'pilot-followup-mysql-{run_id}'
         if (getattr(settings, 'SERVICE_POINTS_CHECKOUT_TESTING', False) is True
                 and getattr(settings, 'BOSS_FUNDING_SELECTION_ENABLED', False)
-                and os.environ.get('XA_FOLLOWUP_MYSQL_ISOLATED') == '1'
+                and os.environ.get('PILOT_FOLLOWUP_MYSQL_ISOLATED') == '1'
                 and re.fullmatch(r'[0-9a-f]{12}', run_id) and suffix
                 and database.get('ENGINE') == 'django.db.backends.mysql'
                 and database.get('HOST') == expected_host
-                and database.get('NAME') == f'test_xa_test_followup_{run_id}_{suffix}'):
+                and database.get('NAME') == f'test_pilot_test_followup_{run_id}_{suffix}'):
             with connection.cursor() as cursor:
                 cursor.execute('SELECT @@hostname')
                 if cursor.fetchone()[0] == expected_host:

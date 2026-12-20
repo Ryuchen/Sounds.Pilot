@@ -51,7 +51,7 @@ class ProviderVueStaleGrabHTTPTest(LiveServerTestCase):
         repo = Path(settings.BASE_DIR).parent.parent
         def run(base, ws_base=None):
             if realtime:
-                self.assertTrue(ws_base, 'Realtime contracts require XA_REACT_CONTRACT_REAL_NETWORK=1')
+                self.assertTrue(ws_base, 'Realtime contracts require PILOT_REACT_CONTRACT_REAL_NETWORK=1')
                 self.assertNotEqual(base, ws_base, 'Use distinct real HTTP and WebSocket Daphne workers')
             result = subprocess.run(['node', str(repo / 'scripts/scenarios/provider-vue-stale-grab-375.cjs')], input=json.dumps({
                 'root': root, 'base': base, 'wsBase': ws_base, 'orderId': order.pk, 'orderNo': order.order_no,
@@ -92,6 +92,6 @@ class ProviderVueStaleGrabHTTPTest(LiveServerTestCase):
         self.exercise(False, sound=True)
 
     def test_realtime_pool_sound_and_mute_after_new_orders(self):
-        if os.environ.get('XA_STALE_GRAB_REALTIME') != '1':
+        if os.environ.get('PILOT_STALE_GRAB_REALTIME') != '1':
             self.skipTest('requires isolated Redis and Daphne workers')
         self.exercise(False, sound=True, realtime=True)

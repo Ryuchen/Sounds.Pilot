@@ -506,6 +506,16 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
             entries.append(('INCOME', new_income, 100))
         entries.append(('SHOP_INCOME', store_income, 100))
         self.assertEqual(list(order.transactions.order_by('pk').values_list('tx_type', 'amount', 'coin_units_per_coin')), entries)
+        if not any((fixed_case, converted_store, selected, defer_benefits, with_penalty)):
+            from orders.reconciliation import reconcile_order
+            from stores.context import resolve_store, store_context
+
+            store = resolve_store()
+            with store_context(store):
+                evidence = reconcile_order(store.slug, order_id=order.pk)
+            self.assertEqual(evidence['ledger']['differences'], [])
+            self.assertEqual([s['due'] for s in evidence['segments']], [old_income, new_income])
+            self.assertEqual([p['actual'] for p in evidence['settlement']['people']], [old_income, new_income])
         if not new_income:
             settled = OrderSegmentPersonSettlement.objects.get(manifest__order=order,
                                                                account=self.accounts[replacement.pk])
@@ -587,7 +597,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
                 self.assertIsNone(costs(order.pk, *period))
                 transaction.set_rollback(True)
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_each_person_releases_once_then_order_finalizes(self):
         order, replacement, old, current = self.finished_order()
@@ -616,7 +626,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
         self.assertEqual((own['expected_income'], own['settlement_status']), (3200, 'SETTLED'))
         self.assertEqual(own['my_participation_segments'][0]['segment_report']['status'], 'APPROVED')
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_open_case_only_blocks_affected_person(self):
         order, replacement, old, current = self.finished_order()
@@ -631,7 +641,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
         self.assertEqual(self.settle(order), [self.provider.pk])
         self.assertTrue(OrderSegmentSettlementManifest.objects.get(order=order).finalized_at)
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_unverifiable_payment_and_tampered_record_block_credit(self):
         order, replacement, old, current = self.finished_order()
@@ -971,7 +981,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
             self.settle(order)
         self.assertEqual(OrderSegmentPersonSettlement.objects.filter(manifest__order=order).count(), 1)
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_consumption_confirmation_rechecks_finalized_ledger(self):
         from engagement.confirmation import process_order
@@ -989,7 +999,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
             process_order(order.pk)
         self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_referral_is_posted_once_and_reconciled_when_inviter_is_provider(self):
         from engagement.confirmation import process_order
@@ -1007,7 +1017,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME',
             remark=f'推荐分佣：{order.order_no}', amount=1000).count(), 1)
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_credit_failure_rolls_back_manifest_and_all_wallet_changes(self):
         order, replacement, old, current = self.finished_order()
@@ -1029,7 +1039,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
         self.assertEqual(get_wallet(account=self.accounts[self.provider.pk], user=self.provider).balance, before)
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_scheduler_releases_individual_shares_and_confirms_consumption(self):
         from engagement.tasks import confirm_due_consumption
@@ -1049,7 +1059,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
         self.assertTrue(ConsumptionConfirmation.objects.filter(order=order).exists())
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME').count(), 2)
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_protection_blocks_old_refund_even_after_payout_switch_is_disabled(self):
         from orders.refunds import RefundError, build_refund_plan

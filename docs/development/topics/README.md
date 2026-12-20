@@ -1,458 +1,199 @@
-# 研发领域专题索引
+# 专项核对入口
 
-专题记录具体版本、场景和验证边界。原文中的当前任务和后续计划仅供追溯。编号主文档见[研发目录](../README.md)，规则查 [PRD](../../prd/README.md)，排期看[开发 16](../16-开发进度.md)，缺口看[开发 18](../18-后端剩余任务盘点.md)。
+按改动选一个场景，先查表内源码或业务规则。进度查[开发 18](../18-后端剩余任务盘点.md)，签认查[开发 32](../32-业务开发与验收清单.md)。[架构与回归记录](architecture/README.md)单独维护。
 
-## 领域目录
+每节的原始记录按当时的版本和开关解读。离线可在仓库根目录用 `git grep -n 关键词 5367bb26ee6d -- docs/development/topics` 检索。
 
-| 领域 | 范围 | 文档数 |
-| --- | --- | --- |
-| [architecture](architecture/) | 架构治理：跨 app 依赖地图、canonical 实现收口、模块拆分与防回归守卫 | 1 |
-| [account-auth](account-auth/) | 账号认证与生命周期：登录/OTP/短信、微信绑定与头像、退店、注销、私有文件周期 | 7 |
-| [config-init](config-init/) | 配置与当前读：系统字典、配置锁后核对、通行证/提现/积分抵扣配置读取 | 12 |
-| [deposit](deposit/) | 押金：押金缴纳、退押金、收益解冻与补差核对 | 7 |
-| [fulfillment](fulfillment/) | 履约与报单：服务段、报单审核、试音、陪玩资格与游戏资料 | 14 |
-| [grab](grab/) | 抢单与派单：抢单池、单陪/双陪抢单、补差、留池、群派单与开池竞争 | 28 |
-| [kook](kook/) | KOOK 接入：在线区间账本、语音积分规则、签到配置、授权核对与人工边界 | 11 |
-| [license](license/) | License 与授权：控制库故障边界、旧码重发、配额并发、离线缓存与授权规则变更 | 10 |
-| [membership](membership/) | 会员权益：VIP 等级与券、礼物/赠礼、成就、签到、领券中心与生日权益 | 30 |
-| [misc](misc/) | 未归类专题（基线记录与验收基线） | 3 |
-| [notification](notification/) | 通知与咨询：各类通知恢复/通知周期、站内消息、咨询转交与客服服务 | 54 |
-| [order-combos](order-combos/) | 订单组合场景：普通/积分 × 退款 × 转单 × 加购组合、安全箱与特殊玩法加购 | 43 |
-| payment | 支付与充值：充值收款恢复、赠送审批、预存退店周期（微信直付小程序方案草案已删除） | 3 |
-| [payroll](payroll/) | 薪资与经营：工资核算、退款扣回、绩效、经营 ROI、续单奖励与离职结清 | 22 |
-| [platform](platform/) | 平台控制面：平台授权/汇总、提现终审、公共薪资、门店域名与逐店任务 | 17 |
-| [points](points/) | 积分：抵扣与冲正、转单加购、商城/抽奖授权、消费积分与补资 | 38 |
-| [refund-aftersale](refund-aftersale/) | 退款与售后：协商退款、低星评价售后、结案与授权核对 | 9 |
-| [reservation](reservation/) | 预约与双陪：预约确认/换人/到期、双陪席位与邀请、档期竞争 | 26 |
-| [store-init](store-init/) | 建店与初始化：开业前逐项核对、新店初始化、开店配置与事务审计 | 29 |
+<a id="domain-account-auth"></a>
 
-## 全部专题
+## 登录与退店
 
-### architecture
+[令牌](../../../services/backend/club_accounts/tokens.py) · [登录](../../../fronted/AUTHENTICATION.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/account-auth)
 
-- [架构治理：地图、偏离清单与执行记录](architecture/README.md)
+核对令牌来源、门店、账号和本次在籍周期。换绑、退店或重入后，旧票、验证码、私图和异步响应不得授予新身份权限。
 
-### account-auth
+<a id="domain-store-init"></a>
 
-- [OTP绑定账号周期保护](account-auth/OTP绑定账号周期保护.md)
-- [initial-admin-otp-bootstrap-20261113](account-auth/initial-admin-otp-bootstrap-20261113.md)
-- [微信登录令牌认证来源](account-auth/微信登录令牌认证来源.md)
-- [短信登录令牌手机号绑定](account-auth/短信登录令牌手机号绑定.md)
-- [私有文件账号周期](account-auth/私有文件账号周期.md)
-- [老板业务账号游戏资料](account-auth/老板业务账号游戏资料.md)
-- [老板退店补签卡清空](account-auth/老板退店补签卡清空.md)
+<a id="门店动态建库配置"></a>
 
-### config-init
+## 门店初始化
 
-- [CATALOG_PROVIDER_LINKAGE_20260924](config-init/CATALOG_PROVIDER_LINKAGE_20260924.md)
-- [CLUB_CATALOG_TEST_DATA](config-init/CLUB_CATALOG_TEST_DATA.md)
-- [CLUB_IMPORT_20261003](config-init/CLUB_IMPORT_20261003.md)
-- [GAMEPLAY_CATALOG](config-init/GAMEPLAY_CATALOG.md)
-- [停售通行证的无卡延迟](config-init/停售通行证的无卡延迟.md)
-- [实销积分会员开关当前配置](config-init/实销积分会员开关当前配置.md)
-- [推荐佣金配置草稿](config-init/推荐佣金配置草稿.md)
-- [提现实际打款时间](config-init/提现实际打款时间.md)
-- [提现收款方式业务周期](config-init/提现收款方式业务周期.md)
-- [提现未付款解冻逐笔账务](config-init/提现未付款解冻逐笔账务.md)
-- [提现配置锁后当前读](config-init/提现配置锁后当前读.md)
-- [通行证积分付款配置当前读](config-init/通行证积分付款配置当前读.md)
+[部署配置](../../../services/backend/config/settings.py) · [建店](../../../services/backend/stores/provisioning.py) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/store-init)
 
-### deposit
+动态建库检查 `PILOT_DYNAMIC_STORE_DATABASE_TEMPLATE_ALIAS`、独立库和空库归属。重复执行核对原店身份与已完成步骤。初始化不能覆盖已有会员、字典和权益。开业前用本店配置验证报价、派单和接单。
 
-- [已确认预约退押金等待期](deposit/已确认预约退押金等待期.md)
-- [退押金全退加购零收益结清](deposit/退押金全退加购零收益结清.md)
-- [退押金加购退款责任时间](deposit/退押金加购退款责任时间.md)
-- [退押金收益解冻时点](deposit/退押金收益解冻时点.md)
-- [退款押金补差抢单池](deposit/退款押金补差抢单池.md)
-- [退款押金补差收益释放-20261113](deposit/退款押金补差收益释放-20261113.md)
-- [陪玩退押金申请](deposit/陪玩退押金申请.md)
+<a id="domain-config-init"></a>
 
-### fulfillment
+## 配置与版本
 
-- [房间异议恢复结单核验](fulfillment/房间异议恢复结单核验.md)
-- [房间自动结单周期待核对](fulfillment/房间自动结单周期待核对.md)
-- [房间转单结单工段](fulfillment/房间转单结单工段.md)
-- [服务中转入抽成锁定快照](fulfillment/服务中转入抽成锁定快照.md)
-- [服务前改派游戏抽成当前读](fulfillment/服务前改派游戏抽成当前读.md)
-- [服务履约人数与计费人数](fulfillment/服务履约人数与计费人数.md)
-- [游戏资料规则下单当前读](fulfillment/游戏资料规则下单当前读.md)
-- [订单试音录音库周期保护](fulfillment/订单试音录音库周期保护.md)
-- [试音报名直接提交录音](fulfillment/试音报名直接提交录音.md)
-- [试音邀请账号认证](fulfillment/试音邀请账号认证.md)
-- [陪玩头像来源与微信周期](fulfillment/陪玩头像来源与微信周期.md)
-- [陪玩展示名称接口契约](fulfillment/陪玩展示名称接口契约.md)
-- [陪玩注销后端准备](fulfillment/陪玩注销后端准备.md)
-- [陪玩退店后新单准入](fulfillment/陪玩退店后新单准入.md)
+[门店字典](../../prd/12-系统字典与门店初始化.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/config-init)
 
-### grab
+游戏、技能、目录、活动和价格按本店关联。区分草稿、正式生效和原单快照。优惠与费用的试算版本失效时重新确认，禁止回写历史价格。
 
-- [GROUP_DISPATCH](grab/GROUP_DISPATCH.md)
-- [免费安全箱三角洲单陪抢单](grab/免费安全箱三角洲单陪抢单.md)
-- [免费安全箱单陪抢单取消退券](grab/免费安全箱单陪抢单取消退券.md)
-- [单陪抢单与开池竞争](grab/单陪抢单与开池竞争.md)
-- [双陪抢单退出组队恢复](grab/双陪抢单退出组队恢复.md)
-- [双陪抢单逾期占位释放](grab/双陪抢单逾期占位释放.md)
-- [双陪抢单邀请分页](grab/双陪抢单邀请分页.md)
-- [双陪抢单邀请失败恢复](grab/双陪抢单邀请失败恢复.md)
-- [抢单人工恢复真实轮次](grab/抢单人工恢复真实轮次.md)
-- [抢单仲裁候选当前读](grab/抢单仲裁候选当前读.md)
-- [抢单开池恢复扫描](grab/抢单开池恢复扫描.md)
-- [抢单开池收件逐条恢复](grab/抢单开池收件逐条恢复.md)
-- [抢单核对前阶段记录](grab/抢单核对前阶段记录.md)
-- [抢单激活收件恢复](grab/抢单激活收件恢复.md)
-- [抢单群发真实截止](grab/抢单群发真实截止.md)
-- [抢单逐店恢复入队隔离](grab/抢单逐店恢复入队隔离.md)
-- [抢单重开群发恢复](grab/抢单重开群发恢复.md)
-- [抢单首轮封存后的老板取消](grab/抢单首轮封存后的老板取消.md)
-- [普通零实付订单抢单开池](grab/普通零实付订单抢单开池.md)
-- [正式抢单池截止可见性](grab/正式抢单池截止可见性.md)
-- [留池已失格候选处理顺序](grab/留池已失格候选处理顺序.md)
-- [群派单异常与订单事务](grab/群派单异常与订单事务.md)
-- [老板取消与抢单开池竞争](grab/老板取消与抢单开池竞争.md)
-- [老板客服安排积分抢单](grab/老板客服安排积分抢单.md)
-- [老板选人补差资格](grab/老板选人补差资格.md)
-- [补差抢单分配并发](grab/补差抢单分配并发.md)
-- [补差抢单最终资格当前读](grab/补差抢单最终资格当前读.md)
-- [首轮封存后留池收件](grab/首轮封存后留池收件.md)
+<a id="domain-license"></a>
 
-### kook
+<a id="license控制库故障边界"></a>
 
-- [KOOK人工积分发放边界](kook/KOOK人工积分发放边界.md)
-- [KOOK在线区间账本](kook/KOOK在线区间账本.md)
-- [KOOK在线积分授权发放核对](kook/KOOK在线积分授权发放核对.md)
-- [KOOK授权待决在线队列](kook/KOOK授权待决在线队列.md)
-- [KOOK授权未知人工核对](kook/KOOK授权未知人工核对.md)
-- [KOOK积分初始化配置](kook/KOOK积分初始化配置.md)
-- [KOOK签到积分配置](kook/KOOK签到积分配置.md)
-- [KOOK语音积分规则计算](kook/KOOK语音积分规则计算.md)
-- [KOOK语音积分规则配置待接入](kook/KOOK语音积分规则配置待接入.md)
-- [开业前KOOK配置](kook/开业前KOOK配置.md)
-- [老板KOOK退店周期](kook/老板KOOK退店周期.md)
+<a id="license账号名额并发计数"></a>
 
-### license
+## License 与名额
 
-- [License控制库故障边界](license/License控制库故障边界.md)
-- [License故障微信登录连续性](license/License故障微信登录连续性.md)
-- [License旧码重发校验](license/License旧码重发校验.md)
-- [License账号名额并发计数](license/License账号名额并发计数.md)
-- [SaaS内容运营授权](license/SaaS内容运营授权.md)
-- [实销确认授权兜底](license/实销确认授权兜底.md)
-- [授权规则变更与离线缓存](license/授权规则变更与离线缓存.md)
-- [控制库故障动态门店任务恢复](license/控制库故障动态门店任务恢复.md)
-- [未来授权取消与离线缓存](license/未来授权取消与离线缓存.md)
-- [老板重入授权配额并发](license/老板重入授权配额并发.md)
+[策略](../../../services/backend/stores/license_policy.py) · [快照](../../../services/backend/stores/license_snapshot.py) · [产品规则](../../prd/33-SaaS门店授权与License.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/license)
 
-### membership
+路由不可信时拒绝访问。可信路由下按本店签名快照验期限与宽限。营业店缺授权快照时保留老用户核心交易和既得权益，限制新增与不可核验的增值服务。平台财务必须在线核权。
 
-- [CLUB_ENGAGEMENT_IMPLEMENTATION](membership/CLUB_ENGAGEMENT_IMPLEMENTATION.md)
-- [QUALIFICATION_COUPON_FIX_20261006](membership/QUALIFICATION_COUPON_FIX_20261006.md)
-- [VIP_EXPERIENCE_AUTOMATION_20261006](membership/VIP_EXPERIENCE_AUTOMATION_20261006.md)
-- [VIP_RULES_REVIEW_20261006](membership/VIP_RULES_REVIEW_20261006.md)
-- [VIP停用已发券保护](membership/VIP停用已发券保护.md)
-- [VIP停用期间等级停用](membership/VIP停用期间等级停用.md)
-- [VIP券付款条款固化](membership/VIP券付款条款固化.md)
-- [VIP月券首版配置与发放](membership/VIP月券首版配置与发放.md)
-- [VIP等级与门槛实时重算](membership/VIP等级与门槛实时重算.md)
-- [vip-tier-recalculation-20261113](membership/vip-tier-recalculation-20261113.md)
-- [会员加购实销联调范围](membership/会员加购实销联调范围.md)
-- [会员升级发券账号周期](membership/会员升级发券账号周期.md)
-- [会员升级安全箱券条款](membership/会员升级安全箱券条款.md)
-- [会员授权后台重试凭证](membership/会员授权后台重试凭证.md)
-- [会员授权重算任务周期隔离](membership/会员授权重算任务周期隔离.md)
-- [会员等级规则变更与券列表](membership/会员等级规则变更与券列表.md)
-- [已有优惠券与周期发券隔离](membership/已有优惠券与周期发券隔离.md)
-- [成就实销授权与已获权益](membership/成就实销授权与已获权益.md)
-- [成就授权未知平台核对](membership/成就授权未知平台核对.md)
-- [成就授权未知快照异常](membership/成就授权未知快照异常.md)
-- [折扣券金额字段](membership/折扣券金额字段.md)
-- [生日播报退店周期](membership/生日播报退店周期.md)
-- [礼物不计推荐佣金](membership/礼物不计推荐佣金.md)
-- [礼物付款会员授权未知核对](membership/礼物付款会员授权未知核对.md)
-- [礼物会员授权审核重算重试](membership/礼物会员授权审核重算重试.md)
-- [礼物退款会员授权来源核对](membership/礼物退款会员授权来源核对.md)
-- [签到配置授权边界](membership/签到配置授权边界.md)
-- [赠礼累计权益](membership/赠礼累计权益.md)
-- [领券中心可领取状态](membership/领券中心可领取状态.md)
-- [领券授权锁后核验](membership/领券授权锁后核验.md)
+按本店账号类别加锁，在籍人数与创建、退店、注销、重入同事务变更。核对并发占最后名额、降档超额、重试和退回名额。
 
-### misc
+<a id="domain-platform"></a>
 
-- [CORE_BUSINESS_WORKING_BASELINE_20261027](misc/CORE_BUSINESS_WORKING_BASELINE_20261027.md)
-- [试单主流程前端界面计划](misc/试单主流程前端界面计划.md)
-- [订单派单三端状态与原型验收基线](misc/订单派单三端状态与原型验收基线.md)
+## 平台与店库
 
-### notification
+[平台权限](../../prd/01-平台门店与权限.md) · [事务](../14-关键数据与事务方案.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/platform)
 
-- [低星评价售后通知恢复](notification/低星评价售后通知恢复.md)
-- [加购付款站内通知](notification/加购付款站内通知.md)
-- [加购完成确认站内通知](notification/加购完成确认站内通知.md)
-- [加购接替方案站内通知](notification/加购接替方案站内通知.md)
-- [加购接替结果通知恢复](notification/加购接替结果通知恢复.md)
-- [加购退款方案站内通知](notification/加购退款方案站内通知.md)
-- [协商方案通知周期恢复](notification/协商方案通知周期恢复.md)
-- [单陪抢单结果通知恢复](notification/单陪抢单结果通知恢复.md)
-- [双陪抢单结果通知恢复](notification/双陪抢单结果通知恢复.md)
-- [双陪抢单结果通知校验](notification/双陪抢单结果通知校验.md)
-- [双陪抢单邀请通知恢复](notification/双陪抢单邀请通知恢复.md)
-- [双陪预约双方确认通知恢复](notification/双陪预约双方确认通知恢复.md)
-- [双陪预约席位超时通知恢复](notification/双陪预约席位超时通知恢复.md)
-- [双陪预约拒绝通知恢复](notification/双陪预约拒绝通知恢复.md)
-- [双陪预约重选通知恢复](notification/双陪预约重选通知恢复.md)
-- [咨询关联协商售后](notification/咨询关联协商售后.md)
-- [咨询写入账号周期](notification/咨询写入账号周期.md)
-- [咨询刷新通知周期](notification/咨询刷新通知周期.md)
-- [咨询已读游标归属](notification/咨询已读游标归属.md)
-- [咨询消息通知恢复-20261113](notification/咨询消息通知恢复-20261113.md)
-- [咨询订单卡片状态](notification/咨询订单卡片状态.md)
-- [咨询转交站内提醒](notification/咨询转交站内提醒.md)
-- [咨询转交通知恢复-20261113](notification/咨询转交通知恢复-20261113.md)
-- [售后登记处理中通知恢复](notification/售后登记处理中通知恢复.md)
-- [售后结案通知恢复](notification/售后结案通知恢复.md)
-- [客服开始服务通知周期恢复](notification/客服开始服务通知周期恢复.md)
-- [房间异议通知恢复](notification/房间异议通知恢复.md)
-- [房间确认结单通知恢复](notification/房间确认结单通知恢复.md)
-- [房间结单审核通知恢复](notification/房间结单审核通知恢复.md)
-- [抢单留池失格通知恢复](notification/抢单留池失格通知恢复.md)
-- [抢单超时取消通知恢复](notification/抢单超时取消通知恢复.md)
-- [报单审核通过通知恢复](notification/报单审核通过通知恢复.md)
-- [押金事件站内通知](notification/押金事件站内通知.md)
-- [普通服务评价通知恢复](notification/普通服务评价通知恢复.md)
-- [普通订单完成通知恢复](notification/普通订单完成通知恢复.md)
-- [服务中转单确认通知恢复](notification/服务中转单确认通知恢复.md)
-- [服务前改派通知恢复](notification/服务前改派通知恢复.md)
-- [特殊玩法加购退款通知恢复](notification/特殊玩法加购退款通知恢复.md)
-- [积分多轮接替资格与通知](notification/积分多轮接替资格与通知.md)
-- [积分订单售后退款通知恢复](notification/积分订单售后退款通知恢复.md)
-- [站内消息周期展示及已读并发](notification/站内消息周期展示及已读并发.md)
-- [老板主动取消退款通知恢复](notification/老板主动取消退款通知恢复.md)
-- [老板指定订单通知](notification/老板指定订单通知.md)
-- [订单余额退款通知恢复](notification/订单余额退款通知恢复.md)
-- [订单实时通知周期-20261113](notification/订单实时通知周期-20261113.md)
-- [订单客服名片与负责人](notification/订单客服名片与负责人.md)
-- [订单报单驳回通知周期-20261113](notification/订单报单驳回通知周期-20261113.md)
-- [订单招募试音通知恢复](notification/订单招募试音通知恢复.md)
-- [订单试音报名取消通知恢复](notification/订单试音报名取消通知恢复.md)
-- [订单通知待核对后台接口](notification/订单通知待核对后台接口.md)
-- [试音审核通知周期](notification/试音审核通知周期.md)
-- [赠礼到账通知周期恢复](notification/赠礼到账通知周期恢复.md)
-- [门店路由订单通知恢复](notification/门店路由订单通知恢复.md)
-- [零退款协商结案通知恢复](notification/零退款协商结案通知恢复.md)
+平台聚合先限授权门店。动作按平台身份、目标店、业务记录和权限重验。店库的资金与回执独立提交，控制库审计失败只能补记，不能重做资金动作。
 
-### order-combos
+<a id="domain-payment"></a>
 
-- [BUSINESS_CLOSURE](order-combos/BUSINESS_CLOSURE.md)
-- [ORDER_TRAFFIC_INTEGRATION_20261006](order-combos/ORDER_TRAFFIC_INTEGRATION_20261006.md)
-- [免费安全箱转单完成后售后](order-combos/免费安全箱转单完成后售后.md)
-- [加购会员审核重算与退款核验](order-combos/加购会员审核重算与退款核验.md)
-- [加购完成确认账号周期](order-combos/加购完成确认账号周期.md)
-- [加购实销后退款授权核对](order-combos/加购实销后退款授权核对.md)
-- [加购报价申请状态](order-combos/加购报价申请状态.md)
-- [加购授权跨周期零额结案](order-combos/加购授权跨周期零额结案.md)
-- [加购未知授权全部拒绝结案](order-combos/加购未知授权全部拒绝结案.md)
-- [同单主单与加购授权批量重算](order-combos/同单主单与加购授权批量重算.md)
-- [同单加购授权批量重算](order-combos/同单加购授权批量重算.md)
-- [安全箱三角洲本人抽成补贴](order-combos/安全箱三角洲本人抽成补贴.md)
-- [安全箱已分配未开工取消](order-combos/安全箱已分配未开工取消.md)
-- [普通下单默认优惠计算](order-combos/普通下单默认优惠计算.md)
-- [普通主单退款后加购退款再接替-20261114](order-combos/普通主单退款后加购退款再接替-20261114.md)
-- [普通主单退款后多加购进度](order-combos/普通主单退款后多加购进度.md)
-- [普通加购追加协商结算时钟-20261114](order-combos/普通加购追加协商结算时钟-20261114.md)
-- [普通多付款售后绑定-20261114](order-combos/普通多付款售后绑定-20261114.md)
-- [普通混合付款二次协商补资与到账历史](order-combos/普通混合付款二次协商补资与到账历史.md)
-- [普通混合付款全退后的结算重试](order-combos/普通混合付款全退后的结算重试.md)
-- [普通混合付款协商退款后审核触发结算](order-combos/普通混合付款协商退款后审核触发结算.md)
-- [普通转单前加购资金事件回放-20261114](order-combos/普通转单前加购资金事件回放-20261114.md)
-- [普通转单同付款退款接替并存-20261114](order-combos/普通转单同付款退款接替并存-20261114.md)
-- [普通转单多轮协商加购完成确认](order-combos/普通转单多轮协商加购完成确认.md)
-- [普通转单并存独立加购售后-20261114](order-combos/普通转单并存独立加购售后-20261114.md)
-- [普通转单待接替加购售后入口-20261114](order-combos/普通转单待接替加购售后入口-20261114.md)
-- [普通转单接替确认到账作用域-20261114](order-combos/普通转单接替确认到账作用域-20261114.md)
-- [普通转单跨付款保留段退款-20261114](order-combos/普通转单跨付款保留段退款-20261114.md)
-- [普通退款会员券条款固化](order-combos/普通退款会员券条款固化.md)
-- [普通退款后补资完成恢复结算](order-combos/普通退款后补资完成恢复结算.md)
-- [普通退款转单后加购接替-20261114](order-combos/普通退款转单后加购接替-20261114.md)
-- [普通逐段结算推荐佣金本金](order-combos/普通逐段结算推荐佣金本金.md)
-- [未付款加购意向主单授权](order-combos/未付款加购意向主单授权.md)
-- [第三轮后加购到账回放](order-combos/第三轮后加购到账回放.md)
-- [第三轮后加购接替资金开发记录](order-combos/第三轮后加购接替资金开发记录.md)
-- [第三轮后转单与加购待交开发记录](order-combos/第三轮后转单与加购待交开发记录.md)
-- [第三轮退款加购权益核对](order-combos/第三轮退款加购权益核对.md)
-- [转单追加售后履约段接口](order-combos/转单追加售后履约段接口.md)
-- [转单退款后会员授权核对](order-combos/转单退款后会员授权核对.md)
-- [默认本金加购主单授权故障](order-combos/默认本金加购主单授权故障.md)
-- [默认本金转单加购授权核对](order-combos/默认本金转单加购授权核对.md)
-- [默认本金转单授权核对](order-combos/默认本金转单授权核对.md)
-- [默认本金退款后授权核对](order-combos/默认本金退款后授权核对.md)
+## 收款与调账
 
-### payment
+[回执差异](../33-试用主流程最小接口契约.md#未验证项与待对齐) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/payment)
 
-- [充值收款请求结果恢复](payment/充值收款请求结果恢复.md)
-- [充值赠送审批来源与待办](payment/充值赠送审批来源与待办.md)
-- [预存充值退店周期](payment/预存充值退店周期.md)
+收款凭证与请求号分别去重。核对原老板、渠道流水、图片、金额单位、本金、赠送和待审记录，恢复原回执时不再发放。
 
-### payroll
+<a id="domain-membership"></a>
 
-- [同月重入多版本绩效-20261113](payroll/同月重入多版本绩效-20261113.md)
-- [员工今日派单原价口径](payroll/员工今日派单原价口径.md)
-- [工资加购付款归期](payroll/工资加购付款归期.md)
-- [工资普通退款流水直接关联](payroll/工资普通退款流水直接关联.md)
-- [工资派单来源金额](payroll/工资派单来源金额.md)
-- [工资确认退款核算开关一致性](payroll/工资确认退款核算开关一致性.md)
-- [工资跨月付款退款来源查询](payroll/工资跨月付款退款来源查询.md)
-- [工资迟核加购补发月份](payroll/工资迟核加购补发月份.md)
-- [工资退款扣回顺序](payroll/工资退款扣回顺序.md)
-- [工资退款真实流水核对](payroll/工资退款真实流水核对.md)
-- [工资退款确认与流水屏障](payroll/工资退款确认与流水屏障.md)
-- [工资退款绩效一次性处理](payroll/工资退款绩效一次性处理.md)
-- [平台公共薪资与总账接口](payroll/平台公共薪资与总账接口.md)
-- [离职结清与重新入职查询](payroll/离职结清与重新入职查询.md)
-- [离职结清后退款绩效免追-20261113](payroll/离职结清后退款绩效免追-20261113.md)
-- [积分自愿接替经营ROI](payroll/积分自愿接替经营ROI.md)
-- [签到工资与退押金联调记录](payroll/签到工资与退押金联调记录.md)
-- [经营ROI真实事件口径](payroll/经营ROI真实事件口径.md)
-- [经营ROI退款流水期间统一](payroll/经营ROI退款流水期间统一.md)
-- [续单奖励经营成本](payroll/续单奖励经营成本.md)
-- [续单核实与奖励](payroll/续单核实与奖励.md)
-- [重入后售后考试迟核工资-20261113](payroll/重入后售后考试迟核工资-20261113.md)
+<a id="club_engagement_implementation"></a>
 
-### platform
+<a id="qualification_coupon_fix_20261006"></a>
 
-- [平台共享到账对账余额](platform/平台共享到账对账余额.md)
-- [平台初始化VIP与游戏资料接口](platform/平台初始化VIP与游戏资料接口.md)
-- [平台初始化老板分级](platform/平台初始化老板分级.md)
-- [平台初始化通行证配置](platform/平台初始化通行证配置.md)
-- [平台建店编号前缀](platform/平台建店编号前缀.md)
-- [平台开店游戏抽成门店上下文](platform/平台开店游戏抽成门店上下文.md)
-- [平台总览授权复核](platform/平台总览授权复核.md)
-- [平台授权合同审计](platform/平台授权合同审计.md)
-- [平台授权档案分页](platform/平台授权档案分页.md)
-- [平台授权管理员列表](platform/平台授权管理员列表.md)
-- [平台提现实际打款金额核对](platform/平台提现实际打款金额核对.md)
-- [平台新店运营字典配置](platform/平台新店运营字典配置.md)
-- [平台档位功能审计](platform/平台档位功能审计.md)
-- [平台跨店提现汇总](platform/平台跨店提现汇总.md)
-- [平台通行证退款欠款汇总](platform/平台通行证退款欠款汇总.md)
-- [平台门店域名接口](platform/平台门店域名接口.md)
-- [逐店定时任务入队隔离](platform/逐店定时任务入队隔离.md)
+<a id="vip_experience_automation_20261006"></a>
 
-### points
+<a id="礼物不计推荐佣金"></a>
 
-- [消费积分付款时间快照](points/消费积分付款时间快照.md)
-- [消费积分授权拒绝结案与来源](points/消费积分授权拒绝结案与来源.md)
-- [消费积分授权未知拒绝结案](points/消费积分授权未知拒绝结案.md)
-- [消费积分授权跨周期零额结案](points/消费积分授权跨周期零额结案.md)
-- [积分主单多轮退款通用化方案](points/积分主单多轮退款通用化方案.md)
-- [积分二次退款后加购资金版本](points/积分二次退款后加购资金版本.md)
-- [积分双陪单次退款加购买换经营成本](points/积分双陪单次退款加购买换经营成本.md)
-- [积分双陪多加购换人经营成本](points/积分双陪多加购换人经营成本.md)
-- [积分双陪已付后加购退款](points/积分双陪已付后加购退款.md)
-- [积分双陪部分结算经营成本](points/积分双陪部分结算经营成本.md)
-- [积分双陪预约售后退款](points/积分双陪预约售后退款.md)
-- [积分同单接替后补资](points/积分同单接替后补资.md)
-- [积分商城商品授权边界](points/积分商城商品授权边界.md)
-- [积分已分配订单取消预览](points/积分已分配订单取消预览.md)
-- [积分抵扣配置状态](points/积分抵扣配置状态.md)
-- [积分接替退款本轮进度](points/积分接替退款本轮进度.md)
-- [积分改派实销联调范围](points/积分改派实销联调范围.md)
-- [积分无转单双陪后续协商退款](points/积分无转单双陪后续协商退款.md)
-- [积分无转单跨加购退款到账核对](points/积分无转单跨加购退款到账核对.md)
-- [积分无转单部分退款后加购](points/积分无转单部分退款后加购.md)
-- [积分普通单退款后平台补资](points/积分普通单退款后平台补资.md)
-- [积分权益处理锁序](points/积分权益处理锁序.md)
-- [积分自愿接替资金事件内核](points/积分自愿接替资金事件内核.md)
-- [积分转单加购经营成本](points/积分转单加购经营成本.md)
-- [积分转单双次退款ROI结清读取](points/积分转单双次退款ROI结清读取.md)
-- [积分转单双次退款加购经营成本](points/积分转单双次退款加购经营成本.md)
-- [积分转单后加购退款追加协商](points/积分转单后加购退款追加协商.md)
-- [积分转单已发佣金退款经营成本](points/积分转单已发佣金退款经营成本.md)
-- [积分转单第三轮会员实销](points/积分转单第三轮会员实销.md)
-- [积分转单追加退款后报单](points/积分转单追加退款后报单.md)
-- [积分转单追加退款多名已付人员](points/积分转单追加退款多名已付人员.md)
-- [积分转单追加退款已付加购到账回放](points/积分转单追加退款已付加购到账回放.md)
-- [积分转单部分结算与退款期间ROI](points/积分转单部分结算与退款期间ROI.md)
-- [积分转单零退款后多次加购接替](points/积分转单零退款后多次加购接替.md)
-- [积分退款后接替跨到账补资](points/积分退款后接替跨到账补资.md)
-- [积分非转单后续退款加购](points/积分非转单后续退款加购.md)
-- [积分首次退款转单加购多份额结算-20261114](points/积分首次退款转单加购多份额结算-20261114.md)
-- [积分首次退款转单待接替责任版本-20261114](points/积分首次退款转单待接替责任版本-20261114.md)
+## 会员、赠礼与推荐
 
-### refund-aftersale
+[会员权益](../../prd/13-活动会员与优惠.md) · [活动交付](../../prd/16-签到抽奖权益与其他功能.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/membership)
 
-- [四维低星评价后台筛选-20261113](refund-aftersale/四维低星评价后台筛选-20261113.md)
-- [房间转单协商后继续结单](refund-aftersale/房间转单协商后继续结单.md)
-- [房间转单追加协商异议](refund-aftersale/房间转单追加协商异议.md)
-- [推荐佣金退款补资接口](refund-aftersale/推荐佣金退款补资接口.md)
-- [服务退款会员授权审核重算重试](refund-aftersale/服务退款会员授权审核重算重试.md)
-- [老板退店部分退款订单结清](refund-aftersale/老板退店部分退款订单结清.md)
-- [评价提交售后结果提示](refund-aftersale/评价提交售后结果提示.md)
-- [退款会员成长授权核对接口](refund-aftersale/退款会员成长授权核对接口.md)
-- [退款实销会员授权拒绝结案](refund-aftersale/退款实销会员授权拒绝结案.md)
+按本店实销核对升级、体验资格、券适用范围与退款。[推荐佣金](../../prd/29-订单金额与统计口径.md#推荐佣金)另核。多款礼物逐项核对接收人、实得和冲回，保留原始支付关联。
 
-### reservation
+<a id="domain-points"></a>
 
-- [双陪快速退出因果顺序](reservation/双陪快速退出因果顺序.md)
-- [双陪邀请确认因果顺序](reservation/双陪邀请确认因果顺序.md)
-- [双陪限量折扣券计费基数](reservation/双陪限量折扣券计费基数.md)
-- [双陪预约主动确认跨截止](reservation/双陪预约主动确认跨截止.md)
-- [双陪预约到期与换人竞争](reservation/双陪预约到期与换人竞争.md)
-- [双陪预约双席空缺替换-20261113](reservation/双陪预约双席空缺替换-20261113.md)
-- [双陪预约换人确认当前席位](reservation/双陪预约换人确认当前席位.md)
-- [双陪预约替换邀请重试](reservation/双陪预约替换邀请重试.md)
-- [双陪预约确认重试](reservation/双陪预约确认重试.md)
-- [双陪预约空席展示](reservation/双陪预约空席展示.md)
-- [已付款预约改派档期](reservation/已付款预约改派档期.md)
-- [已确认预约付款的当前档期](reservation/已确认预约付款的当前档期.md)
-- [报价推荐与预约显式用券](reservation/报价推荐与预约显式用券.md)
-- [新预约与换人的未来档期](reservation/新预约与换人的未来档期.md)
-- [普通双陪后续协商经营成本](reservation/普通双陪后续协商经营成本.md)
-- [普通双陪完成后本人追加售后](reservation/普通双陪完成后本人追加售后.md)
-- [普通双陪跨加购退款经营成本](reservation/普通双陪跨加购退款经营成本.md)
-- [普通双陪首次零退款后续售后](reservation/普通双陪首次零退款后续售后.md)
-- [普通退款加购双陪结算时钟](reservation/普通退款加购双陪结算时钟.md)
-- [预约优惠活动锁后核对](reservation/预约优惠活动锁后核对.md)
-- [预约免费安全箱补贴接入](reservation/预约免费安全箱补贴接入.md)
-- [预约历史与本人操作周期](reservation/预约历史与本人操作周期.md)
-- [预约确认后付款周期-20261113](reservation/预约确认后付款周期-20261113.md)
-- [预约积分服务前取消幂等](reservation/预约积分服务前取消幂等.md)
-- [预约逐单到期处理](reservation/预约逐单到期处理.md)
-- [预约邀请陪玩周期-20261113](reservation/预约邀请陪玩周期-20261113.md)
+<a id="refund-history"></a>
 
-### store-init
+## 积分订单与授权
 
-- [后台门店身份切换](store-init/后台门店身份切换.md)
-- [开业前VIP批量顺序停用和开关](store-init/开业前VIP批量顺序停用和开关.md)
-- [开业前会员升级礼配置](store-init/开业前会员升级礼配置.md)
-- [开业前会员权益及老板分级修改](store-init/开业前会员权益及老板分级修改.md)
-- [开业前已有老板VIP等级重算](store-init/开业前已有老板VIP等级重算.md)
-- [开业前已有老板配置预存与积分](store-init/开业前已有老板配置预存与积分.md)
-- [开业前常规抽成配置](store-init/开业前常规抽成配置.md)
-- [开业前抽奖配置](store-init/开业前抽奖配置.md)
-- [开业前支付费率估算](store-init/开业前支付费率估算.md)
-- [开业前服务加购配置](store-init/开业前服务加购配置.md)
-- [开业前礼物权益规则](store-init/开业前礼物权益规则.md)
-- [开业前签到配置](store-init/开业前签到配置.md)
-- [开业前订单流量配置](store-init/开业前订单流量配置.md)
-- [开业礼物价格抽成核对](store-init/开业礼物价格抽成核对.md)
-- [开业积分发放倍率核对](store-init/开业积分发放倍率核对.md)
-- [开业通行证销售配置](store-init/开业通行证销售配置.md)
-- [开业预存赠送配置核对](store-init/开业预存赠送配置核对.md)
-- [开店押金配置事务审计](store-init/开店押金配置事务审计.md)
-- [开店时限与押金概览一致性](store-init/开店时限与押金概览一致性.md)
-- [开店积分抵扣配置读取](store-init/开店积分抵扣配置读取.md)
-- [成就配置门店币种](store-init/成就配置门店币种.md)
-- [提现门店初审资金核对](store-init/提现门店初审资金核对.md)
-- [新店会员基础配置初始化](store-init/新店会员基础配置初始化.md)
-- [新店初始化商品选项](store-init/新店初始化商品选项.md)
-- [新店初始化陪玩等级](store-init/新店初始化陪玩等级.md)
-- [登录二次验证门店周期-20261113](store-init/登录二次验证门店周期-20261113.md)
-- [门店企微群派单配置](store-init/门店企微群派单配置.md)
-- [门店动态建库配置](store-init/门店动态建库配置.md)
-- [首次开业抢单能力核验](store-init/首次开业抢单能力核验.md)
+[积分补资](../03-定价钱包与积分.md#补资与恢复) · [金额](../../prd/29-订单金额与统计口径.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/points)
 
-## 维护规则
+按实际扣款流水时点核对会员、倍率和生日规则。授权未知不得直接发放或当作拒绝，复核原店、原账号周期、原付款与授权凭证。按原积分抵扣与店币支付分别冲回。
 
-- 新专题按领域归入对应子目录；场景名直述业务行为，跨领域专题归主领域并在相关领域索引互链。
-- 专题结论被编号主文档吸收后，在专题头部标注结论落点；不删除历史记录。
-- 本索引由整理脚本生成（2026-11-17）；新增文档后须同步更新对应领域清单。
+### 积分订单的加购接替与退款
+
+按订单、加购原付款和实际接替顺序复算。三方确认要核对原责任人、接替人、报价和版本。拒绝后重提须保留旧决定，不能把等待确认当作已接替。
+
+| 核对阶段 | 验收依据 |
+| --- | --- |
+| 付款与接替 | 按付款发生时的负责人和实际份额逐笔回放。同单多笔加购可处于不同状态，不能覆盖其他付款。 |
+| 退款与分摊 | 区分主单与加购、已付与未结、首次及多轮协商。试算、确认与执行对应同一份额方案，退款回原来源，核对钱包、押金和积分。 |
+| 到账与结算 | 逐人逐段核对实际服务结束时点、资金版本、补资用途和 RELEASE。核对同店锁序与并发重放，不能重复释放或支付。 |
+
+原记录包含多次扩大和收窄适用范围。已付人员、接替尚未确认、转单后多轮退款及多笔加购交错须逐组合举证，不能据受控分支推断全部已接通。
+
+[逐场景的开发记录和未验范围](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/points/积分接替退款本轮进度.md) · [当前状态](../18-后端剩余任务盘点.md) · [验收流程](../32-业务开发与验收清单.md)
+
+<a id="domain-grab"></a>
+
+<a id="group_dispatch"></a>
+
+## 抢单与派单
+
+[准入](../../../services/backend/orders/grab_admission.py) · [窗口](../04-抢单预约与履约.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/grab)
+
+同一席位并发确认、取消和到期只能有一个有效结果。检查邀请、搭档退出、空位释放和重入。站内派单与后置的外部群派单分别验收。
+
+<a id="domain-reservation"></a>
+
+## 预约与换人
+
+[预约](../../../services/backend/orders/reservation_views.py) · [履约时序](../../prd/30-跨端业务状态与资金时序.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/reservation)
+
+核对预约确认、换人、档期占用、到期和转单的先后。双陪按席核对，失败不应丢失原有占档、重复扣款或留下无主的空位。
+
+<a id="domain-fulfillment"></a>
+
+## 履约与注销
+
+[履约](../04-抢单预约与履约.md) · [房间](../08-房间加购与历史切换.md) · [注销与生命周期验证](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/fulfillment/陪玩注销后端准备.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/fulfillment)
+
+按席位和服务段核对改派、转入抽成、异议和结单凭证。注销与购卡、转单竞争时重验原周期。注销先提交则拒绝旧周期写入，保留原付款与占档。原请求重放不能重复回收名额。
+
+<a id="domain-order-combos"></a>
+
+<a id="business_closure"></a>
+
+## 主单与加购
+
+[加购付款](../../../services/backend/orders/addon_payment.py) · [接替](../../../services/backend/orders/addon_handover.py) · [结算](../../../services/backend/orders/addon_settlement.py) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/order-combos)
+
+加购以每笔付款为单位核对报价、三方决定、接替和退款。重建当时的负责人、实际份额及资金来源。检查多次转单、多人部分退、主单先退与加购先退，不能用最新状态替代原票。
+
+### 混合付款的再次协商与补资
+
+首次退款的本金、赠送和赔付按当时真实退回构成核对。再次协商按最新有效资金版本计算整单缺口，不能改写首次快照或沿用无退款试算。核清每笔实际到账、用途分配和 RELEASE，再按各陪玩的报单、等待期和结算状态判断能否入账。
+
+按首次退款与首次补资两个时点分组，分别核对之前和之后发生的加购付款、加购退款、转单、零额协商与重新分配。重点验同一到账分批使用、首次补资前转单退款和后续追加退款。原记录中明确未运行的测试与迁移仍需隔离联调。
+
+[逐场景的开发记录和未验范围](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/order-combos/普通混合付款二次协商补资与到账历史.md) · [当前状态](../18-后端剩余任务盘点.md) · [验收流程](../32-业务开发与验收清单.md)
+
+<a id="domain-refund-aftersale"></a>
+
+## 评价与售后
+
+[退款](../../../services/backend/orders/refunds.py) · [售后与结算](../05-售后结算押金与提现.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/refund-aftersale)
+
+分别核对低星评价、创建或重开售后、受影响席位和通知范围。退款按原付款恢复，逐项核对已发收益、推荐佣金、积分、赠送及权益，不因售后结案重复发放。
+
+<a id="domain-deposit"></a>
+
+## 押金与提现
+
+[初审](../../../services/backend/console/withdraw_initial.py) · [终审](../../../services/backend/stores/platform_withdrawals.py) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/deposit)
+
+退款缺口先补，剩余收益再按订单比例抵押金。退押金须核对预约、加购、售后、待结收益和冻结。提现审批与外部付款分开，付款未知时保留冻结。
+
+<a id="domain-payroll"></a>
+
+<a id="工资加购付款归期"></a>
+
+## 工资与跨月归属
+
+[加购补发](../../../services/backend/console/payroll_late_addon.py) · [工资与经营](../../prd/06-积分薪资经营.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/payroll)
+
+加购绩效和迟核补发以 `OrderAddonPayment.paid_at` 对应的本店月份归属，不能用稍后写入的扣款流水时间代替。退款按实际发生月处理，已确认工资保留原快照与调整依据。
+
+<a id="domain-notification"></a>
+
+<a id="客服提交通知"></a>
+
+## 咨询与通知
+
+[通知权限](../../prd/15-咨询消息与通知.md) · [事件受众](../13-三端模块与事件契约.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/notification)
+
+服务中转单按状态日志和席位事件核对老板、原席、接替席和留队席的周期。补发重验来源、接收人和权限，按事件去重。旧消息、私图与会话不得对重入账号或已撤权客服开放。
+
+<a id="domain-kook"></a>
+
+## KOOK 后续付费集成
+
+[审批记录](../../prd/39-SaaS缺口整改审批单.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/kook)
+
+区分在线区间、账号绑定、授权和积分到账。授权未知、重绑、跨周期、补发与重复消息分别核对。历史接入记录不作为首版开通依据。
+
+<a id="domain-misc"></a>
+
+## 早期原型与业务范围
+
+[业务内核](../../项目内核.md) · [逐页矩阵](../../prd/08-页面接口追踪.md) · [原始记录](https://github.com/Ryuchen/Sounds.Pilot/tree/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/misc)
+
+旧原型、菜单清单和试单计划仅用于解释历史差异。是否具备真实业务能力看服务端、调用方和实际回执。
 
 Copyright (c) 2026 青岛声浪传媒有限公司. All rights reserved.

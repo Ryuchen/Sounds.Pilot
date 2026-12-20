@@ -10,7 +10,7 @@ from orders.tests import test_prestart_handoff as fixture
 from orders.tests import test_release_flow as flow
 
 
-@skipUnless(os.environ.get('XA_TRANSFER_ENTRY_BROWSER') == '1', 'Requires isolated ASGI and the managed local gateway')
+@skipUnless(os.environ.get('PILOT_TRANSFER_ENTRY_BROWSER') == '1', 'Requires isolated ASGI and the managed local gateway')
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=True,
@@ -31,7 +31,7 @@ class TransferParticipationBrowserTest(LiveServerTestCase):
 
     def test_incoming_provider_confirms_entry_from_real_mobile_page(self):
         from orders.models import OrderParticipationSegment
-        with TemporaryDirectory(prefix='xa-asgi-media-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-asgi-media-') as media, override_settings(MEDIA_ROOT=media):
             replacement = self.replacement()
             order = self.new_order()
             self.login(self.provider)

@@ -1,4 +1,4 @@
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, type CoinUnitsPerCoin } from "@xa/money"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, type CoinUnitsPerCoin } from "@pilot/money"
 
 type ProviderFunding = {account_id: number; pending_income_units: number; wallet_units: number; deposit_units: number; shortfall_units: number}
 export type FundingPreview = {

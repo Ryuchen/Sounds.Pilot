@@ -72,7 +72,7 @@ class GameCommissionPaymentTest(APITestCase):
         self.assertEqual(club_provider_specs(order, [self.providers[0].escort_profile], order.amount)[0]['commission_rate'], 30)
         row.refresh_from_db(); self.assertEqual(row.game_commission_snapshot['version'], 1)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '游戏抽成付款/分组派单消息确认/游戏账号字段/抽成草稿/客服代下抢单池口径属正式契约深水区（18-盘点 游戏抽成/派单/企微KOOK待联调）；最终联调启用')
     def test_selected_team_uses_same_game_rule_for_both_shares(self):
         self.service.billing_provider_count = 2; self.service.save(update_fields=['billing_provider_count'])
@@ -89,7 +89,7 @@ class GameCommissionPaymentTest(APITestCase):
         self.wallet.refresh_from_db(); self.assertEqual(self.wallet.balance, 100000)
         self.assertFalse(Order.objects.exists()); self.assertFalse(Transaction.objects.exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '游戏抽成付款/分组派单消息确认/游戏账号字段/抽成草稿/客服代下抢单池口径属正式契约深水区（18-盘点 游戏抽成/派单/企微KOOK待联调）；最终联调启用')
     def test_configuration_change_between_pricing_and_debit_rejects(self):
         from orders import views
@@ -123,7 +123,7 @@ class GameCommissionPaymentTest(APITestCase):
         self.wallet.refresh_from_db(); self.assertEqual(self.wallet.balance, 100000)
         self.assertFalse(Order.objects.exists()); self.assertFalse(Transaction.objects.exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '游戏抽成付款/分组派单消息确认/游戏账号字段/抽成草稿/客服代下抢单池口径属正式契约深水区（18-盘点 游戏抽成/派单/企微KOOK待联调）；最终联调启用')
     def test_later_assignment_uses_original_order_snapshot(self):
         response = self.create(dispatch_mode='AUTO_GRAB')
@@ -137,7 +137,7 @@ class GameCommissionPaymentTest(APITestCase):
         self.assertEqual((share.commission_rate, share.provider_income, share.game_commission_snapshot['version']),
                          (30, 3500, 1))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '游戏抽成付款/分组派单消息确认/游戏账号字段/抽成草稿/客服代下抢单池口径属正式契约深水区（18-盘点 游戏抽成/派单/企微KOOK待联调）；最终联调启用')
     def test_staff_order_uses_game_rule_and_snapshot(self):
         staff = make_console_user(['order:view', 'order:dispatch'])
@@ -153,7 +153,7 @@ class GameCommissionPaymentTest(APITestCase):
         self.assertEqual((share.commission_rate, share.provider_income, share.game_commission_snapshot['version']),
                          (30, 3500, 1))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '游戏抽成付款/分组派单消息确认/游戏账号字段/抽成草稿/客服代下抢单池口径属正式契约深水区（18-盘点 游戏抽成/派单/企微KOOK待联调）；最终联调启用')
     def test_staff_stale_config_rejected_before_wallet_debit(self):
         from console import views_orders
@@ -188,7 +188,7 @@ from orders.tests.test_reservation_api import ReservationApiTestBase
 
 @override_settings(GAME_COMMISSION_PAYMENT_ENABLED=True)
 class GameCommissionReservationTest(ReservationApiTestBase):
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '游戏抽成付款/分组派单消息确认/游戏账号字段/抽成草稿/客服代下抢单池口径属正式契约深水区（18-盘点 游戏抽成/派单/企微KOOK待联调）；最终联调启用')
     def test_conversion_keeps_game_rule_on_order_and_provider(self):
         game = GameCategory.objects.create(name='预约规则测试')

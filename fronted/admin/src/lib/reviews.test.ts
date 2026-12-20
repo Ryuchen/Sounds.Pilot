@@ -20,7 +20,7 @@ void test("pre-service reassignment keeps its original request until participant
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { reviewedFundRequest } = await import("../api/request.ts")
   const { pendingReviews } = await import("./reviews.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 38 } })
@@ -56,7 +56,7 @@ void test("a transfer penalty preserves its request until the original seat and 
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { reviewedFundRequest } = await import("../api/request.ts")
   const { pendingReviews } = await import("./reviews.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 38 } })
@@ -93,7 +93,7 @@ void test("a percentage wallet transfer verifies the settlement and any linked p
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { reviewedFundRequest } = await import("../api/request.ts")
   const { pendingReviews } = await import("./reviews.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 38 } })
@@ -150,7 +150,7 @@ void test("a mixed refund retains its original request until the wallet credit i
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingMixedRefund, reviewedMixedRefund } = await import("./mixed-refund-review.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 39 } })
   const intent = { path: "/admin/aftersales/12/refund/", order_id: 82,
@@ -162,6 +162,19 @@ void test("a mixed refund retains its original request until the wallet credit i
     status: 200, headers: { "Content-Type": "application/json" },
   })
   try {
+    const other = { ...intent, path: "/admin/aftersales/13/refund/", order_id: 84, client_request_id: "other-refund" }
+    const refused = (status: number) => new Response(JSON.stringify({
+      code: status, errorCode: "REFUND_PLAN_CHANGED",
+    }), { status, headers: { "Content-Type": "application/json" } })
+    globalThis.fetch = async () => refused(409)
+    await assert.rejects(reviewedMixedRefund(other, false))
+    assert.equal(pendingMixedRefund(84), null)
+    globalThis.fetch = async () => refused(503)
+    await assert.rejects(reviewedMixedRefund(other, false))
+    assert.deepEqual(pendingMixedRefund(84), other)
+    globalThis.fetch = async (_input, init) => init?.method === "POST" ? envelope({ id: 13 }) : refused(409)
+    await assert.rejects(reviewedMixedRefund(other, true), /原订单读取失败/)
+    assert.deepEqual(pendingMixedRefund(84), other)
     globalThis.fetch = async (_input, init) => {
       if (init?.method === "POST") {
         posted.push(JSON.parse(String(init.body)))
@@ -191,7 +204,7 @@ void test("a gift after-sale recovery submits the same explicit amount and verif
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingMixedRefund, reviewedMixedRefund } = await import("./mixed-refund-review.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 39 } })
   const intent = { path: "/admin/aftersales/12/refund/", order_id: 82, plan_token: "gift-partial-plan",
@@ -249,7 +262,7 @@ void test("a points refund keeps the original request until both assets are veri
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingMixedRefund, reviewedMixedRefund } = await import("./mixed-refund-review.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 40 } })
   const intent = { path: "/admin/orders/83/refund/", order_id: 83, plan_token: "confirmed-points-plan",
@@ -286,7 +299,7 @@ void test("pending precise adjustment resumes only its original request in the o
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingReviews, reviewActive, storeReviewKey, trackReview } = await import("./reviews.ts")
   const signIn = (store_slug: string, actor = 41) => persistSession("admin", {
     store_slug, token: "isolated-admin-session", user: { id: actor },
@@ -337,7 +350,7 @@ void test("a legacy adjustment keeps its original receipt unit after the wallet 
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { reviewedFundRequest } = await import("../api/request.ts")
   const { pendingReviews } = await import("./reviews.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 41 } })
@@ -372,7 +385,7 @@ void test("a wallet adjustment keeps an older unresolved request locked after up
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { reviewedFundRequest } = await import("../api/request.ts")
   const { pendingReviews, reviewDescriptor, trackReview } = await import("./reviews.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 41 } })
@@ -399,7 +412,7 @@ void test("staff checkout can refresh a refused quote and recover the original d
     localStorage: { value: storage(), configurable: true },
     sessionStorage: { value: storage(), configurable: true },
   })
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingReviews } = await import("./reviews.ts")
   const { dispatchPath, isDispatchQuoteConflict, reviewedFundRequest } = await import("../api/request.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 41 } })
@@ -440,7 +453,7 @@ void test("staff checkout can refresh a refused quote and recover the original d
 })
 
 void test("staff can recover the original legacy reservation payment after reopening", async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingReviews } = await import("./reviews.ts")
   const { reviewedFundRequest } = await import("../api/request.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 164 } })
@@ -472,7 +485,7 @@ void test("staff can recover the original legacy reservation payment after reope
 })
 
 void test("a pending one-hundredth deposit refund requires the matching original receipt", async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingReviews } = await import("./reviews.ts")
   const { reviewedFundRequest } = await import("../api/request.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 46 } })
@@ -506,7 +519,7 @@ void test("a pending one-hundredth deposit refund requires the matching original
 })
 
 void test("a legacy deposit refund replays its unchanged body and validates the original unit", async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingReviews } = await import("./reviews.ts")
   const { reviewedFundRequest } = await import("../api/request.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 146 } })
@@ -540,7 +553,7 @@ void test("a legacy deposit refund replays its unchanged body and validates the 
 })
 
 void test("earlier deposit reviews without a saved body block a new debit", async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { clearReview, pendingReviews } = await import("./reviews.ts")
   const { reviewedFundRequest } = await import("../api/request.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 147 } })
@@ -573,7 +586,7 @@ void test("earlier deposit reviews without a saved body block a new debit", asyn
 })
 
 void test("deposit review keys follow the authenticated store and recover old explicitly attributed saves", async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingReviews } = await import("./reviews.ts")
   const { reviewedFundRequest } = await import("../api/request.ts")
   const user = { id: 148 }
@@ -587,8 +600,8 @@ void test("deposit review keys follow the authenticated store and recover old ex
     await assert.rejects(reviewedFundRequest(path, original, "capture"))
     const [saved] = pendingReviews()
     assert.ok(saved, "应留下一条待核对记录")
-    const storageKey = `xa:store:shenglang:xa:fronted:admin:review:${user.id}:shenglang:${path}`
-    const beforeLoginKey = `xa:store::xa:fronted:admin:review:${user.id}:shenglang:${path}`
+    const storageKey = `pilot:store:shenglang:pilot:fronted:admin:review:${user.id}:shenglang:${path}`
+    const beforeLoginKey = `pilot:store::pilot:fronted:admin:review:${user.id}:shenglang:${path}`
     assert.deepEqual(JSON.parse(localStorage.getItem(storageKey) ?? "null"), saved)
     localStorage.removeItem(storageKey)
     localStorage.setItem(beforeLoginKey, JSON.stringify(saved))
@@ -607,14 +620,14 @@ void test("deposit review keys follow the authenticated store and recover old ex
 })
 
 void test("an old deposit save without a store blocks a new request without disclosing its contents", async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { acknowledgeReview, pendingReviews } = await import("./reviews.ts")
   const { reviewedFundRequest } = await import("../api/request.ts")
   const user = { id: 149 }
   const login = (store_slug: string) => persistSession("admin", { store_slug, token: "isolated-admin-session", user })
   login("xinan")
   const path = "/admin/escorts/82/deposit-refund/"
-  const storageKey = `xa:store::xa:fronted:admin:review:${user.id}:${path}`
+  const storageKey = `pilot:store::pilot:fronted:admin:review:${user.id}:${path}`
   localStorage.setItem(storageKey, JSON.stringify({ key: path, description: "旧退押金", path: "/dispose-records",
     startedAt: "2026-11-30T09:30:00.000Z", requestId: "unattributed-original-id" }))
   const fetchBefore = globalThis.fetch
@@ -642,12 +655,12 @@ void test("an old deposit save without a store blocks a new request without disc
 })
 
 void test("an unbound pending recharge still prevents a second submission", async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { acknowledgeReview, pendingReviews } = await import("./reviews.ts")
   const { request } = await import("../api/request.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 150 } })
   const path = "/admin/wallets/recharge/"
-  localStorage.setItem(`xa:store::xa:fronted:admin:review:150:${path}`, JSON.stringify({
+  localStorage.setItem(`pilot:store::pilot:fronted:admin:review:150:${path}`, JSON.stringify({
     key: path, description: "原客服充值", path: "/recharge-records",
     startedAt: "2026-11-30T09:35:00.000Z", requestId: "original-recharge",
   }))
@@ -671,11 +684,11 @@ void test("an unbound pending recharge still prevents a second submission", asyn
 })
 
 void test("a scoped cancellation cannot bypass a corresponding unbound review", async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { reviewedFundRequest } = await import("../api/request.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 151 } })
   const path = "/admin/orders/82/cancel/"
-  localStorage.setItem(`xa:store::xa:fronted:admin:review:151:${path}`, JSON.stringify({
+  localStorage.setItem(`pilot:store::pilot:fronted:admin:review:151:${path}`, JSON.stringify({
     key: path, description: "原取消", path: "/orders",
     startedAt: "2026-11-30T09:35:00.000Z", requestId: "original-cancel",
   }))
@@ -689,7 +702,7 @@ void test("a scoped cancellation cannot bypass a corresponding unbound review", 
 })
 
 void test("precise escort disposal recovers only the original amount and operation", async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingReviews } = await import("./reviews.ts")
   const { reviewedFundRequest } = await import("../api/request.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 47 } })
@@ -728,7 +741,7 @@ void test("precise escort disposal recovers only the original amount and operati
 })
 
 for (const units of [10, 100] as const) void test(`store top-up recovers the original verified receipt at ${units} units`, async () => {
-  const { persistSession } = await import("@xa/shared")
+  const { persistSession } = await import("@pilot/shared")
   const { pendingReviews } = await import("./reviews.ts")
   const { reviewedFundRequest } = await import("../api/request.ts")
   persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 47 } })
@@ -758,5 +771,31 @@ for (const units of [10, 100] as const) void test(`store top-up recovers the ori
     assert.deepEqual(pendingReviews(), [])
   } finally {
     globalThis.fetch = fetchBefore
+  }
+})
+
+void test("普通退款仅在明确拒绝过期试算时允许重新试算", async () => {
+  Object.defineProperties(globalThis, {
+    window: { value: new EventTarget(), configurable: true },
+    location: { value: new URL("https://admin.esports.club/"), configurable: true },
+    localStorage: { value: storage(), configurable: true },
+    sessionStorage: { value: storage(), configurable: true },
+  })
+  const { ApiError, persistSession } = await import("@pilot/shared")
+  const { pendingReviews, trackReview } = await import("./reviews.ts")
+  persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 39 } })
+  const descriptor = { description: "订单退款", path: "/orders" }
+  for (const [index, [status, errorCode]] of ([
+    [409, "REFUND_PLAN_CHANGED"], [409, "REFUND_REQUEST_CONFLICT"], [409, "CONFLICT"],
+    [408, "TIMEOUT"], [503, "REFUND_PLAN_CHANGED"], [0, "NETWORK"],
+  ] as const).entries()) {
+    const path = `/admin/orders/${index + 1}/refund/`
+    const error = new ApiError("未完成", status, { errorCode })
+    await assert.rejects(trackReview(path, descriptor, "first", async () => { throw error }), /未完成/)
+    const canRetry = status === 409 && errorCode === "REFUND_PLAN_CHANGED"
+    assert.equal(pendingReviews().some(item => item.key === path), !canRetry)
+    if (!canRetry) {
+      await assert.rejects(trackReview(path, descriptor, "next", async () => assert.fail("不得重提")), /待核对/)
+    }
   }
 })

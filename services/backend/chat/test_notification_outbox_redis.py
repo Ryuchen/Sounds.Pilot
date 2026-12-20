@@ -19,7 +19,7 @@ from stores.channels import StoreChannelLayer
 from stores.context import resolve_store, store_context
 
 
-@skipUnless(os.environ.get('XA_CHAT_OUTBOX_REDIS_TEST') == '1', 'requires registered isolated Redis')
+@skipUnless(os.environ.get('PILOT_CHAT_OUTBOX_REDIS_TEST') == '1', 'requires registered isolated Redis')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, CHAT_NOTIFICATION_OUTBOX_ENABLED=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class ChatOutboxRedisTest(TransactionTestCase):
@@ -31,7 +31,7 @@ class ChatOutboxRedisTest(TransactionTestCase):
         client = redis.Redis(host='127.0.0.1', port=26379, db=0, socket_connect_timeout=2, socket_timeout=2)
         self.assertTrue(client.ping())
         self.addCleanup(client.close)
-        prefix = 'xa_outbox_test_' + uuid4().hex
+        prefix = 'pilot_outbox_test_' + uuid4().hex
         receiver = StoreChannelLayer(backend='channels_redis.core.RedisChannelLayer',
             config={'hosts': ['redis://127.0.0.1:26379/0'], 'prefix': prefix})
         sender = StoreChannelLayer(backend='channels_redis.core.RedisChannelLayer',

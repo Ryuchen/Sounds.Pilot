@@ -47,11 +47,11 @@ def env_bool(name, default=False):
 # DJANGO_DEBUG=False，缺失的生产配置会在本模块末尾的 run_startup_checks() 里
 # 直接抛 ImproperlyConfigured，让进程起不来 —— 而不是带着开发密钥裸奔上线。
 DEBUG = env_bool('DJANGO_DEBUG', True)
-COMPLIANCE_ALLOW_BUILTIN_BOOTSTRAP = env_bool('XA_COMPLIANCE_ALLOW_BUILTIN_BOOTSTRAP', False)
+COMPLIANCE_ALLOW_BUILTIN_BOOTSTRAP = env_bool('PILOT_COMPLIANCE_ALLOW_BUILTIN_BOOTSTRAP', False)
 SECRET_KEY = os.environ.get(
     'DJANGO_SECRET_KEY',
     # 仅用于本地开发；生产由 run_startup_checks() 强制要求环境变量注入。
-    'django-insecure-xa-local-development-key-change-before-production',
+    'django-insecure-pilot-local-development-key-change-before-production',
 )
 # 生产不再隐式回落 '*'：未显式配置时留空，由启动校验报错并阻断启动。
 ALLOWED_HOSTS = [
@@ -151,7 +151,7 @@ DATABASE_ROUTERS = ['stores.router.StoreRouter']
 # New SaaS deployments keep the directory in `default` and every store in a
 # separately configured alias. Development may explicitly use the legacy
 # combined layout; opting into isolation never moves or deletes existing data.
-ISOLATED_CONTROL_PLANE = env_bool('XA_ISOLATED_CONTROL_PLANE', not DEBUG)
+ISOLATED_CONTROL_PLANE = env_bool('PILOT_ISOLATED_CONTROL_PLANE', not DEBUG)
 DEFAULT_STORE_SLUG = 'shenglang'
 STORE_HOST_BINDINGS = {'sl.esports.club': 'shenglang', 'xa.esports.club': 'xinan'}
 ADMIN_STORE_HOST = 'admin.esports.club'
@@ -322,13 +322,13 @@ else:
     CACHES = {
         'default': {
             'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-            'LOCATION': 'xa-default-cache',
+            'LOCATION': 'pilot-default-cache',
         },
     }
 
 # ---------------------------------------------------------------------------
 # 结构化日志：资金链路必须可审计、可检索。
-# xa.money 通道恒为 JSON 行，字段见 common.logging_utils.BUSINESS_FIELDS。
+# pilot.money 通道恒为 JSON 行，字段见 common.logging_utils.BUSINESS_FIELDS。
 # ---------------------------------------------------------------------------
 LOG_LEVEL = os.environ.get('DJANGO_LOG_LEVEL', 'INFO').upper()
 # 应用日志格式：本地默认人类可读，生产默认 JSON；可用 DJANGO_LOG_FORMAT 覆盖。
@@ -374,13 +374,13 @@ LOGGING = {
             'level': 'WARNING',
             'propagate': False,
         },
-        # 业务日志根：orders / wallet / users 等模块统一挂在 xa.* 下。
-        'xa': {
+        # 业务日志根：orders / wallet / users 等模块统一挂在 pilot.* 下。
+        'pilot': {
             'handlers': ['console'],
             'level': LOG_LEVEL,
             'propagate': False,
         },
-        'xa.money': {
+        'pilot.money': {
             'handlers': ['money'],
             'level': 'INFO',
             'propagate': False,
@@ -597,13 +597,13 @@ if 'test' in sys.argv:
 
 from stores.database_config import install_store_databases  # noqa: E402
 
-STORE_DATABASE_ALIASES = install_store_databases(DATABASES, os.environ.get('XA_STORE_DATABASES', '{}'))
-DYNAMIC_STORE_DATABASE_TEMPLATE_ALIAS = os.environ.get('XA_DYNAMIC_STORE_DATABASE_TEMPLATE_ALIAS', '')
-DYNAMIC_STORE_DATABASE_NAME_PREFIX = os.environ.get('XA_DYNAMIC_STORE_DATABASE_NAME_PREFIX', 'tenant_')
+STORE_DATABASE_ALIASES = install_store_databases(DATABASES, os.environ.get('PILOT_STORE_DATABASES', '{}'))
+DYNAMIC_STORE_DATABASE_TEMPLATE_ALIAS = os.environ.get('PILOT_DYNAMIC_STORE_DATABASE_TEMPLATE_ALIAS', '')
+DYNAMIC_STORE_DATABASE_NAME_PREFIX = os.environ.get('PILOT_DYNAMIC_STORE_DATABASE_NAME_PREFIX', 'tenant_')
 DYNAMIC_STORE_DATABASE_ENABLED = env_bool(
-    'XA_DYNAMIC_STORE_DATABASE_ENABLED', bool(DYNAMIC_STORE_DATABASE_TEMPLATE_ALIAS))
+    'PILOT_DYNAMIC_STORE_DATABASE_ENABLED', bool(DYNAMIC_STORE_DATABASE_TEMPLATE_ALIAS))
 from stores.conf import parse_store_integrations  # noqa: E402
-STORE_INTEGRATIONS = parse_store_integrations(os.environ.get('XA_STORE_INTEGRATIONS', '{}'))
+STORE_INTEGRATIONS = parse_store_integrations(os.environ.get('PILOT_STORE_INTEGRATIONS', '{}'))
 
 # Isolate shared cache keys and channel groups as well as SQL rows. Test settings
 # that replace a backend must retain these wrappers for multi-store tests.

@@ -372,16 +372,26 @@ def basis_for(order, plan, assignments, scope, *, refund, requested, lock, previ
     if promo_returned:
         revision['required_after_refund'] = max(0, shortfall - promo_returned)
         shop_income += max(0, promo_returned - shortfall)
+    from .payment_policy import native_refund
+    split = native_refund(order, plan, returned, scope, previous=previous)
+    charges = {}
+    if split:
+        if principal != paid or shortfall:
+            raise ValidationError('混合来源双陪须核对原补资')
+        common['refund_split'] = split
+        charges = {item['account_id']: item['provider_due'] for item in split['seats']}
+        shop_income = split['shop_remaining']
     if len(scope) == 2:
         from .refund_math import provider_refund_burden
 
         if previous or set(scope) != {seat['account_id'] for seat in seats}:
             raise ValidationError('双陪共同退款须核对首次协商及两名原陪玩')
-        burden = provider_refund_burden(refund_equivalent_units=requested,
+        burden = None if split else provider_refund_burden(refund_equivalent_units=requested,
             original_price_weights={seat['assignment_id']: seat['base'] for seat in seats})
         provider_terms = []
         for seat in sorted(seats, key=lambda row: row['account_id']):
-            charge = convert_coin_units(burden.amounts[seat['assignment_id']], LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
+            charge = (charges[seat['account_id']] if split else convert_coin_units(
+                burden.amounts[seat['assignment_id']], LEGACY_COIN_UNITS, COIN_HUNDREDTHS))
             if not staff and charge > seat['income']:
                 raise ValidationError('双陪退款须由两席各自的原待结收益承担')
             provider_terms.append({'account_id': seat['account_id'], 'original_income_units': seat['income'],
@@ -390,12 +400,13 @@ def basis_for(order, plan, assignments, scope, *, refund, requested, lock, previ
         provider_income = sum(seat['income'] for seat in seats)
         return {**common, 'scope': list(scope),
             'team': {'version': 3, 'seats': seats, 'customer_business_cycle': order.business_cycle,
-                'provider_terms': provider_terms, 'rounding_to_store_units': burden.rounding_to_store_units, **staff_terms},
+                'provider_terms': provider_terms, 'rounding_to_store_units': 0 if split else burden.rounding_to_store_units, **staff_terms},
             'partial_refund': {'provider_income': provider_income, 'shop_income': shop_income,
                 'retained_income': sum(row['retained_units'] for row in provider_terms),
                 'refund_hundredths': returned, **revision}}
     affected = next((seat for seat in seats if seat['account_id'] == scope[0]), None)
-    if not affected or (not staff or prior_paid) and returned > affected['income']:
+    due = charges.get(scope[0], returned)
+    if not affected or (not staff or prior_paid) and due > affected['income']:
         raise ValidationError('双陪退款须由所选席位的原待结收益全额承担')
     if staff:
         source_basis['selected_principal']['provider_business_cycle'] = affected['cycle']
@@ -432,7 +443,7 @@ def basis_for(order, plan, assignments, scope, *, refund, requested, lock, previ
     return {**common, 'share_id': affected['share_id'], 'scope': scope[0],
             'team': team,
             'partial_refund': {'commission_rate': affected['rate'], 'provider_income': affected['income'],
-                'shop_income': shop_income, 'retained_income': max(0, affected['income'] - returned),
+                'shop_income': shop_income, 'retained_income': max(0, affected['income'] - due),
                 'refund_hundredths': returned, **revision}}
 
 
@@ -493,7 +504,7 @@ def projected_ledger(order, previous, execution):
     original_sources = previous_basis.get('selected_principal')
     final_sources = current_basis.get('selected_principal')
     total_refunded = first['refund_hundredths'] + second['refund_hundredths']
-    expected_shop_income = first['shop_income']
+    expected_shop_income = first['shop_income'] - current_basis.get('refund_split', {}).get('shop_return', 0)
     if original_sources or final_sources:
         principal = original_sources.get('principal_hundredths') if isinstance(original_sources, dict) else None
         if (type(principal) is not int or not 0 <= principal < paid or not isinstance(final_sources, dict)

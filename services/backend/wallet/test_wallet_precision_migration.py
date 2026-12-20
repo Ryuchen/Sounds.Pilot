@@ -19,7 +19,7 @@ class WalletAmountColumnMigrationTests(IsolatedMigrationDatabaseMixin, Transacti
         executor.migrate(old)
         before = executor.loader.project_state(old).apps
         account = before.get_model('club_accounts', 'ClubAccount').objects.create(
-            username='widen-legacy-boss', account_no='XA-WIDEN', account_type='BOSS',
+            username='widen-legacy-boss', account_no='PILOT-WIDEN', account_type='BOSS',
         )
         ceiling = 2_147_483_647
         wallet_values = {'balance': ceiling - 9, 'total_recharge': ceiling, 'total_gift': 0, 'frozen_amount': 0}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import { ArrowLeft, ArrowRight, BadgeCheck, ClipboardCheck, LockKeyhole, MessageCircle, Moon, QrCode, Smartphone, Sun, UserRoundPlus, WalletCards } from "lucide-react"
-import { AccountLoginError, AccountLoginField, AccountLoginLayout, getSession, isWechatBrowser, persistSession, storeBrandLogo, syncThemeColor, useCurrentStore, useH5Auth } from "@xa/shared"
+import { AccountLoginError, AccountLoginField, AccountLoginLayout, getSession, isWechatBrowser, persistSession, storeBrandLogo, syncThemeColor, useCurrentStore, useH5Auth } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { anonymous, message } from "@/lib/provider"
@@ -31,7 +31,7 @@ export default function LoginPage() {
   const [error, setError] = useState("")
   const [dark, setDark] = useState(() => {
     try {
-      const saved = localStorage.getItem("xa_fronted_provider_theme")
+      const saved = localStorage.getItem("pilot_fronted_provider_theme")
       if (saved) return saved === "dark"
     } catch { /* 使用当前主题 */ }
     return document.documentElement.classList.contains("dark")
@@ -142,7 +142,7 @@ export default function LoginPage() {
     headerActions={<Button type="button" variant="ghost" size="icon" className="account-login-theme-toggle size-11 border-transparent bg-transparent shadow-none hover:bg-transparent active:bg-transparent dark:hover:bg-transparent" aria-label={dark ? "切换浅色" : "切换深色"} title="切换主题" onClick={() => {
       document.documentElement.classList.toggle("dark", !dark)
       setDark(!dark)
-      try { localStorage.setItem("xa_fronted_provider_theme", !dark ? "dark" : "light") } catch { /* 保留当前主题 */ }
+      try { localStorage.setItem("pilot_fronted_provider_theme", !dark ? "dark" : "light") } catch { /* 保留当前主题 */ }
     }}>{dark ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}</Button>}
   >
     <AccountLoginError message={error || wechat.error} />

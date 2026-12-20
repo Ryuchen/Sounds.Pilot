@@ -13,7 +13,7 @@
 
 | 目录 | 内容 | 状态 |
 | --- | --- | --- |
-| apple-ui-20261109/ | Apple 风格 UI 参考轮次 | 设计参考 |
+| [11 月 9 日原型](#ui-design-spec) | Apple 风格 UI 参考轮次 | 设计参考 |
 | integration-20261013/ | 集成轮次设计资料 | 设计参考 |
 | otp-login-20261006/ | OTP 登录设计资料 | 设计参考（登录规则以 AGENTS.md 2026-11-11 为准） |
 
@@ -26,3 +26,17 @@
 3. 新增参考须先在 REFERENCE-LIBRARY 登记来源、采用点与排除项。
 
 Copyright (c) 2026 青岛声浪传媒有限公司. All rights reserved.
+
+## 早期原型
+
+<a id="ui-design-spec"></a>
+
+### [2026-11-09 三端原型规范](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/history/design-20261117/apple-ui-20261109/UI-DESIGN-SPEC.md)
+
+原稿记录当时的页面数量、组件和状态对照。现行规则查[设计基线](../../DESIGN_SYSTEM.md)。
+
+用户明确「下单、派单、报单不能少」。据此，以下闭环在**三档全开**，任何档位、配额用尽或许可异常都不得切断：
+
+- Basic / Pro / Ultra 的老板与陪玩配额、订单不限、年费价格按用户指定原样呈现；订单数量三档均不限。
+
+- 所有档位、配额、许可信息来自服务端；界面不硬编码阈值（用户指定的展示价格与配额定义除外）。

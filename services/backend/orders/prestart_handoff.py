@@ -287,6 +287,8 @@ def reassign(order_id, data, *, operator, operator_user=None):
         lifecycle_cycles = ({account.pk: account.business_cycle for account in lifecycle[0]}
                             if lifecycle is not None else None)
         order = Order.objects.select_for_update().get(pk=order_id)
+        if order.wallet_split_snapshot is not None:
+            raise IllegalTransitionError('该订单已按原陪玩冻结分账，暂不支持改派或转单')
         from .precise_prestart_handoff import replay as replay_precise
         recovered = replay_precise(order, data, commands, reason, operator)
         if recovered:
@@ -513,7 +515,7 @@ def reassign(order_id, data, *, operator, operator_user=None):
             if discounted_card:
                 old_snapshot['card_payment_origin'] = seal_discounted_handoff_origin(
                     order, original_card_payment, old, seat_events[0])
-            if discounted_card or handoff_notice_enabled():
+            if card_order or handoff_notice_enabled():
                 old_snapshot['provider_business_cycle'] = old.provider_business_cycle
             if precise:
                 old_snapshot.update(assignment_id=old.pk, provider_id=old.provider_id,
@@ -552,7 +554,7 @@ def reassign(order_id, data, *, operator, operator_user=None):
                     raise IllegalTransitionError('接替陪玩存在历史补贴，请先核对')
                 target.amount = funded; target.save(update_fields=['amount'])
             new_snapshot = _snapshot(incoming)
-            if discounted_card or handoff_notice_enabled():
+            if card_order or handoff_notice_enabled():
                 new_snapshot['provider_business_cycle'] = incoming.provider_business_cycle
             if legacy_minimum_review is not None:
                 new_snapshot['legacy_minimum_review'] = legacy_minimum_review

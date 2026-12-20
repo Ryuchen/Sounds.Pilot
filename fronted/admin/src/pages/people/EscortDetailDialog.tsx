@@ -1,4 +1,4 @@
-import { coinText, coinUnit } from "@xa/shared"
+import { coinText, coinUnit } from "@pilot/shared"
 import { useState } from "react"
 import { Link } from "react-router"
 import { request } from "@/api/request"
@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dialog"
 import { CheckCircle2, Gamepad2 } from "@/components/ui/icons"
 import { useAdminAuth } from "@/lib/auth"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 import {
   RecordSection as FormSection,
   RecordNotice,
@@ -110,7 +110,7 @@ export function EscortDetail({
                       [
                         row.price_per_hour == null
                           ? "—"
-                          : amountToXaCoin(
+                          : amountToPilotCoin(
                               row.price_per_hour,
                               row.coin_units_per_coin,
                             ),
@@ -223,7 +223,7 @@ export function EscortDetail({
                                     ? "—"
                                     : item.price_per_hour === null
                                       ? "未设参考时价"
-                                      : `${amountToXaCoin(item.price_per_hour, row.coin_units_per_coin)} ${coinUnit()} / 小时`}
+                                      : `${amountToPilotCoin(item.price_per_hour, row.coin_units_per_coin)} ${coinUnit()} / 小时`}
                                 </span>
                               </div>
                               <dl>

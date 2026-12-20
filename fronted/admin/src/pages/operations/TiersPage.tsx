@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, coinUnit } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, coinUnit } from "@pilot/shared"
 import { toast } from "sonner"
 import { request } from "@/api/request"
 import {
@@ -17,7 +17,7 @@ import {
 import { DataValue } from "@/components/page-data-state"
 import { Button } from "@/components/ui/button"
 import { useAdminAuth } from "@/lib/auth"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import {
   SourceDirectoryCard,
   SourcePageHeader,
@@ -57,7 +57,7 @@ function VipUpgradeReviewDialog({
       <p className="text-sm">
         重算时净消费：
         <DataValue known={row.evidence?.net_consumption != null}>
-          {amountToXaCoin(row.evidence?.net_consumption)}
+          {amountToPilotCoin(row.evidence?.net_consumption)}
         </DataValue>{" "}
         {coinUnit()}
         。如确认补发，将按当前等级配置补足，已有记录不会重复发放。
@@ -255,7 +255,7 @@ export function TiersPage() {
               key: "consumption_threshold",
               label: "累计确认消费门槛",
               render: (row) =>
-                `${amountToXaCoin(row.consumption_threshold ?? row.recharge_threshold, row.coin_units_per_coin)} ${coinUnit()}`,
+                `${amountToPilotCoin(row.consumption_threshold ?? row.recharge_threshold, row.coin_units_per_coin)} ${coinUnit()}`,
             },
             {
               key: "monthly_discount",

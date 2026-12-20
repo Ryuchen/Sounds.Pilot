@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router"
-import { getStoreSlug, useRealtime } from "@xa/shared"
+import { getStoreSlug, useRealtime } from "@pilot/shared"
 import { ClipboardList, ChevronRight, Volume2, VolumeX } from "@/components/ui/icons"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -108,8 +108,8 @@ export default function Notifications() {
   const scopeRef = useRef(scopeKey)
   const sounds = useMemo(
     () => ({
-      dispatch: new NoticeSound("xa_admin_dispatch_sound"),
-      chat: new NoticeSound("xa_admin_chat_sound"),
+      dispatch: new NoticeSound("pilot_admin_dispatch_sound"),
+      chat: new NoticeSound("pilot_admin_chat_sound"),
     }),
     []
   )

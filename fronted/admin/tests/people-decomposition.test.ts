@@ -14,13 +14,13 @@ const fixture = await createDomFixture({
   storage: true,
   location: {
     protocol: "http:",
-    hostname: "admin.xa.localhost",
-    host: "admin.xa.localhost",
+    hostname: "admin.pilot.localhost",
+    host: "admin.pilot.localhost",
     port: "",
     pathname: "/",
     search: "",
     hash: "#/users",
-    href: "http://admin.xa.localhost/#/users",
+    href: "http://admin.pilot.localhost/#/users",
   },
 })
 Object.assign(fixture.window, { setTimeout, clearTimeout })
@@ -138,11 +138,11 @@ const server = await createServer({
   logLevel: "silent",
   plugins: [uiWrapperStubPlugin],
   resolve: { alias: { "@": resolve(rootDir, "src") } },
-  ssr: { noExternal: ["@xa/shared", "react-router", "sonner"] },
+  ssr: { noExternal: ["@pilot/shared", "react-router", "sonner"] },
   server: { middlewareMode: true, watch: { ignored: ["**/*"] } },
 })
 
-const sharedMod = await server.ssrLoadModule("@xa/shared")
+const sharedMod = await server.ssrLoadModule("@pilot/shared")
 const peopleMod = await server.ssrLoadModule("/src/pages/People.tsx")
 const usersPageMod = await server.ssrLoadModule("/src/pages/people/UsersPage.tsx")
 const escortsPageMod = await server.ssrLoadModule("/src/pages/people/EscortsPage.tsx")
@@ -388,7 +388,7 @@ test("pendingDepositRefund retains Store-key priority and legacy bare-path fallb
 
   // 1. Legacy bare-path fallback when no store-keyed entry exists
   localStorage.setItem(
-    `xa:store::xa:fronted:admin:review:10:${path}`,
+    `pilot:store::pilot:fronted:admin:review:10:${path}`,
     JSON.stringify({
       key: path,
       description: "旧退押金记录",
@@ -403,7 +403,7 @@ test("pendingDepositRefund retains Store-key priority and legacy bare-path fallb
 
   // 2. Store-keyed entry takes priority over bare-path fallback, and other store is ignored
   localStorage.setItem(
-    `xa:store:xinan:xa:fronted:admin:review:10:xinan:${path}`,
+    `pilot:store:xinan:pilot:fronted:admin:review:10:xinan:${path}`,
     JSON.stringify({
       key: `xinan:${path}`,
       storeSlug: "xinan",
@@ -416,7 +416,7 @@ test("pendingDepositRefund retains Store-key priority and legacy bare-path fallb
   assert.equal(helpersMod.pendingDepositRefund(42)?.key, path, "other store entry must never leak into shenglang")
 
   localStorage.setItem(
-    `xa:store:shenglang:xa:fronted:admin:review:10:${storeKey}`,
+    `pilot:store:shenglang:pilot:fronted:admin:review:10:${storeKey}`,
     JSON.stringify({
       key: storeKey,
       storeSlug: "shenglang",

@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: xa-full-${{ github.event.pull_request.number || github.run_id }}
+  group: pilot-full-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -79,7 +79,9 @@ jobs:
       - run: ruff check .
       # 模块依赖守卫：跨 app 依赖边只许减少，不许新增（基线见 scripts/backend-layering-baseline.json）。
       - name: Module layering guard
-        run: python3 scripts/check_backend_layering.py
+        run: |
+          python3 -m unittest discover -s scripts -p test_check_backend_layering.py
+          python3 scripts/check_backend_layering.py
         working-directory: .
       # 规范摘要守卫：结构化摘要只允许走 common/canonical_json.py，禁止再手写
       # sha256(json.dumps(...))，否则凭证指纹会在无人察觉时换值。
@@ -154,9 +156,9 @@ jobs:
       mysql:
         image: mysql:8.0
         env:
-          MYSQL_ROOT_PASSWORD: xa-ci-ephemeral-only
-          MYSQL_DATABASE: xa_test_release
-          MYSQL_USER: xa_test_ci
+          MYSQL_ROOT_PASSWORD: pilot-ci-ephemeral-only
+          MYSQL_DATABASE: pilot_test_release
+          MYSQL_USER: pilot_test_ci
           MYSQL_PASSWORD: ci-only
         ports:
           - 13306:3306
@@ -166,9 +168,9 @@ jobs:
           --health-timeout=5s
           --health-retries=12
     env:
-      XA_TEST_MYSQL_DATABASE: xa_test_release
-      XA_TEST_MYSQL_USER: xa_test_ci
-      XA_TEST_MYSQL_PASSWORD: ci-only
+      PILOT_TEST_MYSQL_DATABASE: pilot_test_release
+      PILOT_TEST_MYSQL_USER: pilot_test_ci
+      PILOT_TEST_MYSQL_PASSWORD: ci-only
     defaults:
       run:
         working-directory: services/backend
@@ -185,10 +187,10 @@ jobs:
           MYSQL_CONTAINER: ${{ job.services.mysql.id }}
         run: |
           docker exec -i "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' <<'SQL'
-          GRANT ALL ON `test\_xa\_test\_release`.* TO 'xa_test_ci'@'%';
-          GRANT ALL ON `test\_xa\_test\_release\_store\_a`.* TO 'xa_test_ci'@'%';
-          GRANT ALL ON `test\_xa\_test\_release\_store\_b`.* TO 'xa_test_ci'@'%';
-          GRANT ALL ON `test\_xa\_test\_release\_store\_new`.* TO 'xa_test_ci'@'%';
+          GRANT ALL ON `test\_pilot\_test\_release`.* TO 'pilot_test_ci'@'%';
+          GRANT ALL ON `test\_pilot\_test\_release\_store\_a`.* TO 'pilot_test_ci'@'%';
+          GRANT ALL ON `test\_pilot\_test\_release\_store\_b`.* TO 'pilot_test_ci'@'%';
+          GRANT ALL ON `test\_pilot\_test\_release\_store\_new`.* TO 'pilot_test_ci'@'%';
           SQL
       - run: python manage.py check_mysql_readiness --settings=config.mysql_test_settings
       - name: Empty database migrations, row locks and concurrent requests

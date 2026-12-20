@@ -22,7 +22,7 @@
 
 </div>
 
-**Sounds.Pilot** 是声浪为电竞陪玩门店开发的多租户运营平台。工程代号为 `XA`，目前处于首版联调阶段。代码目录、开发域名和部署参数继续使用原有名称。
+**Sounds.Pilot** 是声浪为电竞陪玩门店开发的多租户运营平台。目前处于首版联调阶段。
 
 <a id="order"></a>
 
@@ -43,7 +43,7 @@
 
 ## 快速开始
 
-在 Apple Silicon Mac 上准备 Colima、Docker CLI、Compose 和 Buildx。首次启动前按[本机开发指南](deploy/README.md)检查插件、挂载目录和环境配置。以下命令从仓库根目录执行，使用专用的 `colima-xa-local` 环境。
+在 Apple Silicon Mac 上准备 Colima、Docker CLI、Compose 和 Buildx。首次启动前按[本机开发指南](deploy/README.md)检查插件、挂载目录和环境配置。以下命令从仓库根目录执行，使用专用的 `colima-pilot-local` 环境。
 
 ```bash
 ./deploy/dev.sh Up
@@ -51,7 +51,7 @@
 ./deploy/dev.sh Verify --hmr
 ```
 
-启动后打开[本机入口目录](http://xa.localhost:18080/)。先确认三个端都能访问，再用隔离测试数据走一遍预约与接单。演练请使用已登记的测试账户和测试库，避开真实资金及消息接收人。
+启动后打开[本机入口目录](http://pilot.localhost:18080/)。先确认三个端都能访问，再用隔离测试数据走一遍预约与接单。演练请使用已登记的测试账户和测试库，避开真实资金及消息接收人。
 
 <a id="features"></a>
 
@@ -59,9 +59,9 @@
 
 | 入口 | 适合完成的任务 | 本机示例 |
 | --- | --- | --- |
-| 老板端 | 客户挑选服务、预约、下单、查看进度与申请售后 | [声浪](http://sl.xa.localhost:18080/boss/) · [兴安](http://xa.xa.localhost:18080/boss/) |
-| 陪玩端 | 陪玩人员绑定身份、接单、报单并核对收益 | [声浪](http://sl.xa.localhost:18080/player/) · [兴安](http://xa.xa.localhost:18080/player/) |
-| 运营后台 | 按岗位处理派单、售后、资金审核与经营核算 | [统一管理后台](http://admin.xa.localhost:18080/) |
+| 老板端 | 客户挑选服务、预约、下单、查看进度与申请售后 | [声浪](http://sl.pilot.localhost:18080/boss/) · [兴安](http://xa.pilot.localhost:18080/boss/) |
+| 陪玩端 | 陪玩人员绑定身份、接单、报单并核对收益 | [声浪](http://sl.pilot.localhost:18080/player/) · [兴安](http://xa.pilot.localhost:18080/player/) |
+| 运营后台 | 按岗位处理派单、售后、资金审核与经营核算 | [统一管理后台](http://admin.pilot.localhost:18080/) |
 
 这里的「老板」指购买服务的客户。平台和门店分别管理权限，运营人员需要在获授权的门店范围内操作。
 
@@ -85,7 +85,7 @@
 ## 交付进度与文档
 
 - **了解产品**　从[产品需求](docs/prd/README.md)查看业务规则和三端分工。
-- **接手开发**　先读[架构](docs/architecture/README.md)、[仓库布局](docs/architecture/repository-layout.md)与[贡献指南](CONTRIBUTING.md)。
+- **接手开发**　先读[开发约定](AGENTS.md)，按需查[业务内核](docs/项目内核.md)、[仓库布局](docs/architecture/README.md#repository-layout)与[贡献指南](CONTRIBUTING.md)。
 - **制作海报**　按[海报技能手册](.agents/README.md)准备素材、生成海报并核对文字。
 - **核对交付**　对照[开发进度](docs/development/16-开发进度.md)、[剩余任务](docs/development/18-后端剩余任务盘点.md)及[变更日志](CHANGELOG.md)。当前功能说明不能替代生产验收。
 
@@ -93,4 +93,4 @@
 
 Copyright © 2026 青岛声浪传媒有限公司。All rights reserved.
 
-Sounds.Pilot 沿用 XA 的[专有许可](LICENSE)。代码、文档及设计的使用范围以书面授权为准。第三方组件、字体和素材见[第三方声明](THIRD_PARTY_NOTICES.md)。
+Sounds.Pilot 采用[专有许可](LICENSE)，代码、文档及设计的使用范围以书面授权为准。第三方组件、字体和素材见[第三方声明](THIRD_PARTY_NOTICES.md)。

@@ -22,9 +22,9 @@ class ClaimPaginationJourneyTest(LiveServerTestCase):
     # The legacy developer-tools opt-in needs its known API port. Ordinary
     # real API regressions must not compete with another suite for that port.
     host = '127.0.0.1'
-    port = 19210 if os.environ.get('XA_NATIVE_CLAIM_PAGES') == '1' else 0
+    port = 19210 if os.environ.get('PILOT_NATIVE_CLAIM_PAGES') == '1' else 0
     def test_old_gift_entitlements_remain_reachable_during_new_gifts(self):
-        media = TemporaryDirectory(prefix='xa-claim-pages-')
+        media = TemporaryDirectory(prefix='pilot-claim-pages-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, other, provider = make_user(), make_user(), make_provider(is_verified=True, deposit_mode='CASH')
@@ -72,7 +72,7 @@ class ClaimPaginationJourneyTest(LiveServerTestCase):
         self.assertEqual(len(seen), len(set(seen)))
         self.assertEqual(ok(clients[1].get('/api/club/claims/', {'page_size': 20}))['items'], [])
         self.assertEqual(ok(clients[0].get(f'/api/club/claims/{min(original)}/'))['name_snapshot'], '赠礼权益')
-        if os.environ.get('XA_NATIVE_CLAIM_PAGES') == '1':
+        if os.environ.get('PILOT_NATIVE_CLAIM_PAGES') == '1':
             repo = Path(settings.BASE_DIR).parent.parent
             result = subprocess.run(['node', str(repo / '.tools/native-recharge-checkout-375-20261102/native-claim-pages-375.cjs')],
                 cwd=repo, input=json.dumps({'oldest': min(original), 'total': 102,

@@ -17,7 +17,7 @@ from wallet.models import SystemConfig, WithdrawRequest
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_WITHDRAW_THREE_ROLE_BROWSER') == '1', 'Requires isolated ASGI and three-end Vite')
+@skipUnless(os.environ.get('PILOT_WITHDRAW_THREE_ROLE_BROWSER') == '1', 'Requires isolated ASGI and three-end Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, PLATFORM_IDENTITY_ENABLED=True)
 class WithdrawalThreeRoleBrowserTest(LiveServerTestCase):
     def test_store_review_finance_poll_payout_and_provider_message(self):

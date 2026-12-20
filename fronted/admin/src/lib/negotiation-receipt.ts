@@ -1,4 +1,4 @@
-import { HUNDREDTH_COIN_UNIT } from "@xa/money"
+import { HUNDREDTH_COIN_UNIT } from "@pilot/money"
 
 const positiveInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0

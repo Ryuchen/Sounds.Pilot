@@ -306,7 +306,7 @@ for (const implementation of implementations) {
   })
 
   test(`${name}: 待核对凭证按门店和账号隔离`, () => {
-    sessionStorage.setItem(`xa:addon-refund-decision:shenglang:${role}:${accountId}:5`, JSON.stringify({
+    sessionStorage.setItem(`pilot:addon-refund-decision:shenglang:${role}:${accountId}:5`, JSON.stringify({
       paymentId: 11, proposalId: 21, accepted: true, caseId: 31, scopeKey: `${accountId}:101:100:50:50`,
     }))
     persistSession(role, { token: "test-token", user: { id: accountId, role: accountRole } })
@@ -331,7 +331,7 @@ for (const implementation of implementations) {
   test(`${name}: 挂载后 GET 已确认原决定可清除凭证，不依赖失效履约段`, async t => {
     sessionStorage.clear()
     persistSession(role, { token: "test-token", user: { id: accountId, role: accountRole } })
-    const key = `xa:addon-refund-decision:shenglang:${role}:${accountId}:5`
+    const key = `pilot:addon-refund-decision:shenglang:${role}:${accountId}:5`
     sessionStorage.setItem(key, JSON.stringify({ paymentId: 11, proposalId: 21, accepted: true, caseId: 31, scopeKey: `${accountId}:999:100:50:50` }))
     const recorded = acceptedProposal(role, accountId, true, { participants: undefined })
     const posts = installFetch(role, () => recorded, () => { throw new Error("must not post") })
@@ -382,7 +382,7 @@ for (const implementation of implementations) {
     await flush()
     assert.equal(posts.length, 1)
     assert.equal(checkboxes().length, 0)
-    assert.equal(sessionStorage.getItem(`xa:addon-refund-decision:shenglang:${role}:${accountId}:5`), null)
+    assert.equal(sessionStorage.getItem(`pilot:addon-refund-decision:shenglang:${role}:${accountId}:5`), null)
     assert.match(nodeText(view.container), /确认已记录，退款尚未执行/)
     assert.match(nodeText(view.container), /你的同意已记录/)
   })
@@ -394,7 +394,7 @@ for (const implementation of implementations) {
     const posts = installFetch(role, () => server, () => { throw new TypeError("network down") })
     const view = await mount(Component, role, accountId)
     t.after(async () => { await view.close(); globalThis.fetch = originalFetch; clearSession(role); sessionStorage.clear() })
-    const key = `xa:addon-refund-decision:shenglang:${role}:${accountId}:5`
+    const key = `pilot:addon-refund-decision:shenglang:${role}:${accountId}:5`
     const checkboxes = () => allElements(view.container).filter(node => node.tagName === "INPUT")
 
     await click(button(view.container, "查看方案"))

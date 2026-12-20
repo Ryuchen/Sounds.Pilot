@@ -7,7 +7,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
 
 
-@skipUnless(os.environ.get('XA_CHECKIN_MIGRATION_TEST') == '1', 'Requires a disposable database with real migrations')
+@skipUnless(os.environ.get('PILOT_CHECKIN_MIGRATION_TEST') == '1', 'Requires a disposable database with real migrations')
 class CheckinMigrationHistoryTest(TransactionTestCase):
     def test_legacy_rows_survive_and_account_only_rows_can_coexist(self):
         old = ('users', '0033_escortprofile_dispatch_notification_preferences')

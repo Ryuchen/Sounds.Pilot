@@ -16,7 +16,7 @@ from orders.tests.test_release_flow import screenshot
 from wallet.models import Wallet, get_platform_wallet
 
 
-@skipUnless(os.environ.get('XA_SUBSIDY_UI_TEST') == '1', 'Requires built admin and provider pages')
+@skipUnless(os.environ.get('PILOT_SUBSIDY_UI_TEST') == '1', 'Requires built admin and provider pages')
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
@@ -26,7 +26,7 @@ class SubsidyRealUITest(LiveServerTestCase):
     ok = CouponAvailabilityWorkflowTest.ok
 
     def test_admin_confirms_and_provider_sees_negotiated_income(self):
-        media = TemporaryDirectory(prefix='xa-subsidy-ui-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-subsidy-ui-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         service = make_service(name='界面安全箱', price=10000, benefit_kind='SAFEBOX_33', platform='PC', commission_rate=20)
         tier = make_boss_type(name='界面六级会员', discount_rate=90)

@@ -52,7 +52,7 @@ class WeChatPayRefundEvidenceTest(unittest.TestCase):
                 'Wechatpay-Nonce': 'nonce', 'Wechatpay-Signature': base64.b64encode(signature).decode()}
 
     def payload(self, status='SUCCESS'):
-        data = {'mchid': '123456', 'out_trade_no': 'XA-order123', 'transaction_id': 'wx-transaction',
+        data = {'mchid': '123456', 'out_trade_no': 'PILOT-order123', 'transaction_id': 'wx-transaction',
                 'out_refund_no': 'XR-refund123', 'refund_id': 'wx-refund', 'refund_status': status,
                 'amount': {'total': 10000, 'refund': 10000, 'payer_total': 9000, 'payer_refund': 9000}}
         if status == 'SUCCESS':
@@ -89,14 +89,14 @@ class WeChatPayRefundEvidenceTest(unittest.TestCase):
         self.assertEqual((bundle.payer_total_fen, bundle.payer_refund_fen, bundle.notification_id), (9000, 9000, 'notice-123'))
         self.assertEqual((evidence.payer_total_fen, evidence.payer_refund_fen), (9000, 9000))
         self.assertEqual((evidence.merchant_order_no, evidence.transaction_id, evidence.amount_fen, evidence.total_fen),
-                         ('XA-order123', 'wx-transaction', 10000, 10000))
+                         ('PILOT-order123', 'wx-transaction', 10000, 10000))
         self.assertEqual(evidence.success_at.isoformat(), '2026-10-27T18:30:45+08:00')
         self.assertEqual(len(self.transport.calls), 1)
 
     def test_processing_acceptance_stays_processing_and_query_confirms_terminal_state(self):
         self.transport.response = self.query_response('PROCESSING')
         bundle = submit_refund_evidence(self.gateway, intent_mchid='123456', intent_appid='wx-test', out_refund_no='XR-refund123',
-            amount_fen=10000, total_fen=10000, out_trade_no='XA-order123')
+            amount_fen=10000, total_fen=10000, out_trade_no='PILOT-order123')
         evidence = bundle.verified_refund
         self.assertEqual((evidence.status, evidence.success_at), ('PROCESSING', None))
         self.assertEqual((bundle.payer_total_fen, bundle.payer_refund_fen, bundle.notification_id), (9000, 9000, None))
@@ -111,7 +111,7 @@ class WeChatPayRefundEvidenceTest(unittest.TestCase):
             query_refund_evidence(self.gateway, intent_mchid='other-merchant', intent_appid='wx-test', out_refund_no='XR-refund123')
         with self.assertRaises(WeChatPayInputError):
             submit_refund_evidence(self.gateway, intent_mchid='other-merchant', intent_appid='wx-test', out_refund_no='XR-refund123',
-                amount_fen=10000, total_fen=10000, out_trade_no='XA-order123')
+                amount_fen=10000, total_fen=10000, out_trade_no='PILOT-order123')
         with self.assertRaises(WeChatPayInputError):
             query_refund_evidence(self.gateway, intent_mchid='123456', intent_appid='other-app', out_refund_no='XR-refund123')
         self.assertEqual(self.transport.calls, [])
@@ -187,7 +187,7 @@ class WeChatPayRefundEvidenceTest(unittest.TestCase):
                 query_refund_evidence(self.gateway, intent_mchid='123456', intent_appid='wx-test', out_refund_no='XR-refund123')
             with self.subTest(field=field, invalid=invalid, operation='submit'), self.assertRaises(WeChatPayOutcomeUnknown):
                 submit_refund_evidence(self.gateway, intent_mchid='123456', intent_appid='wx-test', out_refund_no='XR-refund123',
-                                       amount_fen=10000, total_fen=10000, out_trade_no='XA-order123')
+                                       amount_fen=10000, total_fen=10000, out_trade_no='PILOT-order123')
 
     def test_signed_response_must_match_requested_refund(self):
         response = self.query_response('PROCESSING')
@@ -198,7 +198,7 @@ class WeChatPayRefundEvidenceTest(unittest.TestCase):
             self.transport.response = TransportResponse(200, self.signed(body), body)
             with self.subTest(change=change, operation='submit'), self.assertRaises(WeChatPayOutcomeUnknown):
                 submit_refund_evidence(self.gateway, intent_mchid='123456', intent_appid='wx-test', out_refund_no='XR-refund123',
-                                       amount_fen=10000, total_fen=10000, out_trade_no='XA-order123')
+                                       amount_fen=10000, total_fen=10000, out_trade_no='PILOT-order123')
             if 'out_refund_no' in change:
                 with self.subTest(change=change, operation='query'), self.assertRaises(WeChatPayOutcomeUnknown):
                     query_refund_evidence(self.gateway, intent_mchid='123456', intent_appid='wx-test', out_refund_no='XR-refund123')

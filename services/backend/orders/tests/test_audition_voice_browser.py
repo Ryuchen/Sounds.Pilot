@@ -26,7 +26,7 @@ from wallet.models import Transaction
 from wallet.test_deposit_realtime_workflow import single_asgi
 
 
-@skipUnless(os.environ.get('XA_AUDITION_VOICE_BROWSER') == '1', 'Requires isolated ASGI and frontend')
+@skipUnless(os.environ.get('PILOT_AUDITION_VOICE_BROWSER') == '1', 'Requires isolated ASGI and frontend')
 class AuditionVoiceBrowserTest(LiveServerTestCase):
     def test_provider_uploads_recording_and_boss_listens_and_selects(self):
         self.run_scenario(double=False)
@@ -35,9 +35,9 @@ class AuditionVoiceBrowserTest(LiveServerTestCase):
         self.run_scenario(double=True)
 
     def run_scenario(self, *, double):
-        media = self.enterContext(TemporaryDirectory(prefix='xa-asgi-media-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-asgi-media-'))
         self.enterContext(override_settings(MEDIA_ROOT=media))
-        self.enterContext(patch.dict(os.environ, {'XA_ASGI_NETWORK_TEST_MEDIA_ROOT': media}))
+        self.enterContext(patch.dict(os.environ, {'PILOT_ASGI_NETWORK_TEST_MEDIA_ROOT': media}))
         boss = make_user()
         boss_account = get_or_create_account_for_legacy_user(boss)
         link_legacy_relations(boss, boss_account)

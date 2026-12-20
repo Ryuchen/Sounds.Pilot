@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ApiError } from "@xa/shared"
+import { ApiError } from "@pilot/shared"
 import {
   createManualPushIntent,
   findManualPushRecovery,
@@ -60,11 +60,11 @@ function campaignPage(overrides: Record<string, unknown> = {}) {
   return { list: [campaign()], total: 1, page: 1, page_size: 10, ...overrides }
 }
 const recipients = [
-  { id: 1, account_id: 11, account_no: "XA00000000011", status: "CREATED", attempts: 1, last_error: "", message_id: 101, next_attempt_at: null },
-  { id: 2, account_id: 12, account_no: "XA00000000012", status: "CREATED", attempts: 1, last_error: "", message_id: 102, next_attempt_at: null },
-  { id: 3, account_id: 13, account_no: "XA00000000013", status: "PENDING", attempts: 1, last_error: "DatabaseError", message_id: null, next_attempt_at: nextAttemptAt },
-  { id: 4, account_id: 14, account_no: "XA00000000014", status: "PENDING", attempts: 0, last_error: "", message_id: null, next_attempt_at: nextAttemptAt },
-  { id: 5, account_id: 15, account_no: "XA00000000015", status: "SKIPPED", attempts: 0, last_error: "账号停用或门店身份已变化", message_id: null, next_attempt_at: null },
+  { id: 1, account_id: 11, account_no: "PILOT00000000011", status: "CREATED", attempts: 1, last_error: "", message_id: 101, next_attempt_at: null },
+  { id: 2, account_id: 12, account_no: "PILOT00000000012", status: "CREATED", attempts: 1, last_error: "", message_id: 102, next_attempt_at: null },
+  { id: 3, account_id: 13, account_no: "PILOT00000000013", status: "PENDING", attempts: 1, last_error: "DatabaseError", message_id: null, next_attempt_at: nextAttemptAt },
+  { id: 4, account_id: 14, account_no: "PILOT00000000014", status: "PENDING", attempts: 0, last_error: "", message_id: null, next_attempt_at: nextAttemptAt },
+  { id: 5, account_id: 15, account_no: "PILOT00000000015", status: "SKIPPED", attempts: 0, last_error: "账号停用或门店身份已变化", message_id: null, next_attempt_at: null },
 ]
 function statusPage(status: "" | ManualPushRecipientFilter = "", overrides: Record<string, unknown> = {}) {
   const list = status === "FAILED" ? recipients.filter(row => row.status === "PENDING" && row.last_error)

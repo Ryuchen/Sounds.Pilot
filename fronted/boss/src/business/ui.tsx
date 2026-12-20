@@ -1,5 +1,5 @@
-import { BOSS_ORDER_PAYMENTS, coinText, ORDER_STATES } from "@xa/shared"
-import { getStoreSlug } from "@xa/shared"
+import { BOSS_ORDER_PAYMENTS, coinText, ORDER_STATES } from "@pilot/shared"
+import { getStoreSlug } from "@pilot/shared"
 import {
   createContext,
   useContext,
@@ -31,12 +31,12 @@ import {
   formatMoney,
   formatDateTime,
   type CoinUnitsPerCoin,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { api } from "./api"
 import { Button } from "@/components/ui/button"
 import { EmptySurface, PageSkeleton, pageLabel } from "./visual-states"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Textarea } from "@/components/ui/textarea"
 import {
   Select,
@@ -66,7 +66,7 @@ export function useGuestData() {
   return useContext(GuestDataContext)
 }
 export type Row = Record<string, any>
-export { requestId } from "@xa/shared"
+export { requestId } from "@pilot/shared"
 export { api }
 export function money(value: unknown, units?: CoinUnitsPerCoin) {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim()))
@@ -969,7 +969,7 @@ export type Intent = {
 function intentKey(scope: string) {
   const session = getSession("boss")
   if (!session?.user?.id) throw new Error("请先登录")
-  return `xa:store:${getStoreSlug()}:xa:boss:web:intent:${session.user.id}:${scope}`
+  return `pilot:store:${getStoreSlug()}:pilot:boss:web:intent:${session.user.id}:${scope}`
 }
 export function readIntent(scope: string): Intent | null {
   try {

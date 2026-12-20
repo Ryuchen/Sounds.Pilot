@@ -1,6 +1,6 @@
-# 本机三端域名容器预览
+# 本机三端域名预览（Windows / WSL）
 
-后续开发统一执行 `./deploy/dev.ps1 Up`。完整启停、WSL 资源绑定、后端重启和检查命令见 [开发环境部署](../README.md)。本目录的 `up.ps1`、`down.ps1`、`reload-nginx.ps1` 已转为统一入口的兼容包装。
+日常开发从根目录运行 `./deploy/dev.sh Up`，详见[本机环境](../README.md)。以下为 Windows / WSL 的 PowerShell 兼容入口。
 
 入口：
 
@@ -14,7 +14,7 @@
 
 ## 本机前提
 
-目前使用 `XA-Ubuntu-24.04` 的 Linux Docker Engine、WSL2 mirrored 网络，以及更新代码的 Windows 隔离后端 `127.0.0.1:18106`。原 18105 服务与 13101/13102/13103 预览均保留。Compose 不启动数据库、迁移、种子、生产后端或消息任务。WSL root 仅用于操作现有 Docker daemon，不修改用户组或系统安全策略。
+目前使用 `PILOT-Ubuntu-24.04` 的 Linux Docker Engine、WSL2 mirrored 网络，以及更新代码的 Windows 隔离后端 `127.0.0.1:18106`。原 18105 服务与 13101/13102/13103 预览均保留。Compose 不启动数据库、迁移、种子、生产后端或消息任务。WSL root 仅用于操作现有 Docker daemon，不修改用户组或系统安全策略。
 
 当隔离测试资源已存在时，在仓库根目录启动整个环境：
 

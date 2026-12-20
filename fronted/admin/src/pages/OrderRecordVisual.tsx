@@ -7,7 +7,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@xa/shared/ui"
+} from "@pilot/shared/ui"
 
 export function RecordHeading(props: {
   title: string

@@ -34,7 +34,7 @@ def default_template():
 
 
 def _fernet(secret):
-    key = hashlib.sha256(('xa:kook-bot-token:v1:' + secret).encode()).digest()
+    key = hashlib.sha256(('pilot:kook-bot-token:v1:' + secret).encode()).digest()
     return Fernet(base64.urlsafe_b64encode(key))
 
 

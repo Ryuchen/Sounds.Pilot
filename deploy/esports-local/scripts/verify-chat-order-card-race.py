@@ -24,8 +24,8 @@ from orders.models import Order, ServiceItem
 from stores.context import resolve_store, store_context
 from stores.db import transaction
 
-STORES = {'shenglang': ('default', 'xa_test_fronted_acceptance_20261104', 'sl.esports.club'),
-          'xinan': ('store_b', 'xa_test_store_preview_b_20261104', 'xa.esports.club')}
+STORES = {'shenglang': ('default', 'pilot_test_fronted_acceptance_20261104', 'sl.esports.club'),
+          'xinan': ('store_b', 'pilot_test_store_preview_b_20261104', 'xa.esports.club')}
 if len(sys.argv) != 2 or sys.argv[1] not in STORES:
     raise SystemExit('Expected store: shenglang or xinan')
 slug = sys.argv[1]

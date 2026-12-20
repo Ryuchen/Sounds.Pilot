@@ -20,7 +20,7 @@
 | 当前源码实际资金 HTTP | 29 次写入/读取通过，含充值、履约、审核、收益冻结释放、取消退款及提现账户/审核/回执恢复 |
 | 完成服务的实际推送 | 收到完整 COMPLETED 事件及 ISO 售后截止时间，此后心跳仍为 pong；在另一份完整资金 HTTP 运行中复验 |
 
-MySQL 仅授权并使用 `xa_test_integration_20261013` 和 `test_xa_test_integration_20261013` 两个专用测试库。资金与权限测试使用临时媒体、内存 Celery/缓存/ChannelLayer，不与运行中的应用 Worker、Redis 通知或媒体目录共享。
+MySQL 仅授权并使用 `pilot_test_integration_20261013` 和 `test_pilot_test_integration_20261013` 两个专用测试库。资金与权限测试使用临时媒体、内存 Celery/缓存/ChannelLayer，不与运行中的应用 Worker、Redis 通知或媒体目录共享。
 
 含 `0052` 的 MySQL 完整迁移从空测试库成功执行。修订旧单陪派双陪夹具后，最后两轮使用 `--keepdb` 复用同一专用测试库，最终 1347 项全部适用测试通过；不与应用库共用。SQLite 最终轮仍从空库执行完整迁移。
 
@@ -41,9 +41,9 @@ MySQL 仅授权并使用 `xa_test_integration_20261013` 和 `test_xa_test_integr
 
 ## 临时三端浏览器联调
 
-当前源码 Daphne 服务监听 `http://127.0.0.1:18085`，容器名 `xa-current-source-review-20261013`。临时账号、测试服务、多个履约阶段订单及百分比/固定抽取凭证在独立 SQLite 和媒体目录。启用真实的本地 OTP 校验，关闭 KOOK、企微、微信外联；临时配置允许本机跨源浏览器访问。
+当前源码 Daphne 服务监听 `http://127.0.0.1:18085`，容器名 `pilot-current-source-review-20261013`。临时账号、测试服务、多个履约阶段订单及百分比/固定抽取凭证在独立 SQLite 和媒体目录。启用真实的本地 OTP 校验，关闭 KOOK、企微、微信外联；临时配置允许本机跨源浏览器访问。
 
-本机专用账号文件为 `.tools/integration-20261013-review/accounts.json`，含随机密码、OTP 与临时 JWT，仅供本轮内部界面验收。业务数据在 `.tools/integration-20261013-review/runtime/xa-current-source-review/`；与应用库及生产库无关联。
+本机专用账号文件为 `.tools/integration-20261013-review/accounts.json`，含随机密码、OTP 与临时 JWT，仅供本轮内部界面验收。业务数据在 `.tools/integration-20261013-review/runtime/pilot-current-source-review/`；与应用库及生产库无关联。
 
 升级临时服务为 Daphne 时保留同一套账号、订单和凭证。升级后，来自 `http://127.0.0.1:18086` 的实际 OPTIONS、后台资料及三位老板/陪玩资料读取均为 200；两个 WebSocket 路由可用。界面操作、截图和原生编译由三端专项记录补充。
 

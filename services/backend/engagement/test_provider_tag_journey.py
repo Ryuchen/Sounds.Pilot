@@ -155,7 +155,7 @@ class ProviderTagJourneyTest(LiveServerTestCase):
         notices = ok(clients[0].get('/api/messages/'))['messages']
         self.assertEqual(len([item for item in notices if item['title']=='标签暂停展示']),1)
         final_tag = '清海搭子'
-        if os.environ.get('XA_TAG_REVIEW_CONCURRENT') == '1':
+        if os.environ.get('PILOT_TAG_REVIEW_CONCURRENT') == '1':
             # A provider revision lands while the admin holds the old wording.
             ok(clients[0].patch(f'/api/club/claims/{newest.pk}/', {'details':{'tag':'云海搭子'}}, format='json'))
             stale_review = clients[2].post(f'/api/admin/club-claims/{newest.pk}/review-tag/',

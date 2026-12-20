@@ -109,6 +109,6 @@ Docker 官方支持 Ubuntu 24.04；安装使用官方软件源中的 Docker Engi
 
 先核对报价与续费成本，再采购；本方案未授权或执行任何购买。
 
-平台凭据与入口仍按 [集成配置清单](../integrations/INTEGRATION_CREDENTIALS.md)；实际源码交付状态见 [当前 PRD](../../history/product/PRD_CURRENT.md)。
+平台凭据与入口仍按 [集成配置清单](../integrations/INTEGRATION_CREDENTIALS.md)；实际源码交付状态见 [当前 PRD](../../history/product/README.md#prd_current)。
 
 （微信小程序相关内容已按用户 2026-11-17 决定删除，git 历史可追溯。）

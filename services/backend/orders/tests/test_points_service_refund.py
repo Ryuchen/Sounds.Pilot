@@ -66,9 +66,13 @@ class ServicePointsRefundTests(TestCase):
                          [100, 100, 1800])
 
     def test_small_partial_can_return_only_points_then_final_remainder(self):
+        from orders.payment_compare import point_credit_value
+
         first = self.refund(10, 0)
         self.assertEqual((first.coin_units, first.points_hundredths, first.coin_transaction_id), (0, 100, None))
+        self.assertEqual(point_credit_value(self.order, first), 3)
         final = self.refund(990, 970)
+        self.assertEqual(point_credit_value(self.order, final), 297)
         self.assertEqual((final.coin_units, final.points_hundredths, final.is_final), (970, 9900, True))
         self.wallet.refresh_from_db(); self.profile.refresh_from_db()
         self.assertEqual((self.wallet.balance, self.profile.points_balance), (2000, 15000))

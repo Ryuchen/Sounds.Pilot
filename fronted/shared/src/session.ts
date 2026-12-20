@@ -39,7 +39,7 @@ const roles: Role[] = ["admin", "boss", "provider"];
 const cache = new Map<string, Session>();
 let sequence = 0;
 const listeners = new Map<Role, Set<() => void>>();
-const key = (role: Role) => storeStorageKey(`xa:fronted:${role}:session:v1`);
+const key = (role: Role) => storeStorageKey(`pilot:fronted:${role}:session:v1`);
 function newSessionId(): string {
   return globalThis.crypto?.randomUUID?.() ||
     `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
@@ -61,7 +61,7 @@ function read(role: Role, previous?: Session): Session {
   try {
     const raw = localStorage.getItem(key(role));
     // Preserve the original store session once; other stores never read legacy keys.
-    const legacyKey = `xa:fronted:${role}:session:v1`;
+    const legacyKey = `pilot:fronted:${role}:session:v1`;
     const legacy = !raw && getStoreSlug() === DEFAULT_STORE_SLUG && !(role === "admin" && isAdminEntry()) ? localStorage.getItem(legacyKey) : null;
     const value = JSON.parse(raw || legacy || "null");
     if (value?.token && value?.user?.id) {
@@ -118,7 +118,7 @@ export function persistSession(role: Role, payload: LoginPayload) {
   if (neutralAdmin && !validStoreSlug(payload.store_slug || ""))
     throw new Error("登录未返回有效的所属门店，请重新登录");
   const targetKey = neutralAdmin
-    ? storeStorageKey("xa:fronted:admin:session:v1", payload.store_slug!) : key(role);
+    ? storeStorageKey("pilot:fronted:admin:session:v1", payload.store_slug!) : key(role);
   const next = {
     token: payload.token,
     refresh: payload.refresh || payload.refreshToken || "",

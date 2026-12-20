@@ -38,7 +38,7 @@ RECRUITMENT_FIELDS = ('position_code', 'expected_position_version', 'client_requ
 
 
 def _cipher(key):
-    digest = hashlib.sha256(('xa.registration.identity.v1:' + key).encode()).digest()
+    digest = hashlib.sha256(('pilot.registration.identity.v1:' + key).encode()).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
 
 
@@ -58,7 +58,7 @@ def decrypt_identity(value):
 def identity_hash(value, key=None):
     return hmac.new(
         (key or settings.SECRET_KEY).encode(),
-        ('xa.registration.identity.v1:' + value).encode(), hashlib.sha256,
+        ('pilot.registration.identity.v1:' + value).encode(), hashlib.sha256,
     ).hexdigest()
 
 
@@ -238,7 +238,7 @@ def _recruitment_request_fingerprints(data):
             digest.update(chunk)
         upload.seek(0)
         content[field] = digest.hexdigest()
-    payload = 'xa.recruitment.initial.v1:' + canonical_json(content, ascii_safe=False, compact=False)
+    payload = 'pilot.recruitment.initial.v1:' + canonical_json(content, ascii_safe=False, compact=False)
     return tuple(hmac.new(key.encode(), payload.encode(), hashlib.sha256).hexdigest()
                  for key in (settings.SECRET_KEY, *settings.SECRET_KEY_FALLBACKS))
 

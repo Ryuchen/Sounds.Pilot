@@ -12,7 +12,7 @@ import {
   WalletCards,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@xa/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 
 type EmptyCopy = [string, string]
 const pageLabels: Record<string, string> = {

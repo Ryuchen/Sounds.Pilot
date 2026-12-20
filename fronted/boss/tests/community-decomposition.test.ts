@@ -18,14 +18,14 @@ import { importsNamedSymbolFrom } from "../../shared/tests/ts-module-graph.ts"
 const fixture = await createDomFixture({
   storage: true,
   location: {
-    hostname: "sl.xa.localhost",
-    host: "sl.xa.localhost",
-    origin: "http://sl.xa.localhost",
+    hostname: "sl.pilot.localhost",
+    host: "sl.pilot.localhost",
+    origin: "http://sl.pilot.localhost",
     port: "",
     pathname: "/boss/",
     search: "",
     hash: "#/points",
-    href: "http://sl.xa.localhost/boss/#/points",
+    href: "http://sl.pilot.localhost/boss/#/points",
   },
   globals: {
     history: { state: null, replaceState() {} },
@@ -121,11 +121,11 @@ const server = await createServer({
   logLevel: "silent",
   plugins: [uiWrapperStubPlugin],
   resolve: { alias: { "@": resolve(rootDir, "src") } },
-  ssr: { noExternal: ["@xa/shared", "react-router"] },
+  ssr: { noExternal: ["@pilot/shared", "react-router"] },
   server: { middlewareMode: true, watch: { ignored: ["**/*"] } },
 })
 
-const { StoreGate, clearSession, persistSession } = await server.ssrLoadModule("@xa/shared")
+const { StoreGate, clearSession, persistSession } = await server.ssrLoadModule("@pilot/shared")
 const { MemoryRouter, Route, Routes, useLocation } = await server.ssrLoadModule("react-router")
 const communityMod = await server.ssrLoadModule("/src/business/community.tsx")
 
@@ -390,7 +390,7 @@ test("PointsPage preserves redemption and receipt recovery after response loss (
   await click(findExactButton(firstMount.container, "兑换"))
   await click(findExactButton(firstMount.container, "确认兑换"))
 
-  const intentKey = "xa:store:shenglang:xa:boss:web:intent:101:redemption"
+  const intentKey = "pilot:store:shenglang:pilot:boss:web:intent:101:redemption"
   const savedRaw = fixture.localStorage?.getItem(intentKey)
   assert.ok(savedRaw, "redemption intent must remain persisted after response loss")
   const savedIntent = JSON.parse(savedRaw) as { id: string; attempted?: boolean }
@@ -514,7 +514,7 @@ test("CheckinPage hydrates reload recovery without changing request or receipt c
   const checkinMount = await mountCheckin()
   await click(findButton(checkinMount.container, "立即签到"))
 
-  const checkinIntentKey = "xa:store:shenglang:xa:boss:web:intent:101:checkin:1"
+  const checkinIntentKey = "pilot:store:shenglang:pilot:boss:web:intent:101:checkin:1"
   const storedRaw = fixture.localStorage?.getItem(checkinIntentKey)
   assert.ok(storedRaw, "checkin intent must remain stored after response loss")
   const stored = JSON.parse(storedRaw) as { id: string; attempted?: boolean; payload: Record<string, unknown> }
@@ -582,7 +582,7 @@ test("CheckinPage hydrates reload recovery without changing request or receipt c
 })
 
 test("CheckinPage recovers same-cycle ordinary and makeup receipts across date boundaries", async (t) => {
-  const intentKey = "xa:store:shenglang:xa:boss:web:intent:101:checkin:1"
+  const intentKey = "pilot:store:shenglang:pilot:boss:web:intent:101:checkin:1"
   const postedCheckins: Array<Record<string, unknown>> = []
   const rewardedRequestIds = new Set<string>()
   const checkinFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -668,7 +668,7 @@ test("CheckinPage recovers same-cycle ordinary and makeup receipts across date b
 })
 
 test("CheckinPage mounted hydration isolates store/account/business-cycle seeds", async () => {
-  const currentKey = "xa:store:shenglang:xa:boss:web:intent:101:checkin:1"
+  const currentKey = "pilot:store:shenglang:pilot:boss:web:intent:101:checkin:1"
   const postedCheckins: Array<Record<string, unknown>> = []
   globalThis.fetch = async (input, init) => {
     const url = String(input)
@@ -707,9 +707,9 @@ test("CheckinPage mounted hydration isolates store/account/business-cycle seeds"
 
   const seeds = [
     { name: "current store/account/business cycle", key: currentKey, visible: true },
-    { name: "other store", key: "xa:store:xinan:xa:boss:web:intent:101:checkin:1", visible: false },
-    { name: "other account", key: "xa:store:shenglang:xa:boss:web:intent:202:checkin:1", visible: false },
-    { name: "other business cycle", key: "xa:store:shenglang:xa:boss:web:intent:101:checkin:2", visible: false },
+    { name: "other store", key: "pilot:store:xinan:pilot:boss:web:intent:101:checkin:1", visible: false },
+    { name: "other account", key: "pilot:store:shenglang:pilot:boss:web:intent:202:checkin:1", visible: false },
+    { name: "other business cycle", key: "pilot:store:shenglang:pilot:boss:web:intent:101:checkin:2", visible: false },
   ]
 
   for (const [index, seed] of seeds.entries()) {
@@ -810,7 +810,7 @@ test("CheckinPage accepts an original receipt when the calendar crosses midnight
   )
   await click(findButton(mounted.container, "立即签到"))
   assert.equal(postedCheckins.length, 1)
-  const intentKey = "xa:store:shenglang:xa:boss:web:intent:101:checkin:1"
+  const intentKey = "pilot:store:shenglang:pilot:boss:web:intent:101:checkin:1"
   const storedRaw = fixture.localStorage?.getItem(intentKey)
   assert.ok(storedRaw)
   const originalId = (JSON.parse(storedRaw) as { id: string }).id
@@ -924,7 +924,7 @@ test("CheckinPage ignores delayed old-account success without clearing new crede
   const oldMount = await mountCheckin()
   await click(findButton(oldMount.container, "立即签到"))
   assert.equal(postedCheckins.length, 1)
-  const oldKey = "xa:store:shenglang:xa:boss:web:intent:101:checkin:1"
+  const oldKey = "pilot:store:shenglang:pilot:boss:web:intent:101:checkin:1"
   const oldRaw = fixture.localStorage?.getItem(oldKey)
   assert.ok(oldRaw)
   await oldMount.close()
@@ -936,7 +936,7 @@ test("CheckinPage ignores delayed old-account success without clearing new crede
   assert.match(newMount.container.textContent, /2026-12-11 签到已登记，获得 5 浪花。/)
   assert.equal(postedCheckins.length, 2)
 
-  const newKey = "xa:store:shenglang:xa:boss:web:intent:202:checkin:1"
+  const newKey = "pilot:store:shenglang:pilot:boss:web:intent:202:checkin:1"
   const newPendingRaw = JSON.stringify({
     id: "new-account-pending",
     path: "/users/checkin/",

@@ -1,6 +1,6 @@
 # 三端海洋色与奶白色 UI 更新
 
-> 旧端脚本已删除，历史命令不再适用；具体处理见[脚本核对记录](../../ops/records/legacy-script-audit-20261115.md)。
+> 旧端脚本已删除，历史命令不再适用；具体处理见[脚本核对记录](../../ops/records/仓库整理.md#script-audit)。
 
 2026-10-28。范围：Vue 管理后台、微信原生老板端 `native/`、Taro 陪玩 H5。老板端历史 Taro 源码不作为微信发布入口。品牌名称、业务价格、付款和分账规则沿用现有来源。
 
@@ -50,15 +50,15 @@
 
 首轮全库样式契约检查有两项已有失败，位于 `apps/admin-web/src/views/payment-fee/index.vue` 的金额换算；随后已按用户要求修复，见下方补验记录。减少动画的降级已落实到样式，未声称做过手机系统设置切换或微信真机测试；剪贴板成功提示已核对，系统剪贴板内容未得到独立验证。
 
-截图：
+原截图目录 `.tools/ocean-ui-20261028/screenshots/` 未随仓库保存。以下仅列原文件名。
 
-- [后台选择与 tooltip](../../../.tools/ocean-ui-20261028/screenshots/admin-after.jpg)
-- [原生目录筛选](../../../.tools/ocean-ui-20261028/screenshots/wechat-filters.jpg)
-- [原生375px首页](../../../.tools/ocean-ui-20261028/screenshots/wechat-home-375.jpg)
-- [原生双陪勾选](../../../.tools/ocean-ui-20261028/screenshots/wechat-double-selection.jpg)
-- [原生费用说明抽屉](../../../.tools/ocean-ui-20261028/screenshots/wechat-fee-sheet.jpg)
-- [陪玩 H5 首屏](../../../.tools/ocean-ui-20261028/screenshots/provider-after-mobile.jpg)
-- [陪玩 H5 报名弹窗](../../../.tools/ocean-ui-20261028/screenshots/provider-modal-mobile.jpg)
+- 后台选择与 tooltip · `admin-after.jpg`
+- 原生目录筛选 · `wechat-filters.jpg`
+- 原生375px首页 · `wechat-home-375.jpg`
+- 原生双陪勾选 · `wechat-double-selection.jpg`
+- 原生费用说明抽屉 · `wechat-fee-sheet.jpg`
+- 陪玩 H5 首屏 · `provider-after-mobile.jpg`
+- 陪玩 H5 报名弹窗 · `provider-modal-mobile.jpg`
 
 ## 2026-10-29｜375px 结算补验与手续费检查修复
 
@@ -80,10 +80,10 @@
 
 本轮是原生模拟器和本地只读接口验收，微信真机软键盘、系统字体放大及真实支付未纳入通过项。没有部署或上传微信版本。
 
-- [375px 双陪联动](../../../.tools/ocean-ui-20261028/screenshots/wechat-checkout-375-selection.jpg)
-- [375px 表单输入](../../../.tools/ocean-ui-20261028/screenshots/wechat-checkout-375-fields.jpg)
-- [375px 费用抽屉](../../../.tools/ocean-ui-20261028/screenshots/wechat-checkout-375-sheet.jpg)
-- [375px 支付确认](../../../.tools/ocean-ui-20261028/screenshots/wechat-checkout-375-confirm.jpg)
-- [手续费页面展示](../../../.tools/ocean-ui-20261028/screenshots/payment-fee-followup.jpg)
+- 375px 双陪联动 · `wechat-checkout-375-selection.jpg`
+- 375px 表单输入 · `wechat-checkout-375-fields.jpg`
+- 375px 费用抽屉 · `wechat-checkout-375-sheet.jpg`
+- 375px 支付确认 · `wechat-checkout-375-confirm.jpg`
+- 手续费页面展示 · `payment-fee-followup.jpg`
 
 （微信小程序相关内容已按用户 2026-11-17 决定删除，git 历史可追溯。）

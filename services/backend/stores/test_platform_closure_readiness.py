@@ -150,7 +150,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         with store_context(self.first):
             boss = ClubAccount.objects.create_account(
                 id=807001, username='readiness-api-boss', account_type='BOSS',
-                account_no='XA807001', nickname='老板隐私',
+                account_no='PILOT807001', nickname='老板隐私',
             )
             token = issue_account_tokens(boss)[0]
         self.assertEqual(APIClient(
@@ -305,7 +305,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         for store, host, points in scenarios:
             with store_context(store):
                 account = ClubAccount.objects.create_account(
-                    id=account_id, username='closure-lottery-owner', account_type='BOSS', account_no='XA809141',
+                    id=account_id, username='closure-lottery-owner', account_type='BOSS', account_no='PILOT809141',
                 )
                 Wallet.objects.create(account=account)
                 MemberProfile.objects.create(account=account, points_balance=1000)
@@ -352,7 +352,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         draw, cost, award = proofs[self.second.slug]
         with store_context(self.second):
             other_owner = ClubAccount.objects.create_account(
-                username='closure-lottery-other-owner', account_type='BOSS', account_no='XA809149',
+                username='closure-lottery-other-owner', account_type='BOSS', account_no='PILOT809149',
             )
         neighbor = preflight(self.first)
         cleared = preflight(self.second)
@@ -408,7 +408,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         for store, host, amount in ((self.first, 'sl.esports.club', 300), (self.second, 'xa.esports.club', 700)):
             with store_context(store):
                 account = ClubAccount.objects.create_account(
-                    id=account_id, username='closure-balance-owner', account_type='BOSS', account_no='XA809151',
+                    id=account_id, username='closure-balance-owner', account_type='BOSS', account_no='PILOT809151',
                 )
                 Wallet.objects.create(account=account)
                 MemberProfile.objects.create(account=account, points_balance=1000)
@@ -556,7 +556,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         amount = 700
         with store_context(self.second):
             account = ClubAccount.objects.create_account(
-                username='closure-legacy-balance-owner', account_type='BOSS', account_no='XA809161',
+                username='closure-legacy-balance-owner', account_type='BOSS', account_no='PILOT809161',
             )
             wallet = Wallet.objects.create(account=account, balance=2 * amount, total_gift=2 * amount)
             MemberProfile.objects.create(account=account, points_balance=0)
@@ -625,7 +625,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         with store_context(self.first):
             account = ClubAccount.objects.create_account(
                 id=807001, username='readiness-zero', account_type='BOSS',
-                account_no='XA807001', nickname='零余额老板',
+                account_no='PILOT807001', nickname='零余额老板',
             )
             Wallet.objects.create(account=account, balance=0, frozen_amount=0)
             MemberProfile.objects.create(account=account, points_balance=0)
@@ -807,7 +807,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
             with store_context(store):
                 account = ClubAccount.objects.create_account(
                     id=807001, username='same-id-readiness', account_type='BOSS',
-                    account_no='XA807001', nickname='隔离账号',
+                    account_no='PILOT807001', nickname='隔离账号',
                 )
                 Wallet.objects.create(account=account, balance=0, frozen_amount=0)
                 MemberProfile.objects.create(account=account, points_balance=0)
@@ -831,7 +831,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         with store_context(self.first):
             provider = ClubAccount.objects.create_account(
                 username='readiness-unknown-withdrawal', account_type='PROVIDER',
-                account_no='XA809100', nickname='隔离陪玩',
+                account_no='PILOT809100', nickname='隔离陪玩',
             )
             withdrawal = WithdrawRequest.objects.create(
                 account=provider, amount=100, tax_amount=0, payee_method='WECHAT',
@@ -872,7 +872,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         for store, tag in ((self.first, neighbor_tag), (self.second, own_tag)):
             with store_context(store):
                 account = ClubAccount.objects.create_account(
-                    id=account_id, username='closure-tag-owner', account_type='BOSS', account_no='XA809121',
+                    id=account_id, username='closure-tag-owner', account_type='BOSS', account_no='PILOT809121',
                 )
                 Wallet.objects.create(account=account)
                 MemberProfile.objects.create(account=account, points_balance=0)

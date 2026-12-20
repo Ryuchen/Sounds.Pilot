@@ -23,14 +23,14 @@ import {
   paymentStatusText,
   type OrderStatus,
   type PaymentStatus,
-} from "@xa/shared"
+} from "@pilot/shared"
 
 const dictMod = await server.ssrLoadModule("/src/lib/dict.ts")
 const labelsMod = await server.ssrLoadModule("/src/lib/labels.ts")
 const statusMod = await server.ssrLoadModule("/src/components/Status.tsx")
 const platformOrdersMod = await server.ssrLoadModule("/src/lib/platform-orders.ts")
 
-test("admin dict.ts removed duplicate ORDER_STATUS/PAYMENT_STATUS and admin order surfaces consume @xa/shared", () => {
+test("admin dict.ts removed duplicate ORDER_STATUS/PAYMENT_STATUS and admin order surfaces consume @pilot/shared", () => {
   assert.equal("ORDER_STATUS" in dictMod, false)
   assert.equal("PAYMENT_STATUS" in dictMod, false)
   assert.deepEqual(

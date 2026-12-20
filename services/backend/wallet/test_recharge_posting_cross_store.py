@@ -167,7 +167,7 @@ class CrossStoreRechargePostingTest(TestCase):
 
     def test_d5b_recharge_replay_after_write_gate_pause(self):
         """充值成功后门控暂停，同请求重放返回 200 replayed=True，记录不重复。"""
-        media = self.enterContext(TemporaryDirectory(prefix='xa-d5b-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-d5b-'))
         self.enterContext(override_settings(MEDIA_ROOT=media))
 
         for store, amount in ((self.first, 12_000), (self.second, 24_000)):

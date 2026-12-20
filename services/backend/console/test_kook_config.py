@@ -25,7 +25,7 @@ class TokenEncryptionTest(SimpleTestCase):
         self.assertEqual(decrypt_token(ciphertext), 'test-only-secret')
         with override_settings(SECRET_KEY='different', SECRET_KEY_FALLBACKS=[]):
             self.assertEqual(decrypt_token(ciphertext), '')
-        with override_settings(SECRET_KEY='different', SECRET_KEY_FALLBACKS=['xa-test-only-secret-key-not-for-production-use']):
+        with override_settings(SECRET_KEY='different', SECRET_KEY_FALLBACKS=['pilot-test-only-secret-key-not-for-production-use']):
             self.assertEqual(decrypt_token(ciphertext), 'test-only-secret')
 
     @patch('integrations.kook.urlopen')

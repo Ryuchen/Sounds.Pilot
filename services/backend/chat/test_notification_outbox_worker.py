@@ -19,7 +19,7 @@ from club_accounts.tokens import issue_account_tokens
 from stores.context import resolve_store, store_context
 
 
-@skipUnless(os.environ.get('XA_CHAT_OUTBOX_WORKER_TEST') == '1', 'requires isolated file database and registered Redis')
+@skipUnless(os.environ.get('PILOT_CHAT_OUTBOX_WORKER_TEST') == '1', 'requires isolated file database and registered Redis')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, CHAT_NOTIFICATION_OUTBOX_ENABLED=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
@@ -32,7 +32,7 @@ class ChatOutboxWorkerTest(TransactionTestCase):
         from celery.signals import before_task_publish
         from kombu import Exchange, Queue
 
-        configured = os.environ.get('XA_ASGI_NETWORK_TEST_DB', '')
+        configured = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB', '')
         target = Path(configured).resolve()
         self.assertTrue(configured and target.parent == (Path(settings.BASE_DIR).parent.parent / '.tools').resolve()
                         and target.name.startswith('asgi-reservation-') and target.suffix == '.sqlite3')
@@ -42,8 +42,8 @@ class ChatOutboxWorkerTest(TransactionTestCase):
         self.assertTrue(redis_client.ping())
         self.addCleanup(redis_client.close)
         unique = uuid4().hex
-        prefix = f'xa_chat_worker_test_{unique}:'
-        queue = f'xa_chat_worker_test_{unique}'
+        prefix = f'pilot_chat_worker_test_{unique}:'
+        queue = f'pilot_chat_worker_test_{unique}'
         store = resolve_store('shenglang')
         with store_context(store):
             boss = ClubAccount.objects.create_account(username=f'worker-test-{unique}', account_type='BOSS')
@@ -57,7 +57,7 @@ class ChatOutboxWorkerTest(TransactionTestCase):
             ChatNotificationOutbox.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now()-timedelta(seconds=1))
 
         previous_app = current_app._get_current_object()
-        app = Celery(f'xa_chat_test_{unique}', task_cls='stores.tasks:StoreTask', set_as_current=False)
+        app = Celery(f'pilot_chat_test_{unique}', task_cls='stores.tasks:StoreTask', set_as_current=False)
         app.conf.update(broker_url='redis://127.0.0.1:26379/1', result_backend=None,
             broker_transport_options={'global_keyprefix': prefix}, task_default_queue=queue,
             task_default_exchange=queue, task_default_routing_key=queue,

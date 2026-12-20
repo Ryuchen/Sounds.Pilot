@@ -55,7 +55,7 @@ class ConfirmedClubRulesTest(APITestCase):
         self.settle_after_window()
         return result
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '门店收益押金抵扣/72小时持有/押金准入/CONSULT双陪定价属正式资金契约深水区（18-盘点 经营收益/押金/CONSULT待联调）；最终联调启用')
     def test_approved_net_income_offsets_deposit_then_holds_72_hours_once(self):
         order = self.new_order()
@@ -79,7 +79,7 @@ class ConfirmedClubRulesTest(APITestCase):
         self.assertEqual((wallet.balance, wallet.frozen_amount), (3200, 0))
         self.assertEqual(Transaction.objects.filter(order=order).aggregate(total=Sum('amount'))['total'], 0)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '门店收益押金抵扣/72小时持有/押金准入/CONSULT双陪定价属正式资金契约深水区（18-盘点 经营收益/押金/CONSULT待联调）；最终联调启用')
     def test_offset_caps_at_400_and_surplus_is_held(self):
         profile = self.provider.escort_profile
@@ -90,7 +90,7 @@ class ConfirmedClubRulesTest(APITestCase):
         profile.refresh_from_db()
         self.assertEqual((profile.deposit_paid, hold.deposit_amount, hold.amount), (40000, 1000, 7000))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '门店收益押金抵扣/72小时持有/押金准入/CONSULT双陪定价属正式资金契约深水区（18-盘点 经营收益/押金/CONSULT待联调）；最终联调启用')
     def test_cash_requires_200_and_earnings_still_requires_certification(self):
         profile = self.provider.escort_profile
@@ -154,7 +154,7 @@ class ConfirmedClubRulesTest(APITestCase):
         self.assertEqual((data['request']['tax_amount'], data['request']['actual_amount']), (2, 98))
         self.assertEqual(data['balance'], 4901)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '门店收益押金抵扣/72小时持有/押金准入/CONSULT双陪定价属正式资金契约深水区（18-盘点 经营收益/押金/CONSULT待联调）；最终联调启用')
     def test_per_person_double_price_requires_two_providers_and_cuts_twenty_percent(self):
         self.service.price = 8000

@@ -29,7 +29,7 @@ function order(): PlatformOrder {
     id: "12",
     store_slug: "shenglang",
     store_name: "声浪电竞",
-    order_no: "XA202611250001",
+    order_no: "PILOT202611250001",
     service_name: "双排陪玩",
     customer_name: "老板甲",
     provider_names: ["陪玩甲", "陪玩乙"],

@@ -31,7 +31,7 @@ class DatabaseIdentityTest(SimpleTestCase):
             self.assertNotEqual(database_identity('first'), database_identity('different'))
 
     def test_sqlite_memory_and_file_identity(self):
-        with TemporaryDirectory(prefix='xa-db-identity-') as folder:
+        with TemporaryDirectory(prefix='pilot-db-identity-') as folder:
             path = str(Path(folder) / 'example.sqlite3')
             configs = {'a': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'},
                        'b': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'},
@@ -120,7 +120,7 @@ class StoreDatabaseGuardTest(TestCase):
         self.assertFalse(Store.objects.filter(slug__in=['web-shadow', 'cli-shadow']).exists())
         migrate.assert_not_called()
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_web_reports_existing_unverified_database_and_keeps_store_closed(self):
         from club_accounts.tokens import issue_account_tokens
@@ -145,7 +145,7 @@ class StoreDatabaseGuardTest(TestCase):
         self.assertIsNone(registered.initialized_at)
         initialize.assert_not_called()
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_successful_web_registration_masks_admin_password_in_audit(self):
         import json
@@ -170,7 +170,7 @@ class StoreDatabaseGuardTest(TestCase):
         self.assertNotIn(password, json.dumps(audit.request_body, ensure_ascii=False))
 
     def test_existing_sqlite_file_is_not_opened_or_changed(self):
-        with TemporaryDirectory(prefix='xa-existing-db-') as folder:
+        with TemporaryDirectory(prefix='pilot-existing-db-') as folder:
             path = Path(folder) / 'unowned.sqlite3'; path.write_bytes(b'unowned database')
             Store.objects.create(slug='sqlite-target', name='目标测试', database_alias='candidate')
             connection = MagicMock(settings_dict={'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(path)})
@@ -184,7 +184,7 @@ class StoreDatabaseGuardTest(TestCase):
 
     def test_admin_intent_is_recorded_before_database_creation(self):
         from .models import StoreProvisioningClaim
-        with TemporaryDirectory(prefix='xa-owned-intent-') as folder:
+        with TemporaryDirectory(prefix='pilot-owned-intent-') as folder:
             path = Path(folder) / 'new.sqlite3'
             store = Store.objects.create(slug='intent-target', name='目标测试', database_alias='candidate')
             connection = MagicMock(settings_dict={'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(path)})
@@ -198,7 +198,7 @@ class StoreDatabaseGuardTest(TestCase):
             self.assertFalse(path.exists())
 
     def test_owned_sqlite_database_can_retry_without_changing_its_data(self):
-        with TemporaryDirectory(prefix='xa-owned-db-') as folder:
+        with TemporaryDirectory(prefix='pilot-owned-db-') as folder:
             path = Path(folder) / 'owned.sqlite3'
             Store.objects.create(slug='owned-target', name='目标测试', database_alias='candidate')
             connection = MagicMock(settings_dict={'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(path)})
@@ -221,7 +221,7 @@ class StoreDatabaseGuardTest(TestCase):
                 self.assertFalse(changed.exists())
 
     def test_cached_connection_config_mismatch_is_rejected_before_file_creation(self):
-        with TemporaryDirectory(prefix='xa-cached-db-') as folder:
+        with TemporaryDirectory(prefix='pilot-cached-db-') as folder:
             Store.objects.create(slug='cached-target', name='目标测试', database_alias='candidate')
             configured = str(Path(folder) / 'configured.sqlite3')
             stale = str(Path(folder) / 'stale.sqlite3')
@@ -240,7 +240,7 @@ class StoreDatabaseGuardTest(TestCase):
                          admin_username='new-admin', password_env='NOT_A_REAL_PASSWORD')
         self.assertFalse(Store.objects.filter(slug='without-phone').exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_new_store_admin_requires_a_usable_login_factor(self):
         from .tests_foundation import admin

@@ -84,7 +84,7 @@ class ReceptionTest(APITestCase):
 
     def test_old_image_ticket_is_revoked_on_transfer(self):
         image = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGMUbulhYGBgYgADAA1VASfFeWKjAAAAAElFTkSuQmCC')
-        with TemporaryDirectory(prefix='xa-chat-reception-') as root, override_settings(MEDIA_ROOT=root):
+        with TemporaryDirectory(prefix='pilot-chat-reception-') as root, override_settings(MEDIA_ROOT=root):
             self.message.content_type = 'IMAGE'
             self.message.image.save('isolated.png', ContentFile(image), save=True)
             self.assertEqual(self.change(self.ac, 'claim', 0).status_code, 200)

@@ -36,7 +36,7 @@ EXPORT_COLUMNS = (
     ('cancel_reason', '取消原因'),
 )
 
-_FILTER_DIGEST_SALT = 'xa.order-export.filters.v1'
+_FILTER_DIGEST_SALT = 'pilot.order-export.filters.v1'
 
 _AUDIT_FILTER_KEYS = (
     'order_kind', 'status', 'payment_status', 'dispatch_route',
@@ -175,7 +175,7 @@ def build_order_csv(rows, *, store_slug, store_name, operator_name, operator_id,
     output = io.StringIO(newline='')
     writer = csv.writer(output, lineterminator='\r\n')
     watermark = (
-        ('文件', 'XA 订单明细导出'),
+        ('文件', '领航（Pilot）订单明细导出'),
         ('门店', f'{store_name}（{store_slug}）'),
         ('操作人', f'{operator_name}（账户 {operator_id}）'),
         ('导出时间', exported_at.isoformat() if isinstance(exported_at, datetime) else str(exported_at)),

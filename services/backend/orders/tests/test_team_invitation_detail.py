@@ -34,7 +34,7 @@ def get_or_create_account_for_legacy_user(user):
     return account
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '团队邀请详情须本人录音资格＋正式抢单池入池快照＋双陪履约人数（18-盘点客服安排抢单/试音录音）；最终联调启用')
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_RECHARGE_PROOF=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
@@ -303,7 +303,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         node = shutil.which('node')
         if node and not declined:
             repo = Path(__file__).resolve().parents[4]
-            env = {**os.environ, 'XA_WITHDRAWN_TEAM_NOTICE': json.dumps(detail, ensure_ascii=False)}
+            env = {**os.environ, 'PILOT_WITHDRAWN_TEAM_NOTICE': json.dumps(detail, ensure_ascii=False)}
             result = subprocess.run([node, '--test', str(repo / 'scripts/fronted-message-contracts.test.mjs')],
                                     cwd=repo, env=env, capture_output=True, text=True, encoding='utf-8', timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

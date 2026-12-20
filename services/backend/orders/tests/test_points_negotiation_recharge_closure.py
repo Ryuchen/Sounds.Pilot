@@ -46,10 +46,17 @@ from wallet.models import ProviderReport, Transaction
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
 class PointsNegotiatedRechargeClosureTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
-    setUp = base.PointsRealRechargeClosureTest.setUp
+    admin_host = base.PointsRealRechargeClosureTest.admin_host
+    create_paid_order = base.PointsRealRechargeClosureTest.create_paid_order
+    quoted_payload = base.PointsRealRechargeClosureTest.quoted_payload
     payload = quote_fixture.PointsServiceQuoteTest.payload
     fund = base.PointsRealRechargeClosureTest.fund
     verify = base.PointsRealRechargeClosureTest.verify
+
+    def setUp(self):
+        # A principal-only refund reduces both cash and liability by the same amount.
+        # Return 3500 principal + 40 gift to exercise an actual 40-unit funding release.
+        base.PointsRealRechargeClosureTest.setUp(self, recharge_gift=500, commission_rate=35)
 
     def test_consent_refund_releases_excess_and_settles_once(self):
         self.assertEqual(self.verify().status_code, 200)
@@ -80,7 +87,7 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
                     verify_allocations_locked(self.receipt_id)
                 transaction.set_rollback(True)
             transaction.set_rollback(True)
-        paid = self.fund({'request_id': str(uuid4()), 'order_id': self.order.pk, 'amount': 500})
+        paid = self.fund({'request_id': str(uuid4()), 'order_id': self.order.pk, 'amount': 400})
         self.assertEqual(paid.status_code, 200, paid.data)
         with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media), store_context(self.second):
             order = Order.objects.get(pk=self.order.pk)
@@ -94,9 +101,9 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
             from orders.points_negotiation_production import require_order_locked
             with transaction.atomic():
                 with self.assertRaises(ValidationError):
-                    require_order_locked(order.pk, phase='before', refund_equivalent_units=1000)
+                    require_order_locked(order.pk, phase='before', refund_equivalent_units=5310)
             with override_settings(SERVICE_POINTS_NEGOTIATION_PRODUCTION_ENABLED=True), transaction.atomic():
-                self.assertEqual(require_order_locked(order.pk, phase='before', refund_equivalent_units=1000).pk, order.pk)
+                self.assertEqual(require_order_locked(order.pk, phase='before', refund_equivalent_units=5310).pk, order.pk)
                 with self.assertRaises(ValidationError):
                     require_order_locked(order.pk, phase='before', refund_equivalent_units=6000)
             user = make_console_user(['order:view', 'support:edit', 'order:refund', 'report:view', 'report:audit'])
@@ -112,8 +119,8 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
             with override_settings(SERVICE_POINTS_NEGOTIATION_PRODUCTION_ENABLED=True), transaction.atomic():
                 with patch('orders.points_negotiation_preview.require_isolated_checkout',
                            side_effect=ValidationError('非隔离环境')):
-                    estimate = preview_locked(case_id, refund_equivalent_units=1000)
-                self.assertEqual((estimate['coin_units'], estimate['points_hundredths']), (660, 1666))
+                    estimate = preview_locked(case_id, refund_equivalent_units=5310)
+                self.assertEqual((estimate['coin_units'], estimate['points_hundredths']), (3540, 8850))
             # Account-only buyers are valid when both the order and wallet
             # agree; retain the mapping check when a legacy user is present.
             from club_accounts.models import LegacyAccountMap
@@ -121,12 +128,12 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
                 Order.objects.filter(pk=order.pk).update(customer=None)
                 type(self.wallet).objects.filter(pk=self.wallet.pk).update(user=None)
                 LegacyAccountMap.objects.filter(account=self.account).delete()
-                estimate = preview_locked(case_id, refund_equivalent_units=1000)
-                self.assertEqual((estimate['coin_units'], estimate['points_hundredths']), (660, 1666))
+                estimate = preview_locked(case_id, refund_equivalent_units=5310)
+                self.assertEqual((estimate['coin_units'], estimate['points_hundredths']), (3540, 8850))
                 transaction.set_rollback(True)
             proposal = admin.post(f'/api/admin/aftersales/{case_id}/negotiation-proposal/', {
-                'request_id': 'recharged-points-proposal', 'expected_version': 0, 'refund_units': 1000,
-                'provider_terms': [{'account_id': assignment.provider_account_id, 'retained_units': 3800}],
+                'request_id': 'recharged-points-proposal', 'expected_version': 0, 'refund_units': 5310,
+                'provider_terms': [{'account_id': assignment.provider_account_id, 'retained_units': 360}],
                 'explanation': '按原支付构成退款'}, format='json')
             self.assertEqual(proposal.data['code'], 0, proposal.data)
             proposal_id = proposal.data['data']['id']
@@ -147,7 +154,7 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
                     prepared = prepare_locked(case_id, proposal_id, operator=staff)
                 self.assertEqual((prepared['calculation']['coin_units'],
                                   prepared['calculation']['points_hundredths'],
-                                  prepared['providers'][0]['pending_units']), (660, 1666, 1000))
+                                  prepared['providers'][0]['pending_units']), (3540, 8850, 3540))
             # A preexisting allocation attached to a newly versioned receipt
             # is an intentionally inconsistent fixture. The real endpoint
             # must reject it without committing any part of the refund.
@@ -160,7 +167,7 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
                 self.assertFalse(OrderPointsRefund.objects.filter(redemption__order=order).exists())
                 self.assertFalse(OrderPointsFundingRelease.objects.filter(allocation__redemption__order=order).exists())
                 self.wallet.refresh_from_db(); self.profile.refresh_from_db()
-                self.assertEqual((self.wallet.balance, self.profile.points_balance), (4000, 5000))
+                self.assertEqual((self.wallet.balance, self.profile.points_balance), (4500, 5000))
                 transaction.set_rollback(True)
             def fail_release(**kwargs):
                 self.assertEqual(require_order_locked(order.pk, phase='posting').pk, order.pk)
@@ -171,7 +178,7 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
                 with self.assertRaisesMessage(RuntimeError, '模拟补资释放写入失败'):
                     admin.post(execute, body, format='json')
             self.wallet.refresh_from_db(); self.profile.refresh_from_db()
-            self.assertEqual((self.wallet.balance, self.profile.points_balance), (4000, 5000))
+            self.assertEqual((self.wallet.balance, self.profile.points_balance), (4500, 5000))
             self.assertFalse(OrderPointsRefund.objects.filter(redemption__order=order).exists())
             self.assertFalse(OrderPointsFundingRelease.objects.filter(allocation__redemption__order=order).exists())
             result = admin.post(execute, body, format='json')
@@ -179,17 +186,17 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
             replay = admin.post(execute, body, format='json')
             self.assertEqual(replay.data['code'], 0, replay.data)
             receipt = OrderPointsRefund.objects.get(redemption__order=order)
-            self.assertEqual((receipt.coin_units, receipt.points_hundredths), (660, 1666))
+            self.assertEqual((receipt.coin_units, receipt.points_hundredths), (3540, 8850))
             with override_settings(SERVICE_POINTS_NEGOTIATION_PRODUCTION_ENABLED=True), transaction.atomic():
                 self.assertEqual(require_order_locked(order.pk, phase='after').pk, order.pk)
                 with self.assertRaises(ValidationError):
-                    require_order_locked(order.pk, phase='before', refund_equivalent_units=1000)
+                    require_order_locked(order.pk, phase='before', refund_equivalent_units=5310)
                 from orders.points_benefit_snapshot import verify_locked as verify_benefit_snapshot
                 with patch('orders.points_benefit_snapshot.require_isolated_checkout',
                            side_effect=ValidationError('非隔离环境')):
                     self.assertEqual(verify_benefit_snapshot(receipt.redemption).redemption_id, receipt.redemption_id)
             self.wallet.refresh_from_db(); self.profile.refresh_from_db()
-            self.assertEqual((self.wallet.balance, self.profile.points_balance), (4660, 6666))
+            self.assertEqual((self.wallet.balance, self.profile.points_balance), (8040, 13850))
             self.assertEqual(AfterSale.objects.get(pk=case_id).status, 'PARTIALLY_REFUNDED')
             self.assertEqual(sum(OrderPointsFundingRelease.objects.filter(
                 allocation__redemption__order=order).values_list('amount', flat=True)), 40)
@@ -207,7 +214,7 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
                 transaction.set_rollback(True)
             with transaction.atomic():
                 funding = verify_order_funding(order.pk)
-                self.assertEqual((funding.required, funding.allocated, funding.remaining), (460, 460, 0))
+                self.assertEqual((funding.required, funding.allocated, funding.remaining), (360, 360, 0))
             report = ProviderReport.objects.get(order=order)
             for kind in ('COMPLETION', 'RESULT'):
                 response = player.post(f'/api/wallet/reports/{report.pk}/images/',
@@ -221,7 +228,13 @@ class PointsNegotiatedRechargeClosureTest(TestCase):
                 self.assertTrue(process_order(order.pk))
                 self.assertFalse(process_order(order.pk))
             settlement = OrderPointsRefundSettlement.objects.get(posting__points_refund=receipt)
-            self.assertEqual((settlement.paid_units, settlement.funding_units, settlement.provider_units), (3340, 460, 3800))
+            self.assertEqual((settlement.paid_units, settlement.funding_units, settlement.provider_units), (460, 360, 360))
+            from orders.reconciliation import reconcile_order
+            result = reconcile_order(self.second.slug, order_id=order.pk)
+            allocation, = result['points_funding']
+            self.assertEqual((allocation['allocated'], allocation['released'], allocation['remaining']),
+                             (4000, 400, 3600))
+            self.assertEqual(allocation['releases'][0]['refund'], receipt.refund_id)
             self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME').count(), 1)
             self.assertEqual(PointLedger.objects.filter(order=order, kind='ORDER_POINTS_RETURN').count(), 1)
         with store_context(self.first):

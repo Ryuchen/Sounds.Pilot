@@ -167,7 +167,7 @@ class VirtualOtpProvisionTest(TestCase):
         self.plan = []
         rows = []
         for n in range(1, 101):
-            username = f'xa_virtual_{n:03d}'
+            username = f'pilot_virtual_{n:03d}'
             account = ClubAccount.objects.create_account(
                 username=username, password='test-only-password', account_type='PROVIDER',
             )

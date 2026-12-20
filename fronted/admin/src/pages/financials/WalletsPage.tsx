@@ -1,7 +1,7 @@
-import { HUNDREDTH_COIN_UNIT, coinText, coinUnit } from "@xa/shared"
+import { HUNDREDTH_COIN_UNIT, coinText, coinUnit } from "@pilot/shared"
 import { useState } from "react"
 import { useNavigate } from "react-router"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { request } from "@/api/request"
 import { AdminFilters } from "@/components/AdminFilters"
 import {
@@ -42,7 +42,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useAdminAuth } from "@/lib/auth"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 import {
   coinHundredthsTotal,
   displayCoin,
@@ -154,7 +154,7 @@ export function WalletsPage() {
                           }
                           loading={platform.loading}
                         >
-                          {amountToXaCoin(
+                          {amountToPilotCoin(
                             key === "pending"
                               ? platform.data?.pending?.amount
                               : platform.data?.[key],

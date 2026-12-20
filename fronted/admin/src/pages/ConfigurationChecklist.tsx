@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Link, useNavigate } from "react-router"
 import { toast } from "sonner"
-import { useCurrentStore } from "@xa/shared"
+import { useCurrentStore } from "@pilot/shared"
 import { request } from "@/api/request"
 import { Button } from "@/components/ui/button"
 import { Settings2 } from "@/components/ui/icons"

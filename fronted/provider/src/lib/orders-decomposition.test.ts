@@ -6,7 +6,7 @@ import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { createReservationRequest } from "@xa/shared"
+import { createReservationRequest } from "@pilot/shared"
 import { createServer } from "vite"
 import { assertPageDecompositionBoundary } from "../../../shared/tests/page-boundary-helper.ts"
 
@@ -73,7 +73,7 @@ void test("Orders.tsx stays a thin facade (<60 LOC) with isolated orders/* submo
     maxFacadeLoc: 60,
     maxPrivateFileLoc: 500,
     disallowEslintDisable: "all",
-    allowedSharedTypeModules: ["@xa/shared"],
+    allowedSharedTypeModules: ["@pilot/shared"],
     expectedValueExports: [
       "RefundSummary",
       "OrdersPage",
@@ -86,9 +86,9 @@ void test("Orders.tsx stays a thin facade (<60 LOC) with isolated orders/* submo
   assert.ok(result.privateFiles.length > 0)
 })
 
-void test("Orders.tsx preserves all public export identities and @xa/shared status contract", () => {
+void test("Orders.tsx preserves all public export identities and @pilot/shared status contract", () => {
   const source = readFileSync(resolve(pagesDir, "Orders.tsx"), "utf8")
-  assert.match(source, /from\s+["']@xa\/shared["']/)
+  assert.match(source, /from\s+["']@pilot\/shared["']/)
   assert.deepEqual(Object.keys(ordersMod).sort(), [
     "ApplicationDetailPage",
     "ApplicationsPage",

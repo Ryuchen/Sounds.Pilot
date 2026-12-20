@@ -22,7 +22,7 @@ from orders.tests import test_release_flow as flow
 from wallet.models import ProviderReport, Wallet
 
 
-@skipUnless(os.environ.get('XA_SETTLEMENT_BEAT_TEST') == '1', 'Requires an isolated file database and broker')
+@skipUnless(os.environ.get('PILOT_SETTLEMENT_BEAT_TEST') == '1', 'Requires an isolated file database and broker')
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False)
 class SettlementBeatNetworkTest(TransactionTestCase):
@@ -37,7 +37,7 @@ class SettlementBeatNetworkTest(TransactionTestCase):
         flow.ReleaseFlowTest.setUp(self)
 
     def test_scheduled_worker_settles_without_manual_task_invocation(self):
-        database = os.environ.get('XA_ASGI_NETWORK_TEST_DB')
+        database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         self.assertTrue(database and connection.settings_dict['NAME'] == database)
         order = self.new_order()
         report = self.finish(order)
@@ -56,11 +56,11 @@ class SettlementBeatNetworkTest(TransactionTestCase):
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
         password, token = secrets.token_hex(16), secrets.token_hex(10)
-        name = 'xa-settlement-beat-' + token
-        docker = ['wsl.exe', '-d', 'XA-Ubuntu-24.04', '-u', 'root', '--', 'docker']
+        name = 'pilot-settlement-beat-' + token
+        docker = ['wsl.exe', '-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--', 'docker']
         repo = Path(settings.BASE_DIR).parent.parent
         env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'config.settlement_beat_test_settings',
-               'XA_RESERVATION_TEST_BROKER': f'redis://:{password}@127.0.0.1:{port}/0',
+               'PILOT_RESERVATION_TEST_BROKER': f'redis://:{password}@127.0.0.1:{port}/0',
                'KOOK_ENABLED': 'false', 'WECOM_DISPATCH_ENABLED': 'false'}
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         processes = []

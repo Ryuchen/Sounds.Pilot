@@ -858,6 +858,9 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
             execution.finalized_at = now
             execution.save(update_fields=['inviter_transaction', 'shop_transaction', 'rounding_transaction', 'finalized_at'])
             order.settled_at = now; order.save(update_fields=['settled_at'])
+            if card_return:
+                from .platform_service_fee_card import record_card_fee
+                record_card_fee(order)
             if clock:
                 from wallet.settlement_clocks import record
                 from .precise_negotiation import verify_refund

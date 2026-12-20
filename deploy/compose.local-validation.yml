@@ -1,10 +1,10 @@
-# Local-only production-image verification. Use project name xa-local-validation.
+# Local-only production-image verification. Use project name pilot-local-validation.
 # Merge after deploy/compose/docker-compose.remote.yml; requires modern Docker Compose (!reset).
 # Generate private credentials in .tools/local-validation.env; never use production credentials.
 x-local-env: &local-env
-  XA_LOCAL_VALIDATION: "true"
+  PILOT_LOCAL_VALIDATION: "true"
   DJANGO_DEBUG: "false"
-  XA_ISOLATED_CONTROL_PLANE: "false"
+  PILOT_ISOLATED_CONTROL_PLANE: "false"
   DJANGO_TRUST_PROXY: "false"
   DJANGO_ALLOWED_HOSTS: 127.0.0.1,localhost,web,sl.esports.club,xa.esports.club,admin.esports.club
   DJANGO_MEDIA_BASE_URL: http://127.0.0.1:18080

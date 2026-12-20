@@ -3,11 +3,11 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-compose=(docker compose -p xa-local-validation --env-file .tools/local-validation.env
+compose=(docker compose -p pilot-local-validation --env-file .tools/local-validation.env
   -f deploy/compose/docker-compose.remote.yml -f deploy/compose.local-validation.yml)
 bash deploy/local-validation.sh config
 active_test=$("${compose[@]}" exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -N' <<'SQL'
-SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='test_xa_test_container';
+SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='test_pilot_test_container';
 SQL
 )
 if [[ "$active_test" != 0 ]]; then
@@ -15,12 +15,12 @@ if [[ "$active_test" != 0 ]]; then
   exit 1
 fi
 
-backup_root=/var/lib/xa-local-validation/recovery
+backup_root=/var/lib/pilot-local-validation/recovery
 mkdir -p "$backup_root"
 chmod 700 "$backup_root"
 backup=$(mktemp -d "$backup_root/run-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
-restore_db="xa_restore_$(date -u +%Y%m%d%H%M%S)_$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
-[[ "$restore_db" =~ ^xa_restore_[0-9]{14}_[0-9a-f]{8}$ ]]
+restore_db="pilot_restore_$(date -u +%Y%m%d%H%M%S)_$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
+[[ "$restore_db" =~ ^pilot_restore_[0-9]{14}_[0-9a-f]{8}$ ]]
 maintenance=false
 resume() {
   if "$maintenance"; then
@@ -30,10 +30,10 @@ resume() {
 trap resume EXIT
 maintenance=true
 "${compose[@]}" stop gateway web celery-worker celery-beat
-"${compose[@]}" exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction --quick --skip-add-drop-table --no-tablespaces --set-gtid-purged=OFF --hex-blob xa_verify' > "$backup/database.sql"
+"${compose[@]}" exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction --quick --skip-add-drop-table --no-tablespaces --set-gtid-purged=OFF --hex-blob pilot_verify' > "$backup/database.sql"
 docker run --rm --network none --read-only \
-  --mount type=volume,src=xa-local-validation_backend_media,dst=/media,readonly \
-  --entrypoint tar xa-local/xa-backend:validation -C /media -czf - . > "$backup/media.tar.gz"
+  --mount type=volume,src=pilot-local-validation_backend_media,dst=/media,readonly \
+  --entrypoint tar pilot-local/pilot-backend:validation -C /media -czf - . > "$backup/media.tar.gz"
 "${compose[@]}" run --rm --no-deps -T web python - < scripts/verify-local-snapshot.py > "$backup/source.json"
 (cd "$backup" && sha256sum database.sql media.tar.gz > SHA256SUMS)
 bash deploy/local-validation.sh up
@@ -42,7 +42,7 @@ maintenance=false
 # CREATE without IF NOT EXISTS fails on any collision, so an existing schema is never restored over.
 "${compose[@]}" exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' <<SQL
 CREATE DATABASE \`$restore_db\` CHARACTER SET utf8mb4;
-GRANT ALL PRIVILEGES ON \`$restore_db\`.* TO 'xa_verify'@'%';
+GRANT ALL PRIVILEGES ON \`$restore_db\`.* TO 'pilot_verify'@'%';
 SQL
 "${compose[@]}" exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$1"' local-restore "$restore_db" < "$backup/database.sql"
 (cd "$backup" && sha256sum -c SHA256SUMS)

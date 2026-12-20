@@ -6,8 +6,8 @@ import sys
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-folder = Path(tempfile.mkdtemp(prefix='xa-provision-check-')).resolve(strict=True)
-os.environ['XA_PROVISION_TEST_FOLDER'] = str(folder)
+folder = Path(tempfile.mkdtemp(prefix='pilot-provision-check-')).resolve(strict=True)
+os.environ['PILOT_PROVISION_TEST_FOLDER'] = str(folder)
 os.environ['DJANGO_SETTINGS_MODULE'] = 'config.provisioning_isolated_settings'
 
 try:
@@ -42,8 +42,8 @@ try:
         account = ClubAccount.objects.get(username=args['admin_username'])
         original = (account.pk, account.password)
         with connections['store_b'].cursor() as cursor:
-            cursor.execute('CREATE TABLE xa_recovery_fixture (value varchar(40))')
-            cursor.execute("INSERT INTO xa_recovery_fixture VALUES ('preserved')")
+            cursor.execute('CREATE TABLE pilot_recovery_fixture (value varchar(40))')
+            cursor.execute("INSERT INTO pilot_recovery_fixture VALUES ('preserved')")
     create_database('store_b')
     initialize_store(store, new_database_created=True)
     store.refresh_from_db()
@@ -53,7 +53,7 @@ try:
         assert (account.pk, account.password) == original
         assert ClubAccount.objects.filter(username=args['admin_username']).count() == 1
         with connections['store_b'].cursor() as cursor:
-            cursor.execute('SELECT value FROM xa_recovery_fixture')
+            cursor.execute('SELECT value FROM pilot_recovery_fixture')
             assert cursor.fetchall() == [('preserved',)]
     print('PASS: interrupted initialization resumes; admin and existing data preserved')
 finally:

@@ -27,8 +27,8 @@ from wallet.club_rules import deposit_target  # noqa: E402
 from wallet.models import CashDepositTopup, Transaction, Wallet, get_platform_wallet  # noqa: E402
 from wallet.services import get_wallet  # noqa: E402
 
-stores = {'shenglang': ('default', 'xa_test_fronted_acceptance_20261104'),
-          'xinan': ('store_b', 'xa_test_store_preview_b_20261104')}
+stores = {'shenglang': ('default', 'pilot_test_fronted_acceptance_20261104'),
+          'xinan': ('store_b', 'pilot_test_store_preview_b_20261104')}
 slug = sys.argv[1] if len(sys.argv) == 2 else 'shenglang'
 if slug not in stores or len(sys.argv) > 2:
     raise SystemExit('Expected store: shenglang or xinan')

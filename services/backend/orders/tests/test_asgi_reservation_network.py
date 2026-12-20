@@ -24,7 +24,7 @@ from users.models import EscortProfile
 class ReservationAsgiNetworkTest(TransactionTestCase):
     def test_create_confirm_cancel_updates_three_roles_over_network(self):
         node = shutil.which('node')
-        database = os.environ.get('XA_ASGI_NETWORK_TEST_DB')
+        database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if not node or not database or connection.settings_dict['NAME'] != database:
             self.skipTest('requires Node and the explicitly isolated file-backed ASGI test database')
 

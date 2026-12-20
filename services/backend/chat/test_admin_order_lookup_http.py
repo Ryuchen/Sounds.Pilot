@@ -20,7 +20,7 @@ from stores.context import resolve_store, store_context
                    GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
 class AdminChatOrderLookupHTTPTest(LiveServerTestCase):
     def test_message_opens_exact_order_search(self):
-        media = tempfile.TemporaryDirectory(prefix='xa-chat-order-test-')
+        media = tempfile.TemporaryDirectory(prefix='pilot-chat-order-test-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         self.enterContext(store_context(resolve_store()))

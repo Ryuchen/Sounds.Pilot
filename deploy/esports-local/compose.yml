@@ -1,4 +1,4 @@
-name: xa-esports-local
+name: pilot-esports-local
 
 x-source-volumes: &source-volumes
   - ../../fronted:/workspace/fronted
@@ -9,29 +9,29 @@ x-source-volumes: &source-volumes
   - provider_modules:/workspace/fronted/provider/node_modules
   - shared_modules:/workspace/fronted/shared/node_modules
   - npm_cache:/root/.npm
-  - ${XA_NPM_CACHE_HOST:?Run deploy/dev.ps1 Up to configure the Windows npm cache}:/npm-cache-readonly:ro
+  - ${PILOT_NPM_CACHE_HOST:?Run deploy/dev.ps1 Up to configure the Windows npm cache}:/npm-cache-readonly:ro
   - ./scripts:/opt/esports-local:ro
 
 services:
   dependencies:
-    image: ${XA_NODE_IMAGE:-node:22-slim}
+    image: ${PILOT_NODE_IMAGE:-node:22-slim}
     network_mode: host
     working_dir: /workspace/fronted
     volumes: *source-volumes
     command: ["sh", "/opt/esports-local/install-deps.sh"]
     environment:
-      npm_config_https_proxy: ${XA_NPM_PROXY:-}
-      npm_config_proxy: ${XA_NPM_PROXY:-}
+      npm_config_https_proxy: ${PILOT_NPM_PROXY:-}
+      npm_config_proxy: ${PILOT_NPM_PROXY:-}
 
   boss:
-    image: ${XA_NODE_IMAGE:-node:22-slim}
+    image: ${PILOT_NODE_IMAGE:-node:22-slim}
     network_mode: host
     working_dir: /workspace/fronted
     volumes: *source-volumes
     environment:
-      XA_BASE_PATH: /boss/
-      XA_DEV_HOST: 127.0.0.1
-      XA_API_PROXY: http://127.0.0.1:18106
+      PILOT_BASE_PATH: /boss/
+      PILOT_DEV_HOST: 127.0.0.1
+      PILOT_API_PROXY: http://127.0.0.1:18106
     command: ["sh", "/opt/esports-local/dev-server.sh", "boss", "14101"]
     depends_on:
       dependencies:
@@ -45,14 +45,14 @@ services:
       start_period: 15s
 
   provider:
-    image: ${XA_NODE_IMAGE:-node:22-slim}
+    image: ${PILOT_NODE_IMAGE:-node:22-slim}
     network_mode: host
     working_dir: /workspace/fronted
     volumes: *source-volumes
     environment:
-      XA_BASE_PATH: /player/
-      XA_DEV_HOST: 127.0.0.1
-      XA_API_PROXY: http://127.0.0.1:18106
+      PILOT_BASE_PATH: /player/
+      PILOT_DEV_HOST: 127.0.0.1
+      PILOT_API_PROXY: http://127.0.0.1:18106
     command: ["sh", "/opt/esports-local/dev-server.sh", "provider", "14102"]
     depends_on:
       dependencies:
@@ -66,15 +66,15 @@ services:
       start_period: 15s
 
   admin:
-    image: ${XA_NODE_IMAGE:-node:22-slim}
+    image: ${PILOT_NODE_IMAGE:-node:22-slim}
     network_mode: host
     working_dir: /workspace/fronted
     volumes: *source-volumes
     environment:
-      XA_BASE_PATH: /
-      XA_DEV_HOST: 127.0.0.1
-      XA_API_PROXY: http://127.0.0.1:18106
-      XA_ADMIN_ENTRY_HOST: admin.esports.club
+      PILOT_BASE_PATH: /
+      PILOT_DEV_HOST: 127.0.0.1
+      PILOT_API_PROXY: http://127.0.0.1:18106
+      PILOT_ADMIN_ENTRY_HOST: admin.esports.club
     command: ["sh", "/opt/esports-local/dev-server.sh", "admin", "14103"]
     depends_on:
       dependencies:
@@ -88,7 +88,7 @@ services:
       start_period: 15s
 
   gateway:
-    image: ${XA_NGINX_IMAGE:-nginx:alpine}
+    image: ${PILOT_NGINX_IMAGE:-nginx:alpine}
     network_mode: host
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro

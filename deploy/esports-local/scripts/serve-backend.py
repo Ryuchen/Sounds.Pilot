@@ -18,8 +18,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[3]
 PRIVATE = ROOT / '.tools' / 'fronted-acceptance'
 EXPECTED_DATABASES = {
-    'default': 'xa_test_fronted_acceptance_20261104',
-    'store_b': 'xa_test_store_preview_b_20261104',
+    'default': 'pilot_test_fronted_acceptance_20261104',
+    'store_b': 'pilot_test_store_preview_b_20261104',
 }
 EXPECTED_STORES = {'shenglang': 'default', 'xinan': 'store_b'}
 
@@ -179,7 +179,7 @@ def install_external_substitutes():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int,
-                        default=os.environ.get('XA_FRONTEND_ACCEPTANCE_PORT', '18106'))
+                        default=os.environ.get('PILOT_FRONTEND_ACCEPTANCE_PORT', '18106'))
     parser.add_argument('--check', action='store_true', help='Read-only dependency/configuration check; do not serve.')
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:

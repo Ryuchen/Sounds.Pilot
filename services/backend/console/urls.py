@@ -1,3 +1,4 @@
+from .views_wallet import PaymentRulesView
 from engagement.kook_console import KookPointsConfigView
 from .wecom_dispatch import WecomConfigView
 from wallet.deposit_applications import (StaffDepositApplicationListView, StaffDepositApplicationProcessView,
@@ -462,6 +463,7 @@ urlpatterns = [
     path('room-confirmation-problems/', RoomConfirmationProblemQueueView.as_view()),
     path('config/deposit-targets', DepositTargetsView.as_view()),
     path('config/commission', CommissionConfigView.as_view()),
+    path('config/payment-rules', PaymentRulesView.as_view()),
     path('config/withdraw', WithdrawConfigView.as_view()),
     path('config/checkin', CheckinRuleConfigView.as_view()),
     path('config/provider-pass', ProviderPassConfigView.as_view()),

@@ -3,10 +3,10 @@ import { UsersRound, KeyRound, History, ShieldCheck, Store, FileClock } from "@/
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FinancialHeader as PageHeader, FinancialSection, FinancialStats } from "./Financials"
-import { COIN_UNIT, coinText, coinUnit, formatRmb, type CoinUnitsPerCoin } from "@xa/shared"
+import { COIN_UNIT, coinText, coinUnit, formatRmb, type CoinUnitsPerCoin } from "@pilot/shared"
 import { AdminPageSkeleton } from "@/components/AdminPageSkeleton"
 import { useEffect, useState } from "react"
-import { parseRmbFen } from "@xa/shared"
+import { parseRmbFen } from "@pilot/shared"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/icons"
 import { Input } from "@/components/ui/input"
 import { AdminFilters } from "@/components/AdminFilters"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import {
   Dialog,
   DialogContent,
@@ -48,7 +48,7 @@ import { request, type PageResult } from "@/api/request"
 import { GroupAccessDialog } from "@/components/GroupAccessDialog"
 import { useAdminAuth } from "@/lib/auth"
 import { DataRegion, DataValue, PageDataContext, ReadErrorNotice } from "@/components/page-data-state"
-import { amountToCoinNumber, amountToXaCoin, formatDateTime, parseDepositTarget, parseRuleCoinAmount } from "@/lib/format"
+import { amountToCoinNumber, amountToPilotCoin, formatDateTime, parseDepositTarget, parseRuleCoinAmount } from "@/lib/format"
 
 type StaffGroupAccess = { account_id: number; account_no: string; business_cycle: number; enabled: boolean }
 
@@ -130,7 +130,7 @@ export function MembersPage() {
                 key: "today_dispatch_amount",
                 label: "今日派单额",
                 render: (row) => (
-                  <DataValue known={row.today_dispatch_amount != null}>{amountToXaCoin(row.today_dispatch_amount)} {coinUnit()}</DataValue>
+                  <DataValue known={row.today_dispatch_amount != null}>{amountToPilotCoin(row.today_dispatch_amount)} {coinUnit()}</DataValue>
                 ),
               },
               {
@@ -1101,7 +1101,7 @@ export function PassesPage() {
                           }
                       )
                     }
-                  /></> : <dl className="fin-pass-readonly"><div><dt>每日价格</dt><dd>{amountToXaCoin(item.daily_price, units)}<span>{coinUnit()}</span></dd></div><div><dt>可见延迟</dt><dd>{item.delay_seconds}<span>秒</span></dd></div></dl>}
+                  /></> : <dl className="fin-pass-readonly"><div><dt>每日价格</dt><dd>{amountToPilotCoin(item.daily_price, units)}<span>{coinUnit()}</span></dd></div><div><dt>可见延迟</dt><dd>{item.delay_seconds}<span>秒</span></dd></div></dl>}
                   <p className="flex items-center gap-2 text-[11px] text-muted-foreground">
                     <Clock3 className="size-3.5" />
                     {Number(item.delay_seconds) === 0
@@ -1198,13 +1198,13 @@ export function PassesPage() {
           {
             key: "paid_amount",
             label: "实付",
-            render: (row) => `${amountToXaCoin(row.paid_amount, row.coin_units_per_coin)} ${coinUnit()}`,
+            render: (row) => `${amountToPilotCoin(row.paid_amount, row.coin_units_per_coin)} ${coinUnit()}`,
           },
           {
             key: "points_hundredths",
             label: "积分抵扣",
             render: (row) => row.points_hundredths > 0
-              ? `${Number(row.points_hundredths) / 100} 积分，抵 ${amountToXaCoin(row.point_discount_amount, row.coin_units_per_coin)} ${coinUnit()}` : "—",
+              ? `${Number(row.points_hundredths) / 100} 积分，抵 ${amountToPilotCoin(row.point_discount_amount, row.coin_units_per_coin)} ${coinUnit()}` : "—",
           },
           {
             key: "starts_at",
@@ -1221,7 +1221,7 @@ export function PassesPage() {
             key: "refund_amount",
             label: "退款 / 本店待补",
             render: (row) => row.refunded_at
-              ? `已退 ${amountToXaCoin(row.refund_amount, row.coin_units_per_coin)}，待补 ${amountToXaCoin(row.refund_shortfall, row.coin_units_per_coin)} ${coinUnit()}${row.points_returned ? `；退回 ${Number(row.points_returned) / 100} 积分` : ""}`
+              ? `已退 ${amountToPilotCoin(row.refund_amount, row.coin_units_per_coin)}，待补 ${amountToPilotCoin(row.refund_shortfall, row.coin_units_per_coin)} ${coinUnit()}${row.points_returned ? `；退回 ${Number(row.points_returned) / 100} 积分` : ""}`
               : "—",
           },
           {

@@ -27,7 +27,7 @@ class UnsegmentedTeamCompletionMySQLTest(APITransactionTestCase):
         with connection.cursor() as cursor:
             cursor.execute('SELECT DATABASE()')
             database = cursor.fetchone()[0]
-        self.assertTrue(database.startswith('test_xa_test_'), database)
+        self.assertTrue(database.startswith('test_pilot_test_'), database)
 
         order = self.create_specified(self.providers[:2])
         for provider in self.providers[:2]:

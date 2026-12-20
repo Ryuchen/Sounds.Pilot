@@ -20,15 +20,15 @@ class ReactLiveHTTPTestCase(LiveServerTestCase):
 def fronted_root(role):
     if not shutil.which('node'):
         raise SkipTest('Requires Node for the current React HTTP contracts')
-    legacy = 'XA_' + role.upper() + '_VUE_ROOT'
-    return (os.environ.get('XA_' + role.upper() + '_REACT_ROOT')
+    legacy = 'PILOT_' + role.upper() + '_VUE_ROOT'
+    return (os.environ.get('PILOT_' + role.upper() + '_REACT_ROOT')
             or os.environ.get(legacy)
             or str(Path(settings.BASE_DIR).parent.parent / 'fronted' / role))
 
 
 @contextmanager
 def current_http(test, network_factory, **kwargs):
-    if os.environ.get('XA_REACT_CONTRACT_REAL_NETWORK') == '1':
+    if os.environ.get('PILOT_REACT_CONTRACT_REAL_NETWORK') == '1':
         with network_factory(**kwargs) as network:
             yield network
     else:

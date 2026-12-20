@@ -14,14 +14,14 @@ from orders.tests.factories import make_console_user, make_provider, make_servic
 from orders.tests.test_release_flow import screenshot
 
 
-@skipUnless(os.environ.get('XA_STAFF_SHORTCUT_BROWSER') == '1', 'Requires isolated browser and database')
+@skipUnless(os.environ.get('PILOT_STAFF_SHORTCUT_BROWSER') == '1', 'Requires isolated browser and database')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
 class DashboardStaffShortcutBrowserTest(LiveServerTestCase):
     def test_workbench_opens_actionable_staff_queue(self):
-        if not os.environ.get('XA_ASGI_NETWORK_TEST_DB') or connection.settings_dict['NAME'] != os.environ['XA_ASGI_NETWORK_TEST_DB']:
+        if not os.environ.get('PILOT_ASGI_NETWORK_TEST_DB') or connection.settings_dict['NAME'] != os.environ['PILOT_ASGI_NETWORK_TEST_DB']:
             self.skipTest('Requires an isolated file-backed database for concurrent requests')
-        media = tempfile.TemporaryDirectory(prefix='xa-staff-queue-')
+        media = tempfile.TemporaryDirectory(prefix='pilot-staff-queue-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, provider = make_user(), make_provider(display_name='待派验收陪玩')

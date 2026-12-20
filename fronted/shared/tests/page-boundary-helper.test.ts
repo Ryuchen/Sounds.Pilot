@@ -34,7 +34,7 @@ function buildValidVirtualSources(): Map<string, string> {
     [
       `${virtualSrc}/pages/Orders.tsx`,
       [
-        `export type { OrderStatus } from "@xa/shared"`,
+        `export type { OrderStatus } from "@pilot/shared"`,
         `export { default } from "./orders/OrdersPage"`,
       ].join("\n"),
     ],
@@ -100,7 +100,7 @@ test("positive: adding new .ts and .tsx helpers or reorganizing private submodul
     facadeFile: `${virtualSrc}/pages/Orders.tsx`,
     privateSubdir: `${virtualSrc}/pages/orders`,
     maxFacadeLoc: 60,
-    allowedSharedTypeModules: ["@xa/shared"],
+    allowedSharedTypeModules: ["@pilot/shared"],
     expectedValueExports: ["default"],
     expectedTypeExports: ["OrderStatus"],
     workspaces: virtualWorkspaces,
@@ -111,7 +111,7 @@ test("positive: adding new .ts and .tsx helpers or reorganizing private submodul
 })
 
 test("positive: filesystem scanner covers newly added .ts and .tsx files in temp directory", () => {
-  const tempRoot = mkdtempSync(join(tmpdir(), "xa-boundary-"))
+  const tempRoot = mkdtempSync(join(tmpdir(), "pilot-boundary-"))
   try {
     const srcDir = join(tempRoot, "src")
     const pagesDir = join(srcDir, "pages")
@@ -179,12 +179,12 @@ test("negative: bloated facade or missing required public export fails", () => {
     `expected non-export statement violation, got: ${bloated.violations.join("; ")}`,
   )
 
-  // 1b. Runtime re-export from @xa/shared (even when @xa/shared exists in sources) fails
+  // 1b. Runtime re-export from @pilot/shared (even when @pilot/shared exists in sources) fails
   const runtimeSharedSources = buildValidVirtualSources()
   runtimeSharedSources.set(
     `${virtualSrc}/pages/Orders.tsx`,
     [
-      `export { enumLabel } from "@xa/shared"`,
+      `export { enumLabel } from "@pilot/shared"`,
       `export { default } from "./orders/OrdersPage"`,
     ].join("\n"),
   )
@@ -192,7 +192,7 @@ test("negative: bloated facade or missing required public export fails", () => {
     facadeFile: `${virtualSrc}/pages/Orders.tsx`,
     privateSubdir: `${virtualSrc}/pages/orders`,
     maxFacadeLoc: 60,
-    allowedSharedTypeModules: ["@xa/shared"],
+    allowedSharedTypeModules: ["@pilot/shared"],
     expectedValueExports: ["default"],
     expectedTypeExports: [],
     workspaces: virtualWorkspaces,
@@ -215,7 +215,7 @@ test("negative: bloated facade or missing required public export fails", () => {
         facadeFile: `${virtualSrc}/pages/Orders.tsx`,
         privateSubdir: `${virtualSrc}/pages/orders`,
         maxFacadeLoc: 60,
-        allowedSharedTypeModules: ["@xa/shared"],
+        allowedSharedTypeModules: ["@pilot/shared"],
         expectedValueExports: ["default"],
         expectedTypeExports: ["OrderStatus"],
         workspaces: virtualWorkspaces,
@@ -236,7 +236,7 @@ test("negative: external caller bypassing facade into private subdir internals f
     facadeFile: `${virtualSrc}/pages/Orders.tsx`,
     privateSubdir: `${virtualSrc}/pages/orders`,
     maxFacadeLoc: 60,
-    allowedSharedTypeModules: ["@xa/shared"],
+    allowedSharedTypeModules: ["@pilot/shared"],
     expectedValueExports: ["default"],
     expectedTypeExports: ["OrderStatus"],
     workspaces: virtualWorkspaces,
@@ -274,7 +274,7 @@ test("negative: external caller bypassing facade into private subdir internals f
     facadeFile: `${virtualSrc}/pages/Orders.tsx`,
     privateSubdir: `${virtualSrc}/pages/orders`,
     maxFacadeLoc: 60,
-    allowedSharedTypeModules: ["@xa/shared"],
+    allowedSharedTypeModules: ["@pilot/shared"],
     expectedValueExports: ["default"],
     expectedTypeExports: ["OrderStatus"],
     workspaces: virtualWorkspaces,
@@ -303,7 +303,7 @@ test("negative: runtime cycles and oversized or eslint-disabled private .ts/.tsx
     maxFacadeLoc: 60,
     maxPrivateFileLoc: 500,
     disallowEslintDisable: "all",
-    allowedSharedTypeModules: ["@xa/shared"],
+    allowedSharedTypeModules: ["@pilot/shared"],
     expectedValueExports: ["default"],
     expectedTypeExports: ["OrderStatus"],
     workspaces: virtualWorkspaces,

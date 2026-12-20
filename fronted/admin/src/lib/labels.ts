@@ -1,4 +1,4 @@
-import { ORDER_PAYMENTS, ORDER_ROUTES, ORDER_STATES } from "@xa/shared"
+import { ORDER_PAYMENTS, ORDER_ROUTES, ORDER_STATES } from "@pilot/shared"
 import {
   COUPON_TYPE,
   DISPOSE_TYPE,

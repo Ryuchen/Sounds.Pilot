@@ -1,5 +1,5 @@
 /**
- * XA 共享金额工具的类型声明（运行时实现见同目录 index.js）。
+ * 领航（Pilot）共享金额工具的类型声明（运行时实现见同目录 index.js）。
  *
  * 店币金额使用整数。转换时传入记录所属单位，每店币 10 或 100。
  */
@@ -15,6 +15,7 @@ export declare function parseCoinAmount(coins: string, units?: CoinUnitsPerCoin)
 export declare function parseRmbFen(yuan: number | string | null | undefined): number;
 /** 人民币分整数显示为两位小数的元；不使用浪花汇率。 */
 export declare function formatRmbFen(fen: number | null | undefined): string;
+/** 人工收款确认按分精确转换。格式错误、超过两位小数或超出旧账本范围时抛出 RangeError。 */
 export declare function rmbToRawAmount(yuan: number | string | null | undefined): number;
 export declare function formatRmb(amount: number | null | undefined, units?: CoinUnitsPerCoin): string;
 
@@ -34,4 +35,4 @@ export declare function toRawAmount(coins: number | string | null | undefined): 
  * 内部账务单位 → 浪花展示字符串。
  * 向下取整到整数店币并使用千分位（如 13206 → "1,320"）。
  */
-export declare function formatXaCoin(amount: number | null | undefined, units?: CoinUnitsPerCoin): string;
+export declare function formatPilotCoin(amount: number | null | undefined, units?: CoinUnitsPerCoin): string;

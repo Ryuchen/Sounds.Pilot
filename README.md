@@ -87,7 +87,7 @@
 - **了解产品**　从[产品需求](docs/README.md)查看业务规则和三端分工。
 - **接手开发**　先读[开发约定](AGENTS.md)，按需查[业务内核](docs/README.md)、[仓库布局](docs/development/README.md#仓库布局)与[贡献指南](CONTRIBUTING.md)。
 - **制作海报**　按[海报技能手册](.agents/README.md)准备素材、生成海报并核对文字。
-- **核对交付**　对照[开发进度](docs/development/18-后端剩余任务盘点.md)。当前功能说明不能替代生产验收。
+- **核对交付**　对照[开发进度](docs/development/18-功能状态与验收要求.md)。当前功能说明不能替代生产验收。
 
 ## 许可
 

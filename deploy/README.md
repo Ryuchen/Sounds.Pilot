@@ -94,7 +94,7 @@ CapabilityBoundingSet=~CAP_SYS_TIME
 
 日常回归、本机联调和发布验收按[项目测试清单](../docs/development/10-测试发布与回滚.md)执行。同一轮测试可把多个 Django 模块作为一个命令的参数，复用数据库初始化。测试之间需要不同设置或不同实际渠道时，分别留证。
 
-正式发布编排见 [compose](compose/README.md)，发布审批见[总体规划 M8](../docs/development/26-企业级总体规划.md#m8-生产就绪与灰度上线)。
+正式发布编排见 [compose](compose/README.md)，发布审批见[首版里程碑、门禁与业务依赖](../docs/development/26-首版里程碑门禁与业务依赖.md#m8-生产就绪与灰度上线)。
 
 ## 回收构建缓存
 

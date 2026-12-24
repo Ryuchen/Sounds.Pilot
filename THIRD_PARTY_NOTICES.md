@@ -8,9 +8,11 @@
 
 | 材料 | 原版权署名 | 许可及来源说明 |
 | --- | --- | --- |
-| shadcn-vue 上游组件 | Copyright (c) 2023 unovue | [上游 MIT 原文](docs/licenses/shadcn-vue/UPSTREAM-LICENSE)、[适配包说明](docs/licenses/shadcn-vue/README.md) |
+| shadcn-vue 上游组件 | Copyright (c) 2023 unovue | 模板残留，项目实际未使用（当前栈 React + shadcn/ui + radix）；[上游 MIT 原文](docs/licenses/shadcn-vue/UPSTREAM-LICENSE)、[适配包说明](docs/licenses/shadcn-vue/README.md) |
 | Tabler Icons SVG | Copyright (c) 2020–2025 Paweł Kuna | [MIT 原文](scripts/icon-sources/tabler/LICENSE.txt)、[来源说明](scripts/icon-sources/tabler/README.md) |
 | MiSans 字体 | MiSans © Xiaomi Inc. | [官方许可 PDF](fronted/shared/assets/fonts/misans/MiSans-LICENSE.pdf)、[字体来源与使用说明](fronted/shared/assets/fonts/misans/README.md) |
+
+上表 shadcn-vue 相关材料（含 unovue、Vue、Reka UI 等声明）为模板残留，项目实际未使用（当前栈 React + shadcn/ui + radix），保留原许可文本与索引。
 
 三端交付目录中随附的 MiSans 声明与许可也保持原样：
 

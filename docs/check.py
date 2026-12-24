@@ -30,13 +30,55 @@ def compare(label, items, expected):
         raise ValueError(f'{label} 缺少 {missing}，多出 {extra}，重复 {duplicates}')
 
 
+def heading_anchor(title):
+    return re.sub(r'[^\w -]', '', title).replace(' ', '-').lower()
+
+
+def check_links():
+    repo = ROOT.parent
+    excluded = {'.git', '.agents', 'node_modules', '.venv', '__pycache__', 'dist', 'build'}
+    markdown = [path for path in repo.rglob('*.md')
+                if not excluded.intersection(path.relative_to(repo).parts)]
+    anchors = {}
+    for path in markdown:
+        text = path.read_text()
+        ids = {value.lower() for value in re.findall(r'<a id="([^"]+)"', text)}
+        ids.update(heading_anchor(title) for title in re.findall(r'^#{1,6} (.+?)\s*$', text, re.M))
+        anchors[path.resolve()] = ids
+    problems = []
+    for path in markdown:
+        for target in re.findall(r'\[[^\]]*\]\(([^)]+)\)', path.read_text()):
+            if target.startswith(('http://', 'https://', 'mailto:')):
+                continue
+            if target.startswith('#'):
+                if target[1:].lower() not in anchors[path.resolve()]:
+                    problems.append(f'{path.relative_to(repo)} -> {target}')
+                continue
+            target_path, _, fragment = target.partition('#')
+            if not target_path:
+                continue
+            destination = (path.parent / target_path).resolve()
+            if not destination.exists():
+                problems.append(f'{path.relative_to(repo)} -> {target}')
+                continue
+            if fragment and destination in anchors and fragment.lower() not in anchors[destination]:
+                problems.append(f'{path.relative_to(repo)} -> {target}')
+    if problems:
+        raise ValueError('本地 Markdown 链接或锚点失效：' + '；'.join(problems))
+    license_path = ROOT / 'licenses' / 'shadcn-vue' / 'LICENSE'
+    for relative in set(re.findall(r'(?:\.\./)+LICENSE', license_path.read_text())):
+        if not (license_path.parent / relative).resolve().exists():
+            raise ValueError(f'许可正文相对路径失效：{relative}')
+
+
 def check():
     prd = ROOT / 'prd'
     dev = ROOT / 'development'
     checklist = (dev / '32-业务开发与验收清单.md').read_text()
-    features = (dev / '18-后端剩余任务盘点.md').read_text()
+    features = (dev / '18-功能状态与验收要求.md').read_text()
     pages = (prd / '页面.md').read_text()
     scenarios = (prd / '验收场景.md').read_text()
+    config = (prd / '配置.md').read_text()
     rules = [ident for path in prd.glob('*.md') if path.name != '验收场景.md'
              for ids in re.findall(r'^- \*\*([A-Za-z0-9、]+)\*\* +\S', path.read_text(), re.M)
              for ident in ids.split('、')]
@@ -48,6 +90,13 @@ def check():
     compare('功能', ['F' + number for number in features], expand('F', '1–55'))
     compare('页面', re.findall(r'^\| ([BPA]\d+)\b', pages, re.M),
             [*expand('B', '1–35'), *expand('P', '1–20'), *expand('A', '1–55')])
+    # 页面路由集合与三端 fronted App.tsx/navigation.ts 的对照不做静态强制，待生成只读索引后再校验。
+    config_gaps = {'F05'}
+    expected_config = [ident for ident in [
+        *expand('S', '1–11'), *expand('C', '1–19'), *expand('F', '1–12'),
+        *expand('V', '1–13'), *expand('P', '1–14'), *expand('W', '1–9'), *expand('I', '1–11'),
+    ] if ident not in config_gaps]
+    compare('配置编号', re.findall(r'^\| ([SCFVWIP]\d{2}[a-z]?) ', config, re.M), expected_config)
 
     groups = list(expand('业务', '1–10'))
     flows = list(expand('验收', '1–16'))
@@ -74,7 +123,8 @@ def check():
         assigned.extend(expand('', question))
     compare('归属行', owners, groups + ['交付门禁', '范围外'])
     compare('编号归属', assigned, [*expand('F', '1–55'), *rules, *pending])
-    print('业务规则、功能、页面、验收场景和编号归属一致。')
+    check_links()
+    print('业务规则、功能、页面、验收场景、配置编号、本地链接和编号归属一致。')
 
 
 if __name__ == '__main__':

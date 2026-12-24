@@ -5,7 +5,7 @@ from django.conf import settings
 from django.core import signing
 from stores.db import transaction
 from stores.context import current_currency_name, current_store
-from django.db.models import Sum,F,Q
+from django.db.models import Prefetch, Sum,F,Q, prefetch_related_objects
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from club_accounts.models import ClubAccount
@@ -1315,7 +1315,7 @@ def _dual_hourly_summary_credits(order, rows):
     return credits
 
 
-def refund_summary(order,*,detailed=False,account=None,customer_owner=False,provider_owner=False,include_coupon_results=False):
+def refund_summary(order,*,detailed=False,account=None,customer_owner=False,provider_owner=False,include_coupon_results=False,shared_cache=None):
     rows = sorted(order.refund_records.all(), key=lambda row: (row.created_at, row.pk), reverse=True)
     dual_hourly_credits = _dual_hourly_summary_credits(order, rows)
     unverified_dual = {pk for pk, credit in dual_hourly_credits.items() if credit is None}
@@ -1353,6 +1353,30 @@ def refund_summary(order,*,detailed=False,account=None,customer_owner=False,prov
             rows = [row for row in rows if row.pk in own]
     if not rows:
         return None
+    if shared_cache is None:
+        shared_cache = {}
+    prefetch_related_objects(
+        rows,
+        Prefetch('recovery_lines', queryset=RefundRecoveryLine.objects.select_related(
+            'wallet', 'reversal_transaction', 'original_transaction')),
+        'customer_transaction',
+        'negotiation_execution',
+        'negotiation_execution__proposal',
+        'negotiation_execution__customer_transaction',
+    )
+    owner_account_map = shared_cache.setdefault('_refund_owner_account_map', {})
+    missing_user_ids = {
+        recovery.wallet.user_id
+        for row in rows for recovery in row.recovery_lines.all()
+        if recovery.wallet is not None and not recovery.wallet.account_id and recovery.wallet.user_id not in owner_account_map
+    }
+    if missing_user_ids:
+        from club_accounts.models import LegacyAccountMap
+        found_users = dict(LegacyAccountMap.objects.filter(
+            legacy_user_id__in=missing_user_ids,
+        ).values_list('legacy_user_id', 'account_id'))
+        for user_id in missing_user_ids:
+            owner_account_map[user_id] = found_users.get(user_id)
     shared_rows = [row for row in rows if row.pk not in unverified_dual]
     gift_proof = None
     precise_gift = False
@@ -1382,6 +1406,7 @@ def refund_summary(order,*,detailed=False,account=None,customer_owner=False,prov
     from .points_native_transfer_recovery import KEY as NATIVE_POINTS_RECOVERY
     from .precise_discount import requires_proof as requires_discount_proof, verify_prestart_return
     from .precise_negotiation import requires_discount_refund_proof
+
     row_ids = [row.pk for row in rows]
     if provider and evidence and not detailed and 'exact_refund_ids' in evidence:
         exact_refund_ids = evidence['exact_refund_ids'] & set(row_ids)
@@ -1531,7 +1556,7 @@ def refund_summary(order,*,detailed=False,account=None,customer_owner=False,prov
                 if commissioned else (None if gift_history_unavailable else row.recovered_amount),
                 benefit_effects=row.benefit_effects, negotiated_allocation=row.negotiated_allocation,
                 recovery_lines=[{'original_transaction_id':r.original_transaction_id,'reversal_transaction_id':r.reversal_transaction_id,
-                'wallet_id':r.wallet_id,'account_id':owner_account_id(r.wallet),'tx_type':r.reversal_transaction.tx_type,'amount':r.amount,
+                'wallet_id':r.wallet_id,'account_id':owner_account_id(r.wallet, account_map=owner_account_map),'tx_type':r.reversal_transaction.tx_type,'amount':r.amount,
                 'coin_units_per_coin':r.reversal_transaction.coin_units_per_coin,'source':r.source} for r in lines])
             if commissioned:
                 item['recovered_coin_units_per_coin'] = COIN_HUNDREDTHS

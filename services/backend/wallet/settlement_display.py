@@ -2,13 +2,13 @@
 from collections import defaultdict
 
 from django.conf import settings
-from django.db.models import BooleanField, Case, Count, Exists, F, OuterRef, Q, Sum, Value, When, prefetch_related_objects
+from django.db.models import BooleanField, Case, Count, Exists, F, OuterRef, Prefetch, Q, Sum, Value, When, prefetch_related_objects
 from identifiers.serializers import EntityNumberListSerializer
 from identifiers.services import prime_entity_numbers
 
 from club_accounts.models import LegacyAccountMap
 from orders.direct_payment_models import DirectPaymentIntent
-from orders.models import OrderProvider, OrderRefund
+from orders.models import OrderProvider, OrderRefund, refund_summary_prefetch_queryset
 from .models import ProviderReport, Transaction
 from .money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 
@@ -205,7 +205,7 @@ class OrderSettlementListSerializer(EntityNumberListSerializer):
     def to_representation(self, data):
         rows = list(data.all() if hasattr(data, 'all') else data)
         if rows:
-            prefetch_related_objects(rows, 'refund_records', 'refund_records__recovery_lines', 'providers')
+            prefetch_related_objects(rows, Prefetch('refund_records', queryset=refund_summary_prefetch_queryset()), 'providers')
             order_providers = {order.pk: list(order.providers.all()) for order in rows}
             prime_entity_numbers([*rows, *(item for values in order_providers.values() for item in values)])
             self.context['_page_order_rows'] = rows
@@ -219,9 +219,12 @@ class OrderSettlementListSerializer(EntityNumberListSerializer):
 class ReportSettlementListSerializer(EntityNumberListSerializer):
     def to_representation(self, data):
         rows = list(data.all() if hasattr(data, 'all') else data)
+        if rows:
+            prefetch_related_objects(rows, Prefetch('order__refund_records', queryset=refund_summary_prefetch_queryset()))
+            self.context['_page_order_rows'] = list({report.order.pk: report.order for report in rows if report.order_id}.values())
         for start in range(0, len(rows), 200):
             chunk = rows[start:start + 200]
-            prefetch_related_objects(chunk, 'order__providers', 'order__refund_records', 'order__aftersales')
+            prefetch_related_objects(chunk, 'order__providers', 'order__aftersales')
             orders = [report.order for report in chunk if report.order_id]
             prime_entity_numbers(orders)
             from orders.refunds import prepare_provider_refund_evidence

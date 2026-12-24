@@ -311,7 +311,7 @@ class AdminOrderSerializer(EntityNumberModelSerializer):
         if not hasattr(self, '_refund_visibility'):
             self._refund_visibility = (authorized_refund(account), 'order:view' in get_account_permissions(account))
         detailed, include_coupon_results = self._refund_visibility
-        return refund_summary(obj,detailed=detailed,account=account,include_coupon_results=include_coupon_results)
+        return refund_summary(obj,detailed=detailed,account=account,include_coupon_results=include_coupon_results,shared_cache=self.context)
     required_team_size = serializers.SerializerMethodField()
 
     def get_required_team_size(self, obj):

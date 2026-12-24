@@ -148,3 +148,44 @@ class AdminOrderListDisplayBatchTest(APITestCase):
         self.assertEqual(len(rows), 20)
         self.assertTrue(any(row.get('refund_summary') for row in rows), rows[:1])
         self.assertLess(sql_count, 90, f'后台订单列表每页 SQL 数异常增长：{sql_count}')
+
+    def test_refund_summary_owner_map_and_flat_queries(self):
+        from django.test.utils import CaptureQueriesContext
+        from club_accounts.models import LegacyAccountMap
+        from orders.refunds import refund_summary
+        from wallet.models import Wallet
+        from wallet.notifier import owner_account_id
+
+        order = self._template_order()
+        wallet = Wallet.objects.get(user=self.provider)
+        wallet.account_id = None
+        wallet.save(update_fields=['account_id'])
+        LegacyAccountMap.objects.get_or_create(
+            legacy_user_id=wallet.user_id, defaults={'account_id': self.accounts[self.provider.pk].pk}
+        )
+        self.assertEqual(
+            owner_account_id(wallet, account_map={wallet.user_id: self.accounts[self.provider.pk].pk}),
+            owner_account_id(wallet),
+        )
+        self.assertEqual(owner_account_id(wallet, account_map={}), owner_account_id(wallet))
+        self.assertIsNone(owner_account_id(wallet, account_map={wallet.user_id: None}))
+
+        OrderRefund.objects.create(**_fill_defaults(OrderRefund, {
+            'order': order, 'amount': 50, 'reason': '初始退款夹具', 'client_request_id': 'rs-flat-seed',
+        }))
+        with ExitStack() as stack:
+            caps = [stack.enter_context(CaptureQueriesContext(c)) for c in connections.all()]
+            first = refund_summary(order, detailed=True, account=self.accounts[self.admin.pk], shared_cache={})
+        sql_one = sum(len(c.captured_queries) for c in caps)
+
+        for i in range(20):
+            OrderRefund.objects.create(**_fill_defaults(OrderRefund, {
+                'order': order, 'amount': 50, 'reason': '多退款行平稳性夹具',
+                'client_request_id': f'rs-flat-{i}',
+            }))
+        with ExitStack() as stack:
+            caps = [stack.enter_context(CaptureQueriesContext(c)) for c in connections.all()]
+            more = refund_summary(order, detailed=True, account=self.accounts[self.admin.pk], shared_cache={})
+        sql_many = sum(len(c.captured_queries) for c in caps)
+        self.assertEqual(len(more['records']), len(first['records']) + 20 if first else 20)
+        self.assertLess(sql_many, sql_one + 5, f'退款行数增长导致查询数线性膨胀：{sql_one} -> {sql_many}')

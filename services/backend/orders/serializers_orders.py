@@ -16,14 +16,12 @@ from .serializers_catalog import ServiceItemSerializer
 class OrderListSerializer(EntityNumberListSerializer):
     def to_representation(self, data):
         from django.db.models import Prefetch, prefetch_related_objects
-        from .models import OrderRefund, RefundRecoveryLine
+        from .models import refund_summary_prefetch_queryset
         from wallet.settlement_display import prepare_order_settlement_display
 
         rows = list(data.all() if hasattr(data, "all") else data)
-        recoveries = RefundRecoveryLine.objects.select_related("wallet", "reversal_transaction", "original_transaction")
-        refunds = OrderRefund.objects.order_by("-created_at", "-pk").prefetch_related(
-            Prefetch("recovery_lines", queryset=recoveries),
-        )
+        self.context["_page_order_rows"] = rows
+        refunds = refund_summary_prefetch_queryset().order_by("-created_at", "-pk")
         prefetch_related_objects(rows, "aftersales", "reservation", Prefetch("refund_records", queryset=refunds))
         from .main_order_waiver import is_waiver_refund, verified_waiver_order_ids
 
@@ -669,7 +667,8 @@ class OrderSerializer(EntityNumberModelSerializer):
             and owns_order_party(obj, request, "provider")
         )
         return refund_summary(
-            obj, detailed=authorized_refund(account), account=account, customer_owner=owner, provider_owner=provider
+            obj, detailed=authorized_refund(account), account=account, customer_owner=owner, provider_owner=provider,
+            shared_cache=self.context,
         )
 
     dispatch_notification_enabled = serializers.SerializerMethodField()

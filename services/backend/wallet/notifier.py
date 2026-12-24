@@ -5,9 +5,11 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 
 
-def owner_account_id(record):
+def owner_account_id(record, *, account_map=None):
     if record.account_id:
         return record.account_id
+    if account_map is not None and record.user_id in account_map:
+        return account_map[record.user_id]
     from club_accounts.models import LegacyAccountMap
     return LegacyAccountMap.objects.filter(
         legacy_user_id=record.user_id,

@@ -1909,6 +1909,17 @@ class RefundRecoveryLine(models.Model):
         constraints = [models.UniqueConstraint(fields=['refund','original_transaction'],name='unique_refund_original_transaction')]
 
 
+
+def refund_summary_prefetch_queryset():
+    from django.db.models import Prefetch
+    recoveries = RefundRecoveryLine.objects.select_related('wallet', 'reversal_transaction', 'original_transaction')
+    return OrderRefund.objects.select_related('customer_transaction').prefetch_related(
+        Prefetch('recovery_lines', queryset=recoveries),
+        'negotiation_execution__proposal',
+        'negotiation_execution__customer_transaction',
+    )
+
+
 from .direct_payment_models import DirectPaymentIntent  # noqa: E402,F401
 from .direct_payment_quote_models import DirectPaymentQuote  # noqa: E402,F401
 from .direct_payment_delivery_models import DirectPaymentInbox, DirectPaymentInboxConflict, DirectPaymentInboxObservation, DirectPaymentOutbox  # noqa: E402,F401

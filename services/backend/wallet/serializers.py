@@ -171,7 +171,7 @@ class ReportSerializer(ReportReadSerializer):
     def get_refund_summary(self,obj):
         from orders.refunds import refund_summary,authorized_refund
         account = getattr(self.context.get('request'),'account',None)
-        return refund_summary(obj.order,account=account,detailed=authorized_refund(account)) if obj.order_id else None
+        return refund_summary(obj.order,account=account,detailed=authorized_refund(account),shared_cache=self.context) if obj.order_id else None
 
     def get_result_images(self, obj):
         return [{'id': item.pk, 'url': self._file_url(item.image)} for item in obj.result_images.all()]

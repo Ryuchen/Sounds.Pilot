@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 from stores.db import transaction
 
 from orders.points_redemption_config import CONFIG_KEY, MAX_STORED_AMOUNT, current_rules, parse_rules
+from orders.points_redemption_math import POINT_GROUP_HUNDREDTHS
 from wallet.models import SystemConfig
 from common.api_envelope import error_response, error_from_status
 from common.errors import DomainError
@@ -76,12 +77,12 @@ def redemption_configuration_data(rules):
 
 
 def save_points_terms(*, group_point_hundredths, group_coin_units, max_ratio_basis_points, version, audit):
-    if (type(group_point_hundredths) is not int or not 1 <= group_point_hundredths <= MAX_STORED_AMOUNT
+    if (type(group_point_hundredths) is not int or group_point_hundredths != POINT_GROUP_HUNDREDTHS
             or type(group_coin_units) is not int or not 10 <= group_coin_units <= MAX_STORED_AMOUNT
             or group_coin_units % 10 or type(max_ratio_basis_points) is not int
             or not 0 <= max_ratio_basis_points < 10000 or type(version) is not int
             or not 0 <= version < MAX_STORED_AMOUNT):
-        raise PointsConfigError('兑换组及抵扣上限无效，请检查积分、整数店币和低于100%的比例', 400, 'INVALID_CONFIG')
+        raise PointsConfigError('兑换组及抵扣上限无效：每组固定100积分，请检查整数店币和低于100%的比例', 400, 'INVALID_CONFIG')
     new = {'group_point_hundredths': group_point_hundredths, 'group_coin_units': group_coin_units,
            'max_ratio_basis_points': max_ratio_basis_points, 'version': version + 1}
     try:

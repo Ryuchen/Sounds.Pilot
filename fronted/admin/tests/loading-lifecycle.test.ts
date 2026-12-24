@@ -9,13 +9,13 @@ import { createDomFixture } from "../../shared/tests/dom-fixture.ts"
 const fixture = await createDomFixture({
   storage: true,
   location: {
-    hostname: "admin.xa.localhost",
-    host: "admin.xa.localhost",
+    hostname: "admin.pilot.localhost",
+    host: "admin.pilot.localhost",
     port: "",
     pathname: "/",
     search: "",
     hash: "#/dashboard",
-    href: "http://admin.xa.localhost/#/dashboard",
+    href: "http://admin.pilot.localhost/#/dashboard",
   },
 })
 
@@ -25,11 +25,11 @@ const server = await createServer({
   configFile: false,
   logLevel: "silent",
   resolve: { alias: { "@": resolve(rootDir, "src") } },
-  ssr: { noExternal: ["@xa/shared"] },
+  ssr: { noExternal: ["@pilot/shared"] },
   server: { middlewareMode: true, watch: { ignored: ["**/*"] } },
 })
 
-const sharedMod = await server.ssrLoadModule("@xa/shared")
+const sharedMod = await server.ssrLoadModule("@pilot/shared")
 const businessMod = await server.ssrLoadModule("/src/components/business.tsx")
 const authMod = await server.ssrLoadModule("/src/lib/auth.ts")
 const requestMod = await server.ssrLoadModule("/src/api/request.ts")

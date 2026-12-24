@@ -11,9 +11,9 @@ from django.core.exceptions import ImproperlyConfigured
 from .migration_test_settings import *  # noqa: F403
 from .test_isolation import mysql_test_databases
 
-_database_name = os.environ.get('XA_TEST_MYSQL_DATABASE', 'xa_test_release')
-if not _database_name.startswith('xa_test_') or not _database_name.replace('_', '').isalnum():
-    raise ImproperlyConfigured('XA_TEST_MYSQL_DATABASE must be a test database name starting with xa_test_')
+_database_name = os.environ.get('PILOT_TEST_MYSQL_DATABASE', 'pilot_test_release')
+if not _database_name.startswith('pilot_test_') or not _database_name.replace('_', '').isalnum():
+    raise ImproperlyConfigured('PILOT_TEST_MYSQL_DATABASE must be a test database name starting with pilot_test_')
 
 # Four-alias layout: default (control), store_a, store_b, store_new.
 # Each alias gets a distinct isolated test database name derived from the base name.
@@ -26,10 +26,10 @@ _schemas = {
 
 DATABASES = mysql_test_databases(
     _schemas,
-    user=os.environ.get('XA_TEST_MYSQL_USER', 'xa_test'),
-    password=os.environ.get('XA_TEST_MYSQL_PASSWORD', ''),
-    host=os.environ.get('XA_TEST_MYSQL_HOST', '127.0.0.1'),
-    port=os.environ.get('XA_TEST_MYSQL_PORT', '13306'),
+    user=os.environ.get('PILOT_TEST_MYSQL_USER', 'pilot_test'),
+    password=os.environ.get('PILOT_TEST_MYSQL_PASSWORD', ''),
+    host=os.environ.get('PILOT_TEST_MYSQL_HOST', '127.0.0.1'),
+    port=os.environ.get('PILOT_TEST_MYSQL_PORT', '13306'),
 )
 
 DATABASE_ROUTERS = ['stores.router.StoreRouter']

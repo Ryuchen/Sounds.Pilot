@@ -22,8 +22,8 @@ from .auth import _profile_payload, _store_payload
 from .permissions import is_console_account
 
 
-SMS_SALT = 'xa.console.password-sms.v1'
-BIND_SALT = 'xa.console.wechat-bind.v1'
+SMS_SALT = 'pilot.console.password-sms.v1'
+BIND_SALT = 'pilot.console.wechat-bind.v1'
 
 
 def failure(message, status=400, code='ADMIN_LOGIN_INVALID'):

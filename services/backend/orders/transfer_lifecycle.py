@@ -8,6 +8,11 @@ from club_accounts.provider_lifecycle import (ProviderLifecycleError, ensure_pro
 from .state_machine import IllegalTransitionError
 
 
+def lock_active_cycle(account_id):
+    account = lock_provider_accounts_for_read([account_id]).get(account_id)
+    return account.business_cycle if account and account.license_membership_active else None
+
+
 def lock_incoming_cycles(account_ids):
     """Keep the incoming cycle stable while allowing schedule foreign-key reads."""
     return {pk: account.business_cycle for pk, account in lock_provider_accounts_for_read(account_ids).items()}

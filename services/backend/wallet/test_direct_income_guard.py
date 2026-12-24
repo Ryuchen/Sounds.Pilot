@@ -46,7 +46,7 @@ class DirectHoldFixture:
 
 
 class DirectIncomeGuardTest(DirectHoldFixture, TestCase):
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '直付渠道收入释放须可信结算落地（模块自述 holds remain frozen until trusted settlement，18-盘点订单售后资金组合）；最终联调启用')
     def test_paid_direct_hold_cannot_starve_balance_or_orderless_holds(self):
         self.assertEqual(release_due_income(now=trusted_test_clock(self.now), limit=1), 1)

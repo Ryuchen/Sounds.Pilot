@@ -95,7 +95,7 @@ class StaffPendingReconciliationTest(APITestCase):
         self.assertEqual(result['list'][0]['id'], order.pk)
         self.assertTrue(result['list'][0]['staff_dispatch_actionable'])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '客服待对账扫描/直付报价批量核验/团队快照区分被客服安排能力闸门拦截属正式契约深水区（18-盘点 派单/直付待联调）；最终联调启用')
     def test_review_and_unknown_direct_contract_do_not_count_as_staff_dispatch(self):
         legacy = self.order(dispatch_route='STAFF')
@@ -127,7 +127,7 @@ class StaffPendingReconciliationTest(APITestCase):
         self.assertFalse(detail['staff_dispatch_actionable'])
         self.assertFalse(detail['dispatch_assignment_allowed'])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '客服待对账扫描/直付报价批量核验/团队快照区分被客服安排能力闸门拦截属正式契约深水区（18-盘点 派单/直付待联调）；最终联调启用')
     def test_non_test_environment_excludes_simulated_payment_and_reports_review(self):
         legacy = self.order(dispatch_route='STAFF')
@@ -139,7 +139,7 @@ class StaffPendingReconciliationTest(APITestCase):
         self.assertEqual([item['id'] for item in result['list']], [legacy.pk])
         self.assertTrue(result['staff_queue_needs_review'])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '客服待对账扫描/直付报价批量核验/团队快照区分被客服安排能力闸门拦截属正式契约深水区（18-盘点 派单/直付待联调）；最终联调启用')
     def test_corrupt_hash_cannot_hide_valid_order_or_inflate_count(self):
         legacy = self.order(dispatch_route='STAFF')
@@ -159,7 +159,7 @@ class StaffPendingReconciliationTest(APITestCase):
         next_page = self.client.get('/api/admin/orders/?actionable_staff=1&page_size=1&page=2').data['data']
         self.assertEqual(next_page['list'][0]['id'], legacy.pk)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '客服待对账扫描/直付报价批量核验/团队快照区分被客服安排能力闸门拦截属正式契约深水区（18-盘点 派单/直付待联调）；最终联调启用')
     def test_direct_scan_limit_reports_incomplete_without_losing_balance_orders(self):
         legacy = self.order(dispatch_route='STAFF')
@@ -180,7 +180,7 @@ class StaffPendingReconciliationTest(APITestCase):
         review = self.client.get('/api/admin/orders/?status=PENDING&payment_status=PAID&dispatch_route=STAFF&page_size=20').data['data']
         self.assertEqual({item['id'] for item in review['list']}, {legacy.pk, first.order_id, second.order_id})
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '客服待对账扫描/直付报价批量核验/团队快照区分被客服安排能力闸门拦截属正式契约深水区（18-盘点 派单/直付待联调）；最终联调启用')
     def test_direct_quotes_are_loaded_in_bulk_for_queue_verification(self):
         self.direct_order('1')
@@ -195,7 +195,7 @@ class StaffPendingReconciliationTest(APITestCase):
         self.direct_order('3')
         self.assertEqual(quote_queries(), initial)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '客服待对账扫描/直付报价批量核验/团队快照区分被客服安排能力闸门拦截属正式契约深水区（18-盘点 派单/直付待联调）；最终联调启用')
     def test_expired_direct_order_is_not_misreported_as_review(self):
         legacy = self.order(dispatch_route='STAFF')
@@ -206,7 +206,7 @@ class StaffPendingReconciliationTest(APITestCase):
         self.assertFalse(result['staff_queue_needs_review'])
         self.assertEqual((result['total'], result['list'][0]['id']), (1, legacy.pk))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '客服待对账扫描/直付报价批量核验/团队快照区分被客服安排能力闸门拦截属正式契约深水区（18-盘点 派单/直付待联调）；最终联调启用')
     def test_staff_team_with_existing_members_is_not_counted_as_actionable(self):
         legacy_single = self.order(dispatch_route='STAFF')
@@ -231,7 +231,7 @@ class StaffPendingReconciliationTest(APITestCase):
         self.assertFalse(data['dispatch_assignment_allowed'])
         self.assertFalse(data['dispatch_message_allowed'])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '客服待对账扫描/直付报价批量核验/团队快照区分被客服安排能力闸门拦截属正式契约深水区（18-盘点 派单/直付待联调）；最终联调启用')
     def test_public_dispatch_message_respects_payment_and_team_rules(self):
         legacy = self.order(dispatch_route='PUBLIC')
@@ -265,7 +265,7 @@ class StaffPendingReconciliationTest(APITestCase):
         self.assertFalse(detail(intent.order_id)['dispatch_message_allowed'])
         self.assertTrue(detail(legacy.pk)['dispatch_message_allowed'])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '客服待对账扫描/直付报价批量核验/团队快照区分被客服安排能力闸门拦截属正式契约深水区（18-盘点 派单/直付待联调）；最终联调启用')
     def test_legacy_team_snapshot_and_missing_snapshot_are_distinguished(self):
         old_single = self.order(dispatch_route='STAFF')

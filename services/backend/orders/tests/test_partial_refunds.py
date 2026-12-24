@@ -17,7 +17,7 @@ from wallet.income import release_due_income
 from wallet.models import IncomeHold,Transaction,ProviderReport,WithdrawRequest
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '部分退款依赖正式报单结算链（复用 SettledRefundTest 夹具，凭证＋时点＋份额＋守恒，18-盘点订单售后资金组合），门禁保持关闭；最终联调启用')
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',LEGACY_FORCE_AUTH_COMPAT=False,REQUIRE_ORDER_EVIDENCE_IMAGES=False)
 class PartialRefundTest(APITestCase):

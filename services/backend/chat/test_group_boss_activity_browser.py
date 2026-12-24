@@ -24,11 +24,11 @@ from .test_group_campaign_delivery import make_activity
 from .test_store_user_groups import make_member, make_staff
 
 
-@skipUnless(settings.SETTINGS_MODULE == 'config.test_settings' and os.environ.get('XA_GROUP_BOSS_BROWSER') == '1',
+@skipUnless(settings.SETTINGS_MODULE == 'config.test_settings' and os.environ.get('PILOT_GROUP_BOSS_BROWSER') == '1',
             'requires the opted-in two-store SQLite and boss browser build')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    STORE_HOST_BINDINGS={**settings.STORE_HOST_BINDINGS,
-                                        'sl.xa.localhost': 'shenglang', 'xa.xa.localhost': 'xinan'})
+                                        'sl.pilot.localhost': 'shenglang', 'xa.pilot.localhost': 'xinan'})
 class GroupBossActivityBrowserTests(LiveServerTestCase):
     databases = {'default', 'store_b'}
     host = '127.0.0.1'
@@ -52,10 +52,10 @@ class GroupBossActivityBrowserTests(LiveServerTestCase):
     def run_browser(self, scenes):
         root = Path(settings.BASE_DIR).parent.parent
         index = root / 'fronted/boss/dist/index.html'
-        self.assertTrue(index.is_file() and '/boss/assets/' in index.read_text(), 'build boss with XA_BASE_PATH=/boss/')
+        self.assertTrue(index.is_file() and '/boss/assets/' in index.read_text(), 'build boss with PILOT_BASE_PATH=/boss/')
         result = subprocess.run(['node', str(root / 'scripts/scenarios/boss-group-activity-live.cjs')], cwd=root,
             input=json.dumps({'backend': self.live_server_url, 'scenes': scenes,
-                              'evidence': os.environ.get('XA_GROUP_BOSS_BROWSER_EVIDENCE')}),
+                              'evidence': os.environ.get('PILOT_GROUP_BOSS_BROWSER_EVIDENCE')}),
             text=True, capture_output=True, timeout=55)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         print(result.stdout.strip(), flush=True)
@@ -90,7 +90,7 @@ class GroupBossActivityBrowserTests(LiveServerTestCase):
 
         desktop = {'width': 1366, 'height': 1024}
         mobile = {'width': 390, 'height': 844}
-        a = {'host': 'sl.xa.localhost', 'viewport': desktop, 'session': first_session}
+        a = {'host': 'sl.pilot.localhost', 'viewport': desktop, 'session': first_session}
 
         with store_context(second):
             second_actor, second_owner = make_staff(), make_member()
@@ -98,7 +98,7 @@ class GroupBossActivityBrowserTests(LiveServerTestCase):
             self.join(second_actor, group, second_owner, 'join-before-exit')
             second_message = self.deliver(second_actor, group, 'first-activity', '兴安合成活动', pk=7203)
             self.assertEqual(second_message.pk, first_message.pk)
-            b = {'host': 'xa.xa.localhost', 'viewport': mobile, 'session': self.session(second_owner)}
+            b = {'host': 'xa.pilot.localhost', 'viewport': mobile, 'session': self.session(second_owner)}
 
         self.run_browser([
             {**a, 'groups': ['待停用的合成群', '声浪合成群'], 'activities': ['群停用前收到的活动', '声浪合成活动'],

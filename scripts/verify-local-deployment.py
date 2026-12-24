@@ -41,8 +41,8 @@ def check(condition, message):
         raise AssertionError(message)
 
 
-check(os.environ.get('XA_LOCAL_VALIDATION') == 'true', 'Local validation opt-in missing')
-check(connection.vendor == 'mysql' and connection.settings_dict['NAME'] == 'xa_verify'
+check(os.environ.get('PILOT_LOCAL_VALIDATION') == 'true', 'Local validation opt-in missing')
+check(connection.vendor == 'mysql' and connection.settings_dict['NAME'] == 'pilot_verify'
       and connection.settings_dict['HOST'] == 'db', 'Not the isolated Compose database')
 check(not settings.WECHAT_MOCK_LOGIN and not settings.KOOK_ENABLED
       and not settings.WECOM_DISPATCH_ENABLED, 'Unexpected external integration settings')
@@ -67,7 +67,7 @@ def request(path, token=None, payload=None, method=None, image_field=None, expec
         headers['Authorization'] = 'Bearer ' + token
     data = None
     if image_field:
-        boundary = 'xa-' + secrets.token_hex(12)
+        boundary = 'pilot-' + secrets.token_hex(12)
         parts = []
         for name, value in (payload or {}).items():
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())

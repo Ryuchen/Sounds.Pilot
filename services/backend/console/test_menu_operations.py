@@ -278,7 +278,7 @@ class MenuOperationsTest(APITestCase):
             output = BytesIO()
             Image.new('RGB', size, '#224466').save(output, format='PNG')
             return SimpleUploadedFile('menu-test.png', output.getvalue(), content_type='image/png')
-        with TemporaryDirectory(prefix='xa-menu-media-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-menu-media-') as media, override_settings(MEDIA_ROOT=media):
             self.assertEqual(self.client.post('/api/admin/banners/', {'title': '缺少图片'}, format='json').status_code, 400)
             self.assertEqual(self.client.post('/api/admin/banners/', {'image': image_file((100, 100))}, format='multipart').status_code, 400)
             service = make_service()
@@ -300,7 +300,7 @@ class MenuOperationsTest(APITestCase):
             output = BytesIO()
             Image.new('RGB', (750, 320), '#224466').save(output, format='PNG')
             return SimpleUploadedFile('banner.png', output.getvalue(), content_type='image/png')
-        with TemporaryDirectory(prefix='xa-banner-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-banner-') as media, override_settings(MEDIA_ROOT=media):
             service = make_service(service_category=make_service_category())
             banner = self.ok(self.client.post('/api/admin/banners/', {'image': image_file(), 'title': '商品轮播',
                 'is_active': 'true', 'link_type': 'PRODUCT', 'link_value': str(service.pk)}, format='multipart'))

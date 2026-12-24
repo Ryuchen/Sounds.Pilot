@@ -1,52 +1,27 @@
-# 声浪电竞三端 React 前端
+# 领航（Pilot）三端
 
-设计与界面评审统一从 [项目设计原则](../DESIGN.md) 开始，执行 [系统设计标准](../docs/DESIGN_SYSTEM.md) 和 [前端基线](DESIGN.md)。用户指定的 [awesome-design-md 参考库与选用边界](../docs/history/design-20261117/REFERENCE-LIBRARY.md) 已纳入三端开发流程。
+[登录与隔离](AUTHENTICATION.md) · [组件、适配与读态](DESIGN.md)
 
-2026-11-11 前端产品化交付见 [SAAS-DELIVERY.md](SAAS-DELIVERY.md)；模块、角色、状态和后端待对接契约见 [PRD 34](../docs/prd/34-SaaS产品模块与三端前端闭环.md)。日常开发从仓库根目录使用 [Mac Docker 统一入口](../deploy/README.md#日常命令)。下表和单端启动说明仅用于历史脚手架或独立调试，不作为当前验收入口；当前页面证据查[三端验收矩阵](verification-matrix.md)。
+从仓库根目录执行。Node 22.12+，三端共用 fronted 的 npm 锁文件。
 
-按用户指定在 `XA/fronted` 重新建立源码，三端分别通过官方 `shadcn@4.23.0 init` 创建全新 React + TypeScript 脚手架，并用 `shadcn add` 安装组件。每端 `package.json` 的 `xaScaffold` 记录实际初始化信息；既有 `apps/` 是业务迁移依据，原型仅作视觉参考。
+- 安装依赖用 `npm --prefix fronted ci`。五个入口和服务启停见[本机环境](../deploy/README.md)，检查热更新用 `./deploy/dev.sh Verify --hmr`。
+- 按影响验证真实页面及接口。需要时运行 `npm --prefix fronted run typecheck`、`npm --prefix fronted run lint`、`./deploy/dev.sh TestFrontend` 或 `npm --prefix fronted run build`。
 
-| 目录 | 适配范围 | 开发入口 |
+[功能 50–52](../docs/development/18-后端剩余任务盘点.md)记录缺口，[逐页矩阵](verification-matrix.md)记录证据，[主流程](../docs/development/32-业务开发与验收清单.md)用于签认。[旧版迁移与界面验收](ACCEPTANCE.md)仅供追溯。
+
+<a id="product"></a>
+
+## 三端产品边界
+
+| 终端 | 用户要完成的事 | 权限边界 |
 | --- | --- | --- |
-| `boss` | 桌面与手机 | http://127.0.0.1:13101 |
-| `provider` | 桌面与手机 | http://127.0.0.1:13102 |
-| `admin` | 桌面，最小1366×1024的iPad Pro 12.9横屏 | http://127.0.0.1:13103 |
-| `shared` | 会话、请求、金额、实时连接、共享主题 | 不单独运行 |
+| [老板](../docs/prd/01-平台门店与权限.md#老板端) | 选服务、付款、确认服务、查退款 | 本店域名，钱包和权益限本店 |
+| [陪玩](../docs/prd/03-陪玩端.md) | 接单、服务、逐段报单、查收益与提现 | 本店域名，接单资格由服务端核验 |
+| [后台](../docs/prd/01-平台门店与权限.md#后台操作) | 派单、售后、核清账目 | 登录前不预选店，店内操作和平台授权分开 |
 
-界面框架为 React，Tailwind CSS 固定4.0系列，组件由shadcn CLI生成；Vite仅承担React项目的开发服务和构建工具。此目录使用独立npm workspaces与锁文件，不安装或引用旧Vue等历史UI运行时。
+后台和陪玩端固定。老板 H5 可独立购买，门店提交定制需求，平台处理。品牌仅作用于老板端，不能改变订单、金额、权限或其他端。币名读取当前店元数据，薪资与成本显示人民币。
 
-使用 Node.js 22.12+ 与 npm，在本目录执行：
-
-```bash
-npm ci
-npm run dev:boss
-npm run dev:provider
-npm run dev:admin
-```
-
-三个开发命令分别在终端运行。默认真实后端代理为 `http://127.0.0.1:18080`，同时代理API、WebSocket与媒体。通过进程变量 `XA_API_PROXY` 可切换隔离验收后端；外部微信/SMS替身只允许用于明确标识的隔离环境。
-
-Windows/WSL 独立启动说明仅作为历史环境参考。当前联调从 Mac Docker 五入口开始，不把直连旧端口的结果当作网关验收。
-
-```bash
-npm run typecheck
-npm test
-npm run build
-```
-
-登录、OTP/短信、微信账号绑定和接单资格按[项目身份规则](../AGENTS.md#按业务查规则)实施。公众号网页授权属于 H5 路线；历史小程序桥接不再是现行入口。真实短信与微信渠道的验收独立登记。
-
-迁移与验收分别记录在各端的 `MIGRATION.md`。构建通过、路由存在或页面可打开均不代表整条业务链路已经验收完成。
-
-当前网关中，老板和陪玩通过登记的门店域名进入本店，不用 `?store=` 替换门店，也不对未知域名回落到默认店。独立脚手架的回环调试行为不算域名隔离验收。
-
-登录会话、待核对请求、草稿、媒体与实时连接按门店和角色隔离。后台入口登录前不预选店；需要切换店内身份时重新登录。老板和陪玩端不提供切店入口。
-
-平台账号获得独立门店管理授权后，后台出现“门店管理”，可登记新店、修改名称与入口、停用或启用门店，并复制老板端、陪玩端和管理入口。门店超级管理员权限不自动获得平台权限。新店登记后仍须由运维初始化独立业务库、配置和首位管理员，界面以“待初始化”明确显示此状态；初始化方式见[多门店部署说明](../docs/ops/records/multitenancy-20261104.md)。
-
-早期 React 脚手架与迁移证据只供追溯；旧端容器、原型预览及隔离后端不作为当前活跃入口。
-
-岗位薪资、每日投流、经营ROI与统一字典功能位于新React后台的“财务结算”和“系统管理”，旧端口和当时的迁移状态只代表该阶段，不用于当前发布验收。功能口径、配置步骤及验证证据见[薪资与ROI说明](../docs/ops/records/payroll-roi-20261104.md)。
+按[三端契约](../docs/prd/34-SaaS产品模块与三端前端闭环.md)判断可用动作。未开放项标明限制，预览、示例和本地反馈不能作为提交成功的依据。
 
 ## 许可与版权
 

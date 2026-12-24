@@ -75,7 +75,7 @@ class ProviderNameComplianceTests(APITestCase):
 @override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
 class ProviderRegistrationNameComplianceTests(APITestCase):
     def setUp(self):
-        folder = TemporaryDirectory(prefix='xa-registration-compliance-')
+        folder = TemporaryDirectory(prefix='pilot-registration-compliance-')
         self.addCleanup(folder.cleanup)
         setting = override_settings(MEDIA_ROOT=folder.name)
         setting.enable()

@@ -243,7 +243,7 @@ class DirectRefundDepositTest(APITestCase):
             self.charge()
         self.assertFalse(RefundDepositDeficit.objects.exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '已配对退款冲正流水的押金来源核验分支属正式押金退款链深水区（18-盘点订单售后资金组合）；最终联调启用')
     def test_existing_paired_refund_can_be_reconciled_before_direct_charge(self):
         from orders.models import RefundRecoveryLine
@@ -277,7 +277,7 @@ class DirectRefundDepositTest(APITestCase):
         self.assertEqual((deficit.amount, self.profile.deposit_paid), (200, 10000))
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '跨店押金退款来源配对凭证核验属正式押金退款链深水区（18-盘点订单售后资金组合）；最终联调启用')
 @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')

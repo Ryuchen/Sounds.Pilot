@@ -1,4 +1,4 @@
-import { coinUnit, formatRmb } from "@xa/shared"
+import { coinUnit, formatRmb } from "@pilot/shared"
 import { Status, type Column } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Banknote, Clock3, FileCheck2 } from "@/components/ui/icons"

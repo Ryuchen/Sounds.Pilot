@@ -21,7 +21,7 @@ from orders.models import GameCategory, GameCommissionProfile, ServiceItem
 from stores.context import resolve_store, store_context
 from stores.db import transaction
 
-EXPECTED = {'default': 'xa_test_fronted_acceptance_20261104', 'store_b': 'xa_test_store_preview_b_20261104'}
+EXPECTED = {'default': 'pilot_test_fronted_acceptance_20261104', 'store_b': 'pilot_test_store_preview_b_20261104'}
 if settings.SETTINGS_MODULE != 'config.fronted_acceptance_settings':
     raise RuntimeError('仅允许已登记的隔离开发配置')
 for alias, expected in EXPECTED.items():

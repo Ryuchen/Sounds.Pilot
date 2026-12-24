@@ -1,4 +1,4 @@
-import { getSession } from "@xa/shared"
+import { getSession } from "@pilot/shared"
 import { useEffect, useState } from "react"
 import { adminClient } from "@/api/request"
 

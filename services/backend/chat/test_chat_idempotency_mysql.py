@@ -40,7 +40,7 @@ class ChatIdempotencyMySQLTest(TransactionTestCase):
             finally:
                 close_old_connections()
 
-        with TemporaryDirectory(prefix='xa-chat-mysql-media-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-chat-mysql-media-') as media, override_settings(MEDIA_ROOT=media):
             for kind in ('text', 'image'):
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     results = list(pool.map(send, [kind, kind]))

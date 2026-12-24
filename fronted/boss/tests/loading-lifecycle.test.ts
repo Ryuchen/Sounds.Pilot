@@ -14,14 +14,14 @@ import {
 const fixture = await createDomFixture({
   storage: true,
   location: {
-    hostname: "sl.xa.localhost",
-    host: "sl.xa.localhost",
-    origin: "http://sl.xa.localhost",
+    hostname: "sl.pilot.localhost",
+    host: "sl.pilot.localhost",
+    origin: "http://sl.pilot.localhost",
     port: "",
     pathname: "/boss/",
     search: "",
     hash: "#/orders",
-    href: "http://sl.xa.localhost/boss/#/orders",
+    href: "http://sl.pilot.localhost/boss/#/orders",
   },
   globals: {
     history: { state: null, replaceState() {} },
@@ -46,11 +46,11 @@ const server = await createServer({
   configFile: false,
   logLevel: "silent",
   resolve: { alias: { "@": resolve(rootDir, "src") } },
-  ssr: { noExternal: ["@xa/shared", "react-router"] },
+  ssr: { noExternal: ["@pilot/shared", "react-router"] },
   server: { middlewareMode: true, watch: { ignored: ["**/*"] } },
 })
 
-const { StoreGate, clearSession, persistSession } = await server.ssrLoadModule("@xa/shared")
+const { StoreGate, clearSession, persistSession } = await server.ssrLoadModule("@pilot/shared")
 const { MemoryRouter } = await server.ssrLoadModule("react-router")
 const { useLoad } = await server.ssrLoadModule("/src/business/ui.tsx")
 const { OrdersPage } = await server.ssrLoadModule("/src/business/orders.tsx")
@@ -280,10 +280,10 @@ test("boss useLoad hook: store slug and session revision changes invalidate scop
   assert.equal(container.textContent, "ok:2:1")
 
   // Store slug change + re-render triggers 1 fresh bounded read
-  loc.hostname = "xa.xa.localhost"
-  loc.host = "xa.xa.localhost"
-  loc.origin = "http://xa.xa.localhost"
-  loc.href = "http://xa.xa.localhost/boss/#/orders"
+  loc.hostname = "xa.pilot.localhost"
+  loc.host = "xa.pilot.localhost"
+  loc.origin = "http://xa.pilot.localhost"
+  loc.href = "http://xa.pilot.localhost/boss/#/orders"
   await act(async () => {
     loginBoss(202, "tok-b")
   })

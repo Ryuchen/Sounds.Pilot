@@ -46,7 +46,7 @@ import {
   type PlatformOrderFilters,
 } from "@/lib/platform-orders"
 import { platformRequest, type PlatformProfile } from "@/lib/platform-session"
-import { formatDateTime } from "@xa/shared"
+import { formatDateTime } from "@pilot/shared"
 import { X } from "lucide-react"
 import {
   useCallback,
@@ -545,7 +545,7 @@ function PlatformOrdersView({
       >
         {announcement}
       </p>
-      <div className="xa-role-scope">
+      <div className="pilot-role-scope">
         <strong>平台只读视图</strong>
         <span>
           门店范围由服务端授权；列表与详情仅展示安全投影，不包含金额、联系方式和内部备注。

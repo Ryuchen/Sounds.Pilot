@@ -4,7 +4,7 @@ import {
   HUNDREDTH_COIN_UNIT,
   useCurrentStore as useCheckinStore,
   useSession,
-} from "@xa/shared"
+} from "@pilot/shared"
 import {
   AlertCircle as CheckinAlert,
   CalendarCheck,
@@ -24,7 +24,7 @@ import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import * as CheckinDialog from "@/components/ui/dialog"
-import { Progress } from "@xa/shared/ui"
+import { Progress } from "@pilot/shared/ui"
 import {
   api,
   BackLink,

@@ -18,7 +18,7 @@ class ProviderProfileTest(APITestCase):
     url = '/api/users/escorts/me/'
 
     def setUp(self):
-        folder = TemporaryDirectory(prefix='xa-provider-media-')
+        folder = TemporaryDirectory(prefix='pilot-provider-media-')
         self.addCleanup(folder.cleanup)
         config = override_settings(MEDIA_ROOT=folder.name)
         config.enable()

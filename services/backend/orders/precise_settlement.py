@@ -13,6 +13,7 @@ from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, coin_amount_limit, 
 from wallet.services import get_wallet
 from wallet.settlement_clocks import require_clock, verify as verify_clock
 
+from .payment_policy import freeze
 from .precise_settlement_models import OrderPreciseSettlement, OrderPreciseSettlementShare
 from .settlement import SettlementError, compute_provider_income
 
@@ -113,6 +114,7 @@ def capture_selected_service(order, payment, *, fixed_rule=None, vip_discount=Fa
     if recorded(order) and not discount_terms:
         raise SettlementError('百分位补资缺少原优惠分账')
     plan = OrderPreciseSettlement.objects.create(order=order, payment=payment, paid_amount=paid,
+        calculation_snapshot=freeze(order, payment, shares=shares, discount=bool(discount_terms), vip_terms=vip_terms),
         shop_income=max(shop_income, 0), coin_units_per_coin=units, vip_discount_terms=vip_terms, discount_terms=discount_terms)
     for share in shares:
         share.settlement = plan

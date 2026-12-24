@@ -4,7 +4,7 @@ import {
   ReceiptText, ScrollText, TrendingUp, UsersRound, type LucideIcon,
 } from "@/components/ui/icons"
 import { FinancialHeader as PageHeader, FinancialSection } from "./Financials"
-import { coinText } from "@xa/shared"
+import { coinText } from "@pilot/shared"
 import { useState } from "react"
 import { Link } from "react-router"
 import { Button } from "@/components/ui/button"

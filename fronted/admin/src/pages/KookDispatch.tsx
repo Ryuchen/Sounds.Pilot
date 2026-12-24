@@ -6,7 +6,7 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { Radio, ListOrdered, History } from "@/components/ui/icons"
 import { useMemo, useState } from "react"
-import { randomUuid } from "@xa/shared"
+import { randomUuid } from "@pilot/shared"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {

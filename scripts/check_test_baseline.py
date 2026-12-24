@@ -5,13 +5,14 @@
 
 用法：
   python3 scripts/check_test_baseline.py --log /tmp/suite.log           比对（CI 用）
-  python3 scripts/check_test_baseline.py --log /tmp/suite.log --write-baseline
+  python3 scripts/check_test_baseline.py --log /tmp/full-v2.log --exit-code 1 --write-baseline --fixed-ids confirmed.txt
 口径见 docs/development/topics/architecture/decisions/0012-known-failing-tests-baseline.md
 """
 from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -56,11 +57,67 @@ def parse_failures(log_path: Path, exit_code: int | None = None) -> set[str]:
     return {dotted.strip() for _, dotted in headers}
 
 
+TEST_START = re.compile(r'^test\w* \(([\w.]+)\)', re.MULTILINE)
+
+
+def verbose_results(text: str) -> dict[str, str]:
+    """只认 -v2 的方法级结果。跳过、子测试失败和缺失结果都不能视为通过。"""
+    starts = []
+    for match in TEST_START.finditer(text):
+        # unittest 在子测试失败后可能再次打印所属方法的标题。
+        if starts and starts[-1][1] == match[1] and '\n  test' in text[starts[-1].end():match.start()]:
+            continue
+        starts.append(match)
+    results = {}
+    for index, match in enumerate(starts):
+        name = match[1]
+        if name in results:
+            raise ValueError(f'日志重复执行了 {name}')
+        end = starts[index + 1].start() if index + 1 < len(starts) else len(text)
+        block = text[match.end():end].split('\n' + '=' * 70, 1)[0]
+        statuses = re.findall(r'(?:^| \.\.\. )(ok|ERROR|FAIL|skipped|expected failure|unexpected success)(?: |$)', block, re.MULTILINE)
+        results[name] = statuses[0] if len(statuses) == 1 else 'unknown'
+    return results
+
+
+def discover_sqlite_ids() -> set[str]:
+    """在独立进程发现当前 SQLite 全集，不初始化数据库。"""
+    code = """
+import os, django
+os.environ['DJANGO_SETTINGS_MODULE'] = 'config.test_settings'
+django.setup()
+from config.test_runner import StoreContextRunner
+from django.test.utils import iter_test_cases
+suite = StoreContextRunner(verbosity=0).build_suite([])
+for case in iter_test_cases(suite):
+    print(case.id())
+"""
+    run = subprocess.run([sys.executable, '-c', code], cwd=BASELINE.parents[1] / 'services/backend',
+                         stdout=subprocess.PIPE, text=True, check=True)
+    return set(run.stdout.splitlines())
+
+
+def confirm_removals(log_path, exit_code, fixed_ids, candidates):
+    if exit_code is None or fixed_ids is None:
+        raise ValueError('收紧基线需要实际退出码和 --fixed-ids 已确认修复清单')
+    confirmed = set(fixed_ids.read_text().split())
+    if not confirmed or not confirmed <= candidates:
+        raise ValueError('清单只能包含原基线中本轮没有失败的编号')
+    text = log_path.read_text(errors='replace')
+    results = verbose_results(text)
+    if len(results) != int(RESULT.search(text)[1]) or set(results) != discover_sqlite_ids():
+        raise ValueError('收紧基线必须使用同一版本的完整 SQLite -v2 日志')
+    if any(results.get(name) != 'ok' for name in confirmed):
+        raise ValueError('已确认清单中含跳过、未执行或无明确通过记录的用例')
+    return confirmed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--log', required=True, type=Path, help='测试输出日志')
     parser.add_argument('--exit-code', type=int, help='Django 测试进程退出码')
-    parser.add_argument('--write-baseline', action='store_true', help='把当前失败名单写进基线')
+    parser.add_argument('--write-baseline', action='store_true', help='只移除已确认修复且全量通过的用例')
+    parser.add_argument('--fixed-ids', type=Path, help='确认修复的完整用例名，每行一个')
     args = parser.parse_args()
 
     try:
@@ -73,11 +130,20 @@ def main() -> int:
     new = sorted(current - baseline)
     fixed = sorted(baseline - current)
     if args.write_baseline and not new:
-        BASELINE.write_text(''.join(f'{name}\n' for name in sorted(current)))
-        print(f'已写入基线：{len(current)} 条已知失败')
+        if not fixed:
+            print('没有可移除的已知失败')
+            return 0
+        try:
+            confirmed = confirm_removals(args.log, args.exit_code, args.fixed_ids, set(fixed))
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            print(f'拒绝改写基线：{error}', file=sys.stderr)
+            return 2
+        remaining = sorted(baseline - confirmed)
+        BASELINE.write_text(''.join(f'{name}\n' for name in remaining))
+        print(f'移除 {len(confirmed)} 条，基线保留 {len(remaining)} 条')
         return 0
     if fixed:
-        print(f'有 {len(fixed)} 条存量失败本次未出现，确认全量回归后可收紧基线：')
+        print(f'有 {len(fixed)} 条基线记录本次未报失败，须区分通过、跳过和未运行：')
         for name in fixed[:5]:
             print(f'  + {name}')
     if not new:

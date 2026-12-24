@@ -1,4 +1,4 @@
-# XA 系统设计标准
+# 领航（Pilot）系统设计标准
 
 更新：2026-11-11。适用于管理后台、陪玩端、老板端 Web/H5，以及新增页面、组件和设计评审。根入口为 [DESIGN.md](../DESIGN.md)，具体实现尺寸见 [前端基线](../fronted/DESIGN.md)。
 
@@ -10,7 +10,7 @@
 2. 在上述约束内执行本标准、前端基线及已确认原型。规则冲突须记录具体来源与最终取舍。
 3. 外部设计参考用于解决已识别的界面问题，选取具体模式后转成项目规则；版本与取舍记录在参考库。外部品牌分析不替代本项目规范。
 
-当前正式前端为 `fronted/` 下的 React + TypeScript + Tailwind CSS 4 + shadcn 三端网页。旧 Vue、Element Plus、旧色卡及尺寸说明归档至 [2026-10-13 历史规范](history/DESIGN_SYSTEM-20261013.md)，仅供追溯。（微信小程序相关内容已按用户 2026-11-17 决定删除）
+当前正式前端为 `fronted/` 下的 React + TypeScript + Tailwind CSS 4 + shadcn 三端网页。旧 Vue、Element Plus、旧色卡及尺寸说明归档至 [2026-10-13 历史规范](history/README.md#design_system-20261013)，仅供追溯。（微信小程序相关内容已按用户 2026-11-17 决定删除）
 
 ## 2. 任务、角色与模块
 
@@ -77,7 +77,7 @@
 
 读取异常不能将启用开关呈现为关闭。历史上报的运行文字与当前连接状态分别显示，未知金额仍使用“—”，状态标签不参与资金和统计计算。
 
-实现优先使用既有 `PageHeader`、`DataPageState`、`DataTable`、`SourceDirectoryCard`、`DataValue` 和 `DataRegion`，不另造独立异常页面骨架。当前覆盖与限制见 [后台读态逐页记录](../fronted/PAGE-STATE-AUDIT.md)。
+实现优先使用既有 `PageHeader`、`DataPageState`、`DataTable`、`SourceDirectoryCard`、`DataValue` 和 `DataRegion`，不另造独立异常页面骨架。当前覆盖与限制见 [后台读态逐页记录](../fronted/ACCEPTANCE.md#page-state-audit)。
 
 ## 6. 业务事实、文案与操作反馈
 
@@ -126,4 +126,4 @@
 3. **交付边界**：保留后台最低 1366×1024、老板和陪玩手机/桌面的产品规格；日常只是按影响选尺寸，不取消正式联调覆盖。记录真实证据及未验项，UI 样例不能代替真实业务联调。
 4. **Mac 预览**：按 [本机开发说明](../deploy/README.md) 用 Colima/Docker 与 `./deploy/dev.sh`；前端优先 HMR，不因局部视觉改动重启后端或重建镜像。Windows/WSL 留作历史参考。
 
-2026-11-11 参考库最初接入仅更新标准与协作入口；随后后台前端实施与逐页验证见 [后台设计复核](../fronted/ADMIN-DESIGN-REVIEW.md)。记录明确已实施、已验证、接口异常及环境限制，不将规范本身当作完成证据。
+2026-11-11 参考库最初接入仅更新标准与协作入口；随后后台前端实施与逐页验证见 [后台设计复核](../fronted/ACCEPTANCE.md#admin-design-review)。记录明确已实施、已验证、接口异常及环境限制，不将规范本身当作完成证据。

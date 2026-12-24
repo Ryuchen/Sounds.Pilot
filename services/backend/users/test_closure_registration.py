@@ -49,7 +49,7 @@ class ClosurePublicAccountTests(APITestCase):
         )
         sender.start()
         self.addCleanup(sender.stop)
-        folder = TemporaryDirectory(prefix='xa-closure-registration-')
+        folder = TemporaryDirectory(prefix='pilot-closure-registration-')
         self.addCleanup(folder.cleanup)
         media = override_settings(MEDIA_ROOT=folder.name)
         media.enable()
@@ -183,7 +183,7 @@ class ClosurePublicAccountTests(APITestCase):
     def retired_account(self, store, username, account_id):
         with store_context(store):
             account = ClubAccount.objects.create_account(
-                id=account_id, account_no=f'XA{account_id}', username=username,
+                id=account_id, account_no=f'PILOT{account_id}', username=username,
                 password='unused', account_type='BOSS',
             )
             ClubAccount.objects.filter(pk=account.pk).update(

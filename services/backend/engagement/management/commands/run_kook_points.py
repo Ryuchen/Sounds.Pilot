@@ -178,7 +178,7 @@ class Command(BaseCommand):
         import redis
         from stores.media import store_slug
         client=redis.Redis.from_url(settings.CELERY_BROKER_URL)
-        lock=client.lock('xa:kook-points-listener:'+store_slug(),timeout=90,blocking_timeout=0,thread_local=False)
+        lock=client.lock('pilot:kook-points-listener:'+store_slug(),timeout=90,blocking_timeout=0,thread_local=False)
         async def run():
             backoff=2
             while True:

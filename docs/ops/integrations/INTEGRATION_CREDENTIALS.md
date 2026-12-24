@@ -10,7 +10,7 @@
 | 服务端签名 | Django Secret Key（随机密钥） | `DJANGO_SECRET_KEY` | 生成独立的高强度随机值；当前业务 JWT 默认也使用此签名配置，轮换需要考虑现有登录会话 |
 | 应用数据库 | 库名、非 root 用户名、密码 | `MYSQL_DATABASE`、`MYSQL_USER`、`MYSQL_PASSWORD`；托管方式另配 `MYSQL_HOST`、`MYSQL_PORT`、`MYSQL_SSL_CA_FILE` | 数据库管理员创建应用账号并授权给项目库；内置库使用 remote + release，托管库单独使用 `deploy/compose/docker-compose.managed.yml` |
 | 自建 MySQL 初始化 | root 密码 | `MYSQL_ROOT_PASSWORD` | 仅用于数据库初始化和运维，应用使用上面的非 root 密码；改环境变量不会自动修改已有库密码 |
-| 正式访问地址 | API、后台、打手 H5 三个域名 | `XA_API_DOMAIN`、`XA_ADMIN_DOMAIN`、`XA_PROVIDER_DOMAIN` | 准备域名、DNS 和服务器；使用 HTTPS/WSS |
+| 正式访问地址 | API、后台、声浪和兴安的访问域名 | `PILOT_API_DOMAIN`、`PILOT_ADMIN_DOMAIN`、`PILOT_SL_DOMAIN`、`PILOT_XINAN_DOMAIN` | 准备域名、DNS 和服务器；使用 HTTPS/WSS |
 | 陪玩 H5 访问后端 | API 地址 | 构建环境 `TARO_APP_API` | 发布编排使用 `/api` 同源反代，也可单独构建为完整 HTTPS API；WebSocket 从该地址及当前站点推导。`TARO_APP_WS` / `TARO_APP_MEDIA` 仅控制历史老板 Taro/H5 实现 |
 
 正式模板为 [`deploy/release.env.example`](../../../deploy/release.env.example)。微信访问、上传、下载与 socket 合法域名、隐私保护指引和真机授权也要在平台配置，不能用 Token 代替这些步骤。生产必须关闭 `WECHAT_MOCK_LOGIN`。
@@ -18,7 +18,7 @@
 托管 MySQL 使用 [`deploy/managed.env.example`](../../../deploy/managed.env.example)，需要数据库平台签发的 CA 公钥证书，应用不需要数据库 root 密码或服务器证书私钥；启用方式见 [托管部署说明](../deployment/MANAGED_MYSQL_DEPLOYMENT.md)。
 
 
-**无需手工准备的临时 Token：**微信 `access_token` 由服务端使用 AppID/AppSecret 获取；微信登录 `code`、手机号授权 `code` 由客户端授权流程取得；业务登录 access/refresh JWT 由 XA 服务端签发。不要把这些短期值当成永久配置填入 `.env`。
+**无需手工准备的临时 Token：**微信 `access_token` 由服务端使用 AppID/AppSecret 获取；微信登录 `code`、手机号授权 `code` 由客户端授权流程取得；业务登录 access/refresh JWT 由领航（Pilot）服务端签发。不要把这些短期值当成永久配置填入 `.env`。
 
 ## 2. KOOK 频道派单
 
@@ -50,7 +50,7 @@
 
 Webhook 形如 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...`。**整条地址视为密钥**，其中的 `key` 不单独另填一个 Token。当前后端校验官方 HTTPS 域名与路径，不把地址下发到浏览器。
 
-这是企业微信群机器人，不是普通个人微信群接口，也不是微信客服会话入口。官方入口：[群机器人配置](https://developer.work.weixin.qq.com/document/path/91770)。配置和发送状态说明见 [GROUP_DISPATCH.md](../../development/topics/grab/GROUP_DISPATCH.md)。
+这是企业微信群机器人，不是普通个人微信群接口，也不是微信客服会话入口。官方入口：[群机器人配置](https://developer.work.weixin.qq.com/document/path/91770)。配置和发送状态说明见 [GROUP_DISPATCH](../../development/topics/README.md#group_dispatch)。
 
 ## 4. 企业微信原生客服接待（当前已接入的方式）
 
@@ -64,7 +64,7 @@ Webhook 形如 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...`。**�
 这些是微信客服会话配置；员工“添加企业微信好友”的名片二维码可以作为备用联系方式，不能直接当作 `wecom_service_url`。群机器人 Webhook 也不能填到客服链接里。
 
 
-## 5. 若以后要求在 XA 后台直接收发企微客服消息
+## 5. 若以后要求在领航（Pilot）后台直接收发企微客服消息
 
 这是当前原生接待方式之外的进一步开发，不是填完密钥就自动开通。需先实现回调验签解密、消息拉取与去重、游标持久化、Token 管理、坐席分配、发送状态和客户身份关联，再联合验收。
 
@@ -74,7 +74,7 @@ Webhook 形如 `https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...`。**�
 | 被授权管理微信客服的 Secret | 换取对应接口权限的 `access_token`；以实际企微后台授权方式取得 | **未接入**；不能随意使用其他应用的 Secret |
 | 回调 Token | 接收回调时校验签名 | **未接入** |
 | EncodingAESKey | 解密回调消息，按平台要求生成并成对保存 | **未接入** |
-| 公网 HTTPS 回调 URL | 平台向 XA 推送事件 | **未接入**；当前不能填写任意现有聊天路由充当回调 |
+| 公网 HTTPS 回调 URL | 平台向领航（Pilot）推送事件 | **未接入**；当前不能填写任意现有聊天路由充当回调 |
 | `open_kfid` | 客服账号标识 | **未接入**；不是 `kfid/...` 完整访问链接，也不是群机器人 key |
 | 接待成员 `userid` | 对应实际坐席、会话分配 | **未接入**；取自有权限的企业成员/客服配置 |
 
@@ -94,9 +94,9 @@ API `access_token`、消息同步事件中的 Token、消息游标和 `external_
 
 工作流运行时的 `GITHUB_TOKEN` 由 GitHub 自动提供，不需要手动创建同名 Token。服务器拉取**私有源码仓库**还需要已配置好的只读 Deploy Key 或受限仓库凭证；当前脚本的 `git fetch` 依赖该访问能力。
 
-另有非密钥仓库 Variable `XA_DATABASE_MODE`：`managed` 选择托管 MySQL；不设置或填 `embedded` 使用原内置数据库编排。它属于部署选项，不属于 Secret。
+另有非密钥仓库 Variable `PILOT_DATABASE_MODE`：`managed` 选择托管 MySQL；不设置或填 `embedded` 使用原内置数据库编排。它属于部署选项，不属于 Secret。
 
-自动 SSH 阶段要求 `/opt/xa/.env.release`，默认使用 remote + release，GitHub 仓库 Variable `XA_DATABASE_MODE=managed` 时使用独立托管编排；只有 `.env.remote` 时明确停止。服务器先按 `RELEASE_READINESS.md` 准备正式配置、数据库账号及媒体持久卷，不能直接把旧开发环境文件改名视作已配置完成。镜像与服务器源码都固定到完整提交 SHA；Docker Hub Token 通过 SSH 标准输入交给 `docker login`，不拼入远程命令或写入项目环境文件。本轮只验证脚本，未执行镜像发布或远程部署。
+自动 SSH 阶段要求 `/opt/pilot/.env.release`，默认使用 remote + release，GitHub 仓库 Variable `PILOT_DATABASE_MODE=managed` 时使用独立托管编排；只有 `.env.remote` 时明确停止。服务器先按 `RELEASE_READINESS.md` 准备正式配置、数据库账号及媒体持久卷，不能直接把旧开发环境文件改名视作已配置完成。镜像与服务器源码都固定到完整提交 SHA；Docker Hub Token 通过 SSH 标准输入交给 `docker login`，不拼入远程命令或写入项目环境文件。本轮只验证脚本，未执行镜像发布或远程部署。
 
 
 ## 7. 按部署方案选配的凭证
@@ -119,7 +119,7 @@ API `access_token`、消息同步事件中的 Token、消息游标和 `external_
 ## 8. 交接顺序
 
 1. 准备服务器、域名、数据库和服务端随机密钥，填写生产环境模板。
-3. 准备企微 CorpID、客服链接和实际坐席，在 XA 客服名片中配置。
+3. 准备企微 CorpID、客服链接和实际坐席，在领航（Pilot）客服名片中配置。
 4. 准备 KOOK Bot Token/频道 ID 与企微群 Webhook，按需开启派单渠道。
 5. 如果使用自动发布，再在 GitHub Secrets 中配置 Docker Hub 与 SSH 凭证。
 6. 在正式环境完成登录、人工充值、派单、报单、结算、提现和外部消息的实际验收；记录每一笔测试流水与发送结果。

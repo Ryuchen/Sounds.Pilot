@@ -64,7 +64,7 @@ class DisabledPublicAccessTests(TestCase):
         with store_context(self.second):
             account = ClubAccount.objects.create_account(
                 id=807011, username='disabled-public-boss', account_type='BOSS',
-                account_no='XA807011', nickname='兴安停用测试老板',
+                account_no='PILOT807011', nickname='兴安停用测试老板',
             )
             account.set_password('Disabled-Public-Password-2026!')
             account.save(update_fields=['password'])

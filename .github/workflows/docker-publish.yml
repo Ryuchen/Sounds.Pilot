@@ -32,21 +32,21 @@ jobs:
       matrix:
         include:
           - name: backend
-            image: xa-backend
+            image: pilot-backend
             context: services/backend
             dockerfile: services/backend/Dockerfile
           - name: admin
-            image: xa-admin-web
+            image: pilot-admin-web
             context: .
             dockerfile: deploy/images/frontend/Dockerfile
             app: admin
           - name: provider
-            image: xa-provider-h5
+            image: pilot-provider-h5
             context: .
             dockerfile: deploy/images/frontend/Dockerfile
             app: provider
           - name: boss
-            image: xa-boss-web
+            image: pilot-boss-web
             context: .
             dockerfile: deploy/images/frontend/Dockerfile
             app: boss
@@ -82,8 +82,8 @@ jobs:
             type=sha,format=long,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
           labels: |
-            org.opencontainers.image.title=XA ${{ matrix.name }}
-            org.opencontainers.image.description=XA enterprise ${{ matrix.name }} service
+            org.opencontainers.image.title=Pilot ${{ matrix.name }}
+            org.opencontainers.image.description=Pilot enterprise ${{ matrix.name }} service
 
       - name: Build and publish image
         id: build
@@ -92,7 +92,7 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           build-args: |
-            XA_APP=${{ matrix.app }}
+            PILOT_APP=${{ matrix.app }}
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -117,7 +117,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     concurrency:
-      group: xa-production-deployment
+      group: pilot-production-deployment
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v6
@@ -134,15 +134,15 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DEPLOY_COMMIT: ${{ github.sha }}
-          XA_DATABASE_MODE: ${{ vars.XA_DATABASE_MODE || 'embedded' }}
+          PILOT_DATABASE_MODE: ${{ vars.PILOT_DATABASE_MODE || 'embedded' }}
         run: |
           set -euo pipefail
           : "${DEPLOY_HOST:?}" "${DEPLOY_USER:?}" "${DOCKERHUB_TOKEN:?}"
           [[ "$DOCKERHUB_USERNAME" =~ ^[a-z0-9]+([_.-][a-z0-9]+)*$ ]]
           [[ "$DEPLOY_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-          [[ "$XA_DATABASE_MODE" == embedded || "$XA_DATABASE_MODE" == managed ]]
+          [[ "$PILOT_DATABASE_MODE" == embedded || "$PILOT_DATABASE_MODE" == managed ]]
           printf '%s' "$DOCKERHUB_TOKEN" | ssh -T -o StrictHostKeyChecking=accept-new "$DEPLOY_USER@$DEPLOY_HOST" \
             "docker login --username '$DOCKERHUB_USERNAME' --password-stdin"
           ssh -T -o StrictHostKeyChecking=accept-new "$DEPLOY_USER@$DEPLOY_HOST" \
-            "DOCKERHUB_NAMESPACE='$DOCKERHUB_USERNAME' XA_IMAGE_TAG='sha-$DEPLOY_COMMIT' DEPLOY_COMMIT='$DEPLOY_COMMIT' XA_DATABASE_MODE='$XA_DATABASE_MODE' bash -s" \
+            "DOCKERHUB_NAMESPACE='$DOCKERHUB_USERNAME' PILOT_IMAGE_TAG='sha-$DEPLOY_COMMIT' DEPLOY_COMMIT='$DEPLOY_COMMIT' PILOT_DATABASE_MODE='$PILOT_DATABASE_MODE' bash -s" \
             < deploy/deploy-release.sh

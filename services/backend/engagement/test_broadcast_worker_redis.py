@@ -51,10 +51,10 @@ class BroadcastWorkerRedisTests(TransactionTestCase):
     def test_worker_recovers_birthday_wakeup_only_in_its_store(self):
         first, second = resolve_store(), xinan_store()
         tokens = [self.seed_birthday(store) for store in (first, second)]
-        logs = Path(self.enterContext(TemporaryDirectory(prefix='xa-birthday-worker-')))
+        logs = Path(self.enterContext(TemporaryDirectory(prefix='pilot-birthday-worker-')))
         worker_args = ['worker', '-P', 'solo', '-l', 'INFO', '--without-mingle', '--without-gossip', '--without-heartbeat']
         failure_log = logs / 'failure.log'
-        failure_env = {**os.environ, 'XA_BIRTHDAY_TEST_MISSING_CHANNEL_LAYER': '1'}
+        failure_env = {**os.environ, 'PILOT_BIRTHDAY_TEST_MISSING_CHANNEL_LAYER': '1'}
         with _celery_process(worker_args, env=failure_env, log=failure_log) as failing_worker:
             for store in (first, second):
                 self.assertEqual(self.submit(publish_birthdays, store, 'birthday-failure'), 1)
@@ -77,7 +77,7 @@ class BroadcastWorkerRedisTests(TransactionTestCase):
 
         # Leave automatic retries on the first queue, so this run proves that
         # the store-specific outbox scan itself can recover the pending row.
-        recovered_env = {**os.environ, 'XA_BIRTHDAY_TEST_MISSING_CHANNEL_LAYER': '0'}
+        recovered_env = {**os.environ, 'PILOT_BIRTHDAY_TEST_MISSING_CHANNEL_LAYER': '0'}
         with _celery_process(worker_args, env=recovered_env, log=logs / 'recovery.log') as recovery_worker:
             async def observe_recovery():
                 async with AsyncExitStack() as sockets:

@@ -11,12 +11,17 @@ from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
-from orders.models import OrderProvider
+from orders.models import Order, OrderParticipationSegment, OrderProvider
+from orders.segment_settlement_plan import build_segment_settlement_plan
+from wallet.models import Transaction
 from orders.tests import test_release_flow as flow
 from orders.tests.factories import make_provider
 
 
-@override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
+@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+                   SEGMENT_STANDARD_TRANSFER_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
+                   SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
+                   ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
 class TransferResponseLossHTTPTest(LiveServerTestCase):
@@ -30,7 +35,7 @@ class TransferResponseLossHTTPTest(LiveServerTestCase):
         if not node:
             self.skipTest('Node runtime required')
         self.client = APIClient()
-        incoming = make_provider(display_name='隔离转入陪玩')
+        incoming = make_provider(display_name='隔离转入陪玩', deposit_paid=40000)
         self.accounts[incoming.pk] = get_or_create_account_for_legacy_user(incoming)
         incoming.escort_profile.account = self.accounts[incoming.pk]
         incoming.escort_profile.save(update_fields=['account'])
@@ -59,4 +64,16 @@ class TransferResponseLossHTTPTest(LiveServerTestCase):
         old = OrderProvider.objects.get(order_id=order_id, provider_account=self.accounts[self.provider.pk])
         new = OrderProvider.objects.get(order_id=order_id, provider_account=self.accounts[incoming.pk])
         self.assertIsNotNone(old.released_at)
-        self.assertEqual((old.provider_income, new.provider_income), (3200, 4800))
+        self.assertIsNone(new.released_at)
+        # 逐段订单由原价份额和分段快照核算，接手人确认入队后查两段应得。
+        segment = OrderParticipationSegment.objects.get(
+            attribution__order_id=order_id, provider_account=new.provider_account, released_at__isnull=True)
+        self.login(incoming)
+        self.ok(self.client.post(f'/api/orders/orders/{order_id}/participation-start/',
+                                 {'segment_id': segment.pk, 'entry_image': flow.screenshot()}, format='multipart'))
+        plan = build_segment_settlement_plan(Order.objects.get(pk=order_id))
+        self.assertCountEqual(
+            [(part.account_id, part.basis, part.income) for part in plan.segments],
+            [(old.provider_account_id, 4000, 3200), (new.provider_account_id, 6000, 4800)],
+        )
+        self.assertFalse(Transaction.objects.filter(order_id=order_id, tx_type='INCOME').exists())

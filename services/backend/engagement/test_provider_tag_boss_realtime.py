@@ -15,7 +15,7 @@ from engagement.models import KookPointsConfig, MemberTag, RewardClaim, RewardIt
 from orders.tests.factories import make_console_user, make_provider, make_user
 
 
-@skipUnless(os.environ.get('XA_TAG_NATIVE_REALTIME') == '1', 'Optional TAG moderation display scenario')
+@skipUnless(os.environ.get('PILOT_TAG_NATIVE_REALTIME') == '1', 'Optional TAG moderation display scenario')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class ProviderTagBossRealtimeTest(LiveServerTestCase):
     def test_four_tags_fall_back_across_open_boss_and_provider_pages(self):
@@ -69,7 +69,7 @@ class ProviderTagBossRealtimeTest(LiveServerTestCase):
         self.assertEqual(titles(), ['标签丙','标签乙','标签甲'])
 
     def test_open_list_and_detail_follow_review_suspend_and_revision(self):
-        media = TemporaryDirectory(prefix='xa-tag-native-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-tag-native-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         provider, boss = make_provider(display_name='标签陪玩', is_verified=True), make_user()
         staff = make_console_user(['engagement:fulfill'])

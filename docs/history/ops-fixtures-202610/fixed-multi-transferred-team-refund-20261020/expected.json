@@ -1,7 +1,7 @@
 {
   "result": "PASS",
   "prepared_only": true,
-  "money_unit": "10 raw = 1 XA coin",
+  "money_unit": "10 raw = 1 store coin",
   "main_order": {
     "amount": 10000,
     "fixed_total": 1001,

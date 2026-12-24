@@ -72,23 +72,23 @@ class PaidCatalogIsolationTest(TestCase):
             })
         sl, xa = resolve_store(), xinan_store()
         sl_client, sl_service, sl_wallet = self.seed(sl, 'sl.esports.club', 28800, '声浪测试版：只记两次沙保')
-        xa_client, xa_service, xa_wallet = self.seed(xa, 'xa.esports.club', 10800, '兴安测试旧版：两次沙保和三次大保险')
-        self.assertEqual(sl_service, xa_service)
+        xinan_client, xinan_service, xinan_wallet = self.seed(xa, 'xa.esports.club', 10800, '兴安测试旧版：两次沙保和三次大保险')
+        self.assertEqual(sl_service, xinan_service)
         sl_old = self.buy(sl_client, sl_service, 'test-paid-in-both-stores')
-        xa_old = self.buy(xa_client, xa_service, 'test-paid-in-both-stores')
+        xinan_old = self.buy(xinan_client, xinan_service, 'test-paid-in-both-stores')
 
         with store_context(xa):
-            ServiceItem.objects.filter(pk=xa_service).update(price=11800, rules='兴安测试新版：两次沙保和四次大保险')
-        xa_new = self.buy(xa_client, xa_service, 'test-paid-xa-new')
+            ServiceItem.objects.filter(pk=xinan_service).update(price=11800, rules='兴安测试新版：两次沙保和四次大保险')
+        xinan_new = self.buy(xinan_client, xinan_service, 'test-paid-xinan-new')
 
         self.check_paid(sl, sl_client, sl_old, 28800, '声浪测试版：只记两次沙保')
-        self.check_paid(xa, xa_client, xa_old, 10800, '兴安测试旧版：两次沙保和三次大保险')
-        self.check_paid(xa, xa_client, xa_new, 11800, '兴安测试新版：两次沙保和四次大保险')
+        self.check_paid(xa, xinan_client, xinan_old, 10800, '兴安测试旧版：两次沙保和三次大保险')
+        self.check_paid(xa, xinan_client, xinan_new, 11800, '兴安测试新版：两次沙保和四次大保险')
         with store_context(sl):
             item = ServiceItem.objects.get(pk=sl_service)
             self.assertEqual((item.price, item.rules), (28800, '声浪测试版：只记两次沙保'))
             self.assertEqual(Wallet.objects.get(pk=sl_wallet).balance, 21200)
             self.assertEqual(Order.objects.count(), 1)
         with store_context(xa):
-            self.assertEqual(Wallet.objects.get(pk=xa_wallet).balance, 27400)
+            self.assertEqual(Wallet.objects.get(pk=xinan_wallet).balance, 27400)
             self.assertEqual(Order.objects.count(), 2)

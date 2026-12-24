@@ -61,7 +61,7 @@ class OrderTrafficTest(APITestCase):
         return self.client.post('/api/orders/create/', {'service_id': self.service.pk, 'expected_amount': 1000,
             'game_region': '微信', 'game_nickname': '老板', 'client_request_id': ident, 'dispatch_mode': mode}, format='json')
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '限流测试与付款资金批次夹具交互（多账号/多笔下单资金匹配）属正式契约深水区（18-盘点 下单资金/限流待联调）；最终联调启用')
     def test_rate_limit_returns_wait_and_never_charges_blocked_request(self):
         self.assertEqual(self.create('a').data['code'], 0)
@@ -76,7 +76,7 @@ class OrderTrafficTest(APITestCase):
         # 取消不受下单流量闸门影响。
         self.assertEqual(self.client.post(f'/api/orders/orders/{Order.objects.first().pk}/cancel/').data['code'], 0)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '限流测试与付款资金批次夹具交互（多账号/多笔下单资金匹配）属正式契约深水区（18-盘点 下单资金/限流待联调）；最终联调启用')
     def test_different_accounts_same_ip_have_independent_quota_and_quote_is_independent(self):
         self.create('a'); self.create('b')

@@ -52,7 +52,7 @@ class ChatImageUploadHTTPTest(LiveServerTestCase):
             except HTTPError as error:
                 return error.code, json.loads(error.read().decode() or '{}')
 
-        with TemporaryDirectory(prefix='xa-chat-image-') as media_root, override_settings(MEDIA_ROOT=media_root):
+        with TemporaryDirectory(prefix='pilot-chat-image-') as media_root, override_settings(MEDIA_ROOT=media_root):
             status, result = send_image(broken_png_crc())
             self.assertEqual(status, 400, result)
             self.assertEqual(result['code'], 400)

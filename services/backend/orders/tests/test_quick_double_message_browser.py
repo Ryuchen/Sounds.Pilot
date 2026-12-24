@@ -14,7 +14,7 @@ from orders.models import Order
 from wallet.models import ProviderReport, Transaction
 
 
-@skipUnless(os.environ.get('XA_QUICK_DOUBLE_BROWSER') == '1', 'Requires isolated H5 build and database')
+@skipUnless(os.environ.get('PILOT_QUICK_DOUBLE_BROWSER') == '1', 'Requires isolated H5 build and database')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True)

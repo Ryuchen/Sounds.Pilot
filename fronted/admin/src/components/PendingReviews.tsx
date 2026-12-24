@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router"
-import { getStoreSlug, useSession } from "@xa/shared"
+import { getStoreSlug, useSession } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { MutationDialog } from "@/components/business"
 import {
@@ -21,10 +21,10 @@ export default function PendingReviews() {
   useEffect(() => {
     const update = () => setItems(pendingReviews())
     update()
-    window.addEventListener("xa:admin-reviews", update)
+    window.addEventListener("pilot:admin-reviews", update)
     window.addEventListener("storage", update)
     return () => {
-      window.removeEventListener("xa:admin-reviews", update)
+      window.removeEventListener("pilot:admin-reviews", update)
       window.removeEventListener("storage", update)
     }
   }, [revision])

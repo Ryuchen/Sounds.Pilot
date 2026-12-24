@@ -36,8 +36,8 @@ def unused_port():
 class ReservationExpiryRedisNetworkTest(TransactionTestCase):
     def test_expiration_updates_three_roles_and_workbench(self):
         node = shutil.which('node')
-        database = os.environ.get('XA_ASGI_NETWORK_TEST_DB')
-        if os.environ.get('XA_ASGI_REDIS_NETWORK') != '1' or not node or not database or connection.settings_dict['NAME'] != database:
+        database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
+        if os.environ.get('PILOT_ASGI_REDIS_NETWORK') != '1' or not node or not database or connection.settings_dict['NAME'] != database:
             self.skipTest('requires explicitly isolated ASGI database and Redis network opt-in')
         boss, provider, unrelated = make_user(), make_provider(), make_user()
         staff = make_console_user(['dashboard:view', 'order:view'])
@@ -71,13 +71,13 @@ class ReservationExpiryRedisNetworkTest(TransactionTestCase):
         while len(ports) < 3:
             ports.add(unused_port())
         redis_port, http_port, socket_port = ports
-        password, prefix = secrets.token_hex(16), 'xa_asgi_test_' + secrets.token_hex(8)
-        container_name = 'xa-reservation-expiry-' + secrets.token_hex(6)
-        docker = ['wsl.exe', '-d', 'XA-Ubuntu-24.04', '-u', 'root', '--', 'docker']
+        password, prefix = secrets.token_hex(16), 'pilot_asgi_test_' + secrets.token_hex(8)
+        container_name = 'pilot-reservation-expiry-' + secrets.token_hex(6)
+        docker = ['wsl.exe', '-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--', 'docker']
         repo = Path(settings.BASE_DIR).parent.parent
         env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'config.asgi_redis_network_test_settings',
-               'XA_ASGI_TEST_REDIS_URL': f'redis://:{password}@127.0.0.1:{redis_port}/0',
-               'XA_ASGI_TEST_REDIS_PREFIX': prefix, 'WECHAT_APPID': '', 'WECHAT_SECRET': '',
+               'PILOT_ASGI_TEST_REDIS_URL': f'redis://:{password}@127.0.0.1:{redis_port}/0',
+               'PILOT_ASGI_TEST_REDIS_PREFIX': prefix, 'WECHAT_APPID': '', 'WECHAT_SECRET': '',
                'KOOK_ENABLED': 'false', 'WECOM_DISPATCH_ENABLED': 'false'}
         processes = []
         redis_client = redis.Redis(host='127.0.0.1', port=redis_port, password=password, socket_timeout=.2)

@@ -51,7 +51,7 @@ class ClosureObligationReadinessTests(TestCase):
         fields = {
             'username': username or f'closure-obligation-{self.sequence}',
             'account_type': kind,
-            'account_no': f'XA9{self.sequence:07d}' if pk is None else f'XA{pk}',
+            'account_no': f'PILOT9{self.sequence:07d}' if pk is None else f'PILOT{pk}',
             'nickname': '隔离测试账号',
         }
         if pk is not None:

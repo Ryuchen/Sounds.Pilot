@@ -1,5 +1,5 @@
-import { ORDER_PAYMENTS, ORDER_STATES, orderStatusText, paymentStatusText, type OrderStatus, type PaymentStatus } from "@xa/shared"
-import { Label } from "@xa/shared/ui"
+import { ORDER_PAYMENTS, ORDER_STATES, orderStatusText, paymentStatusText, type OrderStatus, type PaymentStatus } from "@pilot/shared"
+import { Label } from "@pilot/shared/ui"
 import { AdminFilters } from "@/components/AdminFilters"
 import { Field, type Row } from "@/components/business"
 import { Button } from "@/components/ui/button"

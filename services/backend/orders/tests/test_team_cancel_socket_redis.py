@@ -13,7 +13,7 @@ from config.asgi import application
 from orders.tests import test_team_invitation_detail
 
 
-REDIS_URL = os.environ.get('XA_TEAM_CANCEL_REDIS_URL', '')
+REDIS_URL = os.environ.get('PILOT_TEAM_CANCEL_REDIS_URL', '')
 
 
 @skipUnless(REDIS_URL, 'Requires an isolated Redis channel layer')
@@ -21,7 +21,7 @@ REDIS_URL = os.environ.get('XA_TEAM_CANCEL_REDIS_URL', '')
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False, CHANNEL_LAYERS={'default': {
                        'BACKEND': 'channels_redis.core.RedisChannelLayer',
-                       'CONFIG': {'hosts': [REDIS_URL], 'prefix': 'xa_team_cancel_integration'},
+                       'CONFIG': {'hosts': [REDIS_URL], 'prefix': 'pilot_team_cancel_integration'},
                    }})
 class TeamCancelSocketRedisTest(APITransactionTestCase):
     setUp = test_team_invitation_detail.TeamInvitationDetailTest.setUp

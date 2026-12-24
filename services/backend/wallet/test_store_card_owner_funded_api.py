@@ -64,7 +64,7 @@ class StoreCardOwnerFundedApiTest(StoreCardIssuanceFixtures, TransactionTestCase
         sale, card, owner = self.funded_card(self.store)
         opening = [('OPENING', OPENING_FEN)]
         with store_context(self.store):
-            renewal = self.seed_renewal(sale, card, 'XA-OWNER-CASH-RENEWAL', 14_333)
+            renewal = self.seed_renewal(sale, card, 'PILOT-OWNER-CASH-RENEWAL', 14_333)
         self.assert_detail(owner, card, balance=3_500_000, received=350_000, payments=opening)
         with store_context(self.store):
             self.credit(renewal, 'owner-cash-renewal')
@@ -82,7 +82,7 @@ class StoreCardOwnerFundedApiTest(StoreCardIssuanceFixtures, TransactionTestCase
         with store_context(self.store):
             StoreCardReceipt.objects.create(
                 card=card, kind='RENEWAL', paid_fen=300, operator=sale.clerk,
-                trade_no='XA-OWNER-CASH-LEGACY', receipt_key=receipt_key('XA-OWNER-CASH-LEGACY'),
+                trade_no='PILOT-OWNER-CASH-LEGACY', receipt_key=receipt_key('PILOT-OWNER-CASH-LEGACY'),
             )
         self.assert_detail(owner, card, balance=3_643_330, received=None, payments=both + [('RENEWAL', None)])
 
@@ -93,7 +93,7 @@ class StoreCardOwnerFundedApiTest(StoreCardIssuanceFixtures, TransactionTestCase
         self.assertEqual((left_sale.boss.pk, left.pk, left_sale.entry.trade_no),
                          (right_sale.boss.pk, right.pk, right_sale.entry.trade_no))
         with store_context(other):
-            renewal = self.seed_renewal(right_sale, right, 'XA-OWNER-CASH-RIGHT-RENEWAL', 12_000)
+            renewal = self.seed_renewal(right_sale, right, 'PILOT-OWNER-CASH-RIGHT-RENEWAL', 12_000)
             self.credit(renewal, 'owner-cash-right-renewal')
         opening = [('OPENING', OPENING_FEN)]
         self.assert_detail(left_owner, left, balance=3_500_000, received=350_000, payments=opening)
@@ -122,9 +122,9 @@ class StoreCardOwnerFundedApiTest(StoreCardIssuanceFixtures, TransactionTestCase
     def test_own_original_cash_remains_readable_through_reversal(self):
         sale, card, owner = self.funded_card(self.store)
         with store_context(self.store):
-            renewal = self.seed_renewal(sale, card, 'XA-OWNER-CASH-BEFORE-REVERSAL', 14_333)
+            renewal = self.seed_renewal(sale, card, 'PILOT-OWNER-CASH-BEFORE-REVERSAL', 14_333)
             self.credit(renewal, 'owner-cash-before-reversal')
-            reversal = self.record_reversal(sale, 'XA-OWNER-CASH-FULL-REVERSAL')
+            reversal = self.record_reversal(sale, 'PILOT-OWNER-CASH-FULL-REVERSAL')
         payments = [('OPENING', OPENING_FEN), ('RENEWAL', 14_333)]
         self.assert_detail(owner, card, balance=3_643_330, received=364_333, payments=payments)
         with store_context(self.store):
@@ -142,7 +142,7 @@ class StoreCardOwnerFundedApiTest(StoreCardIssuanceFixtures, TransactionTestCase
         with self.settings(WALLET_BOOK_WRITE_GATE_ENABLED=True):
             with store_context(self.store):
                 self.assertTrue(pause_wallet_writes('owner-cash-wallet-pause'))
-                renewal = self.seed_renewal(sale, card, 'XA-OWNER-CASH-PAUSED-RENEWAL', 14_333)
+                renewal = self.seed_renewal(sale, card, 'PILOT-OWNER-CASH-PAUSED-RENEWAL', 14_333)
             fields = {'trade_no': renewal.entry.trade_no, 'receipt_version': renewal.proof.version,
                       'policy_version': 1, 'client_request_id': 'owner-cash-paused-renewal'}
             blocked = staff.post(POST, fields, format='json')

@@ -32,7 +32,7 @@ from stores.media import media_root, store_slug, with_store_query
 from .media_access import reader_for
 from common.api_envelope import error_from_status
 
-SALT = 'xa.private-media.v1'
+SALT = 'pilot.private-media.v1'
 MAX_AGE = 15 * 60
 PRIVATE_FIELDS = {
     'users.voicerecording': ('audio',),

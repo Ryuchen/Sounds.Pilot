@@ -12,7 +12,7 @@ import {
   type DomNode,
 } from "../../shared/tests/dom-fixture.ts"
 
-const lotteryMotionKey = "xa:boss:web:lottery-simple-motion"
+const lotteryMotionKey = "pilot:boss:web:lottery-simple-motion"
 
 interface MediaState {
   matches: boolean
@@ -58,14 +58,14 @@ async function runNextAnimationTimer() {
 const fixture = await createDomFixture({
   storage: true,
   location: {
-    hostname: "sl.xa.localhost",
-    host: "sl.xa.localhost",
-    origin: "http://sl.xa.localhost",
+    hostname: "sl.pilot.localhost",
+    host: "sl.pilot.localhost",
+    origin: "http://sl.pilot.localhost",
     port: "",
     pathname: "/boss/",
     search: "",
     hash: "#/lottery",
-    href: "http://sl.xa.localhost/boss/#/lottery",
+    href: "http://sl.pilot.localhost/boss/#/lottery",
   },
   globals: {
     history: { state: null, replaceState() {} },
@@ -151,11 +151,11 @@ const server = await createServer({
   logLevel: "silent",
   plugins: [uiWrapperStubPlugin],
   resolve: { alias: { "@": resolve(rootDir, "src") } },
-  ssr: { noExternal: ["@xa/shared", "react-router"] },
+  ssr: { noExternal: ["@pilot/shared", "react-router"] },
   server: { middlewareMode: true, watch: { ignored: ["**/*"] } },
 })
 
-const { StoreGate, clearSession, persistSession } = await server.ssrLoadModule("@xa/shared")
+const { StoreGate, clearSession, persistSession } = await server.ssrLoadModule("@pilot/shared")
 const { MemoryRouter } = await server.ssrLoadModule("react-router")
 const communityModule = await server.ssrLoadModule("/src/business/community.tsx")
 const { LotteryPage } = communityModule
@@ -561,7 +561,7 @@ test("LotteryPage preserves receipt recovery flow for pending lottery intent", a
     },
   })
 
-  const intentKey = "xa:store:shenglang:xa:boss:web:intent:101:lottery"
+  const intentKey = "pilot:store:shenglang:pilot:boss:web:intent:101:lottery"
   fixture.localStorage?.setItem(
     intentKey,
     JSON.stringify({

@@ -11,6 +11,7 @@ from orders.models import Order, OrderSegmentSettlementManifest
 from orders.points_funding_evidence import verify_order_funding
 from orders.service_funding_plan import plan_verified_ordinary_order
 from orders.tests import test_segment_settlement_credit as segment_fixture
+from orders.tests.test_release_flow import settlement_time
 from stores.context import store_context
 from stores.db import transaction
 from stores.models import Store
@@ -246,7 +247,8 @@ class OrdinaryTransferPlatformFundingTest(TestCase):
                 with store_context(self.first):
                     self.assertEqual(fixture.settle(order), [])
                     self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
-        with store_context(self.first):
+        # 延续 mature() 选定的观察时间，避免结算后的核验退回到回执之前。
+        with store_context(self.first), settlement_time(fixture.settlement_time):
             self.assertCountEqual(fixture.settle(order), [fixture.provider.pk, replacement.pk])
             order.refresh_from_db()
             self.assertEqual((order.provider_income, order.shop_income, order.settlement_store_funding), (10000, 0, 1000))

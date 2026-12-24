@@ -1,8 +1,8 @@
-import { coinText } from "@xa/shared"
+import { coinText } from "@pilot/shared"
 import { Award, ChevronRight, ReceiptText, Sparkles, Trophy } from "lucide-react"
 import { Link } from "react-router"
 import { Badge } from "@/components/ui/badge"
-import { Progress } from "@xa/shared/ui"
+import { Progress } from "@pilot/shared/ui"
 import { api, BackLink, money, rows, State, Title, useLoad } from "../ui"
 
 export function AchievementsPage() {

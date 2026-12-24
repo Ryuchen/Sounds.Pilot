@@ -1,5 +1,4 @@
 """Verify the assigned payee on a card order after pre-start replacement."""
-from django.conf import settings
 from django.core import signing
 
 from club_accounts.models import ClubAccount
@@ -85,7 +84,7 @@ def discounted_handoff_income(order, commands, assignments, plan):
     if (len(commands) != 1 or len(assignments) != 1 or order.prestart_handoffs.exists()
             or order.transfer_limit_seats.exists() or order.status_logs.filter(action=OrderStatusLog.Action.TRANSFER).exists()):
         raise IllegalTransitionError('折扣店存卡仅支持服务前一次合法改派')
-    if (order.funding_terms is not None or settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED
+    if (order.funding_terms is not None
             or order.funding_allocations.exists() or order.refund_records.exists() or order.transactions.exists()
             or order.consumption_confirmed_at or has_paid_addons(order)
             or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
@@ -115,8 +114,11 @@ def discounted_handoff_income(order, commands, assignments, plan):
     return income, payment
 
 
-def verified_card_service_assignment(order, payment, assignments):
-    """Caller holds the tenant order and money locks as well as assignment rows."""
+def verified_card_service_assignment(order, payment, assignments, *, lock=True):
+    """Writers hold the tenant order, money and assignment locks. Reports only read."""
+    def rows(query):
+        return query.select_for_update() if lock else query
+
     transfers = order.status_logs.filter(action=OrderStatusLog.Action.TRANSFER)
     if (len(assignments) == 1 and not assignments[0].released_at and not transfers.exists()
             and not order.prestart_handoffs.exists() and not order.transfer_limit_seats.exists()):
@@ -125,14 +127,14 @@ def verified_card_service_assignment(order, payment, assignments):
     error = '店存卡服务前改派原分账待核对'
     if not order.in_service_at:
         raise SettlementError(error)
-    handoffs = list(order.prestart_handoffs.select_for_update().order_by('pk')[:3])
-    logs = list(transfers.select_for_update().order_by('pk')[:3])
-    seats = list(order.transfer_limit_seats.select_for_update().order_by('slot')[:2])
+    handoffs = list(rows(order.prestart_handoffs).order_by('pk')[:3])
+    logs = list(rows(transfers).order_by('pk')[:3])
+    seats = list(rows(order.transfer_limit_seats).order_by('slot')[:2])
     discounted = order.amount != order.original_amount
     if not 1 <= len(handoffs) <= (1 if discounted else 2) or len(logs) != len(handoffs) or len(seats) != 1:
         raise SettlementError(error)
     seat = seats[0]
-    events = list(seat.events.select_for_update().order_by('sequence'))
+    events = list(rows(seat.events).order_by('sequence'))
     by_account = {row.provider_account_id: row for row in assignments}
     initial = by_account.get(seat.initial_account_id)
     current = by_account.get(seat.current_account_id)
@@ -144,8 +146,9 @@ def verified_card_service_assignment(order, payment, assignments):
                 != (initial.provider_id, initial.provider_account_id)
             or (current.provider_id, current.provider_account_id) != (order.provider_id, order.provider_account_id)
             or current.released_at or not current.provider_business_cycle
-            or not ClubAccount.objects.filter(pk=current.provider_account_id, account_type=ClubAccount.AccountType.PROVIDER,
-                                             business_cycle=current.provider_business_cycle).exists()):
+            or (lock and not ClubAccount.objects.filter(
+                pk=current.provider_account_id, account_type=ClubAccount.AccountType.PROVIDER,
+                business_cycle=current.provider_business_cycle).exists())):
         raise SettlementError(error)
 
     account_id = seat.initial_account_id
@@ -169,7 +172,7 @@ def verified_card_service_assignment(order, payment, assignments):
                 or any(handoff.old_snapshot.get(key) != value for key, value in prior.items())
                 or not _share_matches(handoff.new_snapshot, by_account.get(next_account),
                                       order.amount, order.original_amount)
-                or (discounted and any('provider_business_cycle' not in snapshot
+                or ((discounted or not lock) and any('provider_business_cycle' not in snapshot
                                       for snapshot in (handoff.old_snapshot, handoff.new_snapshot)))):
             raise SettlementError(error)
         prior = {key: handoff.new_snapshot.get(key) for key in current_share}

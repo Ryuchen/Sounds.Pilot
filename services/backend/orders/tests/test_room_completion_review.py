@@ -139,7 +139,7 @@ class RoomCompletionReviewTests(APITestCase):
         transition(order.pk, Order.Status.IN_SERVICE)
         path = f'/api/orders/orders/{order.pk}/complete/'
         request_path = f'/api/orders/orders/{order.pk}/room/completion-requests/'
-        with TemporaryDirectory(prefix='xa-room-evidence-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-evidence-') as media, override_settings(MEDIA_ROOT=media):
             self.assertEqual(self.provider_client.post(request_path, self.payload, format='json').status_code, 409)
             result = self.provider_client.post(path, {'completion_image': screenshot()}, format='multipart')
             self.assertEqual(result.data['code'], 0, result.data)

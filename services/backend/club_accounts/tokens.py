@@ -11,7 +11,7 @@ ACCOUNT_TOKEN_KIND = 'club_account'
 
 
 def _sms_phone_proof(phone):
-    return salted_hmac('xa.account.sms-login.phone.v1', phone, algorithm='sha256').hexdigest()
+    return salted_hmac('pilot.account.sms-login.phone.v1', phone, algorithm='sha256').hexdigest()
 
 
 def account_for_claims(claims):

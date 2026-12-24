@@ -20,12 +20,12 @@ from site_messages.models import Message
 from wallet.models import Transaction, Wallet
 
 
-@skipUnless(os.environ.get('XA_ORDER_TIMEOUT_WORKER_TEST') == '1', 'Requires isolated Redis and a real worker')
+@skipUnless(os.environ.get('PILOT_ORDER_TIMEOUT_WORKER_TEST') == '1', 'Requires isolated Redis and a real worker')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
 class RejectTimeoutWorkerNetworkTest(APITransactionTestCase):
     def test_rejected_staff_order_expires_and_refunds_once(self):
-        database = os.environ.get('XA_ASGI_NETWORK_TEST_DB')
+        database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if not database or connection.settings_dict['NAME'] != database:
             self.fail('An explicitly isolated SQLite database is required')
         boss, provider, staff, partner = make_user(), make_provider(), make_console_user(['dashboard:view', 'order:view', 'order:dispatch']), make_provider()

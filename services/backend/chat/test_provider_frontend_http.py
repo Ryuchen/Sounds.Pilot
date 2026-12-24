@@ -23,7 +23,7 @@ from stores.context import resolve_store, store_context
 class ProviderChatFrontendHTTPTest(LiveServerTestCase):
     def test_provider_order_context_reaches_staff(self):
         self.enterContext(store_context(resolve_store()))
-        media = tempfile.TemporaryDirectory(prefix='xa-provider-order-chat-')
+        media = tempfile.TemporaryDirectory(prefix='pilot-provider-order-chat-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, provider, staff = make_user(), make_provider(deposit_mode='EARNINGS'), make_console_user(['chat:view', 'chat:reply', 'order:view'])
@@ -134,7 +134,7 @@ class ProviderChatFrontendHTTPTest(LiveServerTestCase):
         self.assertEqual(ChatMessage.objects.filter(session_id=session_id, content='网络中断后重试').count(), 1)
         self.assertEqual(ChatSession.objects.get(pk=session_id).unread_user, 0)
         self.assertEqual(client.get('/api/chat/unread/').data['data']['unread'], 0)
-        with tempfile.TemporaryDirectory(prefix='xa-provider-chat-images-') as media_root, override_settings(MEDIA_ROOT=media_root):
+        with tempfile.TemporaryDirectory(prefix='pilot-provider-chat-images-') as media_root, override_settings(MEDIA_ROOT=media_root):
             broken_file = SimpleUploadedFile('corrupt.png', broken_png_crc(), content_type='image/png')
             refusal = client.post('/api/chat/send/', {'content': '排班截图，麻烦核对', 'image': broken_file}, format='multipart').data
             self.assertEqual(refusal['code'], 400)

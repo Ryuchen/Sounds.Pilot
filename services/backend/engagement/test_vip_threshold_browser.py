@@ -15,7 +15,7 @@ from engagement.services import config
 from orders.tests.factories import make_boss_type, make_console_user, make_order, make_user
 
 
-@skipUnless(os.environ.get('XA_VIP_THRESHOLD_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_VIP_THRESHOLD_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 class VipThresholdBrowserTest(LiveServerTestCase):
     def test_admin_configures_coupon_terms(self):
         high = VipTier.objects.create(level=2, boss_type=make_boss_type(name='核对高级'),

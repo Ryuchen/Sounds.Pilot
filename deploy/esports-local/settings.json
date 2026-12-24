@@ -1,11 +1,11 @@
 {
-  "distribution": "XA-Ubuntu-24.04",
-  "project": "xa-esports-local",
+  "distribution": "PILOT-Ubuntu-24.04",
+  "project": "pilot-esports-local",
   "backendPort": 18106,
   "services": ["boss", "provider", "admin", "gateway"],
   "dependencies": [
-    {"name": "xa-local-validation-db-1", "image": "mysql:8.0", "project": "xa-local-validation", "service": "db", "containerPort": "3306/tcp", "hostPort": "13306"},
-    {"name": "xa-fronted-acceptance-redis", "image": "redis:alpine", "containerPort": "6379/tcp", "hostPort": "26379"}
+    {"name": "pilot-local-validation-db-1", "image": "mysql:8.0", "project": "pilot-local-validation", "service": "db", "containerPort": "3306/tcp", "hostPort": "13306"},
+    {"name": "pilot-fronted-acceptance-redis", "image": "redis:alpine", "containerPort": "6379/tcp", "hostPort": "26379"}
   ],
   "domains": ["esports.club", "sl.esports.club", "xa.esports.club", "admin.esports.club"],
   "entries": [

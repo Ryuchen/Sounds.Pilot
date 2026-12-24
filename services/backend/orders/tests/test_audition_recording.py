@@ -92,7 +92,7 @@ class AuditionRecordingTests(APITransactionTestCase):
         self.login(stranger)
         self.assertNotEqual(self.client.get(f"/api/orders/orders/{order['id']}/").data['code'], 0)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪试音抢单池入池与逐人录音确认属正式契约深水区（18-盘点 试音/抢单池待联调）；最终联调启用')
     def test_double_team_each_member_confirms_own_recording(self):
         self.prepare(self.provider)
@@ -476,7 +476,7 @@ class AuditionRecordingTests(APITransactionTestCase):
             type(role).objects.filter(pk=role.pk).update(permissions=allowed)
         self.ok(self.client.post('/api/media/renew/', {'ticket': ticket}, format='json'))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '双陪试音抢单池入池与逐人录音确认属正式契约深水区（18-盘点 试音/抢单池待联调）；最终联调启用')
     def test_existing_confirmed_team_can_supplement_each_own_recording(self):
         applicant_account = self.prepare(self.provider)

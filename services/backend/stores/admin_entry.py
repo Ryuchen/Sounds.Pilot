@@ -13,7 +13,7 @@ from .context import StoreUnavailable, resolve_store, store_context
 from .hosts import CONTROL_DB_READ_ONLY_PATHS, STORE_SLUG, request_store_slug
 
 
-CHALLENGE_SALT = 'xa.neutral-admin.otp.v1'
+CHALLENGE_SALT = 'pilot.neutral-admin.otp.v1'
 LOGIN_PATH = '/api/admin/auth/login'
 PASSWORD_LOGIN_PATH = '/api/admin/auth/password-login'
 INITIAL_OTP_PATH = '/api/admin/auth/initial-otp'
@@ -186,7 +186,7 @@ def neutral_admin_request(request, get_response):
             ticket = data.get('ticket')
             store = None
             if data.get('state'):
-                claim = signing.loads(data['state'], salt='xa.wechat-h5.login.v1', max_age=600)
+                claim = signing.loads(data['state'], salt='pilot.wechat-h5.login.v1', max_age=600)
                 if claim.get('store_slug'):
                     store = _active_store(claim['store_slug'])
             elif ticket:
@@ -198,7 +198,7 @@ def neutral_admin_request(request, get_response):
                     if handoff and handoff.store_slug:
                         store = _active_store(handoff.store_slug)
             elif data.get('bindToken'):
-                claim = signing.loads(data['bindToken'], salt='xa.console.wechat-bind.v1', max_age=900)
+                claim = signing.loads(data['bindToken'], salt='pilot.console.wechat-bind.v1', max_age=900)
                 store = _active_store(claim['store_slug'])
             request.store = store
             with store_context(store):

@@ -138,7 +138,7 @@ class QualificationCouponTests(APITestCase):
         self.assertNotEqual(response.data['code'], 0)
         self.assert_not_consumed()
 
-    @skipUnless(os.environ.get('XA_POINTS_GRAB_RECEIPT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_POINTS_GRAB_RECEIPT_FORMAL') == '1',
                 '抢单收件时钟链须独立最外层事务（18-盘点正式 MySQL 收件时钟待最终联调）；断言保留')
     def test_boss_cancel_refunds_payment_and_keeps_qualification_consumed(self):
         order = self.paid_order()
@@ -165,7 +165,7 @@ class QualificationCouponTests(APITestCase):
         self.wallet.refresh_from_db()
         self.assertEqual(self.wallet.balance, 100000)
 
-    @skipUnless(os.environ.get('XA_GRAB_EXPIRY_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_GRAB_EXPIRY_FORMAL') == '1',
                 '抢单到期取消链仍在接线（18-盘点抢单到期待最终联调）；断言保留')
     def test_timeout_cancel_keeps_qualification_consumed(self):
         from orders.tasks import auto_cancel_pending_order
@@ -184,7 +184,7 @@ class QualificationCouponTests(APITestCase):
             refund_to_customer(order)
         self.assert_consumed(order)
 
-    @skipUnless(os.environ.get('XA_POINTS_GRAB_RECEIPT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_POINTS_GRAB_RECEIPT_FORMAL') == '1',
                 '抢单收件时钟链须独立最外层事务（18-盘点正式 MySQL 收件时钟待最终联调）；断言保留')
     def test_ordinary_discount_coupon_still_returns_after_cancel(self):
         Coupon.objects.filter(pk=self.coupon.pk).update(discount_type='DIRECT', amount=1000)

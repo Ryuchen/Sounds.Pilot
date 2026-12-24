@@ -88,7 +88,7 @@ class CustomerOrderIntegrationTest(APITestCase):
         ClubOperationConfig.objects.get_or_create(pk=1)
         self.client.force_authenticate(self.customer)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '跨端报价定价/完成结算付款来源快照/账号维度券退还属正式契约深水区（18-盘点 跨端资金/券契约待联调）；最终联调启用')
     def test_quote_uses_backend_pricing_without_deducting_wallet(self):
         response = self.client.post('/api/orders/quote/', {
@@ -146,7 +146,7 @@ class MultiProviderVisibilityTest(APITestCase):
         self.assertFalse(response.data['data'][0]['can_operate'])
         self.assertFalse(response.data['data'][0]['can_reject'])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '跨端报价定价/完成结算付款来源快照/账号维度券退还属正式契约深水区（18-盘点 跨端资金/券契约待联调）；最终联调启用')
     def test_primary_completion_settles_both_providers(self):
         customer = make_user()
@@ -184,7 +184,7 @@ class MultiProviderVisibilityTest(APITestCase):
 
 
 class CouponRefundFlowTest(APITestCase):
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '跨端报价定价/完成结算付款来源快照/账号维度券退还属正式契约深水区（18-盘点 跨端资金/券契约待联调）；最终联调启用')
     def test_cancel_returns_used_coupon(self):
         customer = make_user()

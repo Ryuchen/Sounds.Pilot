@@ -178,7 +178,7 @@ class RechargeIdSpaceTest(APITestCase):
         staff.admin_membership.account = staff_account
         staff.admin_membership.save(update_fields=['account'])
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff_account)[0])
-        with TemporaryDirectory(prefix='xa-recharge-identity-') as media_root, override_settings(MEDIA_ROOT=media_root):
+        with TemporaryDirectory(prefix='pilot-recharge-identity-') as media_root, override_settings(MEDIA_ROOT=media_root):
             response = self.client.post('/api/admin/wallets/recharge/', {'account_id': self.account.pk, 'amount': 10000,
                 'trade_no': 'identity-recharge-proof', 'client_request_id': 'identity-recharge-proof',
                 'proof_image': screenshot()}, format='multipart')

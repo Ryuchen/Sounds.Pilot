@@ -93,7 +93,7 @@ class WalletMutationRealtimeTest(WalletFixtures, APITestCase):
         self.finance = APIClient(HTTP_HOST='admin.esports.club')
         self.finance.credentials(HTTP_AUTHORIZATION='Bearer '+issue_tokens(finance, 'SMS', finance.phone)[0])
         SystemConfig.objects.update_or_create(key='withdraw_tax_rate', defaults={'value':'2'})
-        self.media = TemporaryDirectory(prefix='xa-wallet-realtime-')
+        self.media = TemporaryDirectory(prefix='pilot-wallet-realtime-')
         self.addCleanup(self.media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=self.media.name))
         self.layer = RecordingLayer()
@@ -247,7 +247,7 @@ class WalletMutationRealtimeTest(WalletFixtures, APITestCase):
                 self.assertEqual(self.wallet.balance, before + (0 if hours else 2000))
                 self.assertEqual(bool(hold), bool(hours))
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '收入释放精确边界受售后保护窗与逐段结算保护逻辑约束（18-盘点订单售后资金组合）；最终联调启用')
     def test_release_exact_boundary_and_retry_notify_once(self):
         with self.captureOnCommitCallbacks(execute=True):

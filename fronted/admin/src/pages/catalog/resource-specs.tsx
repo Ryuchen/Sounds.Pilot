@@ -1,6 +1,6 @@
-import { COIN_UNIT, coinText, coinUnit, type CoinUnitsPerCoin } from "@xa/shared"
+import { COIN_UNIT, coinText, coinUnit, type CoinUnitsPerCoin } from "@pilot/shared"
 import { Status } from "@/components/business"
-import { amountToXaCoin, formatDateTime, parseRuleCoinAmount } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime, parseRuleCoinAmount } from "@/lib/format"
 import { QualificationScopeSummary } from "./QualificationScopeSummary"
 import {
   activeField,
@@ -112,7 +112,7 @@ export const resourceSpecs: Record<string, ResourceSpec> = {
         label: "目标值",
         render: (row) =>
           row.metric === "amount"
-            ? `${amountToXaCoin(row.target, row.coin_units_per_coin)} ${coinUnit()}`
+            ? `${amountToPilotCoin(row.target, row.coin_units_per_coin)} ${coinUnit()}`
             : `${row.target} 单`,
       },
       { key: "desc", label: "描述" },

@@ -274,7 +274,7 @@ export type PendingFundRequest = {
 };
 
 const fundStoragePrefix = (role: Role, userId: string | number) =>
-  storeStorageKey(`xa:fronted:fund:${role}:${userId}:`);
+  storeStorageKey(`pilot:fronted:fund:${role}:${userId}:`);
 
 function pendingFundRequest(key: string, requestId: string | null, prefix: string, matchesPath: (path: string) => boolean): PendingFundRequest | null {
   if (!key.startsWith(prefix) || !requestId || requestId.trim() !== requestId || requestId.length > 64) return null;

@@ -1,4 +1,4 @@
-name: xa-docker-local
+name: pilot-docker-local
 
 x-mysql: &mysql
   image: mysql:8.0
@@ -11,24 +11,24 @@ x-mysql: &mysql
     retries: 30
 
 x-db-env: &db-env
-  MYSQL_ROOT_PASSWORD: ${XA_DB_ROOT_PASSWORD:?Run deploy/dev.sh Up}
-  XA_DB_PASSWORD: ${XA_DB_PASSWORD:?Run deploy/dev.sh Up}
+  MYSQL_ROOT_PASSWORD: ${PILOT_DB_ROOT_PASSWORD:?Run deploy/dev.sh Up}
+  PILOT_DB_PASSWORD: ${PILOT_DB_PASSWORD:?Run deploy/dev.sh Up}
 
 x-backend: &backend
-  image: xa-docker-local/backend
+  image: pilot-docker-local/backend
   init: true
   working_dir: /app
   volumes:
     - ../../services/backend:/app
-    - ./bin:/opt/xa-dev:ro
+    - ./bin:/opt/pilot-dev:ro
     - media:/app/media
     - static:/app/staticfiles
-    - routing:/var/lib/xa-routing
+    - routing:/var/lib/pilot-routing
   environment: &backend-env
-    PYTHONPATH: /app:/opt/xa-dev
+    PYTHONPATH: /app:/opt/pilot-dev
     DJANGO_SETTINGS_MODULE: config.docker_dev_settings
     DJANGO_DEBUG: "false"
-    DJANGO_ALLOWED_HOSTS: sl.xa.localhost,xa.xa.localhost,admin.xa.localhost
+    DJANGO_ALLOWED_HOSTS: sl.pilot.localhost,xa.pilot.localhost,admin.pilot.localhost
     DJANGO_TRUST_PROXY: "false"
     CORS_ALLOW_ALL_ORIGINS: "false"
     WECHAT_MOCK_LOGIN: "false"
@@ -38,15 +38,15 @@ x-backend: &backend
     REQUIRE_RECHARGE_PROOF: "true"
     WALLET_BOOK_WRITE_GATE_ENABLED: ${WALLET_BOOK_WRITE_GATE_ENABLED:-false}
     WALLET_HUNDREDTHS_API_ENABLED: ${WALLET_HUNDREDTHS_API_ENABLED:-false}
-    DJANGO_SECRET_KEY: ${XA_DJANGO_SECRET:?Run deploy/dev.sh Up}
+    DJANGO_SECRET_KEY: ${PILOT_DJANGO_SECRET:?Run deploy/dev.sh Up}
     MYSQL_HOST: control-db
-    MYSQL_DATABASE: xa_test_docker_control
-    MYSQL_USER: xa_dev
-    MYSQL_PASSWORD: ${XA_DB_PASSWORD:?Run deploy/dev.sh Up}
-    XA_STORE_DATABASES: '{"tenant_shenglang":{"HOST":"store-a-db","NAME":"xa_test_docker_shenglang"},"tenant_xinan":{"HOST":"store-b-db","NAME":"xa_test_docker_xinan"}}'
+    MYSQL_DATABASE: pilot_test_docker_control
+    MYSQL_USER: pilot_dev
+    MYSQL_PASSWORD: ${PILOT_DB_PASSWORD:?Run deploy/dev.sh Up}
+    PILOT_STORE_DATABASES: '{"tenant_shenglang":{"HOST":"store-a-db","NAME":"pilot_test_docker_shenglang"},"tenant_xinan":{"HOST":"store-b-db","NAME":"pilot_test_docker_xinan"}}'
     REDIS_HOST: redis
     DJANGO_CACHE_URL: redis://redis:6379/3
-    STORE_DOMAIN_INDEX_DIR: /var/lib/xa-routing
+    STORE_DOMAIN_INDEX_DIR: /var/lib/pilot-routing
 
 x-node: &node
   image: node:22-bookworm-slim
@@ -64,8 +64,8 @@ x-node: &node
     - ../esports-local/scripts:/opt/esports-local:ro
 
 x-vite: &vite
-  XA_DEV_HOST: 0.0.0.0
-  XA_API_PROXY: http://backend:8000
+  PILOT_DEV_HOST: 0.0.0.0
+  PILOT_API_PROXY: http://backend:8000
 
 x-vite-depends: &vite-depends
   dependencies:
@@ -76,38 +76,38 @@ services:
     <<: *mysql
     environment:
       <<: *db-env
-      MYSQL_DATABASE: xa_test_docker_control
-      XA_DB_SCOPE: control
+      MYSQL_DATABASE: pilot_test_docker_control
+      PILOT_DB_SCOPE: control
     volumes:
       - control_mysql:/var/lib/mysql
-      - ./mysql-init.sh:/docker-entrypoint-initdb.d/10-xa.sh:ro
+      - ./mysql-init.sh:/docker-entrypoint-initdb.d/10-pilot.sh:ro
   store-a-db:
     <<: *mysql
     environment:
       <<: *db-env
-      XA_DB_SCOPE: shenglang
+      PILOT_DB_SCOPE: shenglang
     volumes:
       - shenglang_mysql:/var/lib/mysql
-      - ./mysql-init.sh:/docker-entrypoint-initdb.d/10-xa.sh:ro
+      - ./mysql-init.sh:/docker-entrypoint-initdb.d/10-pilot.sh:ro
   store-b-db:
     <<: *mysql
     environment:
       <<: *db-env
-      XA_DB_SCOPE: xinan
+      PILOT_DB_SCOPE: xinan
     volumes:
       - xinan_mysql:/var/lib/mysql
-      - ./mysql-init.sh:/docker-entrypoint-initdb.d/10-xa.sh:ro
+      - ./mysql-init.sh:/docker-entrypoint-initdb.d/10-pilot.sh:ro
   db:
     <<: *mysql
     profiles: [test]
     environment:
-      MYSQL_ROOT_PASSWORD: ${XA_DB_ROOT_PASSWORD:?Run deploy/dev.sh Up}
-      MYSQL_DATABASE: xa_test_docker_release
-      XA_DB_PASSWORD: ${XA_TEST_PASSWORD:?Run deploy/dev.sh Up}
-      XA_DB_SCOPE: tests
+      MYSQL_ROOT_PASSWORD: ${PILOT_DB_ROOT_PASSWORD:?Run deploy/dev.sh Up}
+      MYSQL_DATABASE: pilot_test_docker_release
+      PILOT_DB_PASSWORD: ${PILOT_TEST_PASSWORD:?Run deploy/dev.sh Up}
+      PILOT_DB_SCOPE: tests
     volumes:
       - test_mysql:/var/lib/mysql
-      - ./mysql-init.sh:/docker-entrypoint-initdb.d/10-xa.sh:ro
+      - ./mysql-init.sh:/docker-entrypoint-initdb.d/10-pilot.sh:ro
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -133,10 +133,10 @@ services:
     build: ../../services/backend
     environment:
       <<: *backend-env
-      XA_SHENGLANG_ADMIN_PASSWORD: ${XA_SHENGLANG_ADMIN_PASSWORD:?Run deploy/dev.sh Up}
-      XA_XINAN_ADMIN_PASSWORD: ${XA_XINAN_ADMIN_PASSWORD:?Run deploy/dev.sh Up}
-      XA_PLATFORM_ADMIN_PASSWORD: ${XA_PLATFORM_ADMIN_PASSWORD:?Run deploy/dev.sh Up}
-    command: ["python", "/opt/xa-dev/provision.py"]
+      PILOT_SHENGLANG_ADMIN_PASSWORD: ${PILOT_SHENGLANG_ADMIN_PASSWORD:?Run deploy/dev.sh Up}
+      PILOT_XINAN_ADMIN_PASSWORD: ${PILOT_XINAN_ADMIN_PASSWORD:?Run deploy/dev.sh Up}
+      PILOT_PLATFORM_ADMIN_PASSWORD: ${PILOT_PLATFORM_ADMIN_PASSWORD:?Run deploy/dev.sh Up}
+    command: ["python", "/opt/pilot-dev/provision.py"]
     depends_on:
       control-db:
         condition: service_healthy
@@ -156,7 +156,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-H", "Host: admin.xa.localhost:18080", "http://127.0.0.1:8000/api/health/"]
+      test: ["CMD", "curl", "-fsS", "-H", "Host: admin.pilot.localhost:18080", "http://127.0.0.1:8000/api/health/"]
       interval: 5s
       timeout: 4s
       retries: 20
@@ -174,7 +174,7 @@ services:
       retries: 4
   beat:
     <<: *backend
-    command: ["celery", "-A", "config", "beat", "-l", "INFO", "--schedule=/var/lib/xa-routing/celerybeat-schedule"]
+    command: ["celery", "-A", "config", "beat", "-l", "INFO", "--schedule=/var/lib/pilot-routing/celerybeat-schedule"]
     depends_on: *provisioned
     restart: unless-stopped
   dependencies:
@@ -184,7 +184,7 @@ services:
     <<: *node
     environment:
       <<: *vite
-      XA_BASE_PATH: /boss/
+      PILOT_BASE_PATH: /boss/
     command: ["sh", "/opt/esports-local/dev-server.sh", "boss", "14101"]
     depends_on: *vite-depends
     restart: unless-stopped
@@ -192,7 +192,7 @@ services:
     <<: *node
     environment:
       <<: *vite
-      XA_BASE_PATH: /player/
+      PILOT_BASE_PATH: /player/
     command: ["sh", "/opt/esports-local/dev-server.sh", "provider", "14102"]
     depends_on: *vite-depends
     restart: unless-stopped
@@ -200,7 +200,7 @@ services:
     <<: *node
     environment:
       <<: *vite
-      XA_ADMIN_ENTRY_HOST: admin.xa.localhost:18080
+      PILOT_ADMIN_ENTRY_HOST: admin.pilot.localhost:18080
     command: ["sh", "/opt/esports-local/dev-server.sh", "admin", "14103"]
     depends_on: *vite-depends
     restart: unless-stopped
@@ -224,7 +224,7 @@ services:
         condition: service_started
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider --header='Host: sl.xa.localhost:18080' http://127.0.0.1/boss/ && wget -q --spider --header='Host: xa.xa.localhost:18080' http://127.0.0.1/player/ && wget -q --spider --header='Host: admin.xa.localhost:18080' http://127.0.0.1/"]
+      test: ["CMD-SHELL", "wget -q --spider --header='Host: sl.pilot.localhost:18080' http://127.0.0.1/boss/ && wget -q --spider --header='Host: xa.pilot.localhost:18080' http://127.0.0.1/player/ && wget -q --spider --header='Host: admin.pilot.localhost:18080' http://127.0.0.1/"]
       interval: 5s
       timeout: 4s
       retries: 25
@@ -236,7 +236,7 @@ services:
     working_dir: /workspace
     shm_size: 1gb
     environment:
-      XA_DOCKER_HMR: "1"
+      PILOT_DOCKER_HMR: "1"
     volumes:
       - ../../package.json:/workspace/package.json:ro
       - ../../pnpm-lock.yaml:/workspace/pnpm-lock.yaml:ro
@@ -251,7 +251,7 @@ services:
       - -c
       - npx --yes pnpm@9.0.0 install --frozen-lockfile --ignore-scripts && node deploy/esports-local/verify-hmr.cjs
   backend-test:
-    image: xa-docker-local/backend-test
+    image: pilot-docker-local/backend-test
     build:
       context: ../../services/backend
       target: local-test
@@ -273,12 +273,12 @@ services:
       - /workspace/services/backend/media
       - /workspace/services/backend/staticfiles
     environment:
-      XA_TEST_MYSQL_HOST: db
-      XA_TEST_MYSQL_PORT: "3306"
-      XA_TEST_MYSQL_USER: xa_test_docker
-      XA_TEST_MYSQL_PASSWORD: ${XA_TEST_PASSWORD:?Run deploy/dev.sh Up}
-      XA_TEST_MYSQL_DATABASE: xa_test_docker_release
-      XA_DOCKER_MYSQL_TESTS: "1"
+      PILOT_TEST_MYSQL_HOST: db
+      PILOT_TEST_MYSQL_PORT: "3306"
+      PILOT_TEST_MYSQL_USER: pilot_test_docker
+      PILOT_TEST_MYSQL_PASSWORD: ${PILOT_TEST_PASSWORD:?Run deploy/dev.sh Up}
+      PILOT_TEST_MYSQL_DATABASE: pilot_test_docker_release
+      PILOT_DOCKER_MYSQL_TESTS: "1"
 
 volumes:
   control_mysql:

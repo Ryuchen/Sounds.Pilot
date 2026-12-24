@@ -1,5 +1,5 @@
-import { HUNDREDTH_COIN_UNIT } from "@xa/shared"
-import { Label } from "@xa/shared/ui"
+import { HUNDREDTH_COIN_UNIT } from "@pilot/shared"
+import { Label } from "@pilot/shared/ui"
 import { useState } from "react"
 import { toast } from "sonner"
 import { request, requestId, reviewedFundRequest } from "@/api/request"

@@ -1,9 +1,9 @@
-import { coinText, orderLifecycle, OrderSource } from "@xa/shared"
+import { coinText, orderLifecycle, OrderSource } from "@pilot/shared"
 import type { Column, Row } from "@/components/business"
 import { Status } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { ChevronRight } from "@/components/ui/icons"
-import { amountToXaCoin, formatDateTime, providerNames } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime, providerNames } from "@/lib/format"
 
 export function buildOrderColumns({
   hasPerm,
@@ -67,7 +67,7 @@ export function buildOrderColumns({
       label: "订单金额",
       render: (row) => (
         <span className="whitespace-nowrap tabular-nums">
-          {amountToXaCoin(row.amount, row.coin_units_per_coin)} {coinText(" 浪花")}
+          {amountToPilotCoin(row.amount, row.coin_units_per_coin)} {coinText(" 浪花")}
         </span>
       ),
     },

@@ -1,11 +1,11 @@
-import { coinText, coinUnit } from "@xa/shared"
+import { coinText, coinUnit } from "@pilot/shared"
 import {
   providerReportPresentation,
   providerReportFocus,
   loadProviderReportPage,
   mutateAndReload,
   uploadProviderReportImages,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Check, CheckCircle2, ChevronDown, FileCheck2, ImagePlus, Plus, Undo2 } from "lucide-react"

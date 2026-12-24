@@ -14,8 +14,8 @@ from stores.db import transaction  # noqa: E402
 from wallet.models import CashDepositTopup, Transaction, Wallet  # noqa: E402
 
 fixtures = (
-    ('shenglang', 'default', 'xa_test_fronted_acceptance_20261104', 34, 'qa-cash-system-eeb7b3ba57c343f39a51c316079029f3'),
-    ('xinan', 'store_b', 'xa_test_store_preview_b_20261104', 12, 'qa-cash-system-a09a56cb068249e5986ef43208ca4e90'),
+    ('shenglang', 'default', 'pilot_test_fronted_acceptance_20261104', 34, 'qa-cash-system-eeb7b3ba57c343f39a51c316079029f3'),
+    ('xinan', 'store_b', 'pilot_test_store_preview_b_20261104', 12, 'qa-cash-system-a09a56cb068249e5986ef43208ca4e90'),
 )
 for slug, alias, database, profile_id, system_username in fixtures:
     config = settings.DATABASES[alias]

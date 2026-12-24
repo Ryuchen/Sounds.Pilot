@@ -1,7 +1,7 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { money, type Row } from "../ui"
 
-export const lotteryMotionKey = "xa:boss:web:lottery-simple-motion"
+export const lotteryMotionKey = "pilot:boss:web:lottery-simple-motion"
 
 export function balanceAwardText(claim: Row) {
   if (claim.kind_snapshot !== "BALANCE") return null

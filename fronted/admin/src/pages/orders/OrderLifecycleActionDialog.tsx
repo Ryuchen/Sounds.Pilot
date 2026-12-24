@@ -1,11 +1,11 @@
-import { coinUnit } from "@xa/shared"
-import { Label } from "@xa/shared/ui"
+import { coinUnit } from "@pilot/shared"
+import { Label } from "@pilot/shared/ui"
 import { useState } from "react"
 import { toast } from "sonner"
 import { request, requestId, reviewedFundRequest } from "@/api/request"
 import { MutationDialog, type Row } from "@/components/business"
 import { Textarea } from "@/components/ui/textarea"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 import { orderCancellationPath, pendingOrderCancellation } from "./order-helpers"
 
 export function OrderAction({
@@ -40,7 +40,7 @@ export function OrderAction({
       title={pendingCancel ? "核对原取消" : title}
       contentClassName="admin-order-action-dialog sm:max-w-md"
       submitVariant={kind === "cancel" ? "destructive" : "default"}
-      description={`${order.entity_no || order.order_no} · ${order.service_name_snapshot} · ${amountToXaCoin(order.amount, order.coin_units_per_coin)} ${coinUnit()}。请核对订单后确认。`}
+      description={`${order.entity_no || order.order_no} · ${order.service_name_snapshot} · ${amountToPilotCoin(order.amount, order.coin_units_per_coin)} ${coinUnit()}。请核对订单后确认。`}
       onClose={onClose}
       disabled={["cancel", "resolve"].includes(kind) && !reason.trim()}
       submitText={pendingCancel ? "核对原请求" : `确认${title}`}

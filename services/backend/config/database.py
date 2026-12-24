@@ -4,15 +4,17 @@ import ssl
 
 from django.core.exceptions import ImproperlyConfigured
 
+from .checks import DEV_INSECURE_DB_PASSWORD, is_development_password
+
 
 def mysql_database(env):
-    mode = env.get('XA_DATABASE_MODE', 'embedded')
+    mode = env.get('PILOT_DATABASE_MODE', 'embedded')
     if mode not in {'embedded', 'managed'}:
-        raise ImproperlyConfigured('XA_DATABASE_MODE 必须为 embedded 或 managed')
+        raise ImproperlyConfigured('PILOT_DATABASE_MODE 必须为 embedded 或 managed')
     host = env.get('MYSQL_HOST', '127.0.0.1')
     user = env.get('MYSQL_USER', 'root')
-    password = env.get('MYSQL_PASSWORD', 'xa_dev_password')
-    name = env.get('MYSQL_DATABASE', 'xa_db')
+    password = env.get('MYSQL_PASSWORD', DEV_INSECURE_DB_PASSWORD)
+    name = env.get('MYSQL_DATABASE', 'pilot_db')
     ca = env.get('MYSQL_SSL_CA', '').strip()
     try:
         timeout = int(env.get('MYSQL_CONNECT_TIMEOUT', '10'))
@@ -24,7 +26,7 @@ def mysql_database(env):
     if mode == 'managed':
         if not host or host.lower() in {'db', 'localhost', '127.0.0.1', '::1'} or '://' in host or host != host.strip():
             raise ImproperlyConfigured('托管 MySQL 必须填写实际数据库主机 MYSQL_HOST')
-        if not name or not user or user.lower() == 'root' or not password or password == 'xa_dev_password':
+        if not name or not user or user.lower() == 'root' or not password or is_development_password(password):
             raise ImproperlyConfigured('托管 MySQL 必须配置库名、非 root 应用账号及独立密码')
         if not ca:
             raise ImproperlyConfigured('托管 MySQL 必须配置 MYSQL_SSL_CA 并验证数据库身份')

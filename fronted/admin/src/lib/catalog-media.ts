@@ -1,4 +1,4 @@
-import { getSession } from "@xa/shared"
+import { getSession } from "@pilot/shared"
 import { adminClient } from "@/api/request"
 
 export function catalogMediaSource(source: string): string {

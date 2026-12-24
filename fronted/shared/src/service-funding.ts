@@ -1,4 +1,4 @@
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, type CoinUnitsPerCoin } from "@xa/money"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, type CoinUnitsPerCoin } from "@pilot/money"
 
 export function serviceQuoteUnits(units: unknown): CoinUnitsPerCoin {
   if (units === undefined || units === COIN_UNIT) return COIN_UNIT

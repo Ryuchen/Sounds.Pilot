@@ -1,9 +1,9 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { Gamepad2, Gift, Plus, Trash2 } from "@/components/ui/icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Status, type Column, type Row } from "@/components/business"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 import { enumLabel } from "@/lib/labels"
 
 export function buildServiceColumns({
@@ -102,7 +102,7 @@ export function buildServiceColumns({
       render: (row) => (
         <div>
           <p className="text-sm font-semibold tabular-nums">
-            {amountToXaCoin(row.price, row.coin_units_per_coin)} {coinUnit()}
+            {amountToPilotCoin(row.price, row.coin_units_per_coin)} {coinUnit()}
           </p>
           <p className="mt-1 text-[11px] text-muted-foreground">
             / {row.price_unit || "份"}
@@ -110,7 +110,7 @@ export function buildServiceColumns({
           </p>
           {row.billing_provider_count === 2 && (
             <p className="mt-1 text-[11px] text-primary">
-              双陪合计 {amountToXaCoin(row.price * 2, row.coin_units_per_coin)} {coinUnit()}
+              双陪合计 {amountToPilotCoin(row.price * 2, row.coin_units_per_coin)} {coinUnit()}
             </p>
           )}
         </div>
@@ -144,7 +144,7 @@ export function buildServiceColumns({
           {row.commission_override && (
             <p className="mt-1 text-[11px] text-muted-foreground">
               {row.commission_type === "FIXED"
-                ? `固定 ${amountToXaCoin(row.commission_fixed, row.coin_units_per_coin)} ${coinUnit()}`
+                ? `固定 ${amountToPilotCoin(row.commission_fixed, row.coin_units_per_coin)} ${coinUnit()}`
                 : `比例 ${row.commission_rate}%`}
             </p>
           )}

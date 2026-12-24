@@ -1,8 +1,8 @@
-import { coinText, coinUnit } from "@xa/shared"
+import { coinText, coinUnit } from "@pilot/shared"
 import type { FormField } from "@/components/business"
 import { Status } from "@/components/business"
 import { Clock3 } from "@/components/ui/icons"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import type { ResourceSpec } from "@/pages/Catalog"
 
 export const enabledField: FormField = {
@@ -236,12 +236,12 @@ export const operationsSpecs: Record<string, ResourceSpec> = {
       {
         key: "amount",
         label: "实充",
-        render: (row) => `${amountToXaCoin(row.amount, row.coin_units_per_coin)} ${coinUnit()}`,
+        render: (row) => `${amountToPilotCoin(row.amount, row.coin_units_per_coin)} ${coinUnit()}`,
       },
       {
         key: "gift_amount",
         label: "赠送",
-        render: (row) => `${amountToXaCoin(row.gift_amount, row.coin_units_per_coin)} ${coinUnit()}`,
+        render: (row) => `${amountToPilotCoin(row.gift_amount, row.coin_units_per_coin)} ${coinUnit()}`,
       },
       {
         key: "active",
@@ -393,7 +393,7 @@ export const operationsSpecs: Record<string, ResourceSpec> = {
         align: "right",
         key: "threshold",
         label: "门槛",
-        render: (row) => `${amountToXaCoin(row.threshold)} ${coinUnit()}`,
+        render: (row) => `${amountToPilotCoin(row.threshold)} ${coinUnit()}`,
       },
       { key: "reward", label: "附送权益编号" },
       {

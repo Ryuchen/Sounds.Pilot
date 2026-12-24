@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { afterEach, test } from "node:test"
 import assert from "node:assert/strict"
-import { clearSession, getSession, persistSession, updateProfile } from "@xa/shared"
+import { clearSession, getSession, persistSession, updateProfile } from "@pilot/shared"
 import { downloadOrderExport } from "./order-export.ts"
 import { orderExportFilename, orderExportQuery, requestOrderExport, type OrderExportSession } from "./order-export-request.ts"
 
@@ -16,9 +16,9 @@ Object.assign(globalThis, {
 
 const originalFetch = globalThis.fetch
 const exportId = "123e4567-e89b-42d3-a456-426614174000"
-const csv = (extraHeaders: Record<string, string> = {}) => new Response(new TextEncoder().encode("\ufeff文件,XA 订单明细导出\r\n"), {
+const csv = (extraHeaders: Record<string, string> = {}) => new Response(new TextEncoder().encode("\ufeff文件,领航（Pilot）订单明细导出\r\n"), {
   status: 200,
-  headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="XA-orders-20261125-120000-${exportId.slice(0, 8)}.csv"`, "X-Export-Id": exportId, ...extraHeaders },
+  headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="Pilot-orders-20261125-120000-${exportId.slice(0, 8)}.csv"`, "X-Export-Id": exportId, ...extraHeaders },
 })
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } })
 function session(overrides: Partial<OrderExportSession> = {}): OrderExportSession {
@@ -36,7 +36,7 @@ void test("导出只携带已提交筛选，数组可重复并排除分页", () 
 })
 
 void test("附件名只接受安全的 ASCII CSV 文件名", () => {
-  assert.equal(orderExportFilename('attachment; filename="XA-orders-1.csv"'), "XA-orders-1.csv")
+  assert.equal(orderExportFilename('attachment; filename="Pilot-orders-1.csv"'), "Pilot-orders-1.csv")
   for (const value of [null, "inline", 'attachment; filename="../../x.csv"', 'attachment; filename="订单.csv"', 'attachment; filename="x.csv"; filename="y.csv"']) {
     assert.throws(() => orderExportFilename(value), (error: any) => error.status === 502)
   }
@@ -52,7 +52,7 @@ void test("下载携带本店凭证并校验 CSV、BOM、附件名和导出凭�
   assert.equal(headers.Authorization, "Bearer access")
   assert.equal(sent!.init!.credentials, "same-origin")
   assert.equal(sent!.init!.cache, "no-store")
-  assert.match(result.filename, /^XA-orders-.*\.csv$/)
+  assert.match(result.filename, /^Pilot-orders-.*\.csv$/)
   assert.equal(result.blob.type, "text/csv;charset=utf-8")
   assert.match(new TextDecoder("utf-8", { ignoreBOM: true }).decode(await result.blob.arrayBuffer()), /^\ufeff文件/)
 })
@@ -65,9 +65,9 @@ void test("401 只刷新一次本店会话并重试原下载地址", async () =>
     authorizations.push((init?.headers as Record<string, string>).Authorization ?? "")
     return calls.length === 1 ? json({ code: 401, msg: "expired" }, 401) : csv()
   }) as typeof fetch
-  const result = await requestOrderExport({ order_no_exact: "XA-1" }, session({ refresh: async () => { refreshes++; return "renewed" } }))
+  const result = await requestOrderExport({ order_no_exact: "PILOT-1" }, session({ refresh: async () => { refreshes++; return "renewed" } }))
   assert.equal(result.filename.endsWith(".csv"), true)
-  assert.deepEqual(calls, ["/api/admin/orders/export/?order_no_exact=XA-1", "/api/admin/orders/export/?order_no_exact=XA-1"])
+  assert.deepEqual(calls, ["/api/admin/orders/export/?order_no_exact=PILOT-1", "/api/admin/orders/export/?order_no_exact=PILOT-1"])
   assert.equal(refreshes, 1)
   assert.deepEqual(authorizations, ["Bearer access", "Bearer renewed"])
 })
@@ -84,7 +84,7 @@ void test("成功状态缺少附件、凭证、正确类型或 BOM 均拒绝下�
     csv({ "Content-Disposition": "inline" }),
     csv({ "X-Export-Id": "" }),
     csv({ "Content-Type": "application/json" }),
-    new Response(new TextEncoder().encode("文件,XA\r\n"), { status: 200, headers: { "Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="x.csv"', "X-Export-Id": exportId } }),
+    new Response(new TextEncoder().encode("文件,Pilot\r\n"), { status: 200, headers: { "Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="x.csv"', "X-Export-Id": exportId } }),
     new Response(new Uint8Array([0xef, 0xbb, 0xbf, 0xff]), { status: 200, headers: { "Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="x.csv"', "X-Export-Id": exportId } }),
   ]
   for (const response of invalid) {

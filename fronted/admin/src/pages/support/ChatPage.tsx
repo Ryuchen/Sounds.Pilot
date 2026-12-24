@@ -1,4 +1,4 @@
-import { getSession, getStoreSlug, useRealtime } from "@xa/shared"
+import { getSession, getStoreSlug, useRealtime } from "@pilot/shared"
 import { useEffect, useRef, useState } from "react"
 import { useSearchParams } from "react-router"
 import { toast } from "sonner"
@@ -61,7 +61,7 @@ export function ChatPage() {
   const setHistoryBrowsing = (value: boolean) => setBrowsingState({ session: sessionId, value })
   const auth = useAdminAuth()
   const pendingKey = (id: number) =>
-    `xa:store:${getStoreSlug()}:xa:fronted:admin:chat-pending:${auth.profile?.id}:${id}`
+    `pilot:store:${getStoreSlug()}:pilot:fronted:admin:chat-pending:${auth.profile?.id}:${id}`
   function forgetPending(id: number) {
     try {
       sessionStorage.removeItem(pendingKey(id))

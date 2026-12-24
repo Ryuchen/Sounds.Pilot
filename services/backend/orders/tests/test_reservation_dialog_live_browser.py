@@ -13,11 +13,11 @@ from orders.tests.factories import make_console_user, make_provider, make_servic
 from wallet.models import SystemConfig
 
 
-@skipUnless(os.environ.get('XA_RESERVATION_DIALOG_BROWSER') == '1', 'Requires isolated ASGI and H5 build')
+@skipUnless(os.environ.get('PILOT_RESERVATION_DIALOG_BROWSER') == '1', 'Requires isolated ASGI and H5 build')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class ReservationDialogLiveBrowserTest(APITransactionTestCase):
     def test_boss_cancellation_closes_open_provider_rejection(self):
-        database = os.environ.get('XA_ASGI_NETWORK_TEST_DB')
+        database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if not database or connection.settings_dict['NAME'] != database:
             self.fail('An isolated file-backed database is required')
         boss, provider = make_user(), make_provider(deposit_mode='EARNINGS')

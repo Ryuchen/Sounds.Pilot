@@ -52,7 +52,7 @@ class RoomPointsFundingTest(TestCase):
         return test_points_checkout_integration.PointsCheckoutIntegrationTests.create_assigned_points_order(self)
 
     def test_room_completion_waits_for_full_points_funding_before_income_and_vip(self):
-        with TemporaryDirectory(prefix='xa-room-points-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-points-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 order = Order.objects.get(pk=self.order.pk)
                 self.assertTrue(order.room_required_snapshot)
@@ -130,7 +130,7 @@ class RoomPointsFundingTest(TestCase):
         from orders.tests.factories import make_boss_type, make_provider, make_service, make_user
         from users.models import EscortLevel, EscortProfile
         from wallet.services import get_wallet
-        with TemporaryDirectory(prefix='xa-room-points-double-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-points-double-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 user = make_user()
                 self.account = get_or_create_account_for_legacy_user(user)
@@ -243,7 +243,7 @@ class RoomPointsFundingTest(TestCase):
     @override_settings(SERVICE_ORDINARY_FUNDING_TESTING=True)
     def test_room_gift_balance_requires_store_funding_even_without_points(self):
         from orders.tests.test_service_funding_api import ServiceFundingApiTest
-        with TemporaryDirectory(prefix='xa-room-gift-funding-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-gift-funding-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 ServiceFundingApiTest.setUp(self)
                 self.service.room_enabled = True
@@ -311,7 +311,7 @@ class RoomPointsFundingTest(TestCase):
         from orders.models import OrderPointsRefundSettlementPerson
         self.assertEqual(self.verify().status_code, 200)
         self.assertEqual(self.fund().status_code, 200)  # First 300 of the eventual 460 shortfall.
-        with TemporaryDirectory(prefix='xa-room-points-refund-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-points-refund-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 order = Order.objects.get(pk=self.order.pk)
                 assignment = OrderProvider.objects.get(order=order)

@@ -17,11 +17,11 @@ from wallet.models import Transaction, Wallet
 from wallet.test_deposit_realtime_workflow import single_asgi
 
 
-@skipUnless(os.environ.get('XA_CHECKIN_WALLET_REALTIME') == '1', 'Requires isolated ASGI')
+@skipUnless(os.environ.get('PILOT_CHECKIN_WALLET_REALTIME') == '1', 'Requires isolated ASGI')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, REQUIRE_RECHARGE_PROOF=True)
 class CheckinWalletRealtimeTest(LiveServerTestCase):
     def test_real_spending_then_checkin_updates_open_wallet(self):
-        media = TemporaryDirectory(prefix='xa-checkin-live-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-checkin-live-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, provider, staff = make_user(), make_provider(), make_console_user(['wallet:recharge'])
         accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, provider, staff)]

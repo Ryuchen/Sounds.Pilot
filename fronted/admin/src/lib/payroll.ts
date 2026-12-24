@@ -1,4 +1,4 @@
-import { formatRmbFen, parseRmbFen } from "@xa/shared"
+import { formatRmbFen, parseRmbFen } from "@pilot/shared"
 import { request, type PageResult } from "@/api/request"
 import type { Row } from "@/components/business"
 

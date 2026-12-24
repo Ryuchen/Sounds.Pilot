@@ -2,11 +2,11 @@ import { Link } from "react-router"
 import { Calculator, Percent, ShieldCheck, LockKeyhole, FileClock, RefreshCw } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Status } from "@/components/Status"
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@xa/shared/ui"
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@pilot/shared/ui"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { useAdminAuth } from "@/lib/auth"
-import { coinText } from "@xa/shared"
+import { coinText } from "@pilot/shared"
 import { AdminPageSkeleton } from "@/components/AdminPageSkeleton"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -18,7 +18,7 @@ import {
   type Row,
 } from "@/components/business"
 import { request } from "@/api/request"
-import { amountToCoinNumber, amountToXaCoin, xaCoinToAmount } from "@/lib/format"
+import { amountToCoinNumber, amountToPilotCoin, pilotCoinToAmount } from "@/lib/format"
 
 export default function DefaultCommission({
   onClose,
@@ -65,7 +65,7 @@ export default function DefaultCommission({
           (!Number.isInteger(shownForm?.rate) || shownForm?.rate < 0 || shownForm?.rate > 100)
         )
           throw new Error("抽成比例须为 0–100 的整数。")
-        const fixed = xaCoinToAmount(shownForm?.fixed)
+        const fixed = pilotCoinToAmount(shownForm?.fixed)
         if (
           shownForm?.commission_type === "FIXED" &&
           (!Number.isSafeInteger(fixed) ||
@@ -108,7 +108,7 @@ export default function DefaultCommission({
         result.data && (
           <div className="space-y-4 fin-commission-body">
             <section className="fin-policy"><ShieldCheck size={16} /><div><h2>默认值不是全平台统一抽成</h2><p>商品、活动及业务专属规则优先；礼物使用独立规则。保存只影响后续适用订单，已有订单仍按自身分账快照结算。</p></div></section>
-            <dl className="fin-commission-snapshot"><div><dt>已保存默认</dt><dd>{result.data.commission_type === "FIXED" ? `${amountToXaCoin(result.data.commission_fixed)} ${coinText("浪花")}` : `${result.data.rate}%`}</dd></div><div><dt>旧手工报单保留比例</dt><dd>{result.data.rate}%</dd></div><div><dt>历史订单口径</dt><dd>分账快照</dd></div></dl>
+            <dl className="fin-commission-snapshot"><div><dt>已保存默认</dt><dd>{result.data.commission_type === "FIXED" ? `${amountToPilotCoin(result.data.commission_fixed)} ${coinText("浪花")}` : `${result.data.rate}%`}</dd></div><div><dt>旧手工报单保留比例</dt><dd>{result.data.rate}%</dd></div><div><dt>历史订单口径</dt><dd>分账快照</dd></div></dl>
             <div className="fin-form-split">
               <Card className="fin-section"><CardHeader><div><CardTitle><Percent size={16} />全局默认配置</CardTitle><CardDescription>当前读取的配置；多人修改时请重新核对后保存</CardDescription></div><Status label={!auth.hasPerm("report:audit") ? "只读权限" : dirty ? "有未保存修改" : "配置已读取"} tone={dirty ? "warning" : "muted"} readState={result.error ? "error" : result.loading ? "loading" : undefined} /></CardHeader><CardContent><fieldset disabled={locked} className="space-y-5"><div className="space-y-2"><Label>抽成方式</Label><div className="fin-commission-types" role="group" aria-label="订单默认抽成方式">{[["PERCENT", "百分比"], ["FIXED", "整单固定金额"]].map(([value, title]) => <Button key={value} type="button" variant={shownForm?.commission_type === value ? "secondary" : "ghost"} aria-pressed={shownForm?.commission_type === value} onClick={() => edit(old => ({ ...old, commission_type: value }))}>{title}</Button>)}</div></div>
                 {shownForm?.commission_type === "FIXED" ? <Field field={{ key: "default-fixed", label: coinText("整单固定抽成（浪花）"), type: "number", min: 0, step: 0.1 }} value={shownForm?.fixed} onChange={value => edit(old => ({ ...old, fixed: value }))} /> : <Field field={{ key: "default-rate", label: "平台抽成（%）", type: "number", min: 0, max: 100, step: 1 }} value={shownForm?.rate} onChange={value => edit(old => ({ ...old, rate: value }))} />}

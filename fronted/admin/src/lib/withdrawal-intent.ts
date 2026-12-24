@@ -16,7 +16,7 @@ export type WithdrawalAuditEvent = {
 }
 
 export function withdrawalIntentKey(actor: string, sessionId: string) {
-  return `xa:platform-withdrawal:pending:${actor}:${sessionId}`
+  return `pilot:platform-withdrawal:pending:${actor}:${sessionId}`
 }
 
 export function withdrawalFingerprint(key: string, intent: WithdrawalIntent, payload: Record<string, string | boolean | number>) {

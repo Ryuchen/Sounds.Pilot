@@ -1,4 +1,4 @@
-import { storeBrandLogo, useCurrentStore } from "@xa/shared"
+import { storeBrandLogo, useCurrentStore } from "@pilot/shared"
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router"
 import {
@@ -13,7 +13,7 @@ import {
   UserRoundPlus,
   WalletCards,
 } from "lucide-react"
-import { persistSession, useSession, getSession, formatRmb, SkipLink, type CoinUnitsPerCoin } from "@xa/shared"
+import { persistSession, useSession, getSession, formatRmb, SkipLink, type CoinUnitsPerCoin } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"

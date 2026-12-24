@@ -23,7 +23,7 @@ from wallet.models import ProviderReport, Wallet
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
 class AccountOnlyVipJourneyTest(APITransactionTestCase):
     def test_recharge_consumption_confirmation_and_vip_vouchers(self):
-        media = TemporaryDirectory(prefix='xa-vip-account-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-vip-account-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss = ClubAccount.objects.create_account(username='vip-journey-boss', account_type='BOSS')
         staff = make_console_user(['wallet:recharge', 'wallet:view', 'order:view', 'report:view', 'report:audit'])

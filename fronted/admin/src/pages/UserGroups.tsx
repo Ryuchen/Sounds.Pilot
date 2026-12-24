@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react"
 import { useSearchParams } from "react-router"
 import { toast } from "sonner"
-import { ApiError, getSession, getStoreSlug, requestId } from "@xa/shared"
+import { ApiError, getSession, getStoreSlug, requestId } from "@pilot/shared"
 import { adminClient, errorMessage, request } from "@/api/request"
 import { DataTable, Feedback, MutationDialog, PageHeader, Pagination, useList, useLoad } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useAdminAuth } from "@/lib/auth"
 
@@ -101,7 +101,7 @@ function GroupDetails({ group, scope }: { group: Group; scope: string }) {
   const members = useList(`user-groups/${group.id}/members`)
   const [adding, setAdding] = useState(false)
   const ready = !!members.data && !members.loading && !members.error
-  const removalKey = `xa:admin:group-removal:${scope}:${group.id}`
+  const removalKey = `pilot:admin:group-removal:${scope}:${group.id}`
   const [pending, setPending] = useState<RemovalIntent | null>(() => {
     const saved = readGroupIntent(removalKey)
     return Number.isSafeInteger(saved?.member_id) && saved.member_id > 0
@@ -258,7 +258,7 @@ function restoreCampaign(key: string): CampaignIntent | null {
 
 function GroupCampaignForm({ base, scope }: { base: string; scope: string }) {
   const auth = useAdminAuth()
-  const key = `xa:admin:group-activity:${scope}:${base}`
+  const key = `pilot:admin:group-activity:${scope}:${base}`
   const [pending, setPending] = useState<CampaignIntent | null>(() => restoreCampaign(key))
   const [activityPage, setActivityPage] = useState(1)
   const [selection, setSelection] = useState("")

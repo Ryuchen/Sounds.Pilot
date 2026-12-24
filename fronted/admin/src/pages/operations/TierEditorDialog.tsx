@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { COIN_UNIT, coinText, type CoinUnitsPerCoin } from "@xa/shared"
+import { COIN_UNIT, coinText, type CoinUnitsPerCoin } from "@pilot/shared"
 import { toast } from "sonner"
 import { errorMessage, request } from "@/api/request"
 import {

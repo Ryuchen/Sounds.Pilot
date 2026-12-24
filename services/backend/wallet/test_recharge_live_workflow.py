@@ -30,7 +30,7 @@ def proof():
     return SimpleUploadedFile('receipt.png', data.getvalue(), content_type='image/png')
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '充值实时旅程含客服代下抢单池＋赠送资金 FIFO＋正式结算发布，属正式资金链深水区（18-盘点订单售后资金组合）；最终联调启用')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, REQUIRE_RECHARGE_PROOF=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,

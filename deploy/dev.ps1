@@ -87,12 +87,12 @@ switch ($Action) {
     'Open' { $Open = $true }
 }
 if ($Hmr) {
-    $previousDistro = $env:XA_WSL_DISTRIBUTION
+    $previousDistro = $env:PILOT_WSL_DISTRIBUTION
     try {
-        $env:XA_WSL_DISTRIBUTION = $script:DevSettings.distribution
+        $env:PILOT_WSL_DISTRIBUTION = $script:DevSettings.distribution
         & node (Join-Path $localRoot 'verify-hmr.cjs')
         if ($LASTEXITCODE -ne 0) { throw 'Real browser HMR verification failed.' }
-    } finally { $env:XA_WSL_DISTRIBUTION = $previousDistro }
+    } finally { $env:PILOT_WSL_DISTRIBUTION = $previousDistro }
 }
 if ($Open) { foreach ($url in $script:DevSettings.entries) { Start-Process $url } }
 } finally { if ($deploymentLock) { $deploymentLock.Dispose() } }

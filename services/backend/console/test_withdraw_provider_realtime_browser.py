@@ -21,7 +21,7 @@ class WithdrawProviderRealtimeBrowserTest(APITransactionTestCase):
     payload = test_withdraw_feedback_real.WithdrawalFeedbackRealTest.payload
 
     def test_claim_release_and_payout_refresh_visible_wallet(self):
-        node, database, build = shutil.which('node'), os.environ.get('XA_ASGI_NETWORK_TEST_DB'), os.environ.get('XA_WITHDRAW_H5_ROOT')
+        node, database, build = shutil.which('node'), os.environ.get('PILOT_ASGI_NETWORK_TEST_DB'), os.environ.get('PILOT_WITHDRAW_H5_ROOT')
         if not node or not database or connection.settings_dict['NAME'] != database or not build:
             self.skipTest('requires isolated ASGI database and provider H5 build')
         payee = self.bind('realtime-wallet-1234')

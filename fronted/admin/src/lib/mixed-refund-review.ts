@@ -1,4 +1,4 @@
-import { ApiError, HUNDREDTH_COIN_UNIT } from "@xa/shared"
+import { ApiError, HUNDREDTH_COIN_UNIT } from "@pilot/shared"
 import { adminClient, request } from "../api/request"
 import { clearReview, pendingReviews, reviewDescriptor, storeReviewKey, trackReview } from "./reviews"
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { register } from "node:module"
 import test from "node:test"
-import { bossOrderStatusText, orderStatusLabel, paymentStatusLabel } from "@xa/shared"
+import { bossOrderStatusText, orderStatusLabel, paymentStatusLabel } from "@pilot/shared"
 
 register("./alias-hooks.mjs", import.meta.url)
 const { label } = await import("../src/business/ui.tsx")

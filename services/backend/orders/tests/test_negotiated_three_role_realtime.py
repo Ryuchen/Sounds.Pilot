@@ -12,7 +12,7 @@ from orders.tests import test_negotiated_transfer_refund as negotiated_flow
 from wallet.models import ProviderReport, Transaction, Wallet
 
 
-@skipUnless(os.environ.get('XA_NEGOTIATED_REALTIME') == '1', 'Requires isolated Redis and ASGI')
+@skipUnless(os.environ.get('PILOT_NEGOTIATED_REALTIME') == '1', 'Requires isolated Redis and ASGI')
 @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
@@ -39,7 +39,7 @@ class NegotiatedRealtimeJourneyTest(LiveServerTestCase):
 
     def setUp(self):
         super().setUp()
-        media = TemporaryDirectory(prefix='xa-negotiated-live-')
+        media = TemporaryDirectory(prefix='pilot-negotiated-live-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         self.client = APIClient()

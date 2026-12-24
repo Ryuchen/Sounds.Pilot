@@ -1,5 +1,5 @@
 import { RecordSection as FormSection } from "./OrderRecordVisual"
-import { ApiError, COIN_UNIT, coinText, coinUnit, getSession, serviceFundingSelection, serviceQuoteUnits, type CoinUnitsPerCoin } from "@xa/shared"
+import { ApiError, COIN_UNIT, coinText, coinUnit, getSession, serviceFundingSelection, serviceQuoteUnits, type CoinUnitsPerCoin } from "@pilot/shared"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -11,7 +11,7 @@ import {
   type Row,
 } from "@/components/business"
 import { dispatchPath, isDispatchQuoteConflict, request, requestId, reviewedFundRequest } from "@/api/request"
-import { amountToXaCoin } from "@/lib/format"
+import { amountToPilotCoin } from "@/lib/format"
 import { pendingReviews, storeReviewKey } from "@/lib/reviews"
 
 function pendingDispatch() {
@@ -278,7 +278,7 @@ export default function DispatchDialog({
               <select aria-label="优惠组合" className="min-h-10 rounded-md border bg-background px-3" value={discountToken}
                 onChange={event => {setDiscountToken(event.target.value); change({})}}>
                 {discountOptions.map((item, index) => <option key={item.key} value={item.selection_token}>
-                  {item.label} · 实付 {amountToXaCoin(item.amount, fundingUnits)} {coinUnit()}{index === 0 ? "（推荐）" : ""}
+                  {item.label} · 实付 {amountToPilotCoin(item.amount, fundingUnits)} {coinUnit()}{index === 0 ? "（推荐）" : ""}
                 </option>)}
               </select>
             </label>}
@@ -308,26 +308,26 @@ export default function DispatchDialog({
           {quote && (
             <div className="space-y-4 rounded-lg border bg-muted/40 p-4">
               <p className="font-semibold" role="status">
-                本次扣款 {amountToXaCoin(quote.amount, quoteUnits)} {coinText(" 浪花")}
+                本次扣款 {amountToPilotCoin(quote.amount, quoteUnits)} {coinText(" 浪花")}
               </p>
               <p className="text-sm">游戏资料：{Object.entries(accountLabels).map(([key, label]) => `${label} ${String(form[key] || "").trim() || "未填"}`).join(" · ")}</p>
               {quote.funding_selection_enabled && <>
-                <p className="text-sm">本金 {amountToXaCoin(quote.amount - quote.selected.gift_balance_amount - quote.selected.compensation_balance_amount, quoteUnits)} · 赠送 {amountToXaCoin(quote.selected.gift_balance_amount, quoteUnits)} · 赔付 {amountToXaCoin(quote.selected.compensation_balance_amount, quoteUnits)} {coinUnit()}</p>
-                <p className="text-xs text-muted-foreground">余额：本金 {amountToXaCoin(quote.prepaid_balance, quoteUnits)} · 赠送 {amountToXaCoin(quote.gift_balance, quoteUnits)} · 赔付 {amountToXaCoin(quote.compensation_balance, quoteUnits)} {coinUnit()}</p>
+                <p className="text-sm">本金 {amountToPilotCoin(quote.amount - quote.selected.gift_balance_amount - quote.selected.compensation_balance_amount, quoteUnits)} · 赠送 {amountToPilotCoin(quote.selected.gift_balance_amount, quoteUnits)} · 赔付 {amountToPilotCoin(quote.selected.compensation_balance_amount, quoteUnits)} {coinUnit()}</p>
+                <p className="text-xs text-muted-foreground">余额：本金 {amountToPilotCoin(quote.prepaid_balance, quoteUnits)} · 赠送 {amountToPilotCoin(quote.gift_balance, quoteUnits)} · 赔付 {amountToPilotCoin(quote.compensation_balance, quoteUnits)} {coinUnit()}</p>
                 {!quote.balance_sufficient && <Feedback message="所选资金来源余额不足，请调整后重新试算。" />}
               </>}
               {!quote.funding_selection_enabled && quote.balance_sufficient === false && (
                 <Feedback message="老板可用本金不足，请核对余额后重新试算。" />
               )}
               <p className="text-xs text-muted-foreground">
-                原价 {amountToXaCoin(quote.original_amount, quoteUnits)} · 老板优惠{" "}
-                {amountToXaCoin(quote.boss_discount, quoteUnits)} · 活动优惠{" "}
-                {amountToXaCoin(quote.promo_discount, quoteUnits)}
+                原价 {amountToPilotCoin(quote.original_amount, quoteUnits)} · 老板优惠{" "}
+                {amountToPilotCoin(quote.boss_discount, quoteUnits)} · 活动优惠{" "}
+                {amountToPilotCoin(quote.promo_discount, quoteUnits)}
               </p>
               <p className="text-sm">
                 {quote.commission_source_label || "适用规则"} ·{" "}
                 {fixed
-                  ? `整单固定抽成 ${amountToXaCoin(quote.commission_fixed_total)} ${coinUnit()}`
+                  ? `整单固定抽成 ${amountToPilotCoin(quote.commission_fixed_total)} ${coinUnit()}`
                   : `参考抽成 ${quote.commission_rate ?? "—"}%`}
                 {quote.commission_locked ? "（该规则锁定抽成）" : ""}
               </p>

@@ -20,7 +20,7 @@ from orders.tests.factories import make_provider, make_user
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
     CHANNEL_LAYERS={'default':{'BACKEND':'channels.layers.InMemoryChannelLayer'}})
 class KookBindingLiveTest(TransactionTestCase):
-    @skipUnless(os.environ.get('XA_KOOK_POINTS_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_KOOK_POINTS_FORMAL') == '1',
                 'KOOK 绑定/签到实时刷新属 KOOK 正式契约深水区（18-盘点 KOOK 积分待联调）；最终联调启用')
     def test_binding_and_checkin_refresh_only_owner_and_duplicate_is_quiet(self):
         owner, other = make_provider(), make_user()

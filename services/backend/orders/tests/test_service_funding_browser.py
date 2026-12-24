@@ -14,7 +14,7 @@ from orders.tests.factories import make_console_user, make_provider, make_servic
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_SERVICE_FUNDING_BROWSER') == '1', 'Requires isolated ASGI and boss Vite')
+@skipUnless(os.environ.get('PILOT_SERVICE_FUNDING_BROWSER') == '1', 'Requires isolated ASGI and boss Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    BOSS_FUNDING_SELECTION_ENABLED=True)
 class ServiceFundingBrowserTest(LiveServerTestCase):

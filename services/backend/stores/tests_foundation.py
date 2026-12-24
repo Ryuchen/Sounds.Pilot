@@ -138,7 +138,7 @@ class StoreMiddlewareTests(TestCase):
         self.b = store_b()
         self.client = APIClient()
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_current_store_and_public_directory_boundary(self):
         self.b.boss_url = 'https://boss.example.com/?campaign=x#/orders'
@@ -152,7 +152,7 @@ class StoreMiddlewareTests(TestCase):
         self.assertIsNone(current_store())
         self.assertEqual(self.client.get('/api/stores/current/').data['data']['slug'], 'shenglang')
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_unknown_disabled_and_conflicting_store_fail_closed(self):
         self.assertEqual(self.client.get('/api/stores/current/?store=unknown').status_code, 404)
@@ -178,7 +178,7 @@ class StoreMiddlewareTests(TestCase):
             self.assertFalse(may_manage_stores(branch_admin))
 
     @override_settings(STORE_DATABASE_ALIASES=('store_b',))
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_store_registration_stays_unavailable_until_initialized(self):
         # Reserve the configured isolated DB through the real platform endpoint.
@@ -292,7 +292,7 @@ class StoreInitialBrandingTests(TestCase):
 class StoreMaintenanceCommandTests(TestCase):
     databases = {'default', 'store_b'}
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_real_maintenance_command_reads_only_selected_store(self):
         from wallet.models import Wallet
@@ -372,10 +372,10 @@ class StoreProvisionTests(TransactionTestCase):
 
     @override_settings(STORE_DATABASE_ALIASES=('store_b',))
     def test_real_provision_creates_independent_staff_login_and_requires_separate_platform_grant(self):
-        with patch.dict(os.environ, {'XA_TEST_STORE_ADMIN_PASSWORD': 'isolation-test-Passphrase-2026'}):
+        with patch.dict(os.environ, {'PILOT_TEST_STORE_ADMIN_PASSWORD': 'isolation-test-Passphrase-2026'}):
             call_command('provision_store', slug='provisioned-b', name='新建电竞门店', database='store_b',
                          admin_username='new-branch-admin', admin_phone='13800001111',
-                         password_env='XA_TEST_STORE_ADMIN_PASSWORD', create_database=True, stdout=StringIO())
+                         password_env='PILOT_TEST_STORE_ADMIN_PASSWORD', create_database=True, stdout=StringIO())
         branch = Store.objects.get(slug='provisioned-b')
         self.assertEqual(branch.status, Store.Status.CONFIGURING)
         self.assertIsNotNone(branch.initialized_at)

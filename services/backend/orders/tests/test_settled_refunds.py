@@ -21,7 +21,7 @@ from wallet.models import IncomeHold, ProviderReport, Transaction, get_platform_
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '已结算退款追回依赖正式报单结算链（凭证齐备＋报单时点＋payout 份额＋分账守恒，18-盘点订单售后资金组合），门禁保持关闭；最终联调启用')
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',LEGACY_FORCE_AUTH_COMPAT=False,REQUIRE_ORDER_EVIDENCE_IMAGES=False)
 class SettledRefundTest(APITestCase):

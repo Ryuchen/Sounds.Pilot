@@ -1,19 +1,19 @@
 import { useId, useRef, useState } from "react"
-import { coinUnit, getStoreSlug } from "@xa/shared"
+import { coinUnit, getStoreSlug } from "@pilot/shared"
 import { errorMessage, request, requestId } from "@/api/request"
 import { Feedback, Status, useLoad, type Row } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { checkedFirstProposal, firstProposalBlocker, integerCoinRefund, parseFirstIntent, positiveId, proposalsForCase, submitFirstProposal, validScope, type AddonFirstIntent, type AddonProposalTarget } from "@/lib/addon-first-proposal"
 import { useAdminAuth } from "@/lib/auth"
 import AddonExecutionPanel from "@/components/AddonExecutionPanel"
 import { readAddonReceiptTarget, readExecutedAddonProposal } from "@/lib/addon-execution"
 
-const money = (value: unknown, units?: 100) => Number.isSafeInteger(value) && Number(value) >= 0 ? `${amountToXaCoin(Number(value), units)} ${coinUnit()}` : "待核对"
+const money = (value: unknown, units?: 100) => Number.isSafeInteger(value) && Number(value) >= 0 ? `${amountToPilotCoin(Number(value), units)} ${coinUnit()}` : "待核对"
 
 function AddonExecutionReceipt({ proposal, target, history }: { proposal: Row; target: AddonProposalTarget; history: unknown }) {
   if (proposal.refund_executed !== true) return null
@@ -35,7 +35,7 @@ export default function AddonFirstProposal({ orderId, ticket }: { orderId: numbe
   const units = ticket.addon_payment_coin_units_per_coin
   const target: AddonProposalTarget = { orderId, paymentId: ticket.addon_payment, caseId: ticket.id, caseRequestId: ticket.client_request_id || "", accounts: ticket.affected_provider_account_ids || [], segments: ticket.affected_segment_ids || [],
     ...(units === 100 ? { coinUnitsPerCoin: 100 } : {}) }
-  const storageKey = `xa:store:${getStoreSlug()}:admin:addon-first:${auth.profile?.id}:${orderId}:${target.paymentId}:${target.caseId}`
+  const storageKey = `pilot:store:${getStoreSlug()}:admin:addon-first:${auth.profile?.id}:${orderId}:${target.paymentId}:${target.caseId}`
   const [restored] = useState(() => {
     try { return { intent: parseFirstIntent(sessionStorage.getItem(storageKey), target), error: "" } }
     catch (cause) { return { intent: null, error: errorMessage(cause) } }

@@ -158,7 +158,8 @@ def _unlinked_native_addon_refund_orders(start, end, linked_ids):
 def _card_revenue(start, end):
     from rest_framework.exceptions import ValidationError
     from wallet.store_card_payment import verified_original_card_payment
-    from .payroll_refund_performance import card_buyer_checkout_log, verified_card_refund_posting
+    from .payroll_refund_performance import card_buyer_checkout_log
+    from orders.store_card_evidence import verified_card_refund_posting
 
     debit_in_period = Q(store_card_payment__created_at__gte=start, store_card_payment__created_at__lt=end)
     posting_in_period = Q(refunded_at__gte=start, refunded_at__lt=end)

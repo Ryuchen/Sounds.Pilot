@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
-import { useCurrentStore } from "@xa/shared"
+import { useCurrentStore } from "@pilot/shared"
 import { request, requestId } from "@/api/request"
 import { useAdminAuth } from "@/lib/auth"
 import { formatDateTime } from "@/lib/format"
@@ -105,7 +105,7 @@ function ManualPushCenterBody({ canPush, onMessagesChanged }: { canPush: boolean
   const store = useCurrentStore()
   const creatorId = Number(auth.profile?.id)
   const context = useMemo(() => ({ storeSlug: store.slug, creatorId }), [store.slug, creatorId])
-  const storageKey = `xa:store:${store.slug}:xa:fronted:admin:manual-push:${creatorId}`
+  const storageKey = `pilot:store:${store.slug}:pilot:fronted:admin:manual-push:${creatorId}`
   const restored = useMemo(() => {
     try {
       if (typeof sessionStorage === "undefined") return { intent: null, error: "" }

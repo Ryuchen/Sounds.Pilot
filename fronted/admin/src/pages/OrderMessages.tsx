@@ -2,7 +2,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Copy, Send, MessageSquareText } from "@/components/ui/icons"
-import { Skeleton } from "@xa/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 import {
   Dialog,
   DialogContent,

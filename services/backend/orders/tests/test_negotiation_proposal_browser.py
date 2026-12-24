@@ -10,7 +10,7 @@ from orders.tests.test_provider_aftersale_status import image
 from wallet.models import Wallet
 
 
-@skipUnless(os.environ.get('XA_NEGOTIATION_PROPOSAL_BROWSER') == '1', 'Requires isolated ASGI and local Vite')
+@skipUnless(os.environ.get('PILOT_NEGOTIATION_PROPOSAL_BROWSER') == '1', 'Requires isolated ASGI and local Vite')
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)

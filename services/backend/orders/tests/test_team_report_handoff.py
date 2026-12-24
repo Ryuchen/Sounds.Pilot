@@ -28,7 +28,7 @@ class TeamReportHandoffTest(APITransactionTestCase):
     ok = flow.ReleaseFlowTest.ok
     recharge = flow.ReleaseFlowTest.recharge
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '转单交接报单被转入陪玩抽成快照能力闸门拦截属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
     def test_transfer_messages_describe_zero_share_and_existing_service(self):
         second = make_provider(display_name='留守陪玩', deposit_paid=40000)
@@ -91,7 +91,7 @@ class TeamReportHandoffTest(APITransactionTestCase):
         self.assertEqual(sum(item['title'] == '服务搭档已更换' and item['related_order_id'] == order_id
                              for item in messages), 1)
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '转单交接报单被转入陪玩抽成快照能力闸门拦截属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
     def test_returned_member_must_complete_new_team_assignment(self):
         second = make_provider(display_name='留守陪玩', deposit_paid=40000)
@@ -151,7 +151,7 @@ class TeamReportHandoffTest(APITransactionTestCase):
         self.assertTrue(current['can_submit'])
         self.assertTrue(ProviderReport.objects.get(order_id=order_id, provider=self.provider).completion_image.storage.exists(old_image))
 
-    @skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
                 '转单交接报单被转入陪玩抽成快照能力闸门拦截属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
     def test_transferred_member_can_prepare_evidence_without_completing_team(self):
         second = make_provider(display_name='留守陪玩', deposit_paid=40000)

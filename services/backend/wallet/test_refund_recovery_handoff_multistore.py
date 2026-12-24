@@ -94,7 +94,7 @@ class RefundRecoveryHandoffMultiStoreTest(TestCase):
         from wallet.test_refund_deposit_deficit import RefundDepositDeficitTest
         stores = ((resolve_store(), 'sl.esports.club'), (xinan_store(), 'xa.esports.club'))
         facts = []
-        with TemporaryDirectory(prefix='xa-recovery-service-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-recovery-service-') as media, override_settings(MEDIA_ROOT=media):
             for store, host in stores:
                 with store_context(store):
                     self.boss = make_user()

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services' / 'backe
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.fronted_acceptance_settings')
 import django
 django.setup()
-logging.getLogger('xa.money').setLevel(logging.ERROR)
+logging.getLogger('pilot.money').setLevel(logging.ERROR)
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -29,7 +29,7 @@ from users.models import EscortProfile
 from wallet.models import Transaction, get_platform_wallet
 from wallet.services import get_wallet
 
-EXPECTED = {'default': 'xa_test_fronted_acceptance_20261104', 'store_b': 'xa_test_store_preview_b_20261104'}
+EXPECTED = {'default': 'pilot_test_fronted_acceptance_20261104', 'store_b': 'pilot_test_store_preview_b_20261104'}
 if settings.SETTINGS_MODULE != 'config.fronted_acceptance_settings':
     raise RuntimeError('仅允许已登记的隔离开发配置')
 for alias, expected in EXPECTED.items():

@@ -1,9 +1,9 @@
 import { toast } from "sonner"
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import CatalogImage from "@/components/CatalogImage"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { DraftPreview, Field, FormSection, type Row } from "@/components/business"
 import { request } from "@/api/request"
 

@@ -1,11 +1,11 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { useEffect, useRef, useState } from "react"
 import { errorMessage, request } from "@/api/request"
 import PrivateImage from "@/components/PrivateImage"
 import { Status, type Row } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 
 export function SegmentSettlementPlan({
   orderId,
@@ -73,18 +73,18 @@ export function SegmentSettlementPlan({
           {(plan.segments || []).map((item: Row) => (
             <p key={item.segment_id}>
               履约段 #{item.segment_id} · 陪玩 #{item.account_id} · 成交基数{" "}
-              {amountToXaCoin(item.basis, plan.coin_units_per_coin)} · 抽成{" "}
-              {amountToXaCoin(item.fee, plan.coin_units_per_coin)} · 预计收益{" "}
-              {amountToXaCoin(item.income, plan.coin_units_per_coin)} {coinUnit()}
+              {amountToPilotCoin(item.basis, plan.coin_units_per_coin)} · 抽成{" "}
+              {amountToPilotCoin(item.fee, plan.coin_units_per_coin)} · 预计收益{" "}
+              {amountToPilotCoin(item.income, plan.coin_units_per_coin)} {coinUnit()}
             </p>
           ))}
           <p>
             预计门店留存{" "}
-            {amountToXaCoin(plan.store_income, plan.coin_units_per_coin)} ·
+            {amountToPilotCoin(plan.store_income, plan.coin_units_per_coin)} ·
             推荐佣金{" "}
-            {amountToXaCoin(plan.inviter_income, plan.coin_units_per_coin)} ·
+            {amountToPilotCoin(plan.inviter_income, plan.coin_units_per_coin)} ·
             门店承担固定抽成差额{" "}
-            {amountToXaCoin(plan.fixed_fee_shortfall, plan.coin_units_per_coin)}{" "}
+            {amountToPilotCoin(plan.fixed_fee_shortfall, plan.coin_units_per_coin)}{" "}
             {coinUnit()}（已反映在留存中）
           </p>
           {(plan.persons || []).map((person: Row) => (

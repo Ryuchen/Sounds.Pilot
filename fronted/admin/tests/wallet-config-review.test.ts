@@ -14,7 +14,7 @@ Object.assign(globalThis, {
   },
 })
 
-const { ApiError, clearSession, persistSession } = await import("@xa/shared")
+const { ApiError, clearSession, persistSession } = await import("@pilot/shared")
 const { pendingReviews, trackReview } = await import("../src/lib/reviews.ts")
 const descriptor = { description: "更新金额配置", path: "/checkin" }
 const login = () => persistSession("admin", { token: "access", refresh: "refresh", user: { id: 42, role: "admin" } })

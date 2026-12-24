@@ -7,7 +7,7 @@ from orders.models import AfterSale
 from orders.tests import test_staff_negotiation_case
 
 
-@skipUnless(os.environ.get('XA_STAFF_CASE_BROWSER') == '1', 'Requires isolated ASGI and local Vite')
+@skipUnless(os.environ.get('PILOT_STAFF_CASE_BROWSER') == '1', 'Requires isolated ASGI and local Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class StaffNegotiationCaseBrowserTest(LiveServerTestCase):
     account = test_staff_negotiation_case.StaffNegotiationCaseTests.account
@@ -24,7 +24,7 @@ class StaffNegotiationCaseBrowserTest(LiveServerTestCase):
                          ('老板提出协商终止服务', [self.a_account.pk], self.staff.pk))
 
 
-@skipUnless(os.environ.get('XA_STAFF_CASE_BROWSER') == '1', 'Requires isolated ASGI and local Vite')
+@skipUnless(os.environ.get('PILOT_STAFF_CASE_BROWSER') == '1', 'Requires isolated ASGI and local Vite')
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class ContinuingNegotiationCaseBrowserTest(LiveServerTestCase):

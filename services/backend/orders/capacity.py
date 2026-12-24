@@ -26,7 +26,7 @@ def parse_rules(raw):
 
 
 def current_capacity_rules(*, config_values=None):
-    locked = getattr(connection, '_xa_capacity_rule_snapshot', None)
+    locked = getattr(connection, '_pilot_capacity_rule_snapshot', None)
     if connection.in_atomic_block and locked and locked[0] in connection.atomic_blocks:
         # A locking read sees the latest committed value even under MySQL
         # REPEATABLE READ; a later ordinary SELECT could use an older snapshot.
@@ -77,4 +77,4 @@ def lock_capacity_rule_for_admission():
             raise RuntimeError('接单规则锁未初始化')
     # Atomic-block identity prevents a rolled-back or completed transaction
     # from reusing another transaction's captured value on this connection.
-    connection._xa_capacity_rule_snapshot = (connection.atomic_blocks[-1], raw)
+    connection._pilot_capacity_rule_snapshot = (connection.atomic_blocks[-1], raw)

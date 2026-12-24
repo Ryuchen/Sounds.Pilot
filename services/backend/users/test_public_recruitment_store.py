@@ -57,7 +57,7 @@ class PublicRecruitmentStoreTests(TestCase):
             self.assertEqual(response.status_code, 200, response.data)
             self.assertEqual(response.data['data']['recruitment_positions'], expected)
 
-        with TemporaryDirectory(prefix='xa-public-recruitment-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-public-recruitment-') as media, override_settings(MEDIA_ROOT=media):
             refused = second.post(self.url, self.payload(), format='multipart')
             self.assertEqual(refused.status_code, 409, refused.data)
             self.assertEqual(list(Path(media).rglob('*.png')), [])

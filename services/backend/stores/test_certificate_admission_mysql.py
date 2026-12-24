@@ -230,7 +230,7 @@ def _store_task_app(*, registered_redis):
 
     if os.environ.get('TEST_BROKER'):
         raise AssertionError('测试 worker 只允许使用本次隔离的 broker')
-    queue = f'xa_sa14_worker_{uuid4().hex}'
+    queue = f'pilot_sa14_worker_{uuid4().hex}'
     previous_app = current_app._get_current_object()
     previous_default = _state.default_app
     app = Celery(queue, task_cls='stores.tasks:StoreTask', set_as_current=False)
@@ -555,7 +555,7 @@ class CertificateAdmissionMySQLTests(TransactionTestCase):
                     print(f'SA14 Redis worker task={reply.id} store={store.slug} '
                           f'account={identity} retries={retries}', flush=True)
 
-    @skipUnless(os.environ.get('XA_SA14_BEAT_DAEMON') == '1'
+    @skipUnless(os.environ.get('PILOT_SA14_BEAT_DAEMON') == '1'
                 and getattr(settings, 'SA14_TEST_CONTROL_INSTANCE', None) and getattr(settings, 'SA14_TEST_REDIS', None),
                 'Requires opt-in, independently registered control MySQL and Redis')
     @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
@@ -571,14 +571,14 @@ class CertificateAdmissionMySQLTests(TransactionTestCase):
         from orders.models import Order
         from wallet.models import ProviderReport
 
-        directory = Path(os.environ['XA_SA14_MYSQL_REGISTRATION']).resolve().parent
+        directory = Path(os.environ['PILOT_SA14_MYSQL_REGISTRATION']).resolve().parent
         work = Path(mkdtemp(prefix='beat-daemon-', dir=directory))
         schedule = work / 'celerybeat-schedule'
         worker_log = work / 'worker.log'
-        queue = f'xa_sa14_cli_{uuid4().hex}'
+        queue = f'pilot_sa14_cli_{uuid4().hex}'
         env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'config.certificate_celery_test_settings',
-               'XA_SA14_CELERY_QUEUE': queue, 'XA_SA14_CELERY_MEDIA': str(work / 'media'),
-               'XA_SA14_CELERY_BEAT_ENTRY': 'confirm-member-consumption'}
+               'PILOT_SA14_CELERY_QUEUE': queue, 'PILOT_SA14_CELERY_MEDIA': str(work / 'media'),
+               'PILOT_SA14_CELERY_BEAT_ENTRY': 'confirm-member-consumption'}
         key = 'confirm-member-consumption'
         entry = settings.CELERY_BEAT_SCHEDULE[key]
         interval = entry['schedule']
@@ -760,7 +760,7 @@ class CertificateAdmissionMySQLTests(TransactionTestCase):
         from engagement import tasks as consumption_tasks
         from .context import current_store
 
-        media = self.enterContext(TemporaryDirectory(prefix='xa-sa14-worker-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-sa14-worker-'))
         self.enterContext(override_settings(MEDIA_ROOT=media))
         left = self.stores['shenglang']
         cases = self._prepare_periodic_orders()

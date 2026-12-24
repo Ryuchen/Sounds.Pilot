@@ -28,9 +28,9 @@ from wallet.services import get_wallet
 
 mode, run = sys.argv[1:3]
 assert re.fullmatch(r'[0-9a-f]{12}', run)
-assert os.environ.get('XA_LOCAL_VALIDATION') == 'true'
-assert connection.vendor == 'mysql' and connection.settings_dict['NAME'] == 'xa_verify'
-assert connection.settings_dict['HOST'] == 'db' and connection.settings_dict['USER'] == 'xa_verify'
+assert os.environ.get('PILOT_LOCAL_VALIDATION') == 'true'
+assert connection.vendor == 'mysql' and connection.settings_dict['NAME'] == 'pilot_verify'
+assert connection.settings_dict['HOST'] == 'db' and connection.settings_dict['USER'] == 'pilot_verify'
 assert not settings.KOOK_ENABLED and not settings.WECOM_DISPATCH_ENABLED
 prefix = f'local_capacity_{run}_'
 accounts = ClubAccount.objects.filter(username__startswith=prefix).order_by('id')

@@ -1,51 +1,51 @@
 /* Shared business UI. Boss brand variables are scoped by its own wrapper only. */
-.xa-order-journey {
+.pilot-order-journey {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 16px;
   background: var(--card);
   color: var(--card-foreground);
 }
-.xa-order-journey-heading {
+.pilot-order-journey-heading {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
   gap: 8px 16px;
 }
-.xa-order-journey-heading h2 {
+.pilot-order-journey-heading h2 {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
 }
-.xa-order-source {
+.pilot-order-source {
   color: var(--muted-foreground);
   font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.xa-order-facts {
+.pilot-order-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
   gap: 12px;
   margin: 16px 0;
 }
-.xa-order-facts dt {
+.pilot-order-facts dt {
   font-size: 12px;
   color: var(--muted-foreground);
 }
-.xa-order-facts dd {
+.pilot-order-facts dd {
   margin: 4px 0 0;
   font-size: 14px;
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.xa-order-next {
+.pilot-order-next {
   font-size: 14px;
   line-height: 1.7;
   margin: 8px 0;
 }
-.xa-order-history summary {
+.pilot-order-history summary {
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -55,25 +55,25 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.xa-order-history ol {
+.pilot-order-history ol {
   margin: 8px 0;
   padding-inline-start: 20px;
 }
-.xa-order-history li {
+.pilot-order-history li {
   padding: 8px;
   font-size: 13px;
   line-height: 1.7;
 }
-.xa-order-history time,
-.xa-order-history li > span {
+.pilot-order-history time,
+.pilot-order-history li > span {
   margin-inline-start: 12px;
   color: var(--muted-foreground);
 }
-.xa-order-history p {
+.pilot-order-history p {
   margin: 4px 0;
   font-size: 13px;
 }
-.xa-order-sync {
+.pilot-order-sync {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -83,26 +83,26 @@
   line-height: 1.7;
   color: var(--muted-foreground);
 }
-.xa-order-sync button {
+.pilot-order-sync button {
   min-height: 40px;
   padding-inline: 12px;
   color: var(--primary);
   border-radius: 6px;
   cursor: pointer;
 }
-.xa-order-sync button:hover {
+.pilot-order-sync button:hover {
   background: var(--accent);
 }
-.xa-order-sync button:disabled {
+.pilot-order-sync button:disabled {
   cursor: default;
   opacity: 0.6;
 }
-.xa-order-sync button:focus-visible,
-.xa-order-history summary:focus-visible {
+.pilot-order-sync button:focus-visible,
+.pilot-order-history summary:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-.xa-role-scope {
+.pilot-role-scope {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -114,7 +114,7 @@
   font-size: 13px;
   line-height: 1.6;
 }
-.xa-role-scope span {
+.pilot-role-scope span {
   color: var(--muted-foreground);
 }
 :root:has(.boss-app, .provider-app) [role="alert"],
@@ -143,10 +143,10 @@
   font-size: 12px;
 }
 @media (max-width: 600px) {
-  .xa-order-facts {
+  .pilot-order-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .xa-order-history time {
+  .pilot-order-history time {
     display: block;
     margin: 0;
   }

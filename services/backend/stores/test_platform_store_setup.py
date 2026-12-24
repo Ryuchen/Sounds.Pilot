@@ -320,7 +320,7 @@ class PlatformSetupTests(TransactionTestCase):
         with store_context(self.original):
             self.assertFalse(VipTier.objects.filter(level=5, recharge_threshold=1230).exists())
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_reservation_deadlines_are_store_local_visible_and_audited(self):
         from orders.reservation_deadlines import current_rules
@@ -505,7 +505,7 @@ class PlatformSetupTests(TransactionTestCase):
             self.assertFalse(VipMonthlyCutover.objects.exists())
 
     @override_settings(VIP_MONTHLY_DECISIONS_ENABLED=False)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_monthly_cutover_cannot_start_without_new_rule(self):
         from coupons.models import VipMonthlyCutover

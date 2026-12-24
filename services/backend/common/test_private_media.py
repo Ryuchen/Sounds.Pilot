@@ -39,7 +39,7 @@ def account_for(user):
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class PrivateMediaTest(APITestCase):
     def setUp(self):
-        folder = TemporaryDirectory(prefix='xa-private-media-test-')
+        folder = TemporaryDirectory(prefix='pilot-private-media-test-')
         self.addCleanup(folder.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=folder.name))
         self.root = Path(folder.name)

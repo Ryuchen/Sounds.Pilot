@@ -24,9 +24,9 @@ class ProviderVueGiftPageRealtimeTest(ReactLiveHTTPTestCase):
     def test_gift_update_keeps_loaded_history_and_new_gift(self):
         root = fronted_root('provider')
         if not root: self.skipTest('requires current React source')
-        if os.environ.get('XA_REACT_CONTRACT_REAL_NETWORK') == '1':
-            self.assertEqual(connection.settings_dict['NAME'], os.environ.get('XA_ASGI_NETWORK_TEST_DB'))
-        with tempfile.TemporaryDirectory(prefix='xa-gift-pages-') as media, override_settings(MEDIA_ROOT=media):
+        if os.environ.get('PILOT_REACT_CONTRACT_REAL_NETWORK') == '1':
+            self.assertEqual(connection.settings_dict['NAME'], os.environ.get('PILOT_ASGI_NETWORK_TEST_DB'))
+        with tempfile.TemporaryDirectory(prefix='pilot-gift-pages-') as media, override_settings(MEDIA_ROOT=media):
             boss, provider = make_user(), make_provider(display_name='隔离礼物陪玩')
             staff = make_console_user(['wallet:recharge', 'order:view', 'escort:dispose'])
             accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, provider, staff)]
@@ -61,7 +61,7 @@ class ProviderVueGiftPageRealtimeTest(ReactLiveHTTPTestCase):
                 result = subprocess.run(['node', str(repo / 'scripts/scenarios/provider-vue-gift-page-realtime-375.cjs')],
                     input=json.dumps({'root':root, 'base':base, 'wsBase':ws_base, 'token':tokens[1], 'id':accounts[1].pk,
                         'bossToken':tokens[0], 'giftId':gift.pk, 'oldest':gifts[0]['order_no'],
-                        'fixed':True, 'concurrent':os.environ.get('XA_GIFT_PAGE_CONCURRENT') == '1'}),
+                        'fixed':True, 'concurrent':os.environ.get('PILOT_GIFT_PAGE_CONCURRENT') == '1'}),
                     text=True, encoding='utf-8', capture_output=True, timeout=60, cwd=repo)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 print(result.stdout.strip())

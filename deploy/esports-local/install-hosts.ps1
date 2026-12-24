@@ -8,7 +8,7 @@ try {
   $backup = Join-Path $runtime ('hosts.backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
   Copy-Item -LiteralPath $hostsPath -Destination $backup
   $text = [IO.File]::ReadAllText($hostsPath)
-  $text = [regex]::Replace($text, '(?ms)^# BEGIN XA ESPORTS LOCAL\r?\n.*?^# END XA ESPORTS LOCAL(?:\r?\n)?', '')
+  $text = [regex]::Replace($text, '(?ms)^# BEGIN PILOT ESPORTS LOCAL\r?\n.*?^# END PILOT ESPORTS LOCAL(?:\r?\n)?', '')
   $names = @('esports.club', 'sl.esports.club', 'xa.esports.club', 'admin.esports.club')
   $kept = foreach ($line in ($text -split '\r?\n')) {
     $parts = $line -split '#', 2
@@ -19,7 +19,7 @@ try {
       elseif ($parts.Count -gt 1) { '#' + $parts[1] }
     } else { $line }
   }
-  $managed = "# BEGIN XA ESPORTS LOCAL`r`n127.0.0.1 esports.club sl.esports.club xa.esports.club admin.esports.club`r`n# END XA ESPORTS LOCAL`r`n"
+  $managed = "# BEGIN PILOT ESPORTS LOCAL`r`n127.0.0.1 esports.club sl.esports.club xa.esports.club admin.esports.club`r`n# END PILOT ESPORTS LOCAL`r`n"
   [IO.File]::WriteAllText($hostsPath, (($kept -join "`r`n").TrimEnd() + "`r`n`r`n" + $managed), [Text.UTF8Encoding]::new($false))
   & ipconfig.exe /flushdns | Out-Null
   @{ success = $true; domains = $names; address = '127.0.0.1'; backup = $backup; completedAt = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content -LiteralPath $result -Encoding utf8

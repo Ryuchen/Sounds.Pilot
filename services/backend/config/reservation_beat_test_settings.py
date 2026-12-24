@@ -3,7 +3,7 @@ from .asgi_network_test_settings import *  # noqa: F403
 from .test_isolation import require_loopback_redis_url, select_celery_beat_schedule
 
 _broker = require_loopback_redis_url(
-    'XA_RESERVATION_TEST_BROKER',
+    'PILOT_RESERVATION_TEST_BROKER',
     'Reservation beat test requires a password-protected loopback Redis',
 )
 CELERY_BROKER_URL = _broker

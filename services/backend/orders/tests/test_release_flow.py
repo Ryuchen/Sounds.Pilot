@@ -141,7 +141,10 @@ class ReleaseFlowTest(APITestCase):
         self.assertEqual(Wallet.objects.get(user=self.provider).balance, 8000)
 
     def test_receipt_and_request_replay_cannot_credit_again(self):
-        original = self.ok(self.recharge())
+        response = self.recharge()
+        self.assertEqual(response.get('Cache-Control'), 'no-store')
+        self.assertEqual(response.get('Pragma'), 'no-cache')
+        original = self.ok(response)
         recovered = self.ok(self.recharge(request_id='different-request'))
         self.assertTrue(recovered['replayed'])
         self.assertEqual(recovered['record'], original['record'])
@@ -326,7 +329,7 @@ class ReleaseFlowTest(APITestCase):
             'split_type': 'PERCENT', 'split_value': 50, 'penalty': 0,
         }]}, format='json')
 
-    @skipUnless(os.environ.get('XA_RELEASE_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_RELEASE_TRANSFER_FORMAL') == '1',
                 '默认转单正式链未贯通（18-盘点转单分段收敛），抽成快照守卫保持关闭；最终联调启用')
     def test_returning_provider_can_transfer_again_and_settles_accumulated_share_once(self):
         from orders.services import count_active_orders
@@ -354,7 +357,7 @@ class ReleaseFlowTest(APITestCase):
         self.assertEqual(sum(Transaction.objects.filter(order=order).values_list('amount', flat=True)), 0)
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
-    @skipUnless(os.environ.get('XA_RELEASE_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_RELEASE_TRANSFER_FORMAL') == '1',
                 '默认转单正式链未贯通（18-盘点转单分段收敛），抽成快照守卫保持关闭；最终联调启用')
     def test_legacy_paid_transfer_cannot_reuse_an_already_settled_provider_row(self):
         order, second = self.prepare_transfer()
@@ -367,7 +370,7 @@ class ReleaseFlowTest(APITestCase):
         self.assertEqual(Wallet.objects.get(user=second).balance, 0)
         self.assertIsNone(OrderProvider.objects.get(order=order, provider=second).released_at)
 
-    @skipUnless(os.environ.get('XA_RELEASE_DESIGNATED_DISPATCH') == '1',
+    @skipUnless(os.environ.get('PILOT_RELEASE_DESIGNATED_DISPATCH') == '1',
                 '客服指定派单旅程已被抢单池取代（18-盘点客服安排抢单）；双陪逐人报单释放留最终联调')
     def test_double_dispatch_releases_each_after_own_report_is_ready(self):
         # The direct staff-dispatch entry remains a legacy path; the two
@@ -512,7 +515,7 @@ class ReleaseFlowTest(APITestCase):
         self.login(self.admin)
         self.assertNotEqual(self.client.post(f'/api/admin/orders/{order.pk}/refund/', {'reason': '重复退款'}).data['code'], 0)
 
-    @skipUnless(os.environ.get('XA_RELEASE_TRANSFER_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_RELEASE_TRANSFER_FORMAL') == '1',
                 '默认转单正式链未贯通（18-盘点转单分段收敛），抽成快照守卫保持关闭；最终联调启用')
     def test_transfer_defers_old_and_new_provider_income_until_audit(self):
         from orders.services import count_active_orders

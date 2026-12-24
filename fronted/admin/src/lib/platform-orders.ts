@@ -5,7 +5,7 @@ import {
   type OrderSourceKind,
   type OrderStatus,
   type PaymentStatus,
-} from "@xa/shared"
+} from "@pilot/shared"
 
 export const PLATFORM_ORDER_PAGE_SIZE = 20
 export const PLATFORM_ORDERS_CAPABILITY = "PLATFORM_ORDERS_V1"

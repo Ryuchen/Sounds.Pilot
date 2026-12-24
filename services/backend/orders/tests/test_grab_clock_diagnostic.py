@@ -68,14 +68,14 @@ class GrabClockDiagnosticMySQLTest(TransactionTestCase):
     def test_new_process_epoch_freezes_and_does_not_auto_recover(self):
         with store_context(self.second):
             self.assertEqual(diagnostic.observe().status, 'BASELINE')
-            run = os.environ['XA_FOLLOWUP_MYSQL_RUN_ID']
+            run = os.environ['PILOT_FOLLOWUP_MYSQL_RUN_ID']
             child = '''
 import django
 from django.conf import settings
 from os import environ
-run = environ['XA_FOLLOWUP_MYSQL_RUN_ID']
-settings.DATABASES['default']['NAME'] = 'test_xa_test_followup_' + run + '_a'
-settings.DATABASES['store_b']['NAME'] = 'test_xa_test_followup_' + run + '_b'
+run = environ['PILOT_FOLLOWUP_MYSQL_RUN_ID']
+settings.DATABASES['default']['NAME'] = 'test_pilot_test_followup_' + run + '_a'
+settings.DATABASES['store_b']['NAME'] = 'test_pilot_test_followup_' + run + '_b'
 django.setup()
 from stores.context import store_context
 from stores.models import Store
@@ -84,7 +84,7 @@ with store_context(Store.objects.get(slug='xinan')):
     result = observe()
     print(result.status + '|' + result.reason)
 '''
-            self.assertEqual(connections['store_b'].settings_dict['NAME'], f'test_xa_test_followup_{run}_b')
+            self.assertEqual(connections['store_b'].settings_dict['NAME'], f'test_pilot_test_followup_{run}_b')
             result = subprocess.run([sys.executable, '-c', child], capture_output=True, text=True, timeout=40)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('FROZEN|PROCESS_EPOCH_CHANGED', result.stdout)

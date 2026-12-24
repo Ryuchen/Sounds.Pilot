@@ -7,7 +7,7 @@
 | WSL 后端网关 | `127.0.0.1:18080` | 本地容器版 API 与媒体服务 |
 | WSL 管理后台 | `127.0.0.1:18081` | 容器构建版本 |
 | WSL 陪玩端 | `127.0.0.1:18082` | 容器构建版本 |
-| WSL MySQL | `127.0.0.1:13306` | 隔离验证库 `xa_verify` |
+| WSL MySQL | `127.0.0.1:13306` | 隔离验证库 `pilot_verify` |
 | WSL Redis | `127.0.0.1:16380` | 隔离验证环境使用 |
 | 热更新预览 Redis | `127.0.0.1:16379` | 独立预览环境使用 |
 
@@ -21,8 +21,8 @@ WSL 容器版运行构建镜像，源码修改不会自动进入这些容器；�
 启动或检查 WSL 容器服务：
 
 ```powershell
-wsl.exe -d XA-Ubuntu-24.04 -u root -- bash -lc 'cd /mnt/g/Github/XA && bash deploy/local-validation.sh up'
-wsl.exe -d XA-Ubuntu-24.04 -u root -- bash -lc 'cd /mnt/g/Github/XA && bash deploy/local-validation.sh check'
+wsl.exe -d PILOT-Ubuntu-24.04 -u root -- bash -lc 'cd /mnt/g/Github/Sounds.Pilot && bash deploy/local-validation.sh up'
+wsl.exe -d PILOT-Ubuntu-24.04 -u root -- bash -lc 'cd /mnt/g/Github/Sounds.Pilot && bash deploy/local-validation.sh check'
 ```
 
 Docker 服务已在该发行版启用，容器采用 `unless-stopped` 重启策略。Windows 重启后，需先启动 WSL 发行版或执行上述命令；这不等同于已配置 Windows 开机自启。以上入口为本机访问，并非局域网固定地址。

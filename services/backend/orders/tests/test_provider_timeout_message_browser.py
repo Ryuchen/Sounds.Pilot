@@ -15,7 +15,7 @@ from orders.tests.factories import make_provider, make_service, make_user, make_
 from site_messages.models import Message
 
 
-@skipUnless(os.environ.get('XA_PROVIDER_TIMEOUT_H5_DIR'), 'Requires isolated H5 build and browser')
+@skipUnless(os.environ.get('PILOT_PROVIDER_TIMEOUT_H5_DIR'), 'Requires isolated H5 build and browser')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CORS_ALLOW_ALL_ORIGINS=True, CELERY_TASK_ALWAYS_EAGER=False)
 class ProviderTimeoutMessageBrowserTest(LiveServerTestCase):

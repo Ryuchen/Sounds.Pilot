@@ -28,7 +28,7 @@ from orders.tests.test_release_flow import screenshot
 from wallet.models import Transaction, Wallet, get_platform_wallet
 
 
-@skipUnless(os.environ.get('XA_SUBSIDY_BEAT_TEST') == '1', 'Requires isolated Redis and file database')
+@skipUnless(os.environ.get('PILOT_SUBSIDY_BEAT_TEST') == '1', 'Requires isolated Redis and file database')
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
@@ -48,10 +48,10 @@ class SubsidyBeatNetworkTest(APITransactionTestCase):
         self._scheduled_retry(terminated=False, report_approval=True)
 
     def _scheduled_retry(self, *, terminated, report_approval=False):
-        artifacts = TemporaryDirectory(prefix='xa-subsidy-beat-')
+        artifacts = TemporaryDirectory(prefix='pilot-subsidy-beat-')
         self.addCleanup(artifacts.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=artifacts.name))
-        self.assertEqual(connection.settings_dict['NAME'], os.environ.get('XA_ASGI_NETWORK_TEST_DB'))
+        self.assertEqual(connection.settings_dict['NAME'], os.environ.get('PILOT_ASGI_NETWORK_TEST_DB'))
         service = make_service(name='定时补贴安全箱', price=10000, benefit_kind='SAFEBOX_33',
                                platform='PC', commission_rate=20)
         tier = make_boss_type(name='定时补贴会员', discount_rate=90)
@@ -113,10 +113,10 @@ class SubsidyBeatNetworkTest(APITransactionTestCase):
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
         password, token = secrets.token_hex(16), secrets.token_hex(10)
-        name = 'xa-subsidy-beat-' + token
-        docker = ['wsl.exe', '-d', 'XA-Ubuntu-24.04', '-u', 'root', '--', 'docker']
+        name = 'pilot-subsidy-beat-' + token
+        docker = ['wsl.exe', '-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--', 'docker']
         env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'config.subsidy_beat_test_settings',
-               'XA_RESERVATION_TEST_BROKER': f'redis://:{password}@127.0.0.1:{port}/0'}
+               'PILOT_RESERVATION_TEST_BROKER': f'redis://:{password}@127.0.0.1:{port}/0'}
         # Celery reads these environment variables ahead of Django settings.
         # Do not let the parent test process's in-memory transport override the
         # password-protected Redis shared by the two child processes.

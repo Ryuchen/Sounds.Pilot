@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { coinText } from "@xa/shared"
+import { coinText } from "@pilot/shared"
 import { toast } from "sonner"
 import { errorMessage, request } from "@/api/request"
 import {
@@ -20,7 +20,7 @@ import { Crown, Settings2, Sparkles } from "@/components/ui/icons"
 import { useAdminAuth } from "@/lib/auth"
 import { amountToCoinNumber, formatDateTime } from "@/lib/format"
 import { SourcePageHeader } from "@/pages/Catalog"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@xa/shared/ui"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@pilot/shared/ui"
 import { MutationInline } from "./MutationInline"
 
 export function PointsRedemptionConfigIfPermitted() {

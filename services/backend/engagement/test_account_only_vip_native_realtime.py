@@ -23,7 +23,7 @@ from wallet.models import ProviderReport
 class AccountOnlyVipNativeRealtimeTest(LiveServerTestCase):
     def test_open_pages_follow_confirmed_order_without_losing_edits(self):
         self.enterContext(store_context(resolve_store()))
-        media = TemporaryDirectory(prefix='xa-vip-live-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-vip-live-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss = ClubAccount.objects.create_account(username='native-vip-confirm', account_type='BOSS')
         staff = make_console_user(['wallet:recharge', 'order:view', 'report:view', 'report:audit', 'engagement:view', 'engagement:edit'])

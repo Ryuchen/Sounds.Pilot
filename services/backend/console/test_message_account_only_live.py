@@ -14,8 +14,8 @@ from site_messages.models import Message
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class MessageAccountOnlyLiveTest(LiveServerTestCase):
     def test_admin_sends_to_current_boss_and_provider(self):
-        root = os.environ.get('XA_ADMIN_MESSAGE_ROOT')
-        provider_root = os.environ.get('XA_PROVIDER_MESSAGE_ROOT')
+        root = os.environ.get('PILOT_ADMIN_MESSAGE_ROOT')
+        provider_root = os.environ.get('PILOT_PROVIDER_MESSAGE_ROOT')
         if not root or not provider_root:
             self.skipTest('requires current isolated admin and provider builds')
         staff = make_console_user(['message:view', 'message:push'])

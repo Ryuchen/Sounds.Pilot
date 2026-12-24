@@ -1,11 +1,11 @@
 import { RecordSection as FormSection } from "./OrderRecordVisual"
-import { coinText, coinUnit, COIN_UNIT, HUNDREDTH_COIN_UNIT, orderRefundRemaining, parseCoinAmount, refundRoundingText, type CoinUnitsPerCoin } from "@xa/shared"
+import { coinText, coinUnit, COIN_UNIT, HUNDREDTH_COIN_UNIT, orderRefundRemaining, parseCoinAmount, refundRoundingText, type CoinUnitsPerCoin } from "@pilot/shared"
 import { useEffect, useRef, useState } from "react"
-import { getSession } from "@xa/shared"
+import { getSession } from "@pilot/shared"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Textarea } from "@/components/ui/textarea"
 import {
   DataTable,
@@ -14,14 +14,14 @@ import {
   type Row,
 } from "@/components/business"
 import { request, requestId } from "@/api/request"
-import { amountToCoinNumber, amountToXaCoin, xaCoinToAmount } from "@/lib/format"
+import { amountToCoinNumber, amountToPilotCoin, pilotCoinToAmount } from "@/lib/format"
 import { giftWalletRefundQuote, pendingMixedRefund, reviewedMixedRefund } from "@/lib/mixed-refund-review"
 import { matchesSegmentRefundPreview, segmentRefundPreviewBody, segmentRefundPreviewUnits } from "@/lib/segment-refund-review"
 
 function parseAmount(value: string, positive = false) {
   if (!/^\d+(?:\.\d)?$/.test(value.trim()))
     throw new Error(coinText("浪花金额须为非负数，最多一位小数。"))
-  const amount = xaCoinToAmount(value)
+  const amount = pilotCoinToAmount(value)
   if (!Number.isSafeInteger(amount) || (positive && amount <= 0))
     throw new Error("请填写有效的正数金额。")
   return amount
@@ -371,14 +371,14 @@ export default function RefundDialog({
           <div key={String(label)}>
             <p>{label}</p>
             <strong>
-              {value == null ? "待核对" : <>{amountToXaCoin(value, units)}<small>{coinUnit()}</small></>}
+              {value == null ? "待核对" : <>{amountToPilotCoin(value, units)}<small>{coinUnit()}</small></>}
             </strong>
           </div>
         ))}
       </section>
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <FormSection title="退款与承担方案">
-          {pending && <p role="status" className="text-sm">核对原请求的退款金额 {amountToXaCoin(pending.wallet_credit_amount, HUNDREDTH_COIN_UNIT)} {coinUnit()}。</p>}
+          {pending && <p role="status" className="text-sm">核对原请求的退款金额 {amountToPilotCoin(pending.wallet_credit_amount, HUNDREDTH_COIN_UNIT)} {coinUnit()}。</p>}
           <fieldset disabled={Boolean(pending) || unknown || busy} className="space-y-4">
             {subsidy ? (
               <>
@@ -392,14 +392,14 @@ export default function RefundDialog({
                       key: "expected_income",
                       label: "原预计报酬",
                       render: (row) =>
-                        `${amountToXaCoin(row.expected_income)} ${coinUnit()}`,
+                        `${amountToPilotCoin(row.expected_income)} ${coinUnit()}`,
                     },
                     {
                       align: "right",
                       key: "paid_income",
                       label: "已支付",
                       render: (row) =>
-                        `${amountToXaCoin(row.paid_income)} ${coinUnit()}`,
+                        `${amountToPilotCoin(row.paid_income)} ${coinUnit()}`,
                     },
                     {
                       key: "input",
@@ -434,7 +434,7 @@ export default function RefundDialog({
               </>
             ) : mixedFullRefund || giftFullRefund ? (
               <p className="text-sm" role="status">
-                按原资金批次全退 {amountToXaCoin(giftFullRefund ? giftRefund.amount : quote?.wallet_credit_amount, HUNDREDTH_COIN_UNIT)} {coinUnit()}
+                按原资金批次全退 {amountToPilotCoin(giftFullRefund ? giftRefund.amount : quote?.wallet_credit_amount, HUNDREDTH_COIN_UNIT)} {coinUnit()}
                 {quote?.points_full_refund ? `，同时退回 ${quote.refund_points_hundredths / 100} 积分` : ""}。
               </p>
             ) : (
@@ -471,7 +471,7 @@ export default function RefundDialog({
                     key: "entitlement",
                     label: "原权益金额",
                     render: (row) =>
-                      `${amountToXaCoin(row.entitlement)} ${coinUnit()}`,
+                      `${amountToPilotCoin(row.entitlement)} ${coinUnit()}`,
                   },
                   {
                     key: "settled",
@@ -514,7 +514,7 @@ export default function RefundDialog({
                     setAffected(previous => checked ? [...(previous ?? []), person.account_id].sort((a,b) => a-b)
                       : (previous ?? []).filter(id => id !== person.account_id))
                   }} />
-                {person.name} · 原价份额 {amountToXaCoin(person.original_share, segmentUnits ?? undefined)} {coinUnit()}
+                {person.name} · 原价份额 {amountToPilotCoin(person.original_share, segmentUnits ?? undefined)} {coinUnit()}
               </label>)}
             </div>}
             <Button
@@ -561,7 +561,7 @@ export default function RefundDialog({
                     <p className="mt-1 font-semibold tabular-nums">
                       {amount == null
                         ? "待核对"
-                        : `${amountToXaCoin(amount, key === "platform_available"
+                        : `${amountToPilotCoin(amount, key === "platform_available"
                             ? quote.platform_coin_units_per_coin : quote.coin_units_per_coin)} ${coinUnit()}`}
                     </p>
                   </div>
@@ -583,23 +583,23 @@ export default function RefundDialog({
                       key,
                       label,
                       render: (row: Row) =>
-                        `${amountToXaCoin(row[key])} ${coinUnit()}`,
+                        `${amountToPilotCoin(row[key])} ${coinUnit()}`,
                     })),
                   ]}
                 />
               )}
               {segmentMode ? <>
-                <p className="text-sm">每位陪玩的承担金额已向上取整。预计门店取整差额 {amountToXaCoin(quote.rounding_to_store, quote.coin_units_per_coin)} {coinUnit()}。</p>
+                <p className="text-sm">每位陪玩的承担金额已向上取整。预计门店取整差额 {amountToPilotCoin(quote.rounding_to_store, quote.coin_units_per_coin)} {coinUnit()}。</p>
                 <DataTable rowKey="account_id" rows={quote.burdens || []} columns={[
                   { key:"name", label:"陪玩" },
                   ...([["burden", "承担"], ["pending_income", "本单待结算"], ["wallet_amount", "钱包可用"],
                     ["deposit_amount", "押金"], ["shortfall", "仍缺"]] as const).map(([key, label]) => ({
-                    key, label, render:(row: Row) => `${amountToXaCoin(row[key], quote.coin_units_per_coin)} ${coinUnit()}`,
+                    key, label, render:(row: Row) => `${amountToPilotCoin(row[key], quote.coin_units_per_coin)} ${coinUnit()}`,
                   })),
                 ]} />
                 {quote.estimated_sufficient === false && <p className="text-sm" role="status">按账内金额核对，本次承担仍有资金缺口。</p>}
                 {!!quote.payment_sources?.length && <p className="text-sm">退回来源：{quote.payment_sources.map((item: Row) =>
-                  `${({ PREPAID:"本金", GIFT:"赠送", COMPENSATION:"赔付" } as Row)[item.kind] || item.kind} ${amountToXaCoin(item.amount, quote.coin_units_per_coin)} ${coinUnit()}`).join("、")}</p>}
+                  `${({ PREPAID:"本金", GIFT:"赠送", COMPENSATION:"赔付" } as Row)[item.kind] || item.kind} ${amountToPilotCoin(item.amount, quote.coin_units_per_coin)} ${coinUnit()}`).join("、")}</p>}
                 {quote.payment_source_note && <p className="text-sm">{quote.payment_source_note}</p>}
                 <p className="text-sm">{quote.reason}。资金和押金可用性仍需执行前重新核对。</p>
               </> : <RecoveryTable rows={quote.recoveries || []} units={quote.coin_units_per_coin} />}
@@ -679,7 +679,7 @@ function RecoveryTable({ rows, units }: { rows: Row[]; units?: CoinUnitsPerCoin 
         ).map(([key, label]) => ({
           key,
           label,
-          render: (row: Row) => `${amountToXaCoin(row[key], units)} ${coinUnit()}`,
+          render: (row: Row) => `${amountToPilotCoin(row[key], units)} ${coinUnit()}`,
         })),
         { key: "explanation", label: "核对说明", render: (row) => {
           const rounding = refundRoundingText(row.rounding_to_store_amount, units)

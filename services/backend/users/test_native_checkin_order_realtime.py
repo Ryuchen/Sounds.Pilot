@@ -29,12 +29,12 @@ def isolated_redis_asgi(*, include_env=False):
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0)); ports.add(probe.getsockname()[1])
     redis_port, api_port, ws_port = ports
-    password, prefix = secrets.token_hex(16), 'xa_asgi_test_' + secrets.token_hex(8)
-    name = 'xa-checkin-test-' + secrets.token_hex(6)
-    docker = ['wsl.exe', '-d', 'XA-Ubuntu-24.04', '-u', 'root', '--', 'docker']
+    password, prefix = secrets.token_hex(16), 'pilot_asgi_test_' + secrets.token_hex(8)
+    name = 'pilot-checkin-test-' + secrets.token_hex(6)
+    docker = ['wsl.exe', '-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--', 'docker']
     env = {**os.environ, 'DJANGO_SETTINGS_MODULE':'config.asgi_redis_network_test_settings',
-        'XA_ASGI_TEST_REDIS_URL':f'redis://:{password}@127.0.0.1:{redis_port}/0',
-        'XA_ASGI_TEST_REDIS_PREFIX':prefix, 'XA_ASGI_TEST_MEDIA_ROOT':str(settings.MEDIA_ROOT),
+        'PILOT_ASGI_TEST_REDIS_URL':f'redis://:{password}@127.0.0.1:{redis_port}/0',
+        'PILOT_ASGI_TEST_REDIS_PREFIX':prefix, 'PILOT_ASGI_TEST_MEDIA_ROOT':str(settings.MEDIA_ROOT),
         'KOOK_ENABLED':'false', 'WECOM_DISPATCH_ENABLED':'false'}
     processes = []
     client = redis.Redis(host='127.0.0.1', port=redis_port, password=password, socket_timeout=.2)
@@ -74,7 +74,7 @@ def isolated_redis_asgi(*, include_env=False):
 class NativeCheckinOrderRealtimeTest(LiveServerTestCase):
     def test_open_checkin_follows_purchase_and_claims_reward(self):
         self.enterContext(store_context(resolve_store()))
-        media = TemporaryDirectory(prefix='xa-native-checkin-'); self.addCleanup(media.cleanup)
+        media = TemporaryDirectory(prefix='pilot-native-checkin-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss, provider, staff, other = make_user(), make_provider(), make_console_user(['wallet:recharge', 'order:view', 'order:refund', 'checkin:view', 'checkin:edit']), make_user()
         accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, provider, staff, other)]

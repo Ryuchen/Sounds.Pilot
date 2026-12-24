@@ -1,4 +1,4 @@
-import { SkipLink, storeBrandLogo, syncThemeColor, useCurrentStore } from "@xa/shared"
+import { SkipLink, storeBrandLogo, syncThemeColor, useCurrentStore } from "@pilot/shared"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import {
@@ -10,7 +10,7 @@ import {
   useLocation,
 } from "react-router"
 import { Headphones, Home, MessageSquare, Moon, ClipboardList, Sun, UserRound } from "lucide-react"
-import { useRealtime, useSession } from "@xa/shared"
+import { useRealtime, useSession } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
 import LoginPage from "./business/login"
@@ -184,7 +184,7 @@ function BossApp() {
     location = useLocation(),
     [dark, setDark] = useState(() => {
       try {
-        return localStorage.getItem("xa:boss:web:theme") === "dark"
+        return localStorage.getItem("pilot:boss:web:theme") === "dark"
       } catch {
         return false
       }
@@ -195,7 +195,7 @@ function BossApp() {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark)
     try {
-      localStorage.setItem("xa:boss:web:theme", dark ? "dark" : "light")
+      localStorage.setItem("pilot:boss:web:theme", dark ? "dark" : "light")
     } catch {
       /* Theme choice remains available in this tab. */
     }

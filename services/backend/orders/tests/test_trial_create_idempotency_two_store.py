@@ -1,4 +1,4 @@
-"""Two-store POST /api/orders/create/ idempotency & resolve tests (XA #51).
+"""Two-store POST /api/orders/create/ idempotency & resolve tests (Pilot #51).
 
 Verifies:
 - Same client_request_id + same payload after success -> 409 FUND_ALREADY_PROCESSED
@@ -107,6 +107,8 @@ class TrialOrderCreateIdempotencyTwoStoreTest(TestCase):
 
                 first = client.post('/api/orders/create/', payload, format='json')
                 self.assertEqual(first.status_code, 200, first.content)
+                self.assertEqual(first.get('Cache-Control'), 'no-store')
+                self.assertEqual(first.get('Pragma'), 'no-cache')
                 self.assertEqual(first.data['code'], 0)
                 self.assertEqual(first.data['data']['status'], Order.Status.PENDING)
                 self.assertEqual(first.data['data']['payment_status'], Order.PaymentStatus.PAID)
@@ -197,6 +199,8 @@ class TrialOrderCreateIdempotencyTwoStoreTest(TestCase):
                     format='json',
                 )
                 self.assertEqual(resolved.status_code, 200, resolved.content)
+                self.assertEqual(resolved.get('Cache-Control'), 'no-store')
+                self.assertEqual(resolved.get('Pragma'), 'no-cache')
                 self.assertEqual(resolved.data['code'], 0)
                 self.assertEqual(resolved.data['data']['status'], 'COMMITTED')
                 self.assertEqual(resolved.data['data']['fundResult'], created.data)

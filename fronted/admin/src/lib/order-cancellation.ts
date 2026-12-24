@@ -1,4 +1,4 @@
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@xa/money"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT } from "@pilot/money"
 
 export function matchesStaffWalletCancellation(
   order: Record<string, unknown> | null,

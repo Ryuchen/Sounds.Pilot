@@ -19,6 +19,8 @@ from wallet.settlement_clocks import (
     ClockConflict, clock_scope, receipt as clock_receipt, record as record_clock, require_clock,
     sample, validate_receipt,
 )
+from .payment_policy import isolated_split
+from .wallet_split import verify_wallet_split
 from .settlement import SettlementError, assert_order_conserved, compute_split
 
 
@@ -239,7 +241,7 @@ def settle_due_service_shares(order, *, operator=None, operator_account=None, tr
         from .models import OrderOriginalShareTransfer
         if (order.source_order_id or order.is_gift_snapshot or order.funding_terms is not None
                 or order.consumption_confirmed_at or order.refund_records.exists() or has_paid_addons(order)
-                or settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED or order.funding_allocations.exists()
+                or order.funding_allocations.exists()
                 or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
             raise SettlementError('店存卡订单的收益与原扣款须另行核对')
         try:
@@ -418,7 +420,17 @@ def settle_due_service_shares(order, *, operator=None, operator_account=None, tr
         precision and (precision.discount_terms is not None or funded_addon or store_funding or waiver)) else None
     completion_refund = dual_refund or (order.refund_records.get() if completion_return else None)
     zero_completion = completion_refund and order.payment_status == order.PaymentStatus.REFUNDED
+    wallet_split = None
+    if order.wallet_split_snapshot is not None:
+        if precision or waiver or completion_return or len(payments) != 1 or len(participants) != 1:
+            raise SettlementError('原分账后出现其他资金调整，须另行核对')
+        wallet_split, _ = verify_wallet_split(order, payments[0], writing=True)
+    candidate = None
+    if precision and eligible and not (addon or waiver or completion_return or open_cases or dual_evidence):
+        candidate = isolated_split(order, precision, precise_shares)
     for row, user_id, account_id, posted_amount in eligible:
+        if candidate:
+            posted_amount = candidate['gross_by_account'][account_id]
         share = precise_shares.get(row.pk) if row else None
         profile = profiles.get(user_id)
         allow_conversion = bool(legacy_wallet_conversion and profile and profile.account_id == account_id
@@ -495,6 +507,8 @@ def settle_due_service_shares(order, *, operator=None, operator_account=None, tr
         current_shop = shop_amount(precision, precise_shares) if precision else order.shop_income
         if dual_evidence:
             current_shop = dual_evidence.settlement.shop_income
+        if candidate:
+            current_shop = candidate['shop_posting']
         final_shop = current_shop + (addon.main_shop_credit if addon else 0)
         shop = _credit_wallet(order=order, amount=final_shop,
             tx_type=Transaction.TxType.SHOP_INCOME, remark=f'平台收入：{order.order_no}',
@@ -526,13 +540,26 @@ def settle_due_service_shares(order, *, operator=None, operator_account=None, tr
         order.save(update_fields=['settled_at'])
         if precision and (posting_clock or any(share.commission_type == 'FIXED' for share in precise_shares.values())):
             verify_plan(order, precision, rows, clock=clock)
-        if not card_order:
+        if card_order:
+            from .platform_service_fee_card import record_card_fee
+            record_card_fee(order)
+        else:
             from .platform_service_fee import record_at_settlement
             with clock_scope(clock) if dual_evidence else nullcontext():
                 if dual_evidence:
                     dual_hourly_fee_basis(payments[0], now, dual_evidence.original_coin_hundredths, dual_refund)
                 record_at_settlement(order, payments[0], clock.at, addon_settlements=addon_settlements,
                                      prior_refunds=waiver.refunds if waiver else ((completion_refund,) if completion_refund else ()))
+        if candidate or wallet_split:
+            fee = order.platform_service_fees.filter(payment_id=payments[0].pk).first()
+            expected_fee = wallet_split['fee'] if wallet_split else candidate['fees'][0]['amount']
+            original = convert_coin_units(order.original_amount, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
+            if (not fee or fee.status != 'ACCRUED' or fee.original_coin_hundredths != original
+                    or fee.fee_coin_hundredths != expected_fee):
+                raise SettlementError('实际平台费与冻结试算不符，隔离切换回滚')
+        if candidate:
+            precision.calculation_applied = True
+            precision.save(update_fields=['calculation_applied'])
         from engagement.services import award_order_points
         award_order_points(order)
         log_values = dict(account_id=getattr(operator_account, 'pk', None),

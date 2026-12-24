@@ -11,7 +11,7 @@ from engagement.services import config
 from orders.tests.factories import make_console_user
 
 
-@skipUnless(os.environ.get('XA_POINTS_USAGE_BROWSER') == '1', 'Optional points-usage switch scenario')
+@skipUnless(os.environ.get('PILOT_POINTS_USAGE_BROWSER') == '1', 'Optional points-usage switch scenario')
 @override_settings(POINTS_USAGE_SWITCHES_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False)
 class PointsUsageBrowserTest(LiveServerTestCase):
     def test_permissions_and_paused_status_are_shown(self):

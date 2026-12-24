@@ -68,7 +68,7 @@ class ClaimQueueRealtimeTest(TransactionTestCase):
                 for socket in sockets: await socket.disconnect()
         async_to_sync(verify)()
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '礼物赠送/退款/退店全旅程实时通知属正式资金链深水区（18-盘点 订单售后资金组合待联调）；最终联调启用')
     def test_real_gift_details_and_delivery_refresh_authorized_queue(self):
         boss, provider = make_user(), make_provider(is_verified=True, deposit_mode='CASH')

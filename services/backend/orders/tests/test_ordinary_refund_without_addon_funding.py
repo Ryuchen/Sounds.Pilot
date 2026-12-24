@@ -600,7 +600,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         self.exercise_refund_funding(double=True, addon=True, preallocated=True,
                                      refund_preallocated=True, addon_after_main=True)
 
-    @skipUnless(os.environ.get('XA_ADDON_REFUND_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ADDON_REFUND_FORMAL') == '1',
                 '加购退款与交接/多笔组合的正式资金链仍在接线（18-盘点积分加购/普通退款后加购），门禁保持关闭；最终联调启用')
     def test_two_addon_refunds_after_main_refund(self):
         self.exercise_refund_funding(double=True, addon=True, preallocated=True,
@@ -611,7 +611,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
                                      handover=True, preallocated=True, refund_preallocated=True,
                                      handover_addon_refund=True)
 
-    @skipUnless(os.environ.get('XA_ADDON_REFUND_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ADDON_REFUND_FORMAL') == '1',
                 '加购退款与交接/多笔组合的正式资金链仍在接线（18-盘点积分加购/普通退款后加购），门禁保持关闭；最终联调启用')
     def test_addon_refund_while_another_addon_handover_is_pending(self):
         self.exercise_refund_funding(double=True, addon=True, preallocated=True, refund_preallocated=True,
@@ -625,7 +625,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
     def test_terminated_provider_completed_addon_after_both_confirm(self):
         self.exercise_refund_funding(double=True, zero=True, addon=True, addon_on_affected=True, completion=True)
 
-    @skipUnless(os.environ.get('XA_ADDON_REFUND_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ADDON_REFUND_FORMAL') == '1',
                 '加购退款与交接/多笔组合的正式资金链仍在接线（18-盘点积分加购/普通退款后加购），门禁保持关闭；最终联调启用')
     def test_single_provider_completed_addon_after_both_confirm(self):
         self.exercise_refund_funding(zero=True, addon=True, addon_on_affected=True, completion=True)
@@ -680,7 +680,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         self.exercise_xinan(addon=True, preallocated=True, zero=False, refund_preallocated=True,
                             addon_after_main=True)
 
-    @skipUnless(os.environ.get('XA_ADDON_REFUND_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ADDON_REFUND_FORMAL') == '1',
                 '加购退款与交接/多笔组合的正式资金链仍在接线（18-盘点积分加购/普通退款后加购），门禁保持关闭；最终联调启用')
     def test_independent_addon_refund_with_pending_handover_stays_in_xinan(self):
         self.exercise_xinan(addon=True, preallocated=True, zero=False, refund_preallocated=True,

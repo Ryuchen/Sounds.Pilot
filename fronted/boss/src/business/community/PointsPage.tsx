@@ -1,4 +1,4 @@
-import { coinUnit, useCurrentStore } from "@xa/shared"
+import { coinUnit, useCurrentStore } from "@pilot/shared"
 import {
   ArrowRight as PointsArrowRight,
   ShieldCheck as PointsShield,

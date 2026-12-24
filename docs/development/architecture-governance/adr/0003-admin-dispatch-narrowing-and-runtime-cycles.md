@@ -2,7 +2,7 @@
 
 日期：2026-12-11
 状态：已采纳（`b99a2760`/`#52 e647`、`d2d13c81`/`#52 e656` 与 `4309c3b8`/`#52 e657` 均已通过独立 QA PASS）
-相关：[README.md](../README.md) · [02-progress-and-lineage.md](../02-progress-and-lineage.md) · [03-remaining-scope-and-combined-validation-plan.md](../03-remaining-scope-and-combined-validation-plan.md) · [ADR 0002](0002-frontend-loading-lifecycle-ownership.md)
+相关：[README.md](../README.md) · [分支验证](../README.md#audit-02) · [组合复核](../README.md#audit-03) · [ADR 0002](0002-frontend-loading-lifecycle-ownership.md)
 
 ## 背景
 

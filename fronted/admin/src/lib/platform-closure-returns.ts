@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js"
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatXaCoin, type CoinUnitsPerCoin } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatPilotCoin, type CoinUnitsPerCoin } from "@pilot/shared"
 import { platformGuaranteeClosureAccess, type PlatformWriteContext } from "./platform-guarantee-closure.ts"
 import type { PlatformProfile } from "./platform-session.ts"
 
@@ -565,7 +565,7 @@ export function closureReturnWriteMessage(cause: unknown, recovering = false) {
 
 export type ClosureReturnStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">
 export function closureReturnStorageKey(context: ClosureReturnContext) {
-  return `xa:fronted:platform:closure-returns:${context.actorId}:${context.sessionId}:${context.storeId}:${encodeURIComponent(context.scopeSignature)}`
+  return `pilot:fronted:platform:closure-returns:${context.actorId}:${context.sessionId}:${context.storeId}:${encodeURIComponent(context.scopeSignature)}`
 }
 export function readStoredClosureReturnIntent(storage: ClosureReturnStorage, key: string, context: ClosureReturnContext) {
   return parseClosureReturnIntent(storage.getItem(key), context)
@@ -605,7 +605,7 @@ export function closureReturnsViewMode(state: {
   return "ready" as const
 }
 export function closureReturnUnits(value: number | null, units: CoinUnitsPerCoin = COIN_UNIT) {
-  return value === null ? "待核" : formatXaCoin(value, units)
+  return value === null ? "待核" : formatPilotCoin(value, units)
 }
 export function closureReturnPoints(value: number | null) {
   return value === null ? "待核" : `${new Intl.NumberFormat("zh-CN").format(value)}（百分位）`

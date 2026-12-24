@@ -18,7 +18,7 @@ from stores.platform_auth import issue_tokens
 from wallet.test_deposit_realtime_workflow import single_asgi
 
 
-@skipUnless(os.environ.get('XA_PASS_REPAYMENT_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_PASS_REPAYMENT_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True, ALLOWED_HOSTS=['*'])
 class PlatformPassRepaymentBrowserTest(LiveServerTestCase):
     def run_page(self, pending):

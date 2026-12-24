@@ -20,6 +20,17 @@ from .points_main_order_waiver import POINTS_PROOF
 from .settlement import SettlementError
 
 
+def returned_points_value(receipt, points):
+    """Value actual returned points at the payment-time rate, in coin hundredths."""
+    if not receipt.group_points_hundredths or not receipt.group_coin_units or not 0 <= points <= receipt.points_hundredths:
+        raise ValueError('积分实退的原兑换比例待核对')
+    point_group = convert_coin_units(receipt.group_coin_units, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
+    value, remainder = divmod(points * point_group, receipt.group_points_hundredths)
+    if remainder:
+        raise ValueError('积分实退的原兑换比例待核对')
+    return value
+
+
 def _basis(order, redemption, settled_at):
     original = _original_order_basis(order, deal_units=redemption.deal_units)
     if (original is None or not isinstance(order.funding_terms, dict)
@@ -65,9 +76,8 @@ def _basis(order, redemption, settled_at):
     paid = convert_coin_units(-receipt.payment.amount, receipt.payment.coin_units_per_coin, COIN_HUNDREDTHS)
     if coins == paid and points == receipt.points_hundredths:
         return original, 0, full_waiver
-    point_group = convert_coin_units(receipt.group_coin_units, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
-    point_value, remainder = divmod(points * point_group, receipt.group_points_hundredths)
-    if remainder or not 0 <= coins + point_value <= original:
+    point_value = returned_points_value(receipt, points)
+    if not 0 <= coins + point_value <= original:
         raise ValueError('积分实退的原兑换比例待核对')
     return original, original - coins - point_value, full_waiver
 

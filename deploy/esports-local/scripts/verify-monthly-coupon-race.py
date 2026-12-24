@@ -29,8 +29,8 @@ from users.models import BossType  # noqa: E402
 from wallet.models import Wallet  # noqa: E402
 from wallet.services import get_wallet  # noqa: E402
 
-STORES = {'shenglang': ('default', 'xa_test_fronted_acceptance_20261104'),
-          'xinan': ('store_b', 'xa_test_store_preview_b_20261104')}
+STORES = {'shenglang': ('default', 'pilot_test_fronted_acceptance_20261104'),
+          'xinan': ('store_b', 'pilot_test_store_preview_b_20261104')}
 if len(sys.argv) != 2 or sys.argv[1] not in STORES:
     raise SystemExit('Expected store: shenglang or xinan')
 slug = sys.argv[1]

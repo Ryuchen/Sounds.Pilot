@@ -36,15 +36,15 @@ class GiftLifecycleMySQLTest(TransactionTestCase):
     reset_sequences = True
 
     def setUp(self):
-        run = os.environ.get('XA_FOLLOWUP_MYSQL_RUN_ID', '')
-        host = f'xa-followup-mysql-{run}'
+        run = os.environ.get('PILOT_FOLLOWUP_MYSQL_RUN_ID', '')
+        host = f'pilot-followup-mysql-{run}'
         if (os.environ.get('DJANGO_SETTINGS_MODULE') != 'config.ordinary_followup_mysql_test_settings'
-                or os.environ.get('XA_FOLLOWUP_MYSQL_ISOLATED') != '1' or not re.fullmatch(r'[0-9a-f]{12}', run)):
+                or os.environ.get('PILOT_FOLLOWUP_MYSQL_ISOLATED') != '1' or not re.fullmatch(r'[0-9a-f]{12}', run)):
             self.fail('Requires the disposable two-store MySQL runner')
         for alias, suffix in (('default', 'a'), ('store_b', 'b')):
             db = connections[alias]
             if (db.vendor != 'mysql' or db.settings_dict['HOST'] != host
-                    or db.settings_dict['NAME'] != f'test_xa_test_followup_{run}_{suffix}'):
+                    or db.settings_dict['NAME'] != f'test_pilot_test_followup_{run}_{suffix}'):
                 self.fail('Unexpected MySQL test database')
             with db.cursor() as cursor:
                 cursor.execute('SELECT @@hostname')

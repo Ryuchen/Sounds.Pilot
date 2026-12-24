@@ -21,11 +21,11 @@ class DatabaseConfigurationTests(SimpleTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.directory = tempfile.TemporaryDirectory(prefix='xa-database-test-')
+        cls.directory = tempfile.TemporaryDirectory(prefix='pilot-database-test-')
         cls.addClassCleanup(cls.directory.cleanup)
         cls.ca = Path(cls.directory.name) / 'ca.pem'
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'XA local test CA')])
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Pilot local test CA')])
         now = datetime.now(timezone.utc)
         cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
                 .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=1))
@@ -34,8 +34,8 @@ class DatabaseConfigurationTests(SimpleTestCase):
         cls.ca.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
 
     def managed(self, **overrides):
-        return {'XA_DATABASE_MODE': 'managed', 'MYSQL_HOST': 'mysql.internal.example', 'MYSQL_USER': 'xa_app',
-                'MYSQL_PASSWORD': 'fixture-password', 'MYSQL_DATABASE': 'xa_test_managed', 'MYSQL_SSL_CA': str(self.ca), **overrides}
+        return {'PILOT_DATABASE_MODE': 'managed', 'MYSQL_HOST': 'mysql.internal.example', 'MYSQL_USER': 'pilot_app',
+                'MYSQL_PASSWORD': 'fixture-password', 'MYSQL_DATABASE': 'pilot_test_managed', 'MYSQL_SSL_CA': str(self.ca), **overrides}
 
     def test_existing_embedded_connection_retains_its_defaults(self):
         db = mysql_database({})
@@ -59,7 +59,8 @@ class DatabaseConfigurationTests(SimpleTestCase):
 
     def test_managed_rejects_missing_or_root_credentials_without_echoing_values(self):
         for key, value in [('MYSQL_USER', 'root'), ('MYSQL_USER', ''), ('MYSQL_DATABASE', ''),
-                           ('MYSQL_PASSWORD', ''), ('MYSQL_PASSWORD', 'xa_dev_password')]:
+                           ('MYSQL_PASSWORD', ''), ('MYSQL_PASSWORD', 'pilot_dev_password'),
+                           ('MYSQL_PASSWORD', 'previous_dev_password')]:
             with self.subTest(key=key), self.assertRaises(ImproperlyConfigured) as caught:
                 mysql_database(self.managed(**{key: value}))
             self.assertNotIn('fixture-password', str(caught.exception))
@@ -72,7 +73,7 @@ class DatabaseConfigurationTests(SimpleTestCase):
                 mysql_database(self.managed(MYSQL_SSL_CA=ca))
 
     def test_mode_port_and_timeout_validation(self):
-        for override in ({'XA_DATABASE_MODE': 'typo'}, {'MYSQL_PORT': '0'}, {'MYSQL_PORT': '65536'},
+        for override in ({'PILOT_DATABASE_MODE': 'typo'}, {'MYSQL_PORT': '0'}, {'MYSQL_PORT': '65536'},
                          {'MYSQL_PORT': 'bad'}, {'MYSQL_CONNECT_TIMEOUT': '0'}, {'MYSQL_CONNECT_TIMEOUT': '301'}):
             with self.subTest(override=override), self.assertRaises(ImproperlyConfigured):
                 mysql_database(self.managed(**override))

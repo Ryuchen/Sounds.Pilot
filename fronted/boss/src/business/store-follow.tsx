@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router"
-import { ApiError, clearSession, getSession, getStoreSlug, requestId, storeStorageKey, useSession } from "@xa/shared"
+import { ApiError, clearSession, getSession, getStoreSlug, requestId, storeStorageKey, useSession } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { api } from "./ui"
 
@@ -51,7 +51,7 @@ const pendingMessage = "上次操作结果尚未确认，请核对原请求。"
 function FollowControl({ storeSlug, loginId }: { storeSlug: string; loginId: string }) {
   const [view, setView] = useState<FollowView>({ kind: "loading" })
   const inFlight = useRef<AbortController | null>(null)
-  const key = storeStorageKey(`xa:boss:web:store-follow:${loginId}`, storeSlug)
+  const key = storeStorageKey(`pilot:boss:web:store-follow:${loginId}`, storeSlug)
 
   const check = useCallback(async (requested?: FollowRequest) => {
     const sameLogin = () => getStoreSlug() === storeSlug && getSession("boss").sessionId === loginId

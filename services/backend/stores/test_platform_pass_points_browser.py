@@ -20,7 +20,7 @@ from wallet.models import get_platform_wallet
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_PASS_FINANCE_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_PASS_FINANCE_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(PLATFORM_IDENTITY_ENABLED=True, PROVIDER_PASS_POINTS_PAYMENT_ENABLED=True,
                    POINTS_USAGE_SWITCHES_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
 class PlatformPassPointsBrowserTest(LiveServerTestCase):

@@ -7,10 +7,10 @@ import {
   parseCoinAmount,
   parseRmbFen,
   type CoinUnitsPerCoin,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { request, requestId, reviewedFundRequest } from "@/api/request"
 import { PendingResult } from "@/components/PayrollFields"
 import { MutationDialog, Status, type Row } from "@/components/business"
@@ -24,7 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { amountToCoinNumber, amountToXaCoin, xaCoinToAmount } from "@/lib/format"
+import { amountToCoinNumber, amountToPilotCoin, pilotCoinToAmount } from "@/lib/format"
 import { hasMoneyAmount } from "@/lib/payroll"
 import { pendingReviews, storeReviewKey } from "@/lib/reviews"
 
@@ -221,7 +221,7 @@ export function WalletMutation({
               ? enteredAmount
               : preciseAdjustment
                 ? parseCoinAmount(negative ? amount.slice(1) : amount, units) * (negative ? -1 : 1)
-                : xaCoinToAmount(amount)
+                : pilotCoinToAmount(amount)
           if (!Number.isSafeInteger(raw) || raw === 0 || (kind === "platform" && raw < 0))
             throw new Error(
               kind === "platform"
@@ -323,7 +323,7 @@ export function WalletMutation({
               <p className="text-xs text-muted-foreground">
                 {currentQuote.matches.length
                   ? currentQuote.matches
-                      .map((item) => `${amountToXaCoin(item.amount, units)} × ${item.count}`)
+                      .map((item) => `${amountToPilotCoin(item.amount, units)} × ${item.count}`)
                       .join(" + ")
                   : "未匹配充值档位"}
               </p>
@@ -391,7 +391,7 @@ export function WalletMutation({
         <p className="rounded-lg border bg-muted/40 p-4 text-sm">
           {currentQuote && giftUnits !== currentQuote.gift_amount ? "先到账本金：" : "预计到账："}
           {currentQuote ? (
-            `${amountToXaCoin(enteredAmount + (giftUnits === currentQuote.gift_amount ? currentQuote.gift_amount : 0), units)} ${coinUnit()}`
+            `${amountToPilotCoin(enteredAmount + (giftUnits === currentQuote.gift_amount ? currentQuote.gift_amount : 0), units)} ${coinUnit()}`
           ) : (
             <Status
               readState={quoteError ? "error" : hasValidAmount && !bonusQuote ? "loading" : "unread"}

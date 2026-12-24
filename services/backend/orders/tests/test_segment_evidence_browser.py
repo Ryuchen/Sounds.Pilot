@@ -15,7 +15,7 @@ from wallet.services import get_wallet
 from wallet.models import Transaction
 
 
-@skipUnless(os.environ.get('XA_SEGMENT_EVIDENCE_BROWSER') == '1', 'Requires isolated ASGI and provider Vite')
+@skipUnless(os.environ.get('PILOT_SEGMENT_EVIDENCE_BROWSER') == '1', 'Requires isolated ASGI and provider Vite')
 @override_settings(REQUIRE_ORDER_EVIDENCE_IMAGES=True)
 class SegmentEvidenceBrowserTest(LiveServerTestCase):
     def test_returned_provider_sees_distinct_entry_and_completion_evidence(self):

@@ -32,7 +32,7 @@ class ClosureReturnInventoryTests(TestCase):
     def account(self, pk=818001):
         account = ClubAccount.objects.create_account(
             id=pk, username=f'closure-inventory-{pk}', account_type='BOSS',
-            account_no=f'XA{pk}', nickname='闭店清点老板',
+            account_no=f'PILOT{pk}', nickname='闭店清点老板',
         )
         MemberProfile.objects.create(account=account, points_balance=0)
         return account

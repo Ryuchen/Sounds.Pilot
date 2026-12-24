@@ -1,4 +1,4 @@
-import { OrderSyncBar } from "@xa/shared"
+import { OrderSyncBar } from "@pilot/shared"
 import { useState } from "react"
 import { useSearchParams } from "react-router"
 import { toast } from "sonner"
@@ -216,7 +216,7 @@ export default function OrdersPage() {
               </Button>
             )}
           </PageHeader>
-          <div className="xa-role-scope">
+          <div className="pilot-role-scope">
             <strong>本店订单统一工作区</strong>
             <span>客服代下单与老板 H5 下单共用订单状态 · 报名不等于接单</span>
           </div>

@@ -24,7 +24,7 @@ from orders.models import (
 from orders.platform_service_fee_models import PlatformServiceFeeReversal
 from orders.tests import test_release_flow as flow
 from orders.tests.factories import make_console_user, make_provider, make_service, make_user
-from orders.tests.test_platform_service_fee import PlatformServiceFeeTests
+from orders.tests import test_platform_service_fee as fee
 from stores.context import store_context
 from stores.db import transaction
 from stores.models import Store, StoreDomain
@@ -52,7 +52,7 @@ class NativeTeamAddonMainRefundTest(APITransactionTestCase):
     databases = {'default', 'store_a', 'store_b'} & settings.DATABASES.keys()
     reset_sequences = True
     ok = flow.ReleaseFlowTest.ok
-    authorize_store = PlatformServiceFeeTests.authorize_store
+    authorize_store = fee.PlatformServiceFeeTests.authorize_store
 
     @classmethod
     def setUpClass(cls):

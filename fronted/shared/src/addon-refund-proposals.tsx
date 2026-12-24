@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react"
-import { formatXaCoin } from "@xa/money"
+import { formatPilotCoin } from "@pilot/money"
 import { createApiClient } from "./client"
 import { coinUnit, getStoreSlug } from "./store"
 import { useSession } from "./session"
@@ -38,7 +38,7 @@ const statuses: Record<string, string> = {
   SUPERSEDED: "已有更新方案",
 }
 const buttonClass = "min-h-11 rounded-md border px-3 py-2 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-const amount = (value: number, units?: 100) => Number.isSafeInteger(value) ? `${formatXaCoin(value, units)} ${coinUnit()}` : "待核对"
+const amount = (value: number, units?: 100) => Number.isSafeInteger(value) ? `${formatPilotCoin(value, units)} ${coinUnit()}` : "待核对"
 const deductionAmount = (value: number) => value < 100
   ? `不足 1 ${coinUnit()}`
   : `${amount(value, 100)}${value % 100 ? `（含不足 1 ${coinUnit()}的尾额）` : ""}`
@@ -72,7 +72,7 @@ function ScopedAddonRefundProposals({ api, role, orderId, accountId, scope, init
   initialPaymentId?: number | null
   initialProposalId?: number | null
 }) {
-  const key = `xa:addon-refund-decision:${scope}`
+  const key = `pilot:addon-refund-decision:${scope}`
   const [pending, setPending] = useState<PendingAddonRefundDecision | "invalid" | null>(() => readPendingAddonRefundDecision(storage, key))
   const pendingDecision = pending && pending !== "invalid" ? pending : null
   const requested = positiveId(initialPaymentId) && positiveId(initialProposalId)

@@ -31,19 +31,19 @@ def isolated_realtime(*, report_approval=False):
     while len(ports) < 3:
         ports.add(port())
     redis_port, api_port, ws_port = ports
-    password, prefix = secrets.token_hex(16), 'xa_asgi_test_' + secrets.token_hex(8)
-    redis_container = 'xa-test-redis-' + secrets.token_hex(8)
+    password, prefix = secrets.token_hex(16), 'pilot_asgi_test_' + secrets.token_hex(8)
+    redis_container = 'pilot-test-redis-' + secrets.token_hex(8)
     env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'config.asgi_redis_network_test_settings',
-           'XA_ASGI_TEST_REDIS_URL': f'redis://:{password}@127.0.0.1:{redis_port}/0',
-           'XA_ASGI_TEST_REDIS_PREFIX': prefix, 'XA_ASGI_TEST_MEDIA_ROOT': str(settings.MEDIA_ROOT),
+           'PILOT_ASGI_TEST_REDIS_URL': f'redis://:{password}@127.0.0.1:{redis_port}/0',
+           'PILOT_ASGI_TEST_REDIS_PREFIX': prefix, 'PILOT_ASGI_TEST_MEDIA_ROOT': str(settings.MEDIA_ROOT),
            'KOOK_ENABLED': 'false', 'WECOM_DISPATCH_ENABLED': 'false'}
     if report_approval:
-        env['XA_TEAM_REPORT_APPROVAL'] = '1'
+        env['PILOT_TEAM_REPORT_APPROVAL'] = '1'
     processes = []
     client = None
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
     try:
-        processes.append(subprocess.Popen(['wsl.exe', '-d', 'XA-Ubuntu-24.04', '-u', 'root', '--', 'docker', 'run',
+        processes.append(subprocess.Popen(['wsl.exe', '-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--', 'docker', 'run',
             '--rm', '--name', redis_container, '-p', f'127.0.0.1:{redis_port}:6379', 'redis:alpine',
             'redis-server', '--save', '', '--appendonly', 'no', '--requirepass', password],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags))
@@ -71,7 +71,7 @@ def isolated_realtime(*, report_approval=False):
         if client is not None:
             try: client.shutdown(nosave=True)
             except redis.RedisError: pass
-        subprocess.run(['wsl.exe', '-d', 'XA-Ubuntu-24.04', '-u', 'root', '--', 'docker', 'rm', '-f', redis_container],
+        subprocess.run(['wsl.exe', '-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--', 'docker', 'rm', '-f', redis_container],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, timeout=15)
         for process in reversed(processes):
             if process.poll() is None:
@@ -120,7 +120,7 @@ class ProviderVueTeamProgressHTTPTest(LiveServerTestCase):
                     'image': str(repo / 'scripts/fixtures/chat.png')}),
                 text=True, encoding='utf-8', capture_output=True, timeout=60, cwd=repo)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        if os.environ.get('XA_TEAM_PROGRESS_REALTIME') == '1':
+        if os.environ.get('PILOT_TEAM_PROGRESS_REALTIME') == '1':
             with current_http(self, isolated_realtime) as (base, ws_base): exercise(base, ws_base)
         else:
             exercise(self.live_server_url)

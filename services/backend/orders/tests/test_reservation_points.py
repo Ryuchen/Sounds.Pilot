@@ -297,7 +297,7 @@ class ReservationPointsTest(ReservationApiTestBase):
         from stores.context import store_context
         from stores.models import Store
         from wallet.models import ProviderReport
-        with TemporaryDirectory(prefix='xa-reservation-points-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-reservation-points-') as media, override_settings(MEDIA_ROOT=media):
             path, accounts = self.confirmed()
             result = self.boss_client.post(path+'convert/', self.quote(path), format='json')
             self.assertEqual(result.data['code'], 0, result.data)
@@ -344,7 +344,7 @@ class ReservationPointsTest(ReservationApiTestBase):
         from stores.models import Store
         store, _ = Store.objects.get_or_create(slug='shenglang', defaults={
             'name': '声浪电竞', 'database_alias': 'default', 'status': Store.Status.ACTIVE})
-        with TemporaryDirectory(prefix='xa-reservation-points-refund-') as media, \
+        with TemporaryDirectory(prefix='pilot-reservation-points-refund-') as media, \
                 override_settings(MEDIA_ROOT=media), store_context(store):
             path, accounts = self.confirmed()
             paid = self.boss_client.post(path+'convert/', self.quote(path), format='json')
@@ -414,7 +414,7 @@ class ReservationPointsTest(ReservationApiTestBase):
         from stores.models import Store
         store, _ = Store.objects.get_or_create(slug='shenglang', defaults={
             'name': '声浪电竞', 'database_alias': 'default', 'status': Store.Status.ACTIVE})
-        with TemporaryDirectory(prefix='xa-reservation-team-refund-') as media, \
+        with TemporaryDirectory(prefix='pilot-reservation-team-refund-') as media, \
                 override_settings(MEDIA_ROOT=media), store_context(store):
             path, accounts = self.confirmed(team=True)
             paid = self.boss_client.post(path+'convert/', self.quote(path), format='json')
@@ -532,7 +532,7 @@ class ReservationPointsTest(ReservationApiTestBase):
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
     def test_prestart_refund_rejects_team_with_one_member_already_entered(self):
         from orders.tests.test_release_flow import screenshot
-        with TemporaryDirectory(prefix='xa-team-partial-entry-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-team-partial-entry-') as media, override_settings(MEDIA_ROOT=media):
             path, accounts = self.confirmed(team=True)
             paid = self.boss_client.post(path+'convert/', self.quote(path), format='json')
             self.assertEqual(paid.data['code'], 0, paid.data)

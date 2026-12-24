@@ -57,7 +57,7 @@ def setup_store(name, alias, host, fingerprint):
                 account = ClubAccount.objects.get(pk=pk)
             else:
                 account = ClubAccount.objects.create_account(
-                    pk=pk, username=f'{name}-{pk}', account_no=f'XA{pk:06d}', account_type='STAFF',
+                    pk=pk, username=f'{name}-{pk}', account_no=f'PILOT{pk:06d}', account_type='STAFF',
                 )
             user = get_user_model().objects.create_user(username=account.username, role='ADMIN')
             AdminMembership.objects.create(account=account, user=user).roles.add(roles[role])

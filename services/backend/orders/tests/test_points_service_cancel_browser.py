@@ -14,7 +14,7 @@ from orders.tests import test_points_service_refund as refund_fixture
 from wallet.models import Transaction, Wallet
 
 
-@skipUnless(os.environ.get('XA_SERVICE_POINTS_CANCEL_BROWSER') == '1', 'Requires isolated ASGI and boss frontend')
+@skipUnless(os.environ.get('PILOT_SERVICE_POINTS_CANCEL_BROWSER') == '1', 'Requires isolated ASGI and boss frontend')
 @override_settings(SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
                    SERVICE_ORDER_POINTS_CANCEL_TESTING=True, LEGACY_FORCE_AUTH_COMPAT=False)
 class PointsServiceCancelBrowserTest(LiveServerTestCase):

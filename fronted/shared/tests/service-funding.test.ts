@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { formatXaCoin } from "@xa/money"
+import { formatPilotCoin } from "@pilot/money"
 import { legacyServiceUnitPrice, serviceFundingSelection, serviceQuoteUnits } from "../src/service-funding.ts"
 
 test("the same whole-coin choice travels in the quote's wallet unit", () => {
@@ -8,8 +8,8 @@ test("the same whole-coin choice travels in the quote's wallet unit", () => {
   const current = serviceFundingSelection("8", 2, serviceQuoteUnits(100))
   assert.deepEqual(old, { gift_balance_amount: 80, compensation_balance_amount: 20 })
   assert.deepEqual(current, { coin_units_per_coin: 100, gift_balance_amount: 800, compensation_balance_amount: 200 })
-  assert.equal(formatXaCoin(2919 - current.gift_balance_amount - current.compensation_balance_amount, 100), "19")
-  assert.equal(formatXaCoin(current.gift_balance_amount, 100), "8")
+  assert.equal(formatPilotCoin(2919 - current.gift_balance_amount - current.compensation_balance_amount, 100), "19")
+  assert.equal(formatPilotCoin(current.gift_balance_amount, 100), "8")
 })
 
 test("unknown denominations and inputs that cannot be submitted as whole coins fail", () => {

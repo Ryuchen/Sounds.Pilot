@@ -512,14 +512,14 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
             self.assertTrue(all(notice[-3:] == (None, None, '') for notice in case['intents']))
             self.assertEqual(case['messages'], [])
 
-        directory = Path(os.environ['XA_SA14_MYSQL_REGISTRATION']).resolve().parent
+        directory = Path(os.environ['PILOT_SA14_MYSQL_REGISTRATION']).resolve().parent
         work = Path(mkdtemp(prefix='addon-refund-worker-', dir=directory))
-        queue = f'xa_sa14_cli_{uuid4().hex}'
+        queue = f'pilot_sa14_cli_{uuid4().hex}'
         beat_entry = 'recover-addon-refund-notices'
         schedule = work / 'celerybeat-schedule'
         env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'config.certificate_celery_test_settings',
-               'XA_SA14_CELERY_QUEUE': queue, 'XA_SA14_CELERY_MEDIA': str(work / 'media'),
-               'XA_SA14_CELERY_BEAT_ENTRY': beat_entry, 'ADDON_REFUND_NOTICE_RECOVERY_ENABLED': '1',
+               'PILOT_SA14_CELERY_QUEUE': queue, 'PILOT_SA14_CELERY_MEDIA': str(work / 'media'),
+               'PILOT_SA14_CELERY_BEAT_ENTRY': beat_entry, 'ADDON_REFUND_NOTICE_RECOVERY_ENABLED': '1',
                'PROVIDER_LIFECYCLE_INTEGRATION_ENABLED': '1'}
         command = ['worker', '-P', 'solo', '-l', 'INFO', '--without-mingle', '--without-gossip', '--without-heartbeat']
         task_name = recover_addon_refund_notices.name
@@ -743,13 +743,13 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.assertFalse(any(os.environ.get(key) for key in ('CELERY_BROKER_URL', 'CELERY_BROKER_READ_URL',
             'CELERY_BROKER_WRITE_URL', 'CELERY_RESULT_BACKEND')))
         broker, backend = _registered_redis_urls()
-        directory = Path(os.environ['XA_SA14_MYSQL_REGISTRATION']).resolve().parent
+        directory = Path(os.environ['PILOT_SA14_MYSQL_REGISTRATION']).resolve().parent
         work = Path(mkdtemp(prefix='addon-refund-socket-' if redis_channels else 'addon-refund-race-worker-',
                             dir=directory))
-        queue = f'xa_sa14_cli_{uuid4().hex}'
+        queue = f'pilot_sa14_cli_{uuid4().hex}'
         env = {**os.environ, 'DJANGO_SETTINGS_MODULE': 'config.certificate_celery_test_settings',
-               'XA_SA14_CELERY_QUEUE': queue, 'XA_SA14_CELERY_MEDIA': str(work / 'media'),
-               'XA_SA14_CELERY_REDIS_CHANNELS': '1' if redis_channels else '0',
+               'PILOT_SA14_CELERY_QUEUE': queue, 'PILOT_SA14_CELERY_MEDIA': str(work / 'media'),
+               'PILOT_SA14_CELERY_REDIS_CHANNELS': '1' if redis_channels else '0',
                'ADDON_REFUND_NOTICE_RECOVERY_ENABLED': '1', 'PROVIDER_LIFECYCLE_INTEGRATION_ENABLED': '1'}
         command = ['worker', '-P', 'solo', '-l', 'INFO', '--without-mingle', '--without-gossip', '--without-heartbeat']
         worker_log = work / 'worker.log'

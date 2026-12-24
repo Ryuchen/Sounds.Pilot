@@ -24,7 +24,7 @@ from wallet.models import Transaction, Wallet
                    CELERY_TASK_ALWAYS_EAGER=False, REQUIRE_ORDER_EVIDENCE_IMAGES=True)
 class PublicGrabRealRaceTest(TransactionTestCase):
     def test_two_providers_contend_and_winner_starts_service(self):
-        media=TemporaryDirectory(prefix='xa-public-grab-race-');self.addCleanup(media.cleanup)
+        media=TemporaryDirectory(prefix='pilot-public-grab-race-');self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss=make_user();providers=[make_provider(display_name=name,deposit_mode='EARNINGS') for name in ('抢单陪玩甲','抢单陪玩乙')]
         staff=make_console_user(['wallet:recharge','order:view'])

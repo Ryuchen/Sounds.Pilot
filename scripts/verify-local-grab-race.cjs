@@ -9,8 +9,8 @@ const run = randomBytes(6).toString('hex');
 const fixtureCode = readFileSync('scripts/local-capacity-fixtures.py', 'utf8');
 function fixture(mode) {
   return new Promise((resolve, reject) => {
-    const child = spawn('wsl.exe', ['-d', 'XA-Ubuntu-24.04', '-u', 'root', '--cd', '/mnt/g/Github/XA', '--exec',
-      'docker', 'compose', '-p', 'xa-local-validation', '--env-file', '.tools/local-validation.env',
+    const child = spawn('wsl.exe', ['-d', 'PILOT-Ubuntu-24.04', '-u', 'root', '--cd', '/mnt/g/Github/Sounds.Pilot', '--exec',
+      'docker', 'compose', '-p', 'pilot-local-validation', '--env-file', '.tools/local-validation.env',
       '-f', 'deploy/compose/docker-compose.remote.yml', '-f', 'deploy/compose.local-validation.yml',
       'exec', '-T', 'web', 'python', '-', mode, run],
     { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });

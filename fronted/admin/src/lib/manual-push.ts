@@ -1,4 +1,4 @@
-import { ApiError } from "@xa/shared"
+import { ApiError } from "@pilot/shared"
 
 export const MANUAL_PUSH_TYPES = ["SYSTEM", "ORDER", "SUPPORT", "PROMOTION"] as const
 export const MANUAL_PUSH_AUDIENCES = ["CUSTOM", "BOSS", "PROVIDER", "STAFF", "ALL"] as const

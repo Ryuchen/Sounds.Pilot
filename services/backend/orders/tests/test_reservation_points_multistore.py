@@ -369,7 +369,7 @@ class ReservationPointsFinanceTest(TestCase):
         platform_tests.PlatformPassRepaymentTests.setUp(self)
         platform_client = self.client
         start = (timezone.now()+timedelta(days=1)).replace(hour=12, minute=0, second=0, microsecond=0)
-        with TemporaryDirectory(prefix='xa-reservation-finance-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-reservation-finance-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 config()
                 save_deadlines(30, 60, 0, lambda *_: None)

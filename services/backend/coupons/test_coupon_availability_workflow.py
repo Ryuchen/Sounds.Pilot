@@ -29,7 +29,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         # Enter before method-level @override_settings. A settings context
         # entered inside a decorated method and cleaned up afterwards restores
         # the decorator's already-exited values into the following test.
-        media = TemporaryDirectory(prefix='xa-coupon-workflow-')
+        media = TemporaryDirectory(prefix='pilot-coupon-workflow-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         from console.grab_config import save_grab_window
@@ -80,7 +80,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(legacy.threshold, 0)
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True)
-    @skipUnless(os.environ.get('XA_SAFE_BOX_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SAFE_BOX_FORMAL') == '1',
                 '安全箱正式补贴/抢单到期链仍在接线（18-盘点免费安全箱/抢单到期待最终联调）；断言保留')
     def test_stale_checkout_reprices_safety_box_after_staff_changes_binding(self):
         from coupons.benefits import grant_periodic
@@ -147,7 +147,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual((voucher.status, voucher.coupon.discount_rate, voucher.coupon.service_ids), ('USED', 0, [old.pk]))
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True)
-    @skipUnless(os.environ.get('XA_SAFE_BOX_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SAFE_BOX_FORMAL') == '1',
                 '安全箱正式补贴/抢单到期链仍在接线（18-盘点免费安全箱/抢单到期待最终联调）；断言保留')
     def test_free_safe_box_public_pool_income_matches_direct_grab(self):
         from coupons.benefits import grant_periodic
@@ -182,7 +182,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(after['expected_income'], before['expected_income'])
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
     def test_free_safe_box_repeated_transfer_keeps_prior_entitlement(self):
         from coupons.benefits import grant_periodic
@@ -243,7 +243,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
                        ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
     def test_free_safe_box_snapshots_funded_basis_and_assigned_share(self):
         from coupons.benefits import grant_periodic
@@ -336,7 +336,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         from wallet.reporting import report_financial_snapshot
         self.assertEqual(report_financial_snapshot(report)['expected_income'], 8000)
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
     def test_free_safe_box_transfer_splits_the_platform_entitlement(self):
         from coupons.benefits import grant_periodic
@@ -399,7 +399,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
             self.assertEqual((detail['expected_income'], detail['settlement_status']), (expected, 'SETTLED'))
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
     def test_in_service_aftersale_holds_subsidy_until_resolved(self):
         from coupons.benefits import grant_periodic
@@ -474,7 +474,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(UserCoupon.objects.filter(account=buyer, coupon__scope='SAFE_BOX', status='UNUSED').count(), 1)
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
     def test_platform_pending_pages_actual_completed_orders(self):
         from coupons.benefits import grant_periodic
@@ -514,7 +514,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(self.ok(operator.get('/api/admin/wallets/platform-funds/', {'pending_page': 99}))['pending']['page'], 2)
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
     def test_platform_topup_resumes_subsidy_without_spending_provider_deposits(self):
         from coupons.benefits import grant_periodic
@@ -585,7 +585,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual((snapshot['pending_subsidy_total'], snapshot['pending_subsidy_amount']), (0, 0))
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
     def test_free_safe_box_negotiated_termination_recovers_and_retries(self):
         from coupons.benefits import grant_periodic
@@ -711,7 +711,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(UserCoupon.objects.filter(account=account2, coupon__scope='SAFE_BOX', status='UNUSED').count(), 1)
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
     def test_free_safe_box_transfer_waits_and_pays_original_provider(self):
         from coupons.benefits import grant_periodic
@@ -811,7 +811,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.filter(order_id=order['id'],tx_type='SUBSIDY_EXPENSE').count(),2)
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
     def test_free_safe_box_completion_waits_for_platform_then_retries(self):
         from coupons.benefits import grant_periodic
@@ -889,7 +889,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual((platform.balance, Wallet.objects.get(account=account).balance), (2000, 16000))
 
     @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('XA_SAFE_BOX_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SAFE_BOX_FORMAL') == '1',
                 '安全箱正式补贴/抢单到期链仍在接线（18-盘点免费安全箱/抢单到期待最终联调）；断言保留')
     def test_free_vip_safe_box_cancel_then_complete_and_replenish(self):
         from engagement.confirmation import process_order
@@ -1104,8 +1104,8 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertFalse(Transaction.objects.filter(order_id=order['id'], tx_type='REFUND').exists())
         # Check native presentation using the actual cancellation response.
         # React 运行时需较新 Node（registerHooks）；便携 22.12 不支持，
-        # 界面展示覆盖按清理审计口径留待后续界面阶段（XA_NATIVE_PRESENTATION=1 启用）。
-        if os.environ.get('XA_NATIVE_PRESENTATION') != '1':
+        # 界面展示覆盖按清理审计口径留待后续界面阶段（PILOT_NATIVE_PRESENTATION=1 启用）。
+        if os.environ.get('PILOT_NATIVE_PRESENTATION') != '1':
             self.skipTest('Native presentation deferred to final UI acceptance (newer Node required)')
         from django.core.serializers.json import DjangoJSONEncoder
         repo = Path(settings.BASE_DIR).parent.parent
@@ -1120,7 +1120,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
             text=True, encoding='utf-8', capture_output=True, timeout=15, cwd=repo)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
-    @skipUnless(os.environ.get('XA_SAFE_BOX_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_SAFE_BOX_FORMAL') == '1',
                 '安全箱正式补贴/抢单到期链仍在接线（18-盘点免费安全箱/抢单到期待最终联调）；断言保留')
     def test_zero_amount_coupon_timeout_returns_coupon_without_wallet_refund(self):
         from orders.models import Order
@@ -1178,14 +1178,14 @@ class CouponAvailabilityNativeHTTPTest(LiveServerTestCase):
     def setUp(self):
         super().setUp()
         from tempfile import TemporaryDirectory
-        media = TemporaryDirectory(prefix='xa-vip-coupon-')
+        media = TemporaryDirectory(prefix='pilot-vip-coupon-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
 
     @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
     def test_vip_grant_refreshes_open_coupon_page_only_for_owner(self):
         import os
-        if os.environ.get('XA_CHECKIN_REDIS_REALTIME') != '1':
+        if os.environ.get('PILOT_CHECKIN_REDIS_REALTIME') != '1':
             self.skipTest('requires isolated Redis and ASGI')
         from engagement.models import ClubOperationConfig, VipTier
         from orders.tests.factories import make_boss_type
@@ -1294,7 +1294,7 @@ class CouponAvailabilityNativeHTTPTest(LiveServerTestCase):
 
     def test_last_coupon_claim_refreshes_other_boss_over_real_socket(self):
         import os
-        if os.environ.get('XA_CHECKIN_REDIS_REALTIME') != '1':
+        if os.environ.get('PILOT_CHECKIN_REDIS_REALTIME') != '1':
             self.skipTest('requires isolated Redis and ASGI')
         from coupons.models import Coupon
         from users.test_native_checkin_order_realtime import isolated_redis_asgi
@@ -1321,7 +1321,7 @@ class CouponAvailabilityNativeHTTPTest(LiveServerTestCase):
 
     def test_admin_toggle_refreshes_open_native_coupon_page_over_real_socket(self):
         import os
-        if os.environ.get('XA_CHECKIN_REDIS_REALTIME') != '1':
+        if os.environ.get('PILOT_CHECKIN_REDIS_REALTIME') != '1':
             self.skipTest('requires isolated Redis and ASGI')
         from coupons.models import Coupon
         from users.test_native_checkin_order_realtime import isolated_redis_asgi
@@ -1357,7 +1357,7 @@ class CouponAvailabilityNativeHTTPTest(LiveServerTestCase):
 
     def test_open_coupon_page_tracks_cancel_and_reuse_over_real_socket(self):
         import os
-        if os.environ.get('XA_CHECKIN_REDIS_REALTIME') != '1':
+        if os.environ.get('PILOT_CHECKIN_REDIS_REALTIME') != '1':
             self.skipTest('requires isolated Redis and ASGI')
         from coupons.models import Coupon
         from users.test_native_checkin_order_realtime import isolated_redis_asgi
@@ -1396,7 +1396,7 @@ class CouponAvailabilityNativeHTTPTest(LiveServerTestCase):
         from django.db import connection
         from django.core.serializers.json import DjangoJSONEncoder
         from django.test.utils import CaptureQueriesContext
-        root = os.environ.get('XA_ADMIN_VUE_ROOT')
+        root = os.environ.get('PILOT_ADMIN_VUE_ROOT')
         if not root:
             self.skipTest('requires isolated admin build')
         from coupons.models import Coupon
@@ -1450,7 +1450,7 @@ class CouponAvailabilityNativeHTTPTest(LiveServerTestCase):
 
     def test_admin_disable_refreshes_native_coupon_page(self):
         import os
-        if os.environ.get('XA_CHECKIN_REDIS_REALTIME') != '1':
+        if os.environ.get('PILOT_CHECKIN_REDIS_REALTIME') != '1':
             self.skipTest('requires isolated Redis and ASGI')
         boss, staff = make_user(), make_console_user(['coupon:view', 'coupon:edit'])
         account = get_or_create_account_for_legacy_user(boss)

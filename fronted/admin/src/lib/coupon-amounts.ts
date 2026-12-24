@@ -1,4 +1,4 @@
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, toCoin } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, toCoin } from "@pilot/shared"
 
 export const couponAmountFields = ["threshold", "amount", "max_discount"] as const
 type CouponFields = Record<string, unknown>

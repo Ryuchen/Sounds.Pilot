@@ -4,7 +4,7 @@ import { request } from "@/api/request"
 import { Feedback, Field, MutationDialog, OptionPicker, RefreshButton, useLoad, type Row } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { ApiError } from "@xa/shared"
+import { ApiError } from "@pilot/shared"
 import { useAdminAuth } from "@/lib/auth"
 
 const fields = [["game_region", "游戏大区"], ["game_nickname", "游戏昵称"], ["game_uid", "游戏 UID"]] as const

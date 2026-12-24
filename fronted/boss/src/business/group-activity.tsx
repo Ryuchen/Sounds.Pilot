@@ -1,4 +1,4 @@
-import { getStoreSlug, useSession } from "@xa/shared"
+import { getStoreSlug, useSession } from "@pilot/shared"
 import { useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"

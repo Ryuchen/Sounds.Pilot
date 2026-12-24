@@ -11,7 +11,7 @@ from orders.tests.factories import make_console_user, make_provider, make_servic
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_ACCOUNT_FIELDS_BROWSER') == '1', 'Requires isolated ASGI and local Vite')
+@skipUnless(os.environ.get('PILOT_ACCOUNT_FIELDS_BROWSER') == '1', 'Requires isolated ASGI and local Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class AccountFieldsBrowserTest(LiveServerTestCase):
     def test_admin_sets_service_rule_and_boss_places_order(self):

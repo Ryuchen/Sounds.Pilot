@@ -1,7 +1,7 @@
-import { coinUnit, withdrawalPayoutFen } from "@xa/shared"
+import { coinUnit, withdrawalPayoutFen } from "@pilot/shared"
 import { useState } from "react"
 import { useSearchParams } from "react-router"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { request } from "@/api/request"
 import { AdminFilters } from "@/components/AdminFilters"
 import {

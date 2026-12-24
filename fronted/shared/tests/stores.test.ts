@@ -115,7 +115,7 @@ test("store links preserve root queries and switching drops old business hashes"
 });
 
 test("legacy pending writes are adopted only by the original store", () => {
-  const legacy = "xa:boss:web:intent:1:checkout"; values.set(legacy, '{"id":"original-id"}');
+  const legacy = "pilot:boss:web:intent:1:checkout"; values.set(legacy, '{"id":"original-id"}');
   select("another"); adoptLegacyStoreStorage(); assert.equal(values.get(legacy), '{"id":"original-id"}');
   select("shenglang"); adoptLegacyStoreStorage();
   assert.equal(values.get(storeStorageKey(legacy)), '{"id":"original-id"}'); assert.equal(values.has(legacy), false);
@@ -124,7 +124,7 @@ test("legacy pending writes are adopted only by the original store", () => {
 
 test("legacy pending conflicts preserve both original requests", () => {
   select("shenglang");
-  const legacy = "xa:boss:web:intent:1:checkout";
+  const legacy = "pilot:boss:web:intent:1:checkout";
   values.set(legacy, '{"id":"legacy-id"}'); values.set(storeStorageKey(legacy), '{"id":"new-id"}');
   assert.throws(() => adoptLegacyStoreStorage(), /两份待核对交易/);
   assert.equal(values.get(legacy), '{"id":"legacy-id"}');

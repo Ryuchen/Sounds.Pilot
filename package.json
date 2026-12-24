@@ -1,20 +1,20 @@
 {
-  "name": "xa-monorepo",
+  "name": "pilot-monorepo",
   "version": "1.0.0",
   "private": true,
   "copyright": "Copyright (c) 2026 青岛声浪传媒有限公司. All rights reserved.",
   "author": "青岛声浪传媒有限公司",
-  "description": "XA 游戏陪玩管理系统 —— 单仓多端（老板端 / 陪玩端 / 运营后台 / 后端服务）",
+  "description": "领航（Pilot）游戏陪玩管理系统 —— 单仓多端（老板端 / 陪玩端 / 运营后台 / 后端服务）",
   "license": "UNLICENSED",
   "packageManager": "pnpm@9.0.0",
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "boss:build": "npm --prefix fronted run build --workspace @xa/fronted-boss",
-    "provider:build": "npm --prefix fronted run build --workspace @xa/fronted-provider",
-    "provider:build:h5": "npm --prefix fronted run build --workspace @xa/fronted-provider",
-    "admin:build": "npm --prefix fronted run build --workspace @xa/fronted-admin",
+    "boss:build": "npm --prefix fronted run build --workspace @pilot/fronted-boss",
+    "provider:build": "npm --prefix fronted run build --workspace @pilot/fronted-provider",
+    "provider:build:h5": "npm --prefix fronted run build --workspace @pilot/fronted-provider",
+    "admin:build": "npm --prefix fronted run build --workspace @pilot/fronted-admin",
     "build:all": "npm --prefix fronted run build",
     "typecheck": "npm --prefix fronted run typecheck",
     "test:frontend": "npm --prefix fronted test",

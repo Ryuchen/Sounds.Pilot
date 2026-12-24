@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react"
 import { AlertTriangle, Copy, ExternalLink, Eye, History, RefreshCw, Send, ShieldCheck } from "lucide-react"
 import { toast } from "sonner"
-import { getSession, useCurrentStore, useResource, type StoreInfo } from "@xa/shared"
+import { getSession, useCurrentStore, useResource, type StoreInfo } from "@pilot/shared"
 import { request, requestId } from "@/api/request"
 import { useAdminAuth } from "@/lib/auth"
 import { formatDateTime } from "@/lib/format"
@@ -34,7 +34,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
@@ -106,7 +106,7 @@ function H5PagesContent({ store, sessionId, canEdit, canViewReceipts }: {
   canViewReceipts: boolean
 }) {
   const storeContext: H5StoreContext = { slug: store.slug, name: store.name, bossUrl: store.boss_url }
-  const storageKey = `xa:fronted:admin:h5-write:${store.slug}:${sessionId}`
+  const storageKey = `pilot:fronted:admin:h5-write:${store.slug}:${sessionId}`
   const identity = useMemo(() => ({ storeSlug: store.slug, sessionId }), [store.slug, sessionId])
   const restored = useMemo(() => {
     try {

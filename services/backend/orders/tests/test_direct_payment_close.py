@@ -18,7 +18,7 @@ from orders.tests import test_direct_payment_session as session_tests
 
 
 @override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
-class DirectPaymentCloseTest(session_tests.SessionFixture, TransactionTestCase):
+class CloseFixture(session_tests.SessionFixture, TransactionTestCase):
     def setUp(self):
         super().setUp()
         self.create()
@@ -32,6 +32,8 @@ class DirectPaymentCloseTest(session_tests.SessionFixture, TransactionTestCase):
         return request_internal_fake_close(self.intent.pk, source_query_id=query.pk, request_id=request_id,
                                            gateway=FakeCloseGateway(handler))
 
+
+class DirectPaymentCloseTest(CloseFixture):
     def test_pre_cancel_query_cannot_authorize_close_even_if_it_completes_after_cancel(self):
         def query_handler(_):
             request_test_cancellation(self.intent.pk, self.account.pk)
@@ -129,7 +131,7 @@ class DirectPaymentCloseTest(session_tests.SessionFixture, TransactionTestCase):
 
 @override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
 @skipUnlessDBFeature('has_select_for_update')
-class DirectPaymentCloseConcurrencyTest(DirectPaymentCloseTest):
+class DirectPaymentCloseConcurrencyTest(CloseFixture):
     def test_two_workers_different_requests_send_once(self):
         request_test_cancellation(self.intent.pk, self.account.pk)
         query = self.notpay()

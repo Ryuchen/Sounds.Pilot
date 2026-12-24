@@ -13,7 +13,7 @@
 - 浏览器检查 320px、375px 手机和 1280px 桌面布局，确认两端按钮同宽、44px 高；管理端 320px 下登录页不再出现横向滚动。
 - 截图使用演示账号、演示 QR 和密钥。截图内容不包含真实账号的 OTP 绑定资料。
 
-线上发布：`otp-layout-20261006T085156Z`，管理端与陪玩网页版共 177 个文件已通过公开 HTTPS SHA-256 核验；入口为 `index-DAX7UddX.js` 和 `app.e75011bf.js`。发布前备份位于 `/var/backups/xa/frontends/before-otp-layout-20261006T085156Z.tar.gz`。
+线上发布：`otp-layout-20261006T085156Z`，管理端与陪玩网页版共 177 个文件已通过公开 HTTPS SHA-256 核验；入口为 `index-DAX7UddX.js` 和 `app.e75011bf.js`。发布前备份位于 `/var/backups/pilot/frontends/before-otp-layout-20261006T085156Z.tar.gz`。
 
 ![管理端手机绑定页](admin-mobile.jpg)
 

@@ -79,7 +79,7 @@ class FundingWalletTest(TestCase):
             _restore_legacy_funding_lot(lot, 100)
             self.assertEqual((lot.remaining, lot.gift_remaining), (300, 200))
 
-    @skipUnless(os.environ.get('XA_LEGACY_GIFT_FIFO_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_LEGACY_GIFT_FIFO_FORMAL') == '1',
                 '普通单 FIFO 抵扣赠送属旧资金旅程：默认服务支付已改为仅消费本金（18-盘点 消费积分补充），本金不足不动赠送／赔付；最终联调启用')
     def test_legacy_order_after_mixed_snapshot_preserves_its_known_gift_on_refund(self):
         self.pay()

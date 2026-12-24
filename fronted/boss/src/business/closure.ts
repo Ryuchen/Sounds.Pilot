@@ -1,4 +1,4 @@
-import { formatDateTime } from "@xa/shared"
+import { formatDateTime } from "@pilot/shared"
 import { storeGuaranteeScope, validStoreGuaranteeIdentity } from "./guarantee"
 
 export const STORE_CLOSURE_PATH = "/stores/closure/"

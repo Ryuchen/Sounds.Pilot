@@ -441,7 +441,7 @@ def deliver_dispatch(channel, record_id):
         if channel == 'KOOK':
             result = KookClient(token=kook_config.token).send_channel_message(
                 channel_id=record.channel_id, content=record.card_content or build_order_card(order, record.trigger, config=kook_config, route=route),
-                message_type=10, nonce=f'xa-order-{order.pk}-{record.sequence}',
+                message_type=10, nonce=f'pilot-order-{order.pk}-{record.sequence}',
             )
             message_id = result.message_id
         else:

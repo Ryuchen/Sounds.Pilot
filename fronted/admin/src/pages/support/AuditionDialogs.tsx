@@ -2,7 +2,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { DataRegion } from "@/components/page-data-state"
 import { Button } from "@/components/ui/button"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Switch } from "@/components/ui/switch"
 import {
   Dialog,

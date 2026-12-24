@@ -15,7 +15,7 @@ from wallet.models import RechargeRecord, Wallet
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_RECHARGE_PRICING_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
+@skipUnless(os.environ.get('PILOT_RECHARGE_PRICING_BROWSER') == '1', 'Requires isolated ASGI and admin Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class RechargePricingBrowserTest(LiveServerTestCase):
     def test_staff_recharge_and_manager_approval(self):
@@ -26,7 +26,7 @@ class RechargePricingBrowserTest(LiveServerTestCase):
         get_wallet(account=boss)
         RechargePackage.objects.create(amount=300000, gift_amount=10000, active=True)
         RechargePackage.objects.create(amount=600000, gift_amount=25000, active=True)
-        media = tempfile.TemporaryDirectory(prefix='xa-recharge-media-'); self.addCleanup(media.cleanup)
+        media = tempfile.TemporaryDirectory(prefix='pilot-recharge-media-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         client = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(actor)[0])
         quote = client.get('/api/admin/wallets/recharge-quote/', {'amount': 900000})

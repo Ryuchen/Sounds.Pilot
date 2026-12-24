@@ -16,12 +16,12 @@ from orders.tests.factories import make_console_user, make_provider, make_servic
 from wallet.models import ProviderReport, Transaction, Wallet
 
 
-@skipUnless(os.environ.get('XA_ORDER_PROMPT_BROWSER') == '1', 'Requires isolated ASGI and database')
+@skipUnless(os.environ.get('PILOT_ORDER_PROMPT_BROWSER') == '1', 'Requires isolated ASGI and database')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
 class AdminCancelPromptLiveTest(APITransactionTestCase):
     def test_live_cancel_then_another_staff_cancel(self):
-        database = os.environ.get('XA_ASGI_NETWORK_TEST_DB')
+        database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if not database or connection.settings_dict['NAME'] != database:
             self.fail('An isolated file-backed database is required')
         boss, staff, provider = make_user(), make_console_user(['dashboard:view', 'order:view', 'order:cancel', 'order:dispatch', 'order:settle', 'order:refund', 'escort:view']), make_provider()

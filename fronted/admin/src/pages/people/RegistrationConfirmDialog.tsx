@@ -1,4 +1,4 @@
-import { rmbToRawAmount } from "@xa/shared"
+import { rmbToRawAmount } from "@pilot/shared"
 import { toast } from "sonner"
 import { request } from "@/api/request"
 import { MutationDialog, type Row } from "@/components/business"

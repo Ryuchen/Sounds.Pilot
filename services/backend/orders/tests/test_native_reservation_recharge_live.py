@@ -31,7 +31,7 @@ class NativeReservationRechargeTest(LiveServerTestCase):
         self.run_journey('cancelled')
 
     def run_journey(self, scenario):
-        with TemporaryDirectory(prefix='xa-reservation-recharge-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-reservation-recharge-') as media, override_settings(MEDIA_ROOT=media):
             boss, provider = make_user(), make_provider(deposit_mode='EARNINGS')
             staff = make_console_user(['wallet:recharge', 'service:edit', 'order:view', 'dashboard:view'])
             accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, provider, staff)]

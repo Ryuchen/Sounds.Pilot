@@ -24,7 +24,7 @@ class ProviderRegistrationTests(APITestCase):
     url = '/api/provider-registration/'
 
     def setUp(self):
-        self.folder = TemporaryDirectory(prefix='xa-registration-')
+        self.folder = TemporaryDirectory(prefix='pilot-registration-')
         self.addCleanup(self.folder.cleanup)
         setting = override_settings(MEDIA_ROOT=self.folder.name)
         setting.enable()

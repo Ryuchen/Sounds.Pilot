@@ -27,7 +27,7 @@ from wallet.services import get_wallet
 )
 class WalletBalancePartsTest(TransactionTestCase):
     def setUp(self):
-        self.media = TemporaryDirectory(prefix='xa-wallet-parts-')
+        self.media = TemporaryDirectory(prefix='pilot-wallet-parts-')
         self.addCleanup(self.media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=self.media.name))
         self.boss = ClubAccount.objects.create_account(
@@ -123,7 +123,7 @@ class WalletBalancePartsTest(TransactionTestCase):
         self.assertEqual(refunded.data['code'], 0, refunded.data)
         self.assertParts(1100, 1000, 100, 0)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '赠送/赔付与本金共享 FIFO 支付普通订单须混合资金选择契约（现行普通单本金优先，18-盘点订单售后资金组合）；最终联调启用')
     def test_compensation_and_gift_share_the_existing_fifo_and_refund_ledger(self):
         self.recharge(amount=1000, gift=100)

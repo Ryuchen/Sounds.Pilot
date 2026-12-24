@@ -55,7 +55,7 @@ class CompanionPreferenceTest(APITestCase):
         response=self.client.post('/api/orders/quote/',payload,format='json');self.assertEqual(response.data['code'],400)
         self.assertEqual(self.create(provider_id=self.male.pk,provider_gender='FEMALE').data['code'],400)
         self.wallet.refresh_from_db();self.assertEqual(self.wallet.balance,100000);self.assertFalse(Order.objects.exists())
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '性别匹配下单指派须正式入池快照＋本人录音＋指定陪玩派单契约（18-盘点客服安排抢单/试音录音）；最终联调启用')
     def test_matching_selected_gender_can_pay_and_assign(self):
         response=self.create(provider_id=self.female.pk,provider_gender='FEMALE')
@@ -67,7 +67,7 @@ class CompanionPreferenceTest(APITestCase):
         self.assertEqual(self.create(provider_gender='INVALID').data['code'],400)
         self.service.service_type='REGULAR';self.service.save()
         self.assertEqual(self.create(provider_gender='FEMALE').data['code'],400)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '池过滤与直接抢单性别校验须正式入池快照＋本人录音资格（18-盘点客服安排抢单/试音录音）；最终联调启用')
     def test_pool_filters_and_direct_grab_cannot_bypass_gender(self):
         order=self.pending(provider_gender='FEMALE')
@@ -77,7 +77,7 @@ class CompanionPreferenceTest(APITestCase):
         self.client.force_authenticate(self.female)
         self.assertEqual(len(self.client.get('/api/orders/orders/?status=pending').data['data']),1)
         self.assertEqual(self.client.post(f'/api/orders/orders/{order.pk}/grab/').data['code'],0)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '老板选人报名性别过滤须正式入池快照＋本人录音资格（18-盘点客服安排抢单/试音录音）；最终联调启用')
     def test_boss_selection_applications_filter_gender(self):
         order=self.pending(provider_gender='FEMALE',requires_boss_selection=True)
@@ -132,7 +132,7 @@ class CompanionPreferenceTest(APITestCase):
         data=self.client.get(f'/api/users/escorts/?shortcuts=1&service_item={self.service.pk}&gender=FEMALE').data['data']
         self.assertEqual([p['id'] for p in data['recent']],[self.female_account.pk])
         self.assertFalse(data['recommended'][0]['can_order']);self.assertEqual(len(data['recommended']),1)
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '目录纠正字段契约（corrected_service_fields 现含 price）与单陪加价/性别限制移除属目录结算契约深水区（18-盘点订单售后资金组合）；最终联调启用')
     def test_catalog_correction_changes_single_only_and_removes_female_restriction(self):
         self.service.price=10000;self.service.rules='100元／小时。娱乐女陪须安排女陪。娱乐类单陪+10r/h'

@@ -186,7 +186,7 @@ class EngagementTests(APITestCase):
         self.assertEqual(self.client.get('/api/admin/club-claims/').status_code, 403)
         self.assertEqual(self.client.get('/api/club/claims/').data['data'], [])
 
-    @skipUnless(os.environ.get('XA_VIP_BENEFIT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
                 'VIP 折扣与券择优、月度赠券补差属 VIP 权益正式契约深水区（18-盘点 VIP 权益待联调）；最终联调启用')
     def test_vip_and_rate_coupon_choose_best_without_consuming_weaker_coupon(self):
         from coupons.benefits import issue
@@ -273,7 +273,7 @@ class EngagementTests(APITestCase):
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.points_balance, -5000)
 
-    @skipUnless(os.environ.get('XA_VIP_BENEFIT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
                 'VIP 月度赠券幂等与升档补差属 VIP 权益正式契约深水区（18-盘点 VIP 权益待联调）；最终联调启用')
     def test_monthly_coupon_grants_are_idempotent_and_top_up_difference_only(self):
         from coupons.benefits import grant_periodic

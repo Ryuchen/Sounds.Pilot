@@ -256,7 +256,7 @@ class EvaluationPartyUpdatesTest(APITransactionTestCase):
                 node = shutil.which('node')
                 if node:
                     repo = Path(__file__).resolve().parents[4]
-                    env = {**os.environ, 'XA_EVALUATION_NOTICE': json.dumps(notice_detail, ensure_ascii=False)}
+                    env = {**os.environ, 'PILOT_EVALUATION_NOTICE': json.dumps(notice_detail, ensure_ascii=False)}
                     result = await database_sync_to_async(subprocess.run)(
                         [node, '--test', str(repo / 'scripts/fronted-message-contracts.test.mjs')],
                         env=env, cwd=repo, capture_output=True, text=True, encoding='utf-8', timeout=30)

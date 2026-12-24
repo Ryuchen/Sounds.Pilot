@@ -7,6 +7,8 @@ All amounts use integer wallet units (ten units = one store coin).
 """
 from dataclasses import dataclass
 
+from .payment_calculation import funding, waterfall
+
 
 class PointsFundingAllocationError(ValueError):
     pass
@@ -47,9 +49,10 @@ def plan_rebalance(*, allocations, required):
     net = sum(amount - released for _, amount, released in allocations)
     if net > 2147483647:
         raise PointsFundingAllocationError('订单已分配资金超出范围')
-    released = max(net - required, 0)
+    balance = funding(-required, net)
+    released = balance.release
     parts = tuple(plan_release(allocations=allocations, amount=released))
-    return RebalanceResult(net, required, parts, net - released, max(required - net, 0))
+    return RebalanceResult(net, required, parts, net - released, balance.remaining)
 
 
 def plan_allocation(*, receipt_amount, receipt_allocated, order_required, order_allocated, amount):
@@ -61,7 +64,7 @@ def plan_allocation(*, receipt_amount, receipt_allocated, order_required, order_
     if receipt_allocated > receipt_amount or order_allocated > order_required:
         raise PointsFundingAllocationError('历史分配金额异常，需要核对')
     remaining = receipt_amount - receipt_allocated
-    outstanding = order_required - order_allocated
+    outstanding = funding(-order_required, order_allocated).remaining
     if amount > remaining:
         raise PointsFundingAllocationError('分配金额超过到账未分配余额')
     if amount > outstanding:
@@ -116,12 +119,5 @@ def plan_release(*, allocations, amount):
         verified[pk] = allocated - released
     if amount > sum(verified.values()):
         raise PointsFundingAllocationError('释放金额超过订单已分配余额')
-    remaining, parts = amount, []
-    for pk in sorted(verified, reverse=True):
-        released = min(remaining, verified[pk])
-        if released:
-            parts.append(ReleasePart(pk, released))
-            remaining -= released
-        if not remaining:
-            break
-    return parts
+    released, _ = waterfall(amount, verified, sorted(verified, reverse=True))
+    return [ReleasePart(pk, value) for pk, value in released.items() if value]

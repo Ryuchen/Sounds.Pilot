@@ -16,7 +16,7 @@ from common.mysql_test_support import mysql_locking_sessions, require_disposable
 from users.test_boss_password_recovery import BACKUP, NEW, OLD, RESET, Challenge, RecoveryApi, enroll
 
 
-logger = logging.getLogger('xa.users.boss_password_recovery.lock_test')
+logger = logging.getLogger('pilot.users.boss_password_recovery.lock_test')
 
 
 @skipUnless(connections[RecoveryApi.store_alias].vendor == 'mysql', 'requires registered MySQL with real row locks')

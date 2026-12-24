@@ -20,7 +20,7 @@ from wallet.models import ProviderReport, Transaction, Wallet
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
 class PublicTeamFullJourneyTest(APITransactionTestCase):
     def test_team_application_to_confirmed_settlement(self):
-        media = TemporaryDirectory(prefix='xa-public-team-')
+        media = TemporaryDirectory(prefix='pilot-public-team-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss = make_user()

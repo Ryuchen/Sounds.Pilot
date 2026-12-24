@@ -1,4 +1,4 @@
-import { storeBrandLogo, useCurrentStore } from "@xa/shared"
+import { storeBrandLogo, useCurrentStore } from "@pilot/shared"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import {
   ArrowRight,
@@ -12,11 +12,11 @@ import {
   ShieldCheck,
   Sun,
 } from "@/components/ui/icons"
-import { getSession, isAdminEntry, persistSession } from "@xa/shared"
+import { getSession, isAdminEntry, persistSession } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
-import { Card, CardContent } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
+import { Card, CardContent } from "@pilot/shared/ui"
 import { AdminStoreSwitcher } from "@/components/AdminStoreSwitcher"
 import { Feedback } from "@/components/business"
 import { adminClient, errorMessage } from "@/api/request"

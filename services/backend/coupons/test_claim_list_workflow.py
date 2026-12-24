@@ -27,7 +27,7 @@ class CouponClaimListWorkflowTest(APITransactionTestCase):
         self.assertEqual(response.data['code'], 0, response.data)
         return {row['id']: row for row in response.data['data']}
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '券领取列表N+1查询数约束属正式性能契约深水区（18-盘点 券列表查询优化待联调）；最终联调启用')
     def test_ordinary_coupon_count_does_not_add_one_query_per_coupon(self):
         first = Coupon.objects.create(name='首张真实优惠券', discount_type='DIRECT', amount=1000)

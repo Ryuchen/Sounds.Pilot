@@ -10,10 +10,10 @@ New-Item -ItemType Directory -Path $taskLogRoot -Force | Out-Null
 $taskNode = (Get-Command node -ErrorAction Stop).Source
 $taskApps = if ($App -eq 'all') { @('boss', 'provider', 'admin') } else { @($App) }
 $taskPorts = @{ boss = 13101; provider = 13102; admin = 13103 }
-$taskOldBackend = $env:XA_API_PROXY
+$taskOldBackend = $env:PILOT_API_PROXY
 $taskOldAcceptance = $env:VITE_ACCEPTANCE
 try {
-    $env:XA_API_PROXY = $Backend
+    $env:PILOT_API_PROXY = $Backend
     $env:VITE_ACCEPTANCE = if ($Acceptance) { 'true' } else { 'false' }
     foreach ($taskName in $taskApps) {
         $taskPort = $taskPorts[$taskName]
@@ -34,6 +34,6 @@ try {
         Write-Output "$taskName starting at http://127.0.0.1:$taskPort (PID $($taskProcess.Id))"
     }
 } finally {
-    $env:XA_API_PROXY = $taskOldBackend
+    $env:PILOT_API_PROXY = $taskOldBackend
     $env:VITE_ACCEPTANCE = $taskOldAcceptance
 }

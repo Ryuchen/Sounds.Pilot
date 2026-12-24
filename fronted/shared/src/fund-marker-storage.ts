@@ -1,4 +1,4 @@
-const databaseName = "xa-fund-markers"
+const databaseName = "pilot-fund-markers"
 const markerStore = "pending"
 let connection: IDBDatabase | null = null
 let opening: Promise<IDBDatabase> | null = null

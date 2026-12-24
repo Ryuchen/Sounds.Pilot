@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import { walkSourceFiles } from "./source-files.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const frontedDir = resolve(here, "../..")
@@ -24,20 +25,6 @@ const forbiddenLocalImport = new RegExp(
   `from\\s+["'](?:@/components/ui/|(?:\\.\\./)+components/ui/|\\./)(?:${deduplicatedFiles.map((file) => file.replace(/\.tsx$/, "")).join("|")})["']`,
 )
 
-function walkSourceFiles(dir: string): string[] {
-  const result: string[] = []
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === "dist") continue
-      result.push(...walkSourceFiles(fullPath))
-    } else if (/\.(?:ts|tsx)$/.test(entry.name)) {
-      result.push(fullPath)
-    }
-  }
-  return result
-}
-
 test("8 deduplicated UI primitives live only in shared/src/ui and never reappear in app ui dirs", () => {
   for (const file of deduplicatedFiles) {
     assert.equal(
@@ -50,21 +37,21 @@ test("8 deduplicated UI primitives live only in shared/src/ui and never reappear
       assert.equal(
         existsSync(duplicatePath),
         false,
-        `${app}/src/components/ui/${file} must not reappear; import from @xa/shared/ui instead`,
+        `${app}/src/components/ui/${file} must not reappear; import from @pilot/shared/ui instead`,
       )
     }
   }
 })
 
-test("app sources import the 8 shared UI primitives from @xa/shared/ui without local duplicates", () => {
+test("app sources import the 8 shared UI primitives from @pilot/shared/ui without local duplicates", () => {
   for (const app of apps) {
     const srcDir = resolve(frontedDir, app, "src")
-    for (const filePath of walkSourceFiles(srcDir)) {
+    for (const filePath of walkSourceFiles(srcDir, { includeTests: true })) {
       const source = readFileSync(filePath, "utf8")
       assert.equal(
         forbiddenLocalImport.test(source),
         false,
-        `${filePath} must import deduplicated UI primitives from @xa/shared/ui`,
+        `${filePath} must import deduplicated UI primitives from @pilot/shared/ui`,
       )
     }
   }
@@ -81,9 +68,9 @@ test("all three apps configure Tailwind @source scanning for shared/src", () => 
   }
 })
 
-test("@xa/shared/ui and @xa/shared export all 8 deduplicated UI component modules", async () => {
-  const ui = await import("@xa/shared/ui")
-  const shared = await import("@xa/shared")
+test("@pilot/shared/ui and @pilot/shared export all 8 deduplicated UI component modules", async () => {
+  const ui = await import("@pilot/shared/ui")
+  const shared = await import("@pilot/shared")
   const expectedExports = [
     "Avatar",
     "AvatarImage",
@@ -110,7 +97,7 @@ test("@xa/shared/ui and @xa/shared export all 8 deduplicated UI component module
   ] as const
 
   for (const symbol of expectedExports) {
-    assert.ok(symbol in ui, `@xa/shared/ui must export ${symbol}`)
-    assert.ok(symbol in shared, `@xa/shared must export ${symbol}`)
+    assert.ok(symbol in ui, `@pilot/shared/ui must export ${symbol}`)
+    assert.ok(symbol in shared, `@pilot/shared must export ${symbol}`)
   }
 })

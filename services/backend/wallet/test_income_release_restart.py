@@ -61,7 +61,7 @@ def book_state(slug):
 
 
 def run_release(task_id, instant):
-    queue = f'xa-income-restart-{os.getpid()}'
+    queue = f'pilot-income-restart-{os.getpid()}'
     app = TestApp(
         name=queue, task_cls='stores.tasks:StoreTask', include=['wallet.tasks'],
         broker='memory://', backend='cache+memory://',
@@ -116,7 +116,7 @@ class IncomeReleaseRestartTest(TransactionTestCase):
                     )
 
         before = json.loads(json.dumps({slug: book_state(slug) for slug in ('shenglang', 'xinan')}, default=str))
-        with TemporaryDirectory(prefix='xa-income-release-restart-') as directory:
+        with TemporaryDirectory(prefix='pilot-income-release-restart-') as directory:
             files = {}
             for alias in sorted(self.databases):
                 path = Path(directory) / f'{alias}.sqlite3'

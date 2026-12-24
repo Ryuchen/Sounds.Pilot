@@ -14,7 +14,7 @@ from wallet.models import RefundDepositRecoveryPermit, get_platform_wallet
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
             '退款追回抢单许可须正式抢单池入池快照＋预约时限＋收入释放保护（18-盘点订单售后资金组合/客服安排抢单）；最终联调启用')
 @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,

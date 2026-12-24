@@ -55,7 +55,7 @@ class ProviderVueTransferHTTPTest(LiveServerTestCase):
         providers = [{'token': issue_account_tokens(self.accounts[user.pk])[0], 'id': self.accounts[user.pk].pk} for user in (self.provider, incoming, teammate)]
         def exercise(base, ws_base=None):
             if realtime:
-                self.assertTrue(ws_base, 'Realtime contracts require XA_REACT_CONTRACT_REAL_NETWORK=1')
+                self.assertTrue(ws_base, 'Realtime contracts require PILOT_REACT_CONTRACT_REAL_NETWORK=1')
                 self.assertNotEqual(base, ws_base, 'Use distinct real HTTP and WebSocket Daphne workers')
             result = subprocess.run(['node', str(repo / 'scripts/scenarios/provider-vue-transfer-375.cjs')],
                 input=json.dumps({'root': root, 'base': base, 'wsBase': ws_base, 'realtime': realtime,
@@ -86,6 +86,6 @@ class ProviderVueTransferHTTPTest(LiveServerTestCase):
         self.exercise_transfer(True)
 
     def test_realtime_transfer(self):
-        if os.environ.get('XA_TEAM_PROGRESS_REALTIME') != '1':
+        if os.environ.get('PILOT_TEAM_PROGRESS_REALTIME') != '1':
             self.skipTest('Requires isolated Redis and two Daphne workers')
         self.exercise_transfer(False, realtime=True)

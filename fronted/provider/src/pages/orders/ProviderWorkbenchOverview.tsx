@@ -1,4 +1,4 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { Badge } from "@/components/ui/badge"
 import { AvailabilityControl, LoadState, Stat } from "@/components/provider-ui"
 import { money } from "@/lib/provider"

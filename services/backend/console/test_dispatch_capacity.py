@@ -98,7 +98,7 @@ class _CapacityTestBase(APITestCase):
 # T1-a 指派（assign）
 # ---------------------------------------------------------------------------
 
-@skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
             '客服指派 assign 旧旅程已被抢单池取代（18-盘点客服安排抢单），入口恒回 409；最终联调启用')
 class AdminAssignCapacityTest(_CapacityTestBase):
     """``POST /api/admin/orders/<pk>/assign/`` 的产能闸门。"""
@@ -182,7 +182,7 @@ class AdminAssignCapacityTest(_CapacityTestBase):
 # T1-b 转单（transfer）
 # ---------------------------------------------------------------------------
 
-@skipUnless(os.environ.get('XA_SEGMENT_TRANSFER_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
             '正式转单逐段结算链仍在接线（18-盘点转单分段收敛），门禁保持关闭；最终联调启用')
 class AdminTransferCapacityTest(_CapacityTestBase):
     """``POST /api/admin/orders/<pk>/transfer/`` 的产能闸门。
@@ -358,7 +358,7 @@ class AdminTransferCapacityTest(_CapacityTestBase):
 # T1-c 快捷派单（dispatch）
 # ---------------------------------------------------------------------------
 
-@skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+@skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
             '客服代下指定陪玩旧旅程已被抢单池取代（18-盘点客服安排抢单），统一入池不再指定；最终联调启用')
 class AdminQuickDispatchCapacityTest(_CapacityTestBase):
     """``POST /api/admin/orders/dispatch/`` 的产能闸门。

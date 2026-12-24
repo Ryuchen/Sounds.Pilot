@@ -1,7 +1,7 @@
 import {
   ApiError, fundRequest, getSession, getStoreSlug, listCoordinatedPendingFundRequests,
   sessionChangedError, updateFundMarker, type PendingFundRequest,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { client } from "./api"
 
 export const passPath = "/users/provider-pass/"

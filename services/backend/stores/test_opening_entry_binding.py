@@ -31,10 +31,10 @@ class OpeningEntryBindingTests(TestCase):
         self.url = f'/api/admin/platform/store-management/{self.store.pk}/setup/readiness'
 
     def test_other_store_or_unapproved_host_never_satisfies_entry_readiness(self):
-        StoreDomain.objects.create(store=self.store, hostname='xa-alt.example.test', active=True)
+        StoreDomain.objects.create(store=self.store, hostname='pilot-alt.example.test', active=True)
         for provider_url, expected in (
             ('https://sl.esports.club/player', False),
-            ('https://xa-alt.example.test/player', False),
+            ('https://pilot-alt.example.test/player', False),
             ('https://xa.esports.club/boss', False),
             ('https://xa.esports.club/player', True),
         ):

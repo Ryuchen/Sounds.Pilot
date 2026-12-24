@@ -37,7 +37,7 @@ from django.utils import timezone
 
 @override_settings(DEBUG=True, WECHAT_DIRECT_DOMAIN_TESTING=True, WECHAT_DIRECT_CALLBACK_TESTING=True,
                    ROOT_URLCONF='integrations.wechatpay_test_callback_urls', WECOM_DISPATCH_NEW_ORDERS=False)
-class IsolatedCallbackTest(TransactionTestCase):
+class CallbackFixture(TransactionTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -104,6 +104,8 @@ class IsolatedCallbackTest(TransactionTestCase):
                  'client': ('127.0.0.1', 1234), 'scheme': 'http'}
         return ASGIRequest(scope, io.BytesIO(body))
 
+
+class IsolatedCallbackTest(CallbackFixture):
     def test_http_ack_only_after_authenticated_inbox_commit(self):
         body = self.envelope()
         client = AsyncClient()

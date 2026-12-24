@@ -3,7 +3,7 @@ import { Search } from "@/components/ui/icons"
 import { AdminFilters } from "@/components/AdminFilters"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import {
   Select,
   SelectContent,
@@ -105,12 +105,12 @@ export function ResourceFilterBar({
       {unavailableFilters.map((field) => (
         <div key={field.key} className="space-y-2">
         <Label htmlFor={`resource-filter-${spec.resource}-${field.key}`}>{field.label}</Label>
-        <Select autoComplete="off" name="__xa_unavailable_filter__" value="__xa_unavailable_filter__" disabled>
+        <Select autoComplete="off" name="__pilot_unavailable_filter__" value="__pilot_unavailable_filter__" disabled>
           <SelectTrigger id={`resource-filter-${spec.resource}-${field.key}`} aria-label={`${field.label}筛选（待开放）`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="__xa_unavailable_filter__">{field.label} · 待开放</SelectItem>
+            <SelectItem value="__pilot_unavailable_filter__">{field.label} · 待开放</SelectItem>
             {field.options?.map(([value, label]) => (
               <SelectItem key={String(value)} value={String(value)}>
                 {label}

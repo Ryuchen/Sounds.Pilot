@@ -263,8 +263,8 @@ class ProviderFeedGiftMySQLTests(GiftAssertions, TransactionTestCase):
     def setUp(self):
         for alias in self.databases:
             require_disposable_mysql(connections[alias])
-        media = self.enterContext(TemporaryDirectory(prefix='xa-gift-avatar-'))
-        domains = self.enterContext(TemporaryDirectory(prefix='xa-feed-domain-index-'))
+        media = self.enterContext(TemporaryDirectory(prefix='pilot-gift-avatar-'))
+        domains = self.enterContext(TemporaryDirectory(prefix='pilot-feed-domain-index-'))
         self.enterContext(self.settings(MEDIA_ROOT=media, STORE_DOMAIN_INDEX_DIR=domains))
         self.store = _store('feed-gift-a', 'store_a', HOST_A)
         self.store.initialized_at = timezone.now()

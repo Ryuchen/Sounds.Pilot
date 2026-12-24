@@ -21,11 +21,11 @@ from django.core.exceptions import ImproperlyConfigured
 
 # 与 config/settings.py 保持一致的开发用兜底密钥。生产若仍是它即视为「未配置」。
 DEV_INSECURE_SECRET_KEY = (
-    'django-insecure-xa-local-development-key-change-before-production'
+    'django-insecure-pilot-local-development-key-change-before-production'
 )
 
 # 开发用默认数据库口令。生产若仍是它即视为「未配置」。
-DEV_INSECURE_DB_PASSWORD = 'xa_dev_password'
+DEV_INSECURE_DB_PASSWORD = 'pilot_dev_password'
 
 # SECRET_KEY 最小长度：低于此长度的密钥熵不足，等同于没设。
 MIN_SECRET_KEY_LENGTH = 32
@@ -42,7 +42,7 @@ def check_secret_key(debug: bool, secret_key: str) -> List[str]:
             'DJANGO_SECRET_KEY 未配置：生产环境（DJANGO_DEBUG=False）必须通过环境变量注入。'
         )
         return errors
-    if value == DEV_INSECURE_SECRET_KEY:
+    if value.startswith('django-insecure-'):
         errors.append(
             'DJANGO_SECRET_KEY 仍是开发默认值：请为生产环境生成独立密钥并通过环境变量注入。'
         )
@@ -86,6 +86,11 @@ def check_cors(
     return []
 
 
+def is_development_password(password: str) -> bool:
+    # 旧项目名下公开过的默认口令也不能用于生产。
+    return str(password).strip().endswith('_dev_password')
+
+
 def check_database(debug: bool, databases: Dict[str, Any]) -> List[str]:
     """校验数据库口令：生产禁止沿用开发默认口令。"""
     if debug:
@@ -95,7 +100,7 @@ def check_database(debug: bool, databases: Dict[str, Any]) -> List[str]:
     # 仅对真实的网络型数据库做口令校验；SQLite 无口令概念。
     if 'sqlite' in engine:
         return []
-    if str(default.get('PASSWORD', '')) == DEV_INSECURE_DB_PASSWORD:
+    if is_development_password(default.get('PASSWORD', '')):
         return [
             'MYSQL_PASSWORD 仍是开发默认口令：生产环境必须通过环境变量注入真实口令。'
         ]

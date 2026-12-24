@@ -73,7 +73,7 @@ class StaffTeamDispatchTest(APITestCase):
                                 {'provider_ids': [self.accounts[p.pk].pk for p in (providers or self.providers[:2])]},
                                 format='json')
 
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '客服安排＋指派旧旅程已被抢单池取代（18-盘点客服安排抢单）；多人正式抢单门禁保持关闭，最终联调启用')
     def test_full_two_person_evidence_and_approval_settle_once(self):
         order = self.create()
@@ -132,7 +132,7 @@ class StaffTeamDispatchTest(APITestCase):
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME').count(), 2)
         self.assertEqual(sum(Transaction.objects.filter(order=order).values_list('amount', flat=True)), 0)
 
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '客服安排＋指派旧旅程已被抢单池取代（18-盘点客服安排抢单）；多人正式抢单门禁保持关闭，最终联调启用')
     def test_validation_failure_refund_and_existing_assignments_are_atomic(self):
         order = self.create()
@@ -163,7 +163,7 @@ class StaffTeamDispatchTest(APITestCase):
         self.assertNotEqual(self.assign(order).data['code'], 0)
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 100000)
 
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '客服安排＋指派旧旅程已被抢单池取代（18-盘点客服安排抢单）；多人正式抢单门禁保持关闭，最终联调启用')
     def test_expired_order_cannot_be_assigned_before_timeout_worker_runs(self):
         order = self.create()
@@ -175,7 +175,7 @@ class StaffTeamDispatchTest(APITestCase):
         self.assertFalse(order.providers.exists())
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='PAY').count(), 1)
 
-    @skipUnless(os.environ.get('XA_STAFF_TEAM_ASSIGN_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
                 '客服安排＋指派旧旅程已被抢单池取代（18-盘点客服安排抢单）；多人正式抢单门禁保持关闭，最终联调启用')
     def test_partial_team_entry_then_refund_does_not_start_or_settle(self):
         order = self.create()

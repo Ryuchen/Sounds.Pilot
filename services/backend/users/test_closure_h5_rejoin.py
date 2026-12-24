@@ -132,7 +132,7 @@ class ClosureH5AndProviderRejoinTests(APITransactionTestCase):
     def provider(self, store, username, account_id, *, retired=False, with_history=False):
         with store_context(store):
             account = ClubAccount.objects.create_account(
-                id=account_id, account_no=f'XA{account_id}', username=username,
+                id=account_id, account_no=f'PILOT{account_id}', username=username,
                 password='provider-password', account_type='PROVIDER',
                 phone='13900001111', is_phone_verified=True,
             )

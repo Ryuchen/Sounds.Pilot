@@ -1,9 +1,9 @@
-import { coinUnit, type CoinUnitsPerCoin } from "@xa/shared"
-import { getStoreSlug, createPaginationController } from "@xa/shared"
+import { coinUnit, type CoinUnitsPerCoin } from "@pilot/shared"
+import { getStoreSlug, createPaginationController } from "@pilot/shared"
 import { useRef, useState } from "react"
 import { useSearchParams } from "react-router"
 import { Coins, Gift, Package, RefreshCw, TicketCheck } from "lucide-react"
-import { useSession } from "@xa/shared"
+import { useSession } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -175,7 +175,7 @@ export function PointsPage() {
     [params, setParams] = useSearchParams(),
     focus = Number(params.get("claim_id")),
     tab = focus ? "claims" : params.get("tab") || "shop",
-    key = `xa:store:${getStoreSlug()}:xa:provider:points-pending:${session.user?.id}`,
+    key = `pilot:store:${getStoreSlug()}:pilot:provider:points-pending:${session.user?.id}`,
     [pending, setPending] = useState<Pending | null>(() => readStored(key)),
     [reward, setReward] = useState<Reward | null>(null),
     [details, setDetails] = useState<Record<string, string>>({}),

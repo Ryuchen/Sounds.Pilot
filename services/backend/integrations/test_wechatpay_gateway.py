@@ -57,13 +57,13 @@ class WeChatPayGatewayTest(unittest.TestCase):
                    'Wechatpay-Nonce': 'nonce', 'Wechatpay-Signature': base64.b64encode(signature).decode()}
         return TransportResponse(status, headers, body)
 
-    def order(self, trade_no='XA|order*123', state='NOTPAY'):
+    def order(self, trade_no='PILOT|order*123', state='NOTPAY'):
         return {'appid': 'wx-test', 'mchid': '123456', 'out_trade_no': trade_no,
                 'trade_state': state, 'trade_type': 'JSAPI'}
 
     def refund(self, refund_no='refund|123', state='PROCESSING'):
         return {'refund_id': 'wx-refund', 'out_refund_no': refund_no,
-                'out_trade_no': 'XA|order*123', 'transaction_id': 'wx-transaction',
+                'out_trade_no': 'PILOT|order*123', 'transaction_id': 'wx-transaction',
                 'status': state, 'amount': {'refund': 123, 'total': 1000, 'currency': 'CNY'}}
 
     def assert_signed_request(self, call):
@@ -78,7 +78,7 @@ class WeChatPayGatewayTest(unittest.TestCase):
     def test_jsapi_request_signs_exact_json_and_preserves_minor_units(self):
         self.transport.response = self.signed_response(200, {'prepay_id': 'wx-prepay_123'})
         expires = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(microsecond=0)
-        result = self.gateway.create_jsapi('XA-order123', '双陪服务', 10001, 'openid_test',
+        result = self.gateway.create_jsapi('PILOT-order123', '双陪服务', 10001, 'openid_test',
                                           'https://pay.example.test/wx/notify',
                                           expires)
         self.assertEqual(result['prepay_id'], 'wx-prepay_123')
@@ -93,20 +93,20 @@ class WeChatPayGatewayTest(unittest.TestCase):
 
     def test_query_escapes_order_number_and_requires_matching_provider_identity(self):
         self.transport.response = self.signed_response(200, self.order())
-        result = self.gateway.query_order('XA|order*123')
+        result = self.gateway.query_order('PILOT|order*123')
         self.assertEqual(result['trade_state'], 'NOTPAY')
         self.assert_signed_request(self.transport.calls[0])
-        self.assertEqual(self.transport.calls[0][1], '/v3/pay/transactions/out-trade-no/XA%7Corder%2A123?mchid=123456')
+        self.assertEqual(self.transport.calls[0][1], '/v3/pay/transactions/out-trade-no/PILOT%7Corder%2A123?mchid=123456')
         for changes in ({'mchid': 'other'}, {'appid': 'other'}, {'out_trade_no': 'other'},
                         {'trade_type': 'NATIVE'}, {'trade_state': []}):
             self.transport.response = self.signed_response(200, {**self.order(), **changes})
             with self.subTest(changes=changes), self.assertRaises(WeChatPayOutcomeUnknown):
-                self.gateway.query_order('XA|order*123')
+                self.gateway.query_order('PILOT|order*123')
 
     def test_authenticated_order_query_retains_signed_bytes_without_interpreting_state(self):
         raw = b'{"code":"ORDER_NOT_EXIST","message":"opaque"}'
         self.transport.response = self.signed_response(404, raw=raw)
-        evidence = self.gateway.query_order_authenticated('XA|order*123')
+        evidence = self.gateway.query_order_authenticated('PILOT|order*123')
         self.assertEqual((evidence.status, evidence.raw_body), (404, raw))
         self.assertEqual(evidence.body_sha256, hashlib.sha256(raw).hexdigest())
         self.assertNotIn('opaque', repr(evidence))
@@ -116,11 +116,11 @@ class WeChatPayGatewayTest(unittest.TestCase):
             trusted_public_key_pem=self.platform.public_key().public_bytes(
                 serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
         self.assertEqual(restored.evidence, evidence)
-        self.assertEqual(self.transport.calls[0][1], '/v3/pay/transactions/out-trade-no/XA%7Corder%2A123?mchid=123456')
+        self.assertEqual(self.transport.calls[0][1], '/v3/pay/transactions/out-trade-no/PILOT%7Corder%2A123?mchid=123456')
         self.assert_signed_request(self.transport.calls[0])
         self.transport.response = TransportResponse(200, {}, b'{}')
         with self.assertRaises(WeChatPayOutcomeUnknown):
-            self.gateway.query_order_authenticated('XA|order*123')
+            self.gateway.query_order_authenticated('PILOT|order*123')
         before = len(self.transport.calls)
         with self.assertRaises(WeChatPayInputError):
             self.gateway.query_order_authenticated('../unsafe')
@@ -128,19 +128,19 @@ class WeChatPayGatewayTest(unittest.TestCase):
 
     def test_close_requires_authenticated_empty_204(self):
         self.transport.response = self.signed_response(204)
-        self.assertIsNone(self.gateway.close_order('XA-order123'))
-        self.assertEqual(self.transport.calls[0][1], '/v3/pay/transactions/out-trade-no/XA-order123/close')
+        self.assertIsNone(self.gateway.close_order('PILOT-order123'))
+        self.assertEqual(self.transport.calls[0][1], '/v3/pay/transactions/out-trade-no/PILOT-order123/close')
         self.assertEqual(json.loads(self.transport.calls[0][3]), {'mchid': '123456'})
         self.assert_signed_request(self.transport.calls[0])
         for response in (TransportResponse(204, {}, b''), self.signed_response(204, raw=b'{}'),
                          self.signed_response(200, {})):
             self.transport.response = response
             with self.subTest(response=response), self.assertRaises(WeChatPayOutcomeUnknown):
-                self.gateway.close_order('XA-order123')
+                self.gateway.close_order('PILOT-order123')
 
     def test_refund_acceptance_is_not_treated_as_final_and_responses_are_bound_to_request(self):
         self.transport.response = self.signed_response(200, self.refund())
-        result = self.gateway.create_refund('refund|123', 123, 1000, out_trade_no='XA|order*123', reason='客户取消')
+        result = self.gateway.create_refund('refund|123', 123, 1000, out_trade_no='PILOT|order*123', reason='客户取消')
         self.assertEqual(result['status'], 'PROCESSING')
         self.assert_signed_request(self.transport.calls[0])
         self.assertEqual(json.loads(self.transport.calls[0][3])['amount'], {'refund': 123, 'total': 1000, 'currency': 'CNY'})
@@ -156,12 +156,12 @@ class WeChatPayGatewayTest(unittest.TestCase):
                        {'amount': {'refund': 124, 'total': 1000, 'currency': 'CNY'}}, {'status': []}):
             self.transport.response = self.signed_response(200, {**self.refund(), **change})
             with self.subTest(change=change), self.assertRaises(WeChatPayOutcomeUnknown):
-                self.gateway.create_refund('refund|123', 123, 1000, out_trade_no='XA|order*123')
+                self.gateway.create_refund('refund|123', 123, 1000, out_trade_no='PILOT|order*123')
 
     def test_authenticated_provider_error_is_only_a_response_and_unknowns_never_retry(self):
         self.transport.response = self.signed_response(400, {'code': 'ORDERPAID', 'message': 'untrusted details'})
         with self.assertRaises(WeChatPayResponseError) as caught:
-            self.gateway.close_order('XA-order123')
+            self.gateway.close_order('PILOT-order123')
         self.assertEqual((caught.exception.status, caught.exception.code), (400, 'ORDERPAID'))
         self.assertNotIn('untrusted details', str(caught.exception))
         self.assertEqual(len(self.transport.calls), 1)
@@ -174,17 +174,17 @@ class WeChatPayGatewayTest(unittest.TestCase):
             self.transport.response = response
             before = len(self.transport.calls)
             with self.subTest(status=response.status), self.assertRaises(WeChatPayOutcomeUnknown):
-                self.gateway.create_jsapi('XA-order123', '服务', 100, 'openid', 'https://pay.example.test/wx/notify')
+                self.gateway.create_jsapi('PILOT-order123', '服务', 100, 'openid', 'https://pay.example.test/wx/notify')
             self.assertEqual(len(self.transport.calls), before + 1)
         self.transport.error = TimeoutError('timed out')
         before = len(self.transport.calls)
         with self.assertRaises(WeChatPayOutcomeUnknown):
-            self.gateway.close_order('XA-order123')
+            self.gateway.close_order('PILOT-order123')
         self.assertEqual(len(self.transport.calls), before + 1)
 
     def test_invalid_requests_never_reach_transport(self):
         prepay = lambda **kw: self.gateway.create_jsapi(**{
-            'out_trade_no': 'XA-order123', 'description': '服务', 'amount_fen': 100,
+            'out_trade_no': 'PILOT-order123', 'description': '服务', 'amount_fen': 100,
             'openid': 'openid', 'notify_url': 'https://pay.example.test/wx/notify', **kw})
         for change in ({'out_trade_no': '../other'}, {'amount_fen': True}, {'amount_fen': -1},
                        {'openid': ''}, {'description': 'a\nheader'}, {'description': '\ud800'},
@@ -198,11 +198,11 @@ class WeChatPayGatewayTest(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(WeChatPayInputError):
                 prepay(**change)
         for call in (
-            lambda: self.gateway.create_refund('refund01', True, 100, out_trade_no='XA-order123'),
-            lambda: self.gateway.create_refund('refund01', 101, 100, out_trade_no='XA-order123'),
+            lambda: self.gateway.create_refund('refund01', True, 100, out_trade_no='PILOT-order123'),
+            lambda: self.gateway.create_refund('refund01', 101, 100, out_trade_no='PILOT-order123'),
             lambda: self.gateway.create_refund('refund01', 1, 100),
-            lambda: self.gateway.create_refund('refund01', 1, 100, out_trade_no='XA-order123', transaction_id='wx123'),
-            lambda: self.gateway.create_refund('refund01', 1, 100, out_trade_no='XA-order123', reason='退' * 27),
+            lambda: self.gateway.create_refund('refund01', 1, 100, out_trade_no='PILOT-order123', transaction_id='wx123'),
+            lambda: self.gateway.create_refund('refund01', 1, 100, out_trade_no='PILOT-order123', reason='退' * 27),
             lambda: self.gateway.query_refund('../refund'),
         ):
             with self.assertRaises(WeChatPayInputError):
@@ -246,7 +246,7 @@ class WeChatPayGatewayTest(unittest.TestCase):
     def test_refund_submission_evidence_exposes_unparsed_signed_bytes_once(self):
         # Even a malformed signed response is retained for reconciliation.
         self.transport.response = self.signed_response(200, raw=b'not-json-private')
-        result = self.gateway.create_refund_authenticated('refund|123', 123, 1000, out_trade_no='XA|order*123')
+        result = self.gateway.create_refund_authenticated('refund|123', 123, 1000, out_trade_no='PILOT|order*123')
         self.assertEqual(result.raw_body, b'not-json-private')
         self.assertNotIn('not-json-private', repr(result))
         self.assertEqual(len(self.transport.calls), 1)
@@ -263,7 +263,7 @@ class WeChatPayGatewayTest(unittest.TestCase):
         self.transport.error = TimeoutError('sensitive-error')
         before = len(self.transport.calls)
         with self.assertRaises(WeChatPayOutcomeUnknown) as caught:
-            self.gateway.create_refund_authenticated('refund|123', 123, 1000, out_trade_no='XA|order*123')
+            self.gateway.create_refund_authenticated('refund|123', 123, 1000, out_trade_no='PILOT|order*123')
         self.assertNotIn('sensitive-error', str(caught.exception))
         self.assertNotIn('sensitive-error', ''.join(traceback.format_exception(caught.exception)))
         self.assertEqual(len(self.transport.calls), before + 1)

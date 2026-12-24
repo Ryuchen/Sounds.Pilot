@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps, type ComponentType } from "react"
-import { formatXaCoin, type CoinUnitsPerCoin } from "@xa/money"
+import { formatPilotCoin, type CoinUnitsPerCoin } from "@pilot/money"
 import { createViewScopeGuard } from "./business"
 import {
   ApiError, createApiClient, fundRequest, listCoordinatedPendingFundRequests,
@@ -411,7 +411,7 @@ function ScopedDualHourlyCompletion({
             {!!pendingConfirmations.length && !confirmPending &&
               <p role="status">原确认请求待核对，请刷新或联系客服。</p>}
             {readyAmount !== null && knownUnit(state.coin_units_per_coin) &&
-              <p>待退差额 {formatXaCoin(readyAmount, state.coin_units_per_coin)} {coinUnit()}</p>}
+              <p>待退差额 {formatPilotCoin(readyAmount, state.coin_units_per_coin)} {coinUnit()}</p>}
             {state.state === "CONFIRMED" && readyAmount === null && (role === "boss" || ownSegment?.is_service_transfer) &&
               <p role="status">{ownSegment?.segment_report?.status === "PENDING" && "本人报单待审核。"}退款条件待核对。</p>}
             {transferred && ownSegment?.is_service_transfer && state.state !== "APPLIED" &&
@@ -444,7 +444,7 @@ function ScopedDualHourlyCompletion({
             {role === "provider" && refundPending && !canRecoverRefund &&
               <p role="status">原退款请求待核对，请刷新状态。</p>}
             {state.state === "APPLIED" && knownUnit(state.coin_units_per_coin) && <p>
-              已退回老板原付款钱包 {formatXaCoin(state.refund_amount, state.coin_units_per_coin)} {coinUnit()}
+              已退回老板原付款钱包 {formatPilotCoin(state.refund_amount, state.coin_units_per_coin)} {coinUnit()}
               <span className="block text-muted-foreground">退款 #{state.refund_id} · {formatDateTime(state.refunded_at)}</span>
             </p>}
           </>}

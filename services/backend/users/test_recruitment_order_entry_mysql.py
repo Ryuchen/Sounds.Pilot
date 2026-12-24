@@ -45,7 +45,7 @@ from wallet.models import CashDepositTopup, SystemConfig
 
 
 def emit(event, **fields):
-    print('XA42 ' + json.dumps({'event': event, **fields}, ensure_ascii=False, default=str), flush=True)
+    print('PILOT42 ' + json.dumps({'event': event, **fields}, ensure_ascii=False, default=str), flush=True)
 
 
 @skipUnless('store_a' in settings.DATABASES and 'store_b' in settings.DATABASES
@@ -87,15 +87,15 @@ class ReadmittedOrderEntryTests(ReentryFixtures, APITransactionTestCase):
         positions = []
         for store in (self.a, self.b):
             with store_context(store):
-                positions.append(ClubAccount.objects.create(username='xa42-id-probe', **offline).pk)
+                positions.append(ClubAccount.objects.create(username='pilot42-id-probe', **offline).pk)
         anchor = max(positions) + 1
         for store in (self.a, self.b):
             with store_context(store):
-                ClubAccount.objects.create(pk=anchor, username='xa42-id-anchor', **offline)
+                ClubAccount.objects.create(pk=anchor, username='pilot42-id-anchor', **offline)
 
     def payload(self, **changes):
         if self.host == 'xa.esports.club':
-            changes = {'username': 'xa_reentry_fixture', 'phone': '13900001002',
+            changes = {'username': 'pilot_reentry_fixture', 'phone': '13900001002',
                        'id_number': self.identity('002'), **changes}
         payload = super().payload(**changes)
         payload.pop('deposit_proof', None)
@@ -246,7 +246,7 @@ class ReadmittedOrderEntryTests(ReentryFixtures, APITransactionTestCase):
         return dict(store=store.slug, provider=self.account, client=self.owner, service=service, boss=boss, wallet=wallet)
 
     def pay_offer(self, local, suffix):
-        key = 'xa42-order-' + suffix
+        key = 'pilot42-order-' + suffix
         data = self.success(local['boss'].post('/api/orders/create/', {
             'service_id': local['service'].pk, 'dispatch_mode': 'AUTO_GRAB', 'client_request_id': key,
         }, format='json'))
@@ -269,7 +269,7 @@ class ReadmittedOrderEntryTests(ReentryFixtures, APITransactionTestCase):
         self.assertEqual(unranked_delay, 4)
         visible_at = latest_open + timedelta(seconds=unranked_delay)
         sleep(max(0, (visible_at - timezone.now()).total_seconds()) + 0.1)
-        emit('opening', store=local['store'], order=order.pk, request='xa42-order-' + suffix, payment=payment.pk,
+        emit('opening', store=local['store'], order=order.pk, request='pilot42-order-' + suffix, payment=payment.pk,
              debit=payment.amount, round=round_.pk, opened_by=latest_open, visible_by=visible_at,
              deadline=round_.deadline, status=round_.single_state.status)
         return order, round_
@@ -306,7 +306,7 @@ class ReadmittedOrderEntryTests(ReentryFixtures, APITransactionTestCase):
         return booking
 
     def confirm(self, local, booking):
-        key = f"xa42-confirm-{local['store']}"
+        key = f"pilot42-confirm-{local['store']}"
         data = self.success(local['client'].post(f'{LIST_URL}{booking.pk}/confirm/', {'decision_key': key}, format='json'))
         booking.refresh_from_db()
         self.assertEqual((data['status'], booking.status), ('CONFIRMED', 'CONFIRMED'))
@@ -324,7 +324,7 @@ class ReadmittedOrderEntryTests(ReentryFixtures, APITransactionTestCase):
              clock_state=clock.state, upper_at=clock.upper_at)
 
     def test_same_grab_request_succeeds_after_current_rule_readmission(self):
-        key = 'xa42-grab-after-rule-change'
+        key = 'pilot42-grab-after-rule-change'
         with store_context(self.b):
             neighbour = self.prepare_store(self.b, 'xa.esports.club')
             neighbour_order, neighbour_round = self.offer(neighbour, 'reentry-rule-xa')
@@ -381,7 +381,7 @@ class ReadmittedOrderEntryTests(ReentryFixtures, APITransactionTestCase):
                 account=neighbour['provider'], receipt__request_key=key, status='ACTIVE').count(), 1)
 
     def test_grab_waits_for_current_admission_application_link_to_be_restored(self):
-        key = 'xa42-grab-affiliation'
+        key = 'pilot42-grab-affiliation'
         with store_context(self.b):
             self.host = 'xa.esports.club'
             self.client = APIClient(HTTP_HOST=self.host)
@@ -446,7 +446,7 @@ class ReadmittedOrderEntryTests(ReentryFixtures, APITransactionTestCase):
         self.assertEqual(local['provider'].pk, neighbour['provider'].pk)
         with store_context(self.a):
             session = local['client']._credentials['HTTP_AUTHORIZATION']
-            self.grab(local, *self.offer(local, 'sl'), 'xa42-grab-shenglang')
+            self.grab(local, *self.offer(local, 'sl'), 'pilot42-grab-shenglang')
             self.confirm(local, self.invite(local, 1))
             pending = self.invite(local, 2)
             next_order, next_round = self.offer(local, 'sl-after-ban')
@@ -458,9 +458,9 @@ class ReadmittedOrderEntryTests(ReentryFixtures, APITransactionTestCase):
             self.assertLess(ban.banned_at, min(next_round.deadline, pending.confirmation_deadline))
             self.assertTrue(local['client']._credentials['HTTP_AUTHORIZATION'] == session)
             grab = local['client'].post(f'/api/orders/orders/{next_order.pk}/grab/',
-                {'client_request_id': 'xa42-grab-after-ban'}, format='json')
+                {'client_request_id': 'pilot42-grab-after-ban'}, format='json')
             confirm = local['client'].post(f'{LIST_URL}{pending.pk}/confirm/',
-                {'decision_key': 'xa42-confirm-after-ban'}, format='json')
+                {'decision_key': 'pilot42-confirm-after-ban'}, format='json')
             self.assertEqual((grab.status_code, confirm.status_code), (401, 401))
             self.assertFalse(OrderGrabReceiptProbe.objects.filter(round=next_round, actor=local['provider']).exists())
             self.assertFalse(OrderGrabSingleAdmission.objects.filter(round=next_round).exists())
@@ -472,9 +472,9 @@ class ReadmittedOrderEntryTests(ReentryFixtures, APITransactionTestCase):
                  new_round=next_round.pk, new_candidates=0, grab_http=grab.status_code, reservation=pending.pk,
                  reservation_status=pending.status, confirm_http=confirm.status_code, confirm_logs=0,
                  banned_at=ban.banned_at, operator=ban.operator_account_id, same_session=True,
-                 grab_request='xa42-grab-after-ban', confirm_request='xa42-confirm-after-ban',
+                 grab_request='pilot42-grab-after-ban', confirm_request='pilot42-confirm-after-ban',
                  grab_receipts=0, confirm_clock_receipts=0, reservation_deadline=pending.confirmation_deadline)
         with store_context(self.b):
             self.assertFalse(AccountBan.objects.filter(account=neighbour['provider']).exists())
-            self.grab(neighbour, *self.offer(neighbour, 'xa'), 'xa42-grab-xinan')
+            self.grab(neighbour, *self.offer(neighbour, 'xa'), 'pilot42-grab-xinan')
             self.confirm(neighbour, self.invite(neighbour, 1))

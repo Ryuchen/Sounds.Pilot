@@ -39,7 +39,7 @@ WSL 采用 mirrored 网络，局域网地址可能随网络变化。项目在本
 | 三个业务镜像 | 当前工作区的后端、管理端、陪玩 H5 均在 Linux 构建成功 |
 | 数据库 | 完整迁移通过，含 wallet.0027_saved_withdrawal_accounts；READ COMMITTED、InnoDB、命名时区转换检查通过 |
 | 托管库部署模式 | 独立编排连接另一 Compose 项目的 TLS MySQL；完整迁移、错误证书/主机名拒绝、56 项关键回归通过，见 [托管数据库专项](MANAGED_MYSQL_DEPLOYMENT.md)；未连接腾讯云 |
-| 私有图片与客服权限 | 三端网关拒绝凭证静态直链，授权访问/过期续签/公开封面通过；无聊天权限员工不接收会话，管理端实际预览通过，见 [访问专项](../../history/audits/PRIVATE_MEDIA_AUDIT_20260923.md) |
+| 私有图片与客服权限 | 三端网关拒绝凭证静态直链，授权访问/过期续签/公开封面通过；无聊天权限员工不接收会话，管理端实际预览通过，见 [访问专项](../../history/audits/README.md#private_media_audit_20260923) |
 | MySQL 全量回归 | 托管库配置、凭证权限及实时授权修复后的 1003 项，991 通过、12 项按环境跳过；包含完整迁移、独立连接并发和资金流程。网关源码白名单检查在 Windows 通过，容器以实际 HTTP 检查补充 |
 | HTTP 业务闭环 | 实际网关上的充值、指定陪玩、优先抢单、后台派单、进场凭证、结单凭证、报单、审核分账、取消、退款全部通过 |
 | 资金与提现 | 充值重试不重复入账；审核前陪玩不入账；每单流水合计为零；三类收款账户独立保存；解绑后原提现快照保留；通过与驳回的可用额、冻结额正确 |
@@ -48,9 +48,9 @@ WSL 采用 mirrored 网络，局域网地址可能随网络变化。项目在本
 | 管理端浏览器 | Chromium 登录、概览、服务、派单、报单、提现页面通过 |
 | 陪玩端浏览器 | Chromium 手机视口登录、订单及提现账户页通过，三类绑定入口正常，无横向溢出；两端检查未发现接口或脚本运行错误 |
 | WebSocket | Windows 经网关连接 /ws/orders/ 与 /api/ws/orders/，心跳及 Redis 分组推送通过；匿名连接被拒绝 |
-| 断线与恢复 | 49 项客户端回归通过；停止单 Web 时 57 次读取零错误；双 Web 停机恢复后三端自动重连并重读数据，聊天草稿保留，H5 退出登录关闭连接，见 [恢复专项](../../history/audits/REALTIME_RECOVERY_AUDIT_20260923.md) |
-| 登录会话隔离 | 新增 40 项会话检查，客户端组合回归 89 项通过；两端实际 HTTP 凭证刷新、退出后迟到刷新拒绝、失效刷新单次退出通过，镜像已更新，见 [会话专项](../../history/audits/AUTH_SESSION_AUDIT_20260923.md) |
-| 已建立连接的权限变更 | 封禁陪玩、停用后台成员和令牌到期后在下次心跳/推送前断开；有效刷新令牌可恢复连接，失效会话只退出一次。新增后端 12 项、相关客户端 55 项通过，实际网关复验及镜像更新完成，见 [实时权限专项](../../history/audits/LIVE_AUTHORIZATION_AUDIT_20260923.md) |
+| 断线与恢复 | 49 项客户端回归通过；停止单 Web 时 57 次读取零错误；双 Web 停机恢复后三端自动重连并重读数据，聊天草稿保留，H5 退出登录关闭连接，见 [恢复专项](../../history/audits/README.md#realtime_recovery_audit_20260923) |
+| 登录会话隔离 | 新增 40 项会话检查，客户端组合回归 89 项通过；两端实际 HTTP 凭证刷新、退出后迟到刷新拒绝、失效刷新单次退出通过，镜像已更新，见 [会话专项](../../history/audits/README.md#auth_session_audit_20260923) |
+| 已建立连接的权限变更 | 封禁陪玩、停用后台成员和令牌到期后在下次心跳/推送前断开；有效刷新令牌可恢复连接，失效会话只退出一次。新增后端 12 项、相关客户端 55 项通过，实际网关复验及镜像更新完成，见 [实时权限专项](../../history/audits/README.md#live_authorization_audit_20260923) |
 | 本机短时负载 | 最新实时权限修复后复验：100 老板 + 60 陪玩、160 条 WebSocket；160 人阶段 2,936 请求零错误，p95 730 ms；10 单幂等、退币和通知核对通过。读取延迟与云端持续负载目标仍待验收，见 [容量记录](LOCAL_CAPACITY_VALIDATION.md) |
 | 同单并发抢单 | 60 人同时争抢，1 人成功、59 人业务冲突；数据库只有一份有效接单关系，回池取消后余额与流水正确 |
 | 异步任务 | Worker 心跳通过；真实 Redis 队列 → Worker → Redis 结果链路执行超时扫描任务通过；只运行一个 Beat |
@@ -62,7 +62,7 @@ HTTP 验收标识：`fc7b87aea986`。老板账号 ID 1、陪玩账号 ID 2、已
 
 11 项跳过分别为 10 项 SQLite 价目导入夹具检查，以及 1 项需要 Node 的原生控制器 HTTP 检查（生产后端镜像没有 Node）。价目导入保护和价目规则另有 12 项本机回归通过；原生 HTTP 验证器的 Django LiveServer 回归 1 项及对真实部署网关的控制器验证也已单独通过。不同运行环境的结果不相加为 MySQL 覆盖率。
 
-首次全量 MySQL 回归 948 项暴露了提现账户编辑与提现申请之间的死锁。已统一为“本人钱包 → 收款记录”的锁定顺序；新增两个确定性交错测试，在旧实现上均复现 MySQL 1213，修复后该模块 12 项全部通过，再执行当时的 950 项全量回归成功。后续查询优化新增 5 项检查，完整回归增至上述 955 项。修改或解绑不改变已提交提现的快照，也不会重复冻结资金。详见 [提现账户记录](../../history/audits/WITHDRAWAL_ACCOUNTS_AUDIT_20260923.md)。
+首次全量 MySQL 回归 948 项暴露了提现账户编辑与提现申请之间的死锁。已统一为“本人钱包 → 收款记录”的锁定顺序；新增两个确定性交错测试，在旧实现上均复现 MySQL 1213，修复后该模块 12 项全部通过，再执行当时的 950 项全量回归成功。后续查询优化新增 5 项检查，完整回归增至上述 955 项。修改或解绑不改变已提交提现的快照，也不会重复冻结资金。详见 [提现账户记录](../../history/audits/README.md#withdrawal_accounts_audit_20260923)。
 
 修复镜像重新部署后的 HTTP 复验标识为 `595059bd4066`：老板账号 11、陪玩账号 12、结算订单 8/9/10、通过提现 3；余额分别为 40,000 / 38,000，冻结额均为 0。验收商品、陪玩与占位客服已隐藏，历史业务记录保留。
 
@@ -73,18 +73,18 @@ HTTP 验收标识：`fc7b87aea986`。老板账号 ID 1、陪玩账号 ID 2、已
 Windows PowerShell：
 
 ```powershell
-wsl -d XA-Ubuntu-24.04 -u root --cd /mnt/g/Github/XA --exec bash deploy/local-validation.sh up
-wsl -d XA-Ubuntu-24.04 -u root --cd /mnt/g/Github/XA --exec bash deploy/local-validation.sh status
-wsl -d XA-Ubuntu-24.04 -u root --cd /mnt/g/Github/XA --exec bash deploy/local-validation.sh stop
+wsl -d PILOT-Ubuntu-24.04 -u root --cd /mnt/g/Github/Sounds.Pilot --exec bash deploy/local-validation.sh up
+wsl -d PILOT-Ubuntu-24.04 -u root --cd /mnt/g/Github/Sounds.Pilot --exec bash deploy/local-validation.sh status
+wsl -d PILOT-Ubuntu-24.04 -u root --cd /mnt/g/Github/Sounds.Pilot --exec bash deploy/local-validation.sh stop
 ```
 
 `stop` 保留全部命名卷。不要使用 `down -v`。脚本同时支持 `config`、`build`、`check`、`smoke`、`test`、`test-all`：
 
 - `config` 核对真实 Compose 合并结果中的数据库和本机端口，不输出密钥。
-- `build` 串行构建三个镜像；镜像名 `xa-local/*:validation`，没有推送镜像。
+- `build` 串行构建三个镜像；镜像名 `pilot-local/*:validation`，没有推送镜像。
 - `check` 核对 Django、MySQL 和 Worker。
 - `smoke` 新建独立测试身份和商品，通过真实 HTTP 运行业务流程。保留可复核的本地测试记录，不连接支付或外部消息平台。
-- `test` 运行关键专项，`test-all` 运行全部后端测试。只授权和使用 `xa_test_container`、`test_xa_test_container` 两个测试库，不清空应用库。使用内存队列、通知层及进程临时媒体目录，避免与应用的 Worker、实时通知及持久化上传目录互相干扰；真实 Redis 链路另行验收。
+- `test` 运行关键专项，`test-all` 运行全部后端测试。只授权和使用 `pilot_test_container`、`test_pilot_test_container` 两个测试库，不清空应用库。使用内存队列、通知层及进程临时媒体目录，避免与应用的 Worker、实时通知及持久化上传目录互相干扰；真实 Redis 链路另行验收。
 
 后续修改后端需重新构建镜像并执行 `up`，容器没有挂载源码。老板端开发配置已指向 18080；体验版和正式版 HTTPS 地址仍需部署时填写。
 
@@ -93,12 +93,12 @@ wsl -d XA-Ubuntu-24.04 -u root --cd /mnt/g/Github/XA --exec bash deploy/local-va
 复现命令：
 
 ```powershell
-wsl -d XA-Ubuntu-24.04 -u root --cd /mnt/g/Github/XA --exec bash deploy/local-recovery-drill.sh
+wsl -d PILOT-Ubuntu-24.04 -u root --cd /mnt/g/Github/Sounds.Pilot --exec bash deploy/local-recovery-drill.sh
 ```
 
-脚本先校验本地 Compose 和测试库状态，短暂停止网关、Web、Worker、Beat，备份 MySQL 与只读媒体卷并生成清单，然后恢复应用服务。SQL 恢复仅写入新建的 `xa_restore_<时间>_<随机值>` 数据库，媒体解压到独立目录；通过每张表的结构、逐行摘要和每个文件的长度、SHA-256 比对恢复结果。备份及恢复文件保留在 WSL root 专用目录，不写入 Git，不覆盖或删除源库和媒体卷。
+脚本先校验本地 Compose 和测试库状态，短暂停止网关、Web、Worker、Beat，备份 MySQL 与只读媒体卷并生成清单，然后恢复应用服务。SQL 恢复仅写入新建的 `pilot_restore_<时间>_<随机值>` 数据库，媒体解压到独立目录；通过每张表的结构、逐行摘要和每个文件的长度、SHA-256 比对恢复结果。备份及恢复文件保留在 WSL root 专用目录，不写入 Git，不覆盖或删除源库和媒体卷。
 
-2026-09-23 实测结果：67 张表、1,361 条记录、54 个媒体文件全部一致。备份目录 `/var/lib/xa-local-validation/recovery/run-20260923T094117Z-rUktch`，恢复库 `xa_restore_20260923094117_cc88d33c`，私有目录内的 `result.json` 和工作区 `.tools/wsl-setup/recovery-drill.log` 保存结果。备份包含测试账号和凭证，应保持此目录的受限权限。
+2026-09-23 实测结果：67 张表、1,361 条记录、54 个媒体文件全部一致。备份目录 `/var/lib/pilot-local-validation/recovery/run-20260923T094117Z-rUktch`，恢复库 `pilot_restore_20260923094117_cc88d33c`，私有目录内的 `result.json` 和工作区 `.tools/wsl-setup/recovery-drill.log` 保存结果。备份包含测试账号和凭证，应保持此目录的受限权限。
 
 演练后 Windows 访问 API、管理端、陪玩端均返回 200；原订单余额、提现快照、10 份业务凭证和 572 项目录仍正确。真实 Redis → Worker → 结果查询通过，8 个服务运行、迁移任务退出 0；日志 `.tools/wsl-setup/post-recovery-check.log`。
 
@@ -107,7 +107,7 @@ wsl -d XA-Ubuntu-24.04 -u root --cd /mnt/g/Github/XA --exec bash deploy/local-re
 ## 本机环境与网络修复
 
 - WSL 2.7.14.0，Linux 内核 6.18.33.2-microsoft-standard-WSL2。
-- 发行版 XA-Ubuntu-24.04，存放于 G:\WSL\XA-Ubuntu-24.04；项目路径 /mnt/g/Github/XA。
+- 发行版 PILOT-Ubuntu-24.04，存放于 G:\WSL\PILOT-Ubuntu-24.04；项目路径 /mnt/g/Github/Sounds.Pilot。
 - Docker Engine 29.8.1、Compose 5.5.1、Buildx 0.37.1。
 - Ubuntu 包取自官方源，SHA-256 `bb415d824822c4b878125729af451a5d18fb13d1cf5cbed9a7393ad64ac6039e` 与 Microsoft WSL 发行版清单一致。
 - .wslconfig 限制 4 GB 内存、4 个处理器、4 GB swap，使用 mirrored 网络。
@@ -127,10 +127,10 @@ bash deploy/local-validation.sh build
 
 ## 隔离与微信凭据
 
-Compose 项目固定 xa-local-validation，数据库 xa_verify 使用非 root 的同名应用账号。MySQL、Redis 和网关端口均仅绑定本机回环地址，具体端口见文首固定地址表。.tools/local-validation.env 使用随机本地密码并被 Git 忽略。
+Compose 项目固定 pilot-local-validation，数据库 pilot_verify 使用非 root 的同名应用账号。MySQL、Redis 和网关端口均仅绑定本机回环地址，具体端口见文首固定地址表。.tools/local-validation.env 使用随机本地密码并被 Git 忽略。
 
 
-本地价目导入仅允许 DEBUG SQLite，或者同时满足显式本地标志、MySQL、数据库 xa_verify、主机 db、账号 xa_verify 的隔离容器，不会写远程或生产库。
+本地价目导入仅允许 DEBUG SQLite，或者同时满足显式本地标志、MySQL、数据库 pilot_verify、主机 db、账号 pilot_verify 的隔离容器，不会写远程或生产库。
 
 ## 仍需上线环境验收
 
@@ -147,6 +147,6 @@ Compose 项目固定 xa-local-validation，数据库 xa_verify 使用非 root �
 
 本轮 MySQL 全量 1030 项（1018 通过、12 跳过），SQLite 1030 项（1010 通过、20 跳过）；赠礼权益补充 3 项通过。原生 46 页通过官方编译，28 项核心交互通过，开发者工具与管理端完成显示核验。最新截图在 `.tools/engagement-native/`。
 
-本地抽奖仍关闭，未确定的赠礼附送规则仍停用。活动入口采用“近期活动/下单须知弹窗、首页单条热点、倒序活动列表、纯图片详情”，既有 VIP 权益不再用作入场弹窗。详见 [会员运营说明](../../development/topics/membership/CLUB_ENGAGEMENT_IMPLEMENTATION.md)。
+本地抽奖仍关闭，未确定的赠礼附送规则仍停用。活动入口采用“近期活动/下单须知弹窗、首页单条热点、倒序活动列表、纯图片详情”，既有 VIP 权益不再用作入场弹窗。详见 [会员运营说明](../../development/topics/README.md#club_engagement_implementation)。
 
 （微信小程序相关内容已按用户 2026-11-17 决定删除，git 历史可追溯。）

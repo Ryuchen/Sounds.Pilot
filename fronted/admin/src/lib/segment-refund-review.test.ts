@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { amountToXaCoin } from "./format"
+import { amountToPilotCoin } from "./format"
 import { matchesSegmentRefundPreview, segmentRefundPreviewBody, segmentRefundPreviewUnits } from "./segment-refund-review"
 
 void test("普通逐段试算按服务端确认的账本单位提交整店币", () => {
@@ -26,9 +26,9 @@ void test("逐段试算校验原值和只读边界后才向下取整展示", () 
   assert.equal(matchesSegmentRefundPreview(quote, 19, request), true)
   const [burden] = quote.burdens
   assert.ok(burden, "试算应返回一条分摊明细")
-  assert.equal(amountToXaCoin(burden.wallet_amount, request.coin_units_per_coin), "30")
-  assert.equal(amountToXaCoin(burden.deposit_amount, request.coin_units_per_coin), "70")
-  assert.equal(amountToXaCoin(burden.shortfall, request.coin_units_per_coin), "19")
+  assert.equal(amountToPilotCoin(burden.wallet_amount, request.coin_units_per_coin), "30")
+  assert.equal(amountToPilotCoin(burden.deposit_amount, request.coin_units_per_coin), "70")
+  assert.equal(amountToPilotCoin(burden.shortfall, request.coin_units_per_coin), "19")
   for (const changed of [{order_id: 20}, {refund_amount: 6000}, {coin_units_per_coin: 10},
     {coin_units_per_coin: undefined}, {scope: [43]}, {executable: true}]) {
     assert.equal(matchesSegmentRefundPreview({...quote, ...changed}, 19, request), false)

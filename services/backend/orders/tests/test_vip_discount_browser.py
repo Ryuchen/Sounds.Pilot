@@ -17,7 +17,7 @@ from orders.tests.factories import make_boss_type, make_service, make_user
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('XA_VIP_TERMS_BROWSER') == '1', 'Requires isolated ASGI and boss Vite')
+@skipUnless(os.environ.get('PILOT_VIP_TERMS_BROWSER') == '1', 'Requires isolated ASGI and boss Vite')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    VIP_MONTHLY_DECISIONS_ENABLED=True, DISCOUNT_OPTIONS_PREVIEW_ENABLED=True,
                    DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True)

@@ -1,8 +1,8 @@
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import { Status, type Column, type Row } from "@/components/business"
 import { DataValue } from "@/components/page-data-state"
 import { Button } from "@/components/ui/button"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 
 export function buildUserColumns({
   hasPerm,
@@ -42,7 +42,7 @@ export function buildUserColumns({
       label: "钱包余额",
       render: (row) => (
         <DataValue known={row.wallet_balance != null}>
-          {amountToXaCoin(row.wallet_balance, row.coin_units_per_coin)}{" "}
+          {amountToPilotCoin(row.wallet_balance, row.coin_units_per_coin)}{" "}
           {coinUnit()}
         </DataValue>
       ),

@@ -14,7 +14,7 @@ from orders.tests.factories import make_console_user, make_provider
 from wallet.models import SystemConfig, Wallet, WithdrawRequest
 
 
-@skipUnless(os.environ.get('XA_PROVIDER_REPORT_ROOT'), 'requires isolated provider build and Redis')
+@skipUnless(os.environ.get('PILOT_PROVIDER_REPORT_ROOT'), 'requires isolated provider build and Redis')
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)

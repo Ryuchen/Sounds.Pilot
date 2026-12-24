@@ -79,7 +79,7 @@ class PointsTransferRefundPreviewTests(TestCase):
         from console.points_redemption_config import save_points_terms
         from orders.points_redemption_config import current_rules
         from orders.points_negotiation_termination import verify_termination_locked
-        with TemporaryDirectory(prefix='xa-points-transfer-team-refund-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-points-transfer-team-refund-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 user = make_user()
                 self.account = get_or_create_account_for_legacy_user(user)
@@ -1381,7 +1381,7 @@ class PointsTransferRefundPreviewTests(TestCase):
 
     def test_isolated_transfer_posting_returns_assets_and_debits_provider_atomically(self):
         from orders.points_negotiation_execution import post_locked, verify_posting_locked
-        with TemporaryDirectory(prefix='xa-points-transfer-post-') as media, override_settings(
+        with TemporaryDirectory(prefix='pilot-points-transfer-post-') as media, override_settings(
                 MEDIA_ROOT=media, SERVICE_POINTS_NEGOTIATION_AGREEMENT_TESTING=True,
                 SERVICE_POINTS_NEGOTIATION_TESTING=True, SERVICE_POINTS_TRANSFER_REFUND_AGREEMENT_TESTING=True,
                 SERVICE_POINTS_TRANSFER_REFUND_INTERNAL_AGREEMENT_TESTING=True,
@@ -1720,7 +1720,7 @@ class PointsTransferRefundPreviewTests(TestCase):
 
     def test_returned_provider_preview_aggregates_segments_and_preserves_settled_other(self):
         from orders.services import settle_order
-        with TemporaryDirectory(prefix='xa-points-transfer-refund-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-points-transfer-refund-') as media, override_settings(MEDIA_ROOT=media):
             self.assertEqual(self.verify().status_code, 200)
             response = self.fund({'request_id': str(uuid4()), 'order_id': self.order.pk, 'amount': 500})
             self.assertEqual(response.status_code, 200, response.data)

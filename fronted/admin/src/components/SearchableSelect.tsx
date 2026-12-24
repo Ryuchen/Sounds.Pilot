@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react"
 import { Check, ChevronDown, Search, X } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import type { Row } from "@/components/business"
 

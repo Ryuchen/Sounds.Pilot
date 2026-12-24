@@ -3,7 +3,7 @@ import {
   orderStatusText,
   providerOrderActions,
   type ReservationRequestSnapshot,
-} from "@xa/shared"
+} from "@pilot/shared"
 import type {
   Application,
   Order,

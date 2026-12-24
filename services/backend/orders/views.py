@@ -34,7 +34,7 @@ from wallet.services import (
 from common.logging_utils import log_money_event, new_trace_id
 from common.media import build_media_url
 
-from common.api_envelope import error_response, error_from_status
+from common.api_envelope import TransactionResponseMixin, error_response, error_from_status
 from .traffic import OrderTrafficThrottle
 from .capacity import current_capacity_limit
 from .h5_order_admission import h5_order_entitlement_response, require_h5_order_entitlement
@@ -68,6 +68,8 @@ from .services import (
     sync_single_provider_share,
 )
 from .settlement import SettlementError, assert_order_conserved, compute_split
+from .payment_calculation import historical_referral
+from .wallet_split import capture_wallet_split
 from .amount_contract import order_amount_units
 from .serializers import (
     CreateEvaluationSerializer,
@@ -103,7 +105,7 @@ from .customer_wallet_cancellation import verify_paid_cancellation
 from .customer_wallet_cancellation import wallet_credit
 from .delta_personal_commission import lock_and_verify_pending_snapshot
 from .delta_personal_commission import lock_providers
-from .delta_personal_commission import mixed_funding_available
+from .delta_personal_commission import mixed_funding_unavailable
 from .delta_personal_commission import points_funding_available
 from .delta_personal_commission import verify_formal_points_checkout
 from .direct_gift_refund import COMPAT_REASON_PREFIX
@@ -947,7 +949,7 @@ class OrderDetailView(APIView):
         return Response({"code": 0, "data": data})
 
 
-class CreateOrderView(APIView):
+class CreateOrderView(TransactionResponseMixin, APIView):
     throttle_classes = [OrderTrafficThrottle]
     traffic_action = "create"
     permission_classes = [IsClubAccountAuthenticated]
@@ -1063,8 +1065,13 @@ class CreateOrderView(APIView):
                 )
             ):
                 raise StoreCardOrderConflict("店存卡当前只支持无其他优惠并指定一名陪玩的本店服务")
-            if assignment_notice_enabled() or enforcement_enabled() or settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED:
-                raise StoreCardOrderConflict("本店订单通知、分账或平台费用尚未接通店存卡付款")
+            if settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED and (
+                settings.ORDER_SETTLEMENT_MODE != Order.SettlementMode.REPORT_APPROVAL
+                or data.get("inviter") or data.get("inviter_account")
+            ):
+                raise StoreCardOrderConflict("计费店存卡仅支持无邀请分账的报单审核结算")
+            if assignment_notice_enabled() or enforcement_enabled():
+                raise StoreCardOrderConflict("本店订单通知或分账尚未接通店存卡付款")
         # Do not take payment for an order that must enter an automatic pool
         # when that pool cannot safely register and order requests.
         if not data["provider_accounts"] and (
@@ -1152,7 +1159,7 @@ class CreateOrderView(APIView):
         commission_spec = serializer.validated_data["commission_spec"]
         commission_pending = serializer.validated_data.get("commission_allocation_pending", False)
         personal_game_snapshots = serializer.validated_data.get("personal_game_snapshots")
-        mixed_unavailable = bool((gift_balance_amount or compensation_balance_amount) and not mixed_funding_available())
+        mixed_unavailable = mixed_funding_unavailable(gift_balance_amount, compensation_balance_amount)
         formal_personal_points = bool(
             points_quote
             and personal_game_snapshots is not None
@@ -1201,7 +1208,7 @@ class CreateOrderView(APIView):
             split = SimpleNamespace(
                 commission_rate=None,
                 provider_income=None,
-                inviter_commission=amount * inviter_commission_rate // 100,
+                inviter_commission=historical_referral(amount, inviter_commission_rate),
                 shop_income=None,
             )
         else:
@@ -1901,6 +1908,12 @@ class CreateOrderView(APIView):
                     raise rest_serializers.ValidationError(str(exc)) from exc
                 if (precise_provider is not None or fixed_precise or vip_discount or precise_discount) and plan is None:
                     raise rest_serializers.ValidationError("百分位分账原席位或付款凭证待核对")
+            if (payment and units == LEGACY_COIN_UNITS and not points_quote and not funding_allocated
+                    and not safe_box_subsidy_basis and not commission_pending and not fixed_precise):
+                try:
+                    capture_wallet_split(order, payment)
+                except SettlementError as exc:
+                    raise rest_serializers.ValidationError(str(exc)) from exc
             result_data = OrderSerializer(order, context={"request": request}).data
             if card_payment is not None:
                 seal_discounted_order_price(order, card_payment)
@@ -2035,7 +2048,7 @@ class StoreCardOrderCreateView(CreateOrderView):
         return self._post_order(request, card_id=card_id)
 
 
-class ResolveOrderRequestView(APIView):
+class ResolveOrderRequestView(TransactionResponseMixin, APIView):
     """Serialize resolution with order.create's wallet lock; seal only an unused key."""
 
     permission_classes = [IsClubAccountAuthenticated]
@@ -2158,7 +2171,7 @@ class OrderDiscountOptionsPreviewView(APIView):
         )
 
 
-class OrderQuoteView(APIView):
+class OrderQuoteView(TransactionResponseMixin, APIView):
     throttle_classes = [OrderTrafficThrottle]
     traffic_action = "quote"
     """下单试算：与正式下单复用同一校验和计价器，但不扣款、不占券。"""

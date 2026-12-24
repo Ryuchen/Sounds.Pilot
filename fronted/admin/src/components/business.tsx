@@ -20,7 +20,7 @@ import {
   LoaderCircle,
   RefreshCw,
 } from "@/components/ui/icons"
-import { createRefreshCoordinator, getStoreSlug, useRealtime, useSession } from "@xa/shared"
+import { createRefreshCoordinator, getStoreSlug, useRealtime, useSession } from "@pilot/shared"
 import { useLocation } from "react-router"
 import { adminRealtimeTypes, isAdminRealtimeInvalidation } from "@/lib/realtime"
 import { pageIntroduction } from "@/lib/page-introductions"
@@ -28,7 +28,7 @@ import { DataValue, PageDataContext, ReadErrorNotice, TablePlaceholder, usePageD
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
@@ -50,7 +50,7 @@ import {
   useTableSelection,
   type TableSelectionControl,
 } from "@/components/ui/table"
-import { Skeleton } from "@xa/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 import { type AdminSkeletonKind } from "@/components/AdminPageSkeleton"
 import CatalogImage from "@/components/CatalogImage"
 import {
@@ -1244,11 +1244,11 @@ export function Field({
         <Select
           name={field.key}
           autoComplete="off"
-          value={value == null || value === "" ? "__xa_empty__" : String(value)}
-          onValueChange={next => onChange(next === "__xa_empty__" ? "" : next)}
+          value={value == null || value === "" ? "__pilot_empty__" : String(value)}
+          onValueChange={next => onChange(next === "__pilot_empty__" ? "" : next)}
           disabled={disabled || field.disabled}
         >
-          <SelectTrigger id={id} aria-label={field.label} className="h-9 w-full"><SelectValue placeholder={filterMode ? "全部" : "请选择"} /></SelectTrigger><SelectContent>{field.allowEmpty !== false && <SelectItem value="__xa_empty__">{field.options?.find(([key]) => String(key) === "")?.[1] || (filterMode ? "全部" : "请选择")}</SelectItem>}
+          <SelectTrigger id={id} aria-label={field.label} className="h-9 w-full"><SelectValue placeholder={filterMode ? "全部" : "请选择"} /></SelectTrigger><SelectContent>{field.allowEmpty !== false && <SelectItem value="__pilot_empty__">{field.options?.find(([key]) => String(key) === "")?.[1] || (filterMode ? "全部" : "请选择")}</SelectItem>}
           {field.options?.filter(([key]) => String(key) !== "").map(([key, label]) => (
             <SelectItem key={key} value={String(key)}>
               {label}

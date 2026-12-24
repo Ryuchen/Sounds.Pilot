@@ -38,7 +38,7 @@ def audio_file(*, sample=0):
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
 class VoiceRecordingApiTests(APITestCase):
     def setUp(self):
-        folder = TemporaryDirectory(prefix='xa-voice-test-')
+        folder = TemporaryDirectory(prefix='pilot-voice-test-')
         self.addCleanup(folder.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=folder.name))
         self.provider = get_or_create_account_for_legacy_user(make_provider())
@@ -280,7 +280,7 @@ class VoiceRecordingApiTests(APITestCase):
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
 class VoiceRecordingConcurrentTests(TransactionTestCase):
     def test_same_request_concurrently_creates_one_recording(self):
-        folder = TemporaryDirectory(prefix='xa-voice-race-')
+        folder = TemporaryDirectory(prefix='pilot-voice-race-')
         self.addCleanup(folder.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=folder.name))
         account = get_or_create_account_for_legacy_user(make_provider())

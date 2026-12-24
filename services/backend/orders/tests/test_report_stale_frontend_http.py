@@ -53,7 +53,7 @@ class ReportStaleFrontendHTTPTest(LiveServerTestCase):
             self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/images/', {'kind': 'RESULT', 'image': flow.image()}, format='multipart'))
             reports.append(report)
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_REPORT_SUBMIT_SWITCH_HTTP': json.dumps({'base': self.live_server_url, 'tokens': tokens})}
+        env = {**os.environ, 'PILOT_REPORT_SUBMIT_SWITCH_HTTP': json.dumps({'base': self.live_server_url, 'tokens': tokens})}
         result = subprocess.run([node, '--test', '--test-name-pattern=two real report submissions',
             str(repo / 'scripts/fronted-report-contracts.test.mjs')], env=env, cwd=repo,
             capture_output=True, text=True, encoding='utf-8', timeout=60)
@@ -83,7 +83,7 @@ class ReportStaleFrontendHTTPTest(LiveServerTestCase):
             'client_request_id': 'report-actions-lost-1',
         }, format='json'))
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_REPORT_ACTIONS_LOST_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_REPORT_ACTIONS_LOST_HTTP': json.dumps({
             'base': self.live_server_url, 'token': self.tokens[self.provider.pk],
             'firstOrderId': first['id'], 'firstOrderNo': first['order_no'],
             'secondOrderId': second_id, 'image': base64.b64encode(flow.image().read()).decode('ascii'),
@@ -155,7 +155,7 @@ class ReportStaleFrontendHTTPTest(LiveServerTestCase):
         other.escort_profile.save(update_fields=['account'])
         other_token, _ = issue_account_tokens(other_account)
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_REPORT_FOCUS_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_REPORT_FOCUS_HTTP': json.dumps({
             'base': self.live_server_url, 'token': self.tokens[self.provider.pk], 'otherToken': other_token,
             'firstOrderId': orders[0]['id'], 'firstOrderNo': orders[0]['order_no'],
             'secondOrderId': orders[1]['id'], 'secondOrderNo': orders[1]['order_no'],
@@ -182,7 +182,7 @@ class ReportStaleFrontendHTTPTest(LiveServerTestCase):
         self.ok(self.client.post(f'/api/orders/orders/{order_id}/complete/', {'completion_image': flow.image()}, format='multipart'))
         report = ProviderReport.objects.get(order_id=order_id, provider=self.provider)
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_REPORT_UPLOAD_SUCCESS_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_REPORT_UPLOAD_SUCCESS_HTTP': json.dumps({
             'base': self.live_server_url, 'token': self.tokens[self.provider.pk], 'reportId': report.pk,
             'image': base64.b64encode(flow.image().read()).decode('ascii'),
         })}
@@ -206,7 +206,7 @@ class ReportStaleFrontendHTTPTest(LiveServerTestCase):
         self.ok(self.client.post(f'/api/orders/orders/{order_id}/complete/', {'completion_image': flow.image()}, format='multipart'))
         report = ProviderReport.objects.get(order_id=order_id, provider=self.provider)
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_REPORT_UPLOAD_LOST_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_REPORT_UPLOAD_LOST_HTTP': json.dumps({
             'base': self.live_server_url, 'token': self.tokens[self.provider.pk], 'reportId': report.pk,
             'image': base64.b64encode(flow.image().read()).decode('ascii'),
         })}
@@ -234,7 +234,7 @@ class ReportStaleFrontendHTTPTest(LiveServerTestCase):
         other.escort_profile.save(update_fields=['account'])
         other_token, _ = issue_account_tokens(other_account)
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_REPORT_ACCOUNT_SWITCH_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_REPORT_ACCOUNT_SWITCH_HTTP': json.dumps({
             'base': self.live_server_url, 'token': self.tokens[self.provider.pk], 'otherToken': other_token,
             'orderId': created['id'], 'orderNo': created['order_no'],
         })}
@@ -264,7 +264,7 @@ class ReportStaleFrontendHTTPTest(LiveServerTestCase):
         self.login(self.provider)
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/images/', {'kind': 'RESULT', 'image': flow.image()}, format='multipart'))
         repo = Path(settings.BASE_DIR).parent.parent
-        env = {**os.environ, 'XA_REPORT_STALE_HTTP': json.dumps({
+        env = {**os.environ, 'PILOT_REPORT_STALE_HTTP': json.dumps({
             'base': self.live_server_url, 'token': self.tokens[self.provider.pk], 'reportId': report.pk,
         })}
         result = subprocess.run([node, '--test', str(repo / 'scripts/fronted-report-contracts.test.mjs')],

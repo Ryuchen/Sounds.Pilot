@@ -53,7 +53,7 @@ class PointsPayrollBarrierMySQLTest(TransactionTestCase):
     fund = checkout_fixture.PointsFundingPlatformRecoveryTests.fund
 
     def test_agreed_points_refund_waits_before_order_lock_and_posts_once(self):
-        with TemporaryDirectory(prefix='xa-points-gate-') as media, override_settings(MEDIA_ROOT=media), store_context(self.second):
+        with TemporaryDirectory(prefix='pilot-points-gate-') as media, override_settings(MEDIA_ROOT=media), store_context(self.second):
             require_isolated_checkout()
             order = Order.objects.get(pk=self.order.pk)
             assignment = OrderProvider.objects.get(order=order)

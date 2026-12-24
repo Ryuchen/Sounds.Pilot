@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { useNavigate } from "react-router"
 import { ArrowLeft, ArrowRight, CalendarCheck, Headphones, LockKeyhole, MessageCircle, QrCode, ShieldCheck, Smartphone, WalletCards } from "lucide-react"
-import { AccountLoginError, AccountLoginField, AccountLoginLayout, getSession, isWechatBrowser, persistSession, storeBrandLogo, useCurrentStore, useH5Auth, useSession } from "@xa/shared"
+import { AccountLoginError, AccountLoginField, AccountLoginLayout, getSession, isWechatBrowser, persistSession, storeBrandLogo, useCurrentStore, useH5Auth, useSession } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"

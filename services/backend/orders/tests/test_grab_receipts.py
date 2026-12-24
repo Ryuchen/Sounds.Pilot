@@ -50,7 +50,7 @@ class GrabReceiptTest(APITransactionTestCase):
         Order.objects.filter(pk=data['id']).update(pool_entered_at=timezone.now()-timedelta(hours=1))
         return Order.objects.get(pk=data['id']), other
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
     def test_grab_replay_competitor_and_later_order_state(self):
         from stores.models import Store
@@ -89,7 +89,7 @@ class GrabReceiptTest(APITransactionTestCase):
         self.assertEqual(replay['status'], 'GRABBED')
         self.assertTrue(replay['can_operate'])
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
     def test_team_application_retry_does_not_duplicate_invitation(self):
         order, partner = self.prepare(team=True)

@@ -7,7 +7,7 @@ from .dynamic_database import (discover_store_connection, ensure_store_connectio
                                uses_dynamic_connection)
 
 
-_store = ContextVar('xa_current_store', default=None)
+_store = ContextVar('pilot_current_store', default=None)
 
 
 class StoreNotFound(ValueError):

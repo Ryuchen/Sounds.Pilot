@@ -26,13 +26,13 @@ from wallet.models import Transaction
                    CELERY_TASK_ALWAYS_EAGER=False, CORS_ALLOW_ALL_ORIGINS=True)
 class SelectedInvitationNavigationTest(LiveServerTestCase):
     host = '127.0.0.1'
-    port = 19166 if os.environ.get('XA_CANCELLED_TEAM_BROWSER') == '1' else 0
+    port = 19166 if os.environ.get('PILOT_CANCELLED_TEAM_BROWSER') == '1' else 0
 
     def setUp(self):
         self.node = shutil.which('node')
         if not self.node:
             self.skipTest('Node is required for the provider page')
-        media = TemporaryDirectory(prefix='xa-selection-navigation-')
+        media = TemporaryDirectory(prefix='pilot-selection-navigation-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         self.client = APIClient()
@@ -95,7 +95,7 @@ class SelectedInvitationNavigationTest(LiveServerTestCase):
             {'team_size': 2, 'partner_id': partner.pk, 'recording_id': recording_id}, format='json')
         self.assertEqual(result.data['code'], 0, result.data)
         application = OrderApplication.objects.get(order=order, applicant=applicant)
-        self.verify_http('XA_TEAM_CANCELLED_HTTP', bossToken=boss_token, tokens=[applicant_token, partner_token],
+        self.verify_http('PILOT_TEAM_CANCELLED_HTTP', bossToken=boss_token, tokens=[applicant_token, partner_token],
                          outsiderToken=outsider_token, orderId=order.pk, applicationId=application.pk)
         self.assertEqual(list(order.transactions.order_by('pk').values_list('tx_type', 'amount')),
                          [(Transaction.TxType.PAY, -20000), (Transaction.TxType.REFUND, 20000)])
@@ -123,7 +123,7 @@ class SelectedInvitationNavigationTest(LiveServerTestCase):
             provider_name_snapshot='', grabbed_at=None, reject_count=1, auto_cancel_at=now + timedelta(minutes=30))
         OrderStatusLog.objects.create(order=order, action=OrderStatusLog.Action.REJECT, operator_account=applicant,
             from_status=Order.Status.GRABBED, to_status=Order.Status.PENDING, reason='时间冲突')
-        self.verify_http('XA_REJECTED_SELECTION_HTTP', providerToken=provider_token, orderId=order.pk,
+        self.verify_http('PILOT_REJECTED_SELECTION_HTTP', providerToken=provider_token, orderId=order.pk,
                          applicationId=application.pk)
         self.assertEqual(list(order.transactions.values_list('tx_type', 'amount')), [(Transaction.TxType.PAY, -10000)])
 
@@ -143,5 +143,5 @@ class SelectedInvitationNavigationTest(LiveServerTestCase):
         self.auth(boss_token)
         result = self.client.post(f'/api/orders/orders/{order.pk}/applications/{invitation.pk}/select/', {}, format='json')
         self.assertEqual(result.data['code'], 0, result.data)
-        self.verify_http('XA_TEAM_SELECTED_HTTP', partnerToken=partner_token, orderId=order.pk,
+        self.verify_http('PILOT_TEAM_SELECTED_HTTP', partnerToken=partner_token, orderId=order.pk,
                          applicationId=invitation.pk)

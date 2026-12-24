@@ -8,9 +8,9 @@ services:
       context: ../..
       dockerfile: deploy/images/frontend/Dockerfile
       args:
-        XA_APP: provider
-    image: xa-provider-h5:dev
-    container_name: xa_provider_h5
+        PILOT_APP: provider
+    image: pilot-provider-h5:dev
+    container_name: pilot_provider_h5
     environment:
       BACKEND_ORIGIN: http://web:8000
     ports:
@@ -23,9 +23,9 @@ services:
       context: ../..
       dockerfile: deploy/images/frontend/Dockerfile
       args:
-        XA_APP: admin
-    image: xa-admin-web:dev
-    container_name: xa_admin_web
+        PILOT_APP: admin
+    image: pilot-admin-web:dev
+    container_name: pilot_admin_web
     environment:
       BACKEND_ORIGIN: http://web:8000
     ports:
@@ -38,8 +38,8 @@ services:
       context: ../..
       dockerfile: deploy/images/frontend/Dockerfile
       args:
-        XA_APP: boss
-    image: xa-boss-web:dev
+        PILOT_APP: boss
+    image: pilot-boss-web:dev
     ports:
       - "8082:80"
     depends_on:

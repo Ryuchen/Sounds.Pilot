@@ -104,7 +104,7 @@ class ChatOrderCardTest(APITestCase):
         def payload():
             return {'content': '图片核对', 'order_ref': str(self.order.pk), 'client_message_id': 'order-image-123',
                     'image': SimpleUploadedFile('test.png', image, content_type='image/png')}
-        with TemporaryDirectory(prefix='xa-chat-order-card-') as root, override_settings(MEDIA_ROOT=root):
+        with TemporaryDirectory(prefix='pilot-chat-order-card-') as root, override_settings(MEDIA_ROOT=root):
             first = self.boss_client.post('/api/chat/send/', payload(), format='multipart')
             self.assertEqual(first.status_code, 200, first.data)
             replay = self.boss_client.post('/api/chat/send/', payload(), format='multipart')
@@ -181,7 +181,7 @@ class ChatOrderCardTest(APITestCase):
         def payload():
             return {'content': '图片咨询', 'order_ref': pool.order_no, 'client_message_id': 'pool-image-retry',
                     'image': SimpleUploadedFile('test.png', image, content_type='image/png')}
-        with TemporaryDirectory(prefix='xa-chat-order-image-') as root, override_settings(MEDIA_ROOT=root):
+        with TemporaryDirectory(prefix='pilot-chat-order-image-') as root, override_settings(MEDIA_ROOT=root):
             first = self.provider_client.post('/api/chat/send/', payload(), format='multipart')
             self.assertEqual(first.status_code, 200, first.data)
             pool.status = Order.Status.CANCELLED; pool.save(update_fields=['status'])

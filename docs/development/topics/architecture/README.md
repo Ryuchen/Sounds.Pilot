@@ -1,48 +1,12 @@
-# 架构治理：地图、偏离清单与执行记录
+# 架构治理历史依据
 
-本目录保存早期架构地图和当时的测量值。后续提交及组合验证见[架构治理索引](../../architecture-governance/README.md)。按目标版本重测后再安排剩余工作。
-业务规则仍以 [PRD](../../../prd/README.md) 与用户最新决定为准；进度口径仍以 [16-开发进度](../../16-开发进度.md) 为准。本目录只谈工程结构，不重定义业务。
+[现行架构](../../../architecture/README.md) · [各轮证据](#rounds) · [合入与组合验证](../../architecture-governance/README.md) · [回归核查](回归测试核查-20261216.md)
 
-## 1. 治理目标
+以下为早期依赖实测和决策依据。旧任务编号仅用于追溯，按目标版本核对调用方和测试后再判断是否需改动。
 
-按「假如第一天重写，但已知全部真实需求」的标准，逐步把代码库收敛到：
+当时仍需核对的事项包括通知投递与表结构（A-06、A-07）、测试配置（A-08）、订单三类实现（A-10）和 60 处业务码与 HTTP 状态差异（A-15）。后续批复优先，改动对外契约须确认。
 
-1. **Single Source of Truth**：每种业务规则、数据定义、配置只有一处权威来源。
-2. **Canonical Implementation**：同一语义只有一种标准实现，不留平行实现。
-3. **Deep Modules**：复杂性封装在内部，对外接口少而稳定。
-4. **High Cohesion, Low Coupling**：模块职责清楚，依赖方向固定。
-5. **Locality of Change**：改一个业务概念只动一个地方。
-6. **Deletion over Accumulation**：新标准落地后迁移调用方并删除旧实现。
-7. **Enforceable Architecture**：已确立的规范用脚本、基线、CI 守住。
-
-每个抽象用 Deletion Test 检验：删掉这一层，复杂性会消失，还是会扩散到调用方？
-
-**明确不做**：为统一而合并语义不同的概念；无价值的目录搬迁；为减少行数牺牲可读性；长期新旧并存。
-
-## 2. 技术栈与运行形态
-
-| 层 | 技术 | 位置 |
-| --- | --- | --- |
-| 后端 | Python 3.13、Django 6.0、DRF 3.15、Channels 4、Celery 5、PyMySQL | `services/backend/` |
-| 前端 | React + TypeScript，三端（admin / boss / provider）+ 共享 `fronted/shared` | `fronted/` |
-| 数据 | 每店一个独立 MySQL 业务库；平台控制库另立；Redis 负责缓存与队列 | `services/backend/config/` |
-| 实时 | Django Channels + Daphne（`config/asgi.py`） | 同上 |
-| 工具链 | pnpm 9（根）、npm（fronted）、ruff（后端）、Docker Compose（`deploy/dev.sh`） | 仓库根 |
-
-规模基线（2026-12-07）：后端 2290 个 `.py`（不含 migrations）510312 行；前端 363 个 `ts/tsx` 99320 行；`docs/` 590 篇 Markdown。
-
-## 3. 分层意图（目标态）
-
-| 层 | 职责 | 当前成员 |
-| --- | --- | --- |
-| L0 基础 | 无业务依赖的工具、日志、健康检查、限流 | `identifiers`、`common` 的一部分 |
-| L1 身份与租户 | 谁是谁、属于哪家店、有什么权限 | `stores`、`club_accounts`、`users` |
-| L2 领域 | 业务规则与资金规则 | `orders`、`wallet`、`engagement`、`coupons`、`promotions`、`audition`、`chat`、`site_messages`、`announcements`、`banners`、`support`、`media`、`integrations` |
-| L3 接口面 | 只做 HTTP 编解码与权限编排，不承载业务判定 | `console` |
-
-依赖方向应从高到低。**现状远未达到**：见第 4 节。
-
-## 4. 当前架构偏离清单
+## 当时的依赖与重复实现
 
 按「影响面 × 可安全改动程度」排序。每项都有量化基线，收口后基线随之下降。
 
@@ -158,28 +122,6 @@ created_at = models.DateTimeField(auto_now_add=True)
 
 **初步判定不是重复实现**：抽样比对函数名重合 0–2 个，行数与逻辑差异大，对应普通店币、积分、精准折扣三种真实支付形态。合并会违反「不合并语义不同的概念」。**列为待确认项，不主动合并**。
 
-## 5. 优化任务池
-
-| 编号 | 任务 | 价值 | 风险 | 状态 |
-| --- | --- | --- | --- | --- |
-| A-01 | 建立跨 app 依赖基线与 CI 守卫 | 高 | 低 | 已完成 |
-| A-02 | canonical 摘要/指纹收口到一处 | 高 | 中 | 已完成 |
-| A-03 | `common/` 拆分：真基础层 vs 鉴权媒体层 | 高 | 中 | 部分完成：媒体判定已归位（第 10 轮），`common/compliance.py`、`common/catalog_images.py`、`common/rich_text.py`、`common/logging_utils.py` 仍反向依赖业务 |
-| A-04 | `common/` 里的 5 个测试文件归位 | 中 | 低 | 待办 |
-| A-05 | 大视图/序列化器文件按领域拆分 | 高 | 低 | 已拆分（`orders/views.py` 除外，见第 20 轮）。`console` 视图 38 类（第 11-12 轮）、`console` 序列化器 49 类（第 13 轮）、`users/views.py` 33 项（第 14 轮）、`orders/serializers.py` 9 类（第 19 轮）。`orders/views.py`（3916 行、31 个类）**待确认**：55 处 `patch('orders.views.<名字>')`，且 `notify_order_update` 被 9 个类调用，拆开后单点打桩会静默失效 |
-| A-06 | 通知投递骨架提取为深模块 | 高 | 高（需迁移） | 待办 |
-| A-07 | 通知表按 kind 收敛 | 高 | 高（需迁移+复核） | 待确认 |
-| A-08 | 测试配置改为场景注册表 | 中 | 中 | 待办 |
-| A-09 | 消除视图模块里的延迟 import（原 `console/views.py` 422 处） | 高 | 中 | 已完成：266 处提到顶部（第 15 轮）、`console/views_orders.py` 258→15（第 16 轮）、`orders/views.py` 273→4（第 17 轮）、`console/views_people.py` 47→0（第 18 轮）。剩余 19 处是同一函数内同名不同源或既是局部变量又被 import 的，需先拆函数 |
-| A-10 | 三轨 `orders` 是否合并 | 待评估 | 极高 | **待确认** |
-| A-11 | 修掉「单独跑一个 SimpleTestCase 文件就崩」的测试引导缺陷 | 中 | 低 | 已完成 |
-| A-12 | JSON 响应外壳归一：`errorCode` 手写字典、`_response`、`fail`、`finalize_response` 多份实现收敛到 `common/` | 高 | 中 | 已完成（60 处进基线，见 A-15） |
-| A-15 | 60 处响应的 `code` 与 HTTP 状态不同（如 `code: 409` 配 `status=200`），统一要改对外契约 | 中 | 中（需产品确认） | **待确认** |
-| A-19 | 私有媒体读取判定按 app 登记（`common/private_media.py` 不再 import 业务 app） | 高 | 中 | 已完成（第 10 轮） |
-| A-13 | 序列化器里的图片 URL 拼接（`get_image_url` ×4、`_file_url`/`_abs_url`） | 低 | 低 | 已评估，不改（见下） |
-| A-14 | 77 组重复函数体 | 中 | 中 | 已完成：≥5 语句的重复函数体只剩两条造数命令里的 1 组（第 20 轮复查） |
-| A-16 | 平台后台准入：`is_admin_host + platform_may` 判定散在 6 个文件 | 高 | 低 | 已完成（第 4 轮） |
-
 ### 4.8 A-13 评估结论：不改
 
 初查以为有 4 套图片 URL 拼接，实际读代码后是 9 个**一行包装**，全都已经转调 `common`（或既有）的 `build_media_url(request, field)`：
@@ -198,19 +140,7 @@ created_at = models.DateTimeField(auto_now_add=True)
 
 18 个域内异常的 `__init__` 是同一段复制：`super().__init__(message)` + 存 `status`/`code`。见第 5 轮记录与 [ADR 0003](decisions/0003-domain-errors.md)。
 
-## 6. 每轮执行约定
-
-1. 先在隔离 worktree（`.tools/arch-governance`，分支 `arch/governance-<日期>`）做，一次一轮。
-2. 一轮必须闭环：改调用方 → 删旧实现 → 跑定向验证 → 更新基线或加守卫 → 记录到本文档。
-3. 只建新抽象不迁移调用方的改动，不算完成。
-4. 涉及资金、权限、跨店、敏感材料、迁移的改动，按 [AGENTS.md](../../../../AGENTS.md) 安排独立复核。
-5. 每轮单独 commit，说明行为变化、验证结果、未覆盖范围。
-
-## 7. 执行记录
-
-第 1 轮至第 21 轮的详细改动、验收证据与提交记录已独立归档至 [rounds-log.md](rounds-log.md)，以保持本页聚焦地图、偏离清单与决策口径。
-
-## 8. 决策记录
+## 决策记录
 
 每个收口掉的「唯一权威实现」配一份 ADR，写清背景、决策、被否决的方案和一致性规则，避免后人重新长出一套平行实现。
 
@@ -221,7 +151,7 @@ created_at = models.DateTimeField(auto_now_add=True)
 | [0003](decisions/0003-domain-errors.md) | 领域异常只保留一份构造（`common/errors.DomainError`） | 已采纳 |
 | [0013](decisions/0013-legacy-error-envelope-migration.md) | 旧错误体迁移：状态码与业务码一致，缺省码按 HTTP 状态 | 已采纳 |
 
-### 待确认与下一轮候选（第 7 轮结束时盘点）
+### 第 7 轮盘点与批复
 
 需要先定口径才能动，不擅自开工。2026-12-09 用户已就第 2、3、4 项拍板，记录如下。
 
@@ -267,3 +197,34 @@ created_at = models.DateTimeField(auto_now_add=True)
 | `de17bb49` 之后 | 分层守卫改按依赖关系判断（ADR 0010）：拆文件不再误报新增耦合 |
 | `de17bb49` 之后 | 响应外壳守卫基线改按 app 聚合（ADR 0011），拆文件不再误报回退 |
 | `de17bb49` 之后 | 全量用例按已知失败基线判门禁（ADR 0012），新失败才阻断 |
+
+<a id="rounds"></a>
+
+## 分轮验收依据
+
+行号对应[固定版本](https://github.com/Ryuchen/Sounds.Pilot/blob/5367bb26ee6d919f8478a3a5a5c8f71fa1306a32/docs/development/topics/architecture/rounds-log.md)。本地可用 `git show 5367bb26ee6d:docs/development/topics/architecture/rounds-log.md` 查看全文。
+
+| 已执行专项 | 原始行号 |
+| --- | --- |
+| 第 1 轮：跨 app 依赖基线（A-01） | 7–14 |
+| 第 2 轮：canonical 摘要收口（A-02、A-11） | 15–44 |
+| 第 3 轮：JSON 响应外壳归一（A-12） | 45–69 |
+| 第 4 轮：平台后台准入收口（A-16） | 70–90 |
+| 第 5 轮：领域异常构造收口（A-14 余项） | 91–171 |
+| 第 6 轮：错误外壳收尾（`{'code', 'msg'}` 手写体清零） | 172–194 |
+| 第 7 轮：`fail` 归一 + 防回归基线 | 195–224 |
+| 第 8 轮：开关口径归一（A-17） | 225–267 |
+| 第 9 轮：测试隔离配置收口（A-18） | 268–325 |
+| 第 10 轮：私有媒体读取判定按 app 登记（4.2 的媒体部分） | 326–363 |
+| 第 11 轮：`console/views.py` 切出订单视图（4.3 的第一刀） | 364–403 |
+| 第 12 轮：`console/views.py` 剩余 37 个类按领域拆完 | 404–450 |
+| 第 13 轮：`console/serializers.py` 按领域拆开，与视图模块同构 | 451–491 |
+| 第 14 轮：`users/views.py` 按领域拆成 4 个模块 | 492–530 |
+| 第 15 轮：视图模块的依赖提到顶部，函数内 import 从 571 处降到 305 处 | 531–589 |
+| 第 16 轮：`console/views_orders.py` 的函数内 import 从 258 处降到 15 处 | 590–633 |
+| 第 17 轮：`orders/views.py` 的函数内 import 从 273 处降到 4 处 | 634–659 |
+| 第 18 轮：`console/views_people.py` 的函数内 import 清零 | 660–668 |
+| 第 17 轮的补记：视图 import 上提会「吃掉」按源模块打的桩 | 669–679 |
+| 第 20 轮：`orders/views.py` 暂不拆，并把剩余池子清点一遍 | 680–713 |
+| 第 19 轮：`orders/serializers.py` 按用途拆成四个模块 | 714–736 |
+| 第 21 轮：旧错误体 2047 处清零，状态码与业务码一致 | 737–767 |

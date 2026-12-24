@@ -45,7 +45,7 @@ def valid_boss_password(password):
 
 
 def sms_digest(challenge, code):
-    return salted_hmac('xa:password-login:sms:v1',
+    return salted_hmac('pilot:password-login:sms:v1',
         f'{challenge.pk}:{challenge.account_id}:{challenge.phone}:{code}', algorithm='sha256').hexdigest()
 
 

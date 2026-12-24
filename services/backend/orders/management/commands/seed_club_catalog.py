@@ -47,12 +47,12 @@ def validate_import_database():
     db = settings.DATABASES['default']
     if settings.DEBUG and db['ENGINE'] == 'django.db.backends.sqlite3':
         return
-    if (os.environ.get('XA_LOCAL_VALIDATION') == 'true'
+    if (os.environ.get('PILOT_LOCAL_VALIDATION') == 'true'
             and db['ENGINE'] == 'django.db.backends.mysql'
-            and db.get('NAME') == 'xa_verify' and db.get('HOST') == 'db'
-            and db.get('USER') == 'xa_verify'):
+            and db.get('NAME') == 'pilot_verify' and db.get('HOST') == 'db'
+            and db.get('USER') == 'pilot_verify'):
         return
-    raise CommandError('价目测试导入只允许 DEBUG SQLite 或专用 xa_verify 本地容器数据库。')
+    raise CommandError('价目测试导入只允许 DEBUG SQLite 或专用 pilot_verify 本地容器数据库。')
 
 
 class Command(BaseCommand):
@@ -109,8 +109,8 @@ class Command(BaseCommand):
         with transaction.atomic():
             plays = {}
             for order,(key,(name,subtitle,theme)) in enumerate(GROUPS.items(),1):
-                # The importer owns only the xa-catalog-* groups, not admin groups.
-                plays[key], _ = Gameplay.objects.update_or_create(code='xa-catalog-'+key, defaults=dict(name=name, subtitle=subtitle, theme=theme, kind='STANDARD', sort_order=order, is_active=any(r['group']==key and r['is_active'] for r in rows)))
+                # The importer owns only the pilot-catalog-* groups, not admin groups.
+                plays[key], _ = Gameplay.objects.update_or_create(code='pilot-catalog-'+key, defaults=dict(name=name, subtitle=subtitle, theme=theme, kind='STANDARD', sort_order=order, is_active=any(r['group']==key and r['is_active'] for r in rows)))
             games = {name: GameCategory.objects.get_or_create(name=name)[0] for name in {r['game'] for r in rows}}
             category, _ = ServiceCategory.objects.get_or_create(name='俱乐部价目服务', defaults={'sort_order': 1})
             gifts, _ = ServiceCategory.objects.get_or_create(name='中秋限定礼物', defaults={'is_gift': True, 'sort_order': 2})

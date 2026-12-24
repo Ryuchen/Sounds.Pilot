@@ -11,7 +11,7 @@ from club_accounts.provider_lifecycle import (
     lock_provider_operation,
     provider_membership_current,
 )
-from common.api_envelope import error_response, error_from_status
+from common.api_envelope import TransactionResponseMixin, error_response, error_from_status
 from common.logging_utils import log_money_event, new_trace_id
 from console.catalog_write_lock import lock_catalog
 from console.models import AdminAuditLog
@@ -47,6 +47,8 @@ from orders.models import (
     OrderSegmentAddonSettlement,
 )
 from orders.notifier import notify_report_update
+from orders import payment_rules
+from orders.payment_policy import sandbox_enabled
 from orders.pricing import PricingError
 from orders.service_settlement import legacy_report_clock_chain_enabled, legacy_report_review_subject_id
 from orders.services import approve_order_report, push_message_safe, push_message_safe as _push_message_safe
@@ -162,7 +164,7 @@ def _legacy_user_id_from_account_id(account_id):
     return mapped
 
 
-class WalletViewSet(WalletBookReadViewSetMixin, ReadOnlyModelViewSet):
+class WalletViewSet(TransactionResponseMixin, WalletBookReadViewSetMixin, ReadOnlyModelViewSet):
     serializer_class = AdminWalletSerializer
     default_perm = "wallet:view"
     required_perms = {
@@ -1595,6 +1597,37 @@ class ProviderReportViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 action_url="/pages/report/index",
             )
         return Response({"code": 0, "data": self.get_serializer(report).data, "msg": "已驳回"})
+
+
+class PaymentRulesView(APIView):
+    permission_classes = [IsConsoleUser]
+
+    def _handle(self, request, method):
+        if not request.account.license_membership_active or payment_rules.PERMISSION not in get_account_permissions(request.account):
+            return error_from_status(403, '无权管理资金规则')
+        try:
+            if method == 'preview':
+                result = payment_rules.preview(request.data)
+            else:
+                enabled = sandbox_enabled()
+                if method == 'save' and not enabled:
+                    return error_from_status(403, '当前环境尚未开放资金规则发布')
+                row = payment_rules.publish(request.account, request.data) if method == 'save' else payment_rules.current()
+                result = dict(payment_rules.public(row), can_publish=enabled)
+        except payment_rules.ConfigChanged:
+            return error_response(409, 'PAYMENT_RULE_CHANGED', '资金规则已更新或请求号冲突，请重新读取')
+        except (ValueError, KeyError, TypeError, OverflowError):
+            return error_from_status(400, '请核对比例、金额及责任席位的可退份额')
+        return Response({'code': 0, 'data': result, 'msg': '资金规则已核对'})
+
+    def get(self, request):
+        return self._handle(request, 'read')
+
+    def post(self, request):
+        return self._handle(request, 'preview')
+
+    def put(self, request):
+        return self._handle(request, 'save')
 
 
 class CommissionConfigView(APIView):

@@ -10,7 +10,7 @@ from .managers import ClubAccountManager
 
 def generate_account_no():
     while True:
-        account_no = f'XA{random.randint(0, 999999):06d}'
+        account_no = f'PILOT{random.randint(0, 999999):06d}'
         if not ClubAccount.objects.filter(account_no=account_no).exists():
             return account_no
 

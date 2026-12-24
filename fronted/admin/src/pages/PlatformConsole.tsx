@@ -18,7 +18,7 @@ import {
   Sun,
   Users,
 } from "lucide-react"
-import { formatDateTime, useResource, syncThemeColor } from "@xa/shared"
+import { formatDateTime, useResource, syncThemeColor } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -96,7 +96,7 @@ export default function PlatformConsole() {
   )
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark)
-    localStorage.setItem("xa:fronted:admin:theme", dark ? "dark" : "light")
+    localStorage.setItem("pilot:fronted:admin:theme", dark ? "dark" : "light")
     syncThemeColor()
   }, [dark])
   const profile =
@@ -259,7 +259,7 @@ export default function PlatformConsole() {
   const [sidebarLocked, setSidebarLocked] = useState(() => {
     try {
       return (
-        localStorage.getItem("xa:fronted:platform:sidebar:locked") === "true"
+        localStorage.getItem("pilot:fronted:platform:sidebar:locked") === "true"
       )
     } catch {
       return false
@@ -269,7 +269,7 @@ export default function PlatformConsole() {
     if (sidebarLocked) return true
     try {
       return (
-        sessionStorage.getItem("xa:fronted:platform:sidebar:expanded") ===
+        sessionStorage.getItem("pilot:fronted:platform:sidebar:expanded") ===
         "true"
       )
     } catch {
@@ -280,7 +280,7 @@ export default function PlatformConsole() {
     setSidebarExpanded(expanded)
     try {
       sessionStorage.setItem(
-        "xa:fronted:platform:sidebar:expanded",
+        "pilot:fronted:platform:sidebar:expanded",
         String(expanded)
       )
     } catch {}
@@ -290,8 +290,8 @@ export default function PlatformConsole() {
     setSidebarLocked(locked)
     try {
       if (locked)
-        localStorage.setItem("xa:fronted:platform:sidebar:locked", "true")
-      else localStorage.removeItem("xa:fronted:platform:sidebar:locked")
+        localStorage.setItem("pilot:fronted:platform:sidebar:locked", "true")
+      else localStorage.removeItem("pilot:fronted:platform:sidebar:locked")
     } catch {}
     if (locked) changeSidebarExpanded(true)
   }
@@ -664,7 +664,7 @@ function PlatformOverview({
         title="平台总览"
         description="查看授权俱乐部的业务规模和读取状态；部分来源不可用时，仅汇总已读取的数据。"
       />
-      <div className="xa-role-scope">
+      <div className="pilot-role-scope">
         <strong>平台人员</strong>
         <span>独立平台授权 · 俱乐部内管理员身份不授予跨店权限</span>
       </div>

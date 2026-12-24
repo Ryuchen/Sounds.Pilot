@@ -1,8 +1,8 @@
-import { coinText, coinUnit, orderStatusText } from "@xa/shared"
+import { coinText, coinUnit, orderStatusText } from "@pilot/shared"
 import { useBossBrand } from "./h5-module"
 import { WalletRecharge } from "./wallet-recharge"
 import { WalletStoreCards } from "./wallet-store-cards"
-import { useCurrentStore, getStoreSlug, useH5Auth } from "@xa/shared"
+import { useCurrentStore, getStoreSlug, useH5Auth } from "@pilot/shared"
 import { useEffect, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router"
 import { toast } from "sonner"
@@ -46,11 +46,11 @@ import {
   persistSession,
   updateProfile,
   useSession,
-} from "@xa/shared"
+} from "@pilot/shared"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
-import { Avatar, AvatarFallback, AvatarImage } from "@xa/shared/ui"
-import { Skeleton } from "@xa/shared/ui"
+import { Avatar, AvatarFallback, AvatarImage } from "@pilot/shared/ui"
+import { Skeleton } from "@pilot/shared/ui"
 import {
   Dialog,
   DialogClose,
@@ -87,7 +87,7 @@ import {
 } from "./ui"
 import { loadWalletInfo, loadWalletTransactions, walletTxTypeLabels } from "./trial-flow"
 import { WechatBindingButton } from "./wechat-binding"
-import { OtpSetupPanel } from "@xa/shared"
+import { OtpSetupPanel } from "@pilot/shared"
 import { PasswordSecurityForm } from "./password-security"
 import { StoreGuaranteeCard } from "./guarantee-card"
 import { StoreFollow } from "./store-follow"
@@ -369,7 +369,7 @@ export function HomePage() {
           data.content.find(item => item.kind === "RIGHTS"),
         ].filter(Boolean) as Row[]),
     entryKey = entryItems.length
-      ? `xa:store:${getStoreSlug()}:xa:entry-posters:` +
+      ? `pilot:store:${getStoreSlug()}:pilot:entry-posters:` +
         entryItems.map((item) => `${item.id}:${item.updated_at}`).join("|")
       : "",
     entryShown = (() => {

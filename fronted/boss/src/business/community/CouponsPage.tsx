@@ -1,4 +1,4 @@
-import { couponPresentation } from "@xa/shared"
+import { couponPresentation } from "@pilot/shared"
 import { ChevronDown, ChevronUp, Clock3 } from "lucide-react"
 import { useState } from "react"
 import { useNavigate } from "react-router"

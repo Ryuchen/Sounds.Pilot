@@ -128,7 +128,7 @@ class RoomBossConfirmationTests(APITestCase):
         transition(order.pk, Order.Status.IN_SERVICE)
         request_path = f'/api/orders/orders/{order.pk}/room/completion-requests/'
         payload = {'description': '已完成', 'client_request_id': 'team-request'}
-        with TemporaryDirectory(prefix='xa-room-boss-team-') as media, override_settings(MEDIA_ROOT=media):
+        with TemporaryDirectory(prefix='pilot-room-boss-team-') as media, override_settings(MEDIA_ROOT=media):
             complete_path = f'/api/orders/orders/{order.pk}/complete/'
             result = self.provider_client.post(complete_path, {'completion_image': screenshot()}, format='multipart')
             self.assertEqual(result.data['code'], 0, result.data)

@@ -2,7 +2,7 @@
 # Local WSL/Docker validation only; never loads release or production settings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-compose=(docker compose -p xa-local-validation --env-file .tools/local-validation.env
+compose=(docker compose -p pilot-local-validation --env-file .tools/local-validation.env
   -f deploy/compose/docker-compose.remote.yml -f deploy/compose.local-validation.yml)
 
 case "${1:-status}" in
@@ -11,10 +11,10 @@ case "${1:-status}" in
     "${compose[@]}" config --format json | python3 -c '
 import json, sys
 config = json.load(sys.stdin)
-assert config["name"] == "xa-local-validation"
+assert config["name"] == "pilot-local-validation"
 services = config["services"]
-assert services["web"]["environment"]["MYSQL_DATABASE"] == "xa_verify"
-assert services["web"]["environment"]["XA_LOCAL_VALIDATION"] == "true"
+assert services["web"]["environment"]["MYSQL_DATABASE"] == "pilot_verify"
+assert services["web"]["environment"]["PILOT_LOCAL_VALIDATION"] == "true"
 assert services["web"]["deploy"]["replicas"] == 2
 assert services["celery-beat"].get("deploy", {}).get("replicas", 1) == 1
 for name, service in services.items():
@@ -55,18 +55,18 @@ print("PASS isolated Compose database and loopback-only fixed ports")
     # Grant only two disposable schemas inside this isolated Compose MySQL.
     # Credentials remain inside the container environment and are not logged.
     "${compose[@]}" exec -T db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot' <<'SQL'
-CREATE DATABASE IF NOT EXISTS xa_test_container CHARACTER SET utf8mb4;
-GRANT ALL PRIVILEGES ON xa_test_container.* TO 'xa_verify'@'%';
-GRANT ALL PRIVILEGES ON test_xa_test_container.* TO 'xa_verify'@'%';
+CREATE DATABASE IF NOT EXISTS pilot_test_container CHARACTER SET utf8mb4;
+GRANT ALL PRIVILEGES ON pilot_test_container.* TO 'pilot_verify'@'%';
+GRANT ALL PRIVILEGES ON test_pilot_test_container.* TO 'pilot_verify'@'%';
 SQL
     labels=(orders.tests.test_release_flow orders.tests.test_dispatch_concurrency
       orders.tests.test_report_settlement_concurrency wallet.test_withdraw_accounts
       wallet.test_fund_receipts users.test_wechat_binding_concurrency)
     if [[ "$1" == test-all ]]; then labels=(); fi
     "${compose[@]}" exec -T -e DJANGO_SETTINGS_MODULE=config.container_test_settings \
-      -e XA_TEST_MYSQL_DATABASE=xa_test_container -e XA_TEST_MYSQL_HOST=db \
-      -e XA_TEST_MYSQL_PORT=3306 -e XA_TEST_MYSQL_USER=xa_verify web sh -c '
-        export XA_TEST_MYSQL_PASSWORD="$MYSQL_PASSWORD"
+      -e PILOT_TEST_MYSQL_DATABASE=pilot_test_container -e PILOT_TEST_MYSQL_HOST=db \
+      -e PILOT_TEST_MYSQL_PORT=3306 -e PILOT_TEST_MYSQL_USER=pilot_verify web sh -c '
+        export PILOT_TEST_MYSQL_PASSWORD="$MYSQL_PASSWORD"
         exec python manage.py test --noinput "$@"
       ' local-tests "${labels[@]}"
     ;;

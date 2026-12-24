@@ -1,5 +1,5 @@
 import { accountCycle, publicationPath, type Publication } from "./provider-feed"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, coinText, coinUnit, useCurrentStore, useSession } from "@xa/shared"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, coinText, coinUnit, useCurrentStore, useSession } from "@pilot/shared"
 import { formatProviderName, ProviderName } from "./provider-name"
 import { useState } from "react"
 import { Link } from "react-router"
@@ -15,7 +15,7 @@ import {
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import {
   api,
   Choice,

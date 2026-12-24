@@ -28,7 +28,7 @@ class DashboardRefundRealJourneyTest(LiveServerTestCase):
         self.client = APIClient()
         flow.ReleaseFlowTest.setUp(self)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 '仪表盘退款队列依赖正式报单结算＋实销确认任务，且日期数学跨本地午夜有时敏性（18-盘点订单售后资金组合）；最终联调启用')
     def test_historical_service_and_current_gift_show_net_by_order_day(self):
         role = self.admin.admin_membership.roles.first()

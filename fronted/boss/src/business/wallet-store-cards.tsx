@@ -1,4 +1,4 @@
-import { coinUnit, formatRmbFen, HUNDREDTH_COIN_UNIT } from "@xa/shared"
+import { coinUnit, formatRmbFen, HUNDREDTH_COIN_UNIT } from "@pilot/shared"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import { useId, useState } from "react"
 import { Badge } from "@/components/ui/badge"

@@ -1,11 +1,11 @@
 import type { ReactNode } from "react"
-import { coinUnit } from "@xa/shared"
+import { coinUnit } from "@pilot/shared"
 import CatalogImage from "@/components/CatalogImage"
 import CatalogRichContent from "@/components/CatalogRichContent"
 import { Badge } from "@/components/ui/badge"
 import { FileText, Gift, Megaphone, type LucideIcon } from "@/components/ui/icons"
 import { Status, type Column, type Row } from "@/components/business"
-import { amountToXaCoin, formatDateTime } from "@/lib/format"
+import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import { ResourceToggle } from "./CatalogFormControls"
 import { contentSummary, contentVisibility, type ResourceSpec } from "./catalog-shared"
 
@@ -236,7 +236,7 @@ export function buildClubRewardColumns(
           </p>
           <p className="mt-2 text-[11px] text-muted-foreground">
             {row.kind === "BALANCE"
-              ? `到账 ${amountToXaCoin(row.balance_amount, row.coin_units_per_coin)} ${coinUnit()}`
+              ? `到账 ${amountToPilotCoin(row.balance_amount, row.coin_units_per_coin)} ${coinUnit()}`
               : row.kind === "POINTS"
                 ? `奖励 ${row.point_value} 积分`
                 : row.duration_months

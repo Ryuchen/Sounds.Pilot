@@ -59,7 +59,7 @@ class ContentOperationsLicenseTest(TestCase):
         self.assertIn(existing.pk, [r['id'] for r in boss.get('/api/banners/').data['data']])
         self.assertIn(staff.post('/api/admin/announcements/', {'title': '基础公告', 'content': '内容'}, format='json').status_code, (200, 201))
         change_feature(self.platform_token, tier='BASIC', feature='CONTENT_OPERATIONS', mode='FULL')
-        with TemporaryDirectory(prefix='xa-license-banner-') as directory, override_settings(MEDIA_ROOT=directory):
+        with TemporaryDirectory(prefix='pilot-license-banner-') as directory, override_settings(MEDIA_ROOT=directory):
             response = staff.post('/api/admin/banners/', {'title': '新增', 'image': self.image()}, format='multipart')
             self.assertIn(response.status_code, (200, 201), response.data)
             self.assertEqual(staff.patch(url, {'title': '已修改'}, format='json').status_code, 200)
@@ -72,7 +72,7 @@ class ContentOperationsLicenseTest(TestCase):
             self.assertEqual(Banner.objects.get(pk=existing.pk).title, '已修改')
         self.assertEqual(staff.delete(url).status_code, 200)
 
-    @skipUnless(os.environ.get('XA_ORDINARY_SETTLEMENT_FORMAL') == '1',
+    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
                 'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
     def test_grace_expiry_and_control_outage(self):
         staff, _ = self.clients(self.second, 'xa.esports.club')

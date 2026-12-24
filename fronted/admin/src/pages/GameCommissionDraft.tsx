@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { getSession } from "@xa/shared"
+import { getSession } from "@pilot/shared"
 import { toast } from "sonner"
 import { request } from "@/api/request"
 import { Button } from "@/components/ui/button"

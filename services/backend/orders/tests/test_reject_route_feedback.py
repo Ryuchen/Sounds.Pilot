@@ -155,7 +155,7 @@ class RejectRouteFeedbackTest(APITransactionTestCase):
     def test_provider_history_paginates_and_searches_real_rejected_orders(self):
         from orders.tests.test_release_flow import screenshot
         from tempfile import TemporaryDirectory
-        media = TemporaryDirectory(prefix='xa-history-pages-')
+        media = TemporaryDirectory(prefix='pilot-history-pages-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name, REQUIRE_RECHARGE_PROOF=True))
         role = self.staff.admin_membership.roles.first()

@@ -18,7 +18,7 @@ class GiftClaimMiniappJourneyTest(LiveServerTestCase):
     host = '127.0.0.1'
 
     def test_gift_entitlement_delivery_is_visible_to_boss(self):
-        media = TemporaryDirectory(prefix='xa-gift-claim-')
+        media = TemporaryDirectory(prefix='pilot-gift-claim-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss = make_user()
@@ -52,13 +52,13 @@ class GiftClaimMiniappJourneyTest(LiveServerTestCase):
         ok(staff_client.post('/api/admin/wallets/recharge/', {'account_id': boss_account.pk, 'amount': 10000,
             'gift_amount': 0, 'trade_no': 'gift-claim-recharge', 'proof_image': screenshot(),
             'client_request_id': 'gift-claim-recharge'}, format='multipart'))
-        if os.environ.get('XA_NATIVE_GIFT_CLAIM') == '1':
+        if os.environ.get('PILOT_NATIVE_GIFT_CLAIM') == '1':
             self.delivery_with_return(boss_account, provider_account.pk, gift.pk, staff_account)
         else:
             ok(boss_client.post('/api/orders/gifts/send/', {'gift_service_id': gift.pk, 'quantity': 1,
                 'provider_id': provider_account.pk, 'expected_amount': 2100, 'client_request_id': 'gift-claim-send'}, format='json'))
         claim = RewardClaim.objects.get(account=boss_account, reward=reward)
-        if os.environ.get('XA_NATIVE_GIFT_CLAIM') != '1':
+        if os.environ.get('PILOT_NATIVE_GIFT_CLAIM') != '1':
             self.assertEqual(claim.status, 'PENDING')
             self.assertEqual(ok(boss_client.get(f'/api/club/claims/{claim.pk}/'))['status'], 'PENDING')
             filtered = ok(staff_client.get('/api/admin/club-claims/', {'status': 'PENDING', 'source': 'GIFT', 'search': '赠礼专属'}))
@@ -71,11 +71,11 @@ class GiftClaimMiniappJourneyTest(LiveServerTestCase):
                 {'status': 'COMPLETED', 'note': '越权交付'}, format='json')
             self.assertEqual(forbidden.status_code, 403)
         self.assertEqual(ok(boss_client.get(f'/api/club/claims/{claim.pk}/'))['delivery_note'], '权益已交付')
-        if os.environ.get('XA_NATIVE_GIFT_CLAIM') == '1':
+        if os.environ.get('PILOT_NATIVE_GIFT_CLAIM') == '1':
             self.assertEqual(ok(boss_client.get(f'/api/club/claims/{claim.pk}/'))['details']['game_uid'], '老板未保存UID')
         rows = [item for item in ok(boss_client.get('/api/messages/'))['messages'] if item['title'] == '权益交付进度更新']
-        self.assertEqual(len(rows), 3 if os.environ.get('XA_NATIVE_GIFT_CLAIM') == '1' else 1)
-        if os.environ.get('XA_NATIVE_GIFT_CLAIM') == '1':
+        self.assertEqual(len(rows), 3 if os.environ.get('PILOT_NATIVE_GIFT_CLAIM') == '1' else 1)
+        if os.environ.get('PILOT_NATIVE_GIFT_CLAIM') == '1':
             self.assertTrue(any('已退回补充资料' in item['preview'] for item in rows))
         detail = ok(boss_client.get(f"/api/messages/{rows[0]['id']}/"))
         self.assertEqual(detail['action_url'], f'/pages/reward-claim/index?id={claim.pk}')
@@ -85,8 +85,8 @@ class GiftClaimMiniappJourneyTest(LiveServerTestCase):
             {'status': 'COMPLETED', 'note': '另一条交付说明', 'expected_status': 'PENDING'}, format='json')
         self.assertEqual((conflict.status_code, conflict.data['errorCode']), (409, 'CLAIM_STATUS_CHANGED'))
         self.assertEqual(len([item for item in ok(boss_client.get('/api/messages/'))['messages']
-                              if item['title'] == '权益交付进度更新']), 3 if os.environ.get('XA_NATIVE_GIFT_CLAIM') == '1' else 1)
-        if os.environ.get('XA_NATIVE_GIFT_CLAIM') != '1':
+                              if item['title'] == '权益交付进度更新']), 3 if os.environ.get('PILOT_NATIVE_GIFT_CLAIM') == '1' else 1)
+        if os.environ.get('PILOT_NATIVE_GIFT_CLAIM') != '1':
             ok(boss_client.post('/api/orders/gifts/send/', {'gift_service_id': gift.pk, 'quantity': 1,
                 'provider_id': provider_account.pk, 'expected_amount': 2100, 'client_request_id': 'gift-claim-race'}, format='json'))
             other_claim = RewardClaim.objects.filter(account=boss_account, reward=reward).exclude(pk=claim.pk).get()

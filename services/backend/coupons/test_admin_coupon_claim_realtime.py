@@ -15,7 +15,7 @@ from coupons.models import Coupon, UserCoupon
 from orders.tests.factories import make_console_user, make_service, make_user, make_wallet
 
 
-@skipUnless(os.environ.get('XA_ADMIN_COUPON_ROOT'), 'requires isolated admin build and Redis')
+@skipUnless(os.environ.get('PILOT_ADMIN_COUPON_ROOT'), 'requires isolated admin build and Redis')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class AdminCouponClaimRealtimeTest(LiveServerTestCase):
     def test_boss_claim_updates_staff_list_and_open_records(self):

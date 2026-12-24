@@ -7,20 +7,20 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const deployScript = fileURLToPath(new URL('../deploy/deploy-release.sh', import.meta.url));
-const bash = process.env.XA_TEST_BASH || (process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash');
+const bash = process.env.PILOT_TEST_BASH || (process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash');
 const shellPath = value => value.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`);
 
 function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xa-deploy-test-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pilot-deploy-test-'));
   t.after(() => {
     const absolute = path.resolve(root);
-    if (path.dirname(absolute) !== path.resolve(os.tmpdir()) || !path.basename(absolute).startsWith('xa-deploy-test-')) throw new Error('Unexpected fixture cleanup path');
+    if (path.dirname(absolute) !== path.resolve(os.tmpdir()) || !path.basename(absolute).startsWith('pilot-deploy-test-')) throw new Error('Unexpected fixture cleanup path');
     fs.rmSync(absolute, { recursive: true, force: true });
   });
   const source = path.join(root, 'origin'), server = path.join(root, 'server'), bin = path.join(root, 'bin');
   fs.mkdirSync(source); fs.mkdirSync(bin);
   function git(cwd, ...args) {
-    const result = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', '-c', 'user.name=XA Test', '-c', 'user.email=test@invalid', ...args], { cwd, encoding: 'utf8' });
+    const result = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', '-c', 'user.name=Pilot Test', '-c', 'user.email=test@invalid', ...args], { cwd, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     return result.stdout.trim();
   }
@@ -43,15 +43,15 @@ function fixture(t) {
   fs.writeFileSync(envFile, 'UNCHANGED_CONFIGURATION=yes\n');
   const log = path.join(root, 'docker.log');
   fs.writeFileSync(path.join(bin, 'docker'), `#!/usr/bin/env bash
-printf 'tag=%s namespace=%s %s\\n' "$XA_IMAGE_TAG" "$DOCKERHUB_NAMESPACE" "$*" >> "$XA_COMMAND_LOG"
-if [[ -n "$XA_FAKE_FAIL" && " $* " == *" $XA_FAKE_FAIL "* ]]; then exit 19; fi
+printf 'tag=%s namespace=%s %s\\n' "$PILOT_IMAGE_TAG" "$DOCKERHUB_NAMESPACE" "$*" >> "$PILOT_COMMAND_LOG"
+if [[ -n "$PILOT_FAKE_FAIL" && " $* " == *" $PILOT_FAKE_FAIL "* ]]; then exit 19; fi
 `, { mode: 0o755 });
   function run(overrides = {}) {
-    return spawnSync(bash, ['-c', 'export PATH="$XA_FAKE_BIN:$PATH"; exec bash "$XA_SCRIPT"'], {
+    return spawnSync(bash, ['-c', 'export PATH="$PILOT_FAKE_BIN:$PATH"; exec bash "$PILOT_SCRIPT"'], {
       cwd: server, encoding: 'utf8', timeout: 30000,
-      env: { ...process.env, DEPLOY_COMMIT: target, XA_IMAGE_TAG: `sha-${target}`, DOCKERHUB_NAMESPACE: 'xa-test',
-        XA_DEPLOY_DIR: shellPath(server), XA_SCRIPT: shellPath(deployScript), XA_FAKE_BIN: shellPath(bin), XA_COMMAND_LOG: shellPath(log),
-        XA_FAKE_FAIL: '', XA_DATABASE_MODE: 'embedded', ...overrides },
+      env: { ...process.env, DEPLOY_COMMIT: target, PILOT_IMAGE_TAG: `sha-${target}`, DOCKERHUB_NAMESPACE: 'pilot-test',
+        PILOT_DEPLOY_DIR: shellPath(server), PILOT_SCRIPT: shellPath(deployScript), PILOT_FAKE_BIN: shellPath(bin), PILOT_COMMAND_LOG: shellPath(log),
+        PILOT_FAKE_FAIL: '', PILOT_DATABASE_MODE: 'embedded', ...overrides },
     });
   }
   return { server, previous, target, envFile, git, run, commands: () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '' };
@@ -95,7 +95,7 @@ test('missing release environment never falls back to remote development setting
 
 test('mismatched image tag or malformed commit fails before checkout or Docker', t => {
   const f = fixture(t);
-  assert.notEqual(f.run({ XA_IMAGE_TAG: `sha-${f.target.slice(0, 7)}` }).status, 0);
+  assert.notEqual(f.run({ PILOT_IMAGE_TAG: `sha-${f.target.slice(0, 7)}` }).status, 0);
   assert.notEqual(f.run({ DEPLOY_COMMIT: 'main' }).status, 0);
   assert.equal(f.git(f.server, 'rev-parse', 'HEAD'), f.previous);
   assert.equal(f.commands(), '');
@@ -103,7 +103,7 @@ test('mismatched image tag or malformed commit fails before checkout or Docker',
 
 test('failed image pull stops before changing running services', t => {
   const f = fixture(t);
-  const result = f.run({ XA_FAKE_FAIL: 'pull' });
+  const result = f.run({ PILOT_FAKE_FAIL: 'pull' });
   assert.equal(result.status, 19, result.stderr);
   assert.equal(f.commands().trim().split('\n').length, 2);
   assert.ok(!f.commands().includes(' up '));
@@ -111,7 +111,7 @@ test('failed image pull stops before changing running services', t => {
 
 test('managed deployment selects only its standalone compose file and preserves configuration', t => {
   const f = fixture(t);
-  const result = f.run({ XA_DATABASE_MODE: 'managed' });
+  const result = f.run({ PILOT_DATABASE_MODE: 'managed' });
   assert.equal(result.status, 0, result.stderr);
   const lines = f.commands().trim().split('\n');
   assert.equal(lines.length, 6);
@@ -125,7 +125,7 @@ test('managed deployment selects only its standalone compose file and preserves 
 
 test('unknown database deployment mode stops before checkout or Docker', t => {
   const f = fixture(t);
-  assert.notEqual(f.run({ XA_DATABASE_MODE: 'typo' }).status, 0);
+  assert.notEqual(f.run({ PILOT_DATABASE_MODE: 'typo' }).status, 0);
   assert.equal(f.git(f.server, 'rev-parse', 'HEAD'), f.previous);
   assert.equal(f.commands(), '');
 });

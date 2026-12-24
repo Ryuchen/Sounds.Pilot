@@ -56,7 +56,7 @@ from wallet.store_card_receipts import claim_store_receipt
 from wallet.test_store_card_cash_proof import proof_image
 
 
-TRADE_NO = 'XA-PC05-ISOLATED-OPENING'
+TRADE_NO = 'PILOT-PC05-ISOLATED-OPENING'
 OPENING_FEN = 350_000
 
 
@@ -76,7 +76,7 @@ class StoreCardIssuanceFixtures:
         if connections['default'].vendor == 'mysql':
             for alias in self.databases:
                 require_disposable_mysql(connections[alias])
-        self.enterContext(override_settings(MEDIA_ROOT=self.enterContext(TemporaryDirectory(prefix='xa-pc05-'))))
+        self.enterContext(override_settings(MEDIA_ROOT=self.enterContext(TemporaryDirectory(prefix='pilot-pc05-'))))
         self.now = timezone.now()
         self.store = self.make_store('shenglang', 'store_a' if settings.ISOLATED_CONTROL_PLANE else 'default')
         self.platform, self.token = self.platform_identity('pc05-platform')
@@ -400,7 +400,7 @@ class StoreCardIssuanceTest(StoreCardIssuanceFixtures, TestCase):
             self.opening(sale)
 
         issuer = self.certificate(self.store)
-        permit = StoreCardHighAmountPermit('隔离发卡主体', issuer, 'XA-PC05-PERMIT', OPENING_FEN,
+        permit = StoreCardHighAmountPermit('隔离发卡主体', issuer, 'PILOT-PC05-PERMIT', OPENING_FEN,
                                           self.now - timedelta(days=1), self.now + timedelta(days=1))
         self.configure(version=1, threshold=threshold, permit=permit)
         with store_context(self.store):
@@ -570,7 +570,7 @@ class StoreCardIssuanceTest(StoreCardIssuanceFixtures, TestCase):
         self.configure()
         sale = self.seed_opening(self.store, bank=True)
         with store_context(self.store):
-            first = self.record_reversal(sale, 'XA-PC01-PARTIAL-REVERSAL', paid_fen=100)
+            first = self.record_reversal(sale, 'PILOT-PC01-PARTIAL-REVERSAL', paid_fen=100)
             self.assertEqual((first.reverses_id, first.settlement, first.version), (sale.entry.pk, 'REVERSED', 1))
             with self.assertRaisesRegex(ValueError, '银行原款已冲正'):
                 self.credit(sale, 'bank-partial-reversal')
@@ -583,8 +583,8 @@ class StoreCardIssuanceTest(StoreCardIssuanceFixtures, TestCase):
             sale.proof.refresh_from_db()
             self.assertEqual((sale.proof.status, sale.proof.version), ('VERIFIED', 2))
             with self.assertRaisesRegex(ValueError, '冲正累计超过'):
-                self.record_reversal(sale, 'XA-PC01-EXCESS-REVERSAL', paid_fen=OPENING_FEN - 99)
-            last = self.record_reversal(sale, 'XA-PC01-FINAL-REVERSAL', paid_fen=OPENING_FEN - 100)
+                self.record_reversal(sale, 'PILOT-PC01-EXCESS-REVERSAL', paid_fen=OPENING_FEN - 99)
+            last = self.record_reversal(sale, 'PILOT-PC01-FINAL-REVERSAL', paid_fen=OPENING_FEN - 100)
             verify_store_card_bank_reversal(sale.clerk, **self.confirm_fields(last))
             sale.proof.refresh_from_db()
             self.assertEqual((sale.proof.status, sale.proof.version, sale.proof.source_ref, sale.proof.reversal_ref),
@@ -628,7 +628,7 @@ class StoreCardIssuanceTest(StoreCardIssuanceFixtures, TestCase):
             approved = review_store_card_tier(self.token, store_slug=self.store.slug, tier_id=draft.pk,
                                               expected_version=2, decision='APPROVED', reason='核对第二版卡档')
             tier = set_store_card_tier_enabled(sale.clerk, approved, expected_version=2, enabled=True)
-            renewal = self.seed_renewal(sale, card, 'XA-PC05-ISOLATED-RENEWAL', 14_333, tier=tier)
+            renewal = self.seed_renewal(sale, card, 'PILOT-PC05-ISOLATED-RENEWAL', 14_333, tier=tier)
             with self.assertRaisesRegex(ValueError, '请求编号已用于其他操作或店存卡实收内容不同'):
                 self.credit(renewal, 'pc05-opening')
             renewed = self.credit(renewal, 'pc05-renewal')
@@ -663,7 +663,7 @@ class StoreCardIssuanceTest(StoreCardIssuanceFixtures, TestCase):
         self.set_feature_mode('FULL')
         with store_context(self.store):
             with self.assertRaisesRegex(ValueError, '未登记该实收凭证'):
-                self.credit(sale, 'pc05-denied', trade_no='XA-PC05-UNKNOWN-ORIGINAL')
+                self.credit(sale, 'pc05-denied', trade_no='PILOT-PC05-UNKNOWN-ORIGINAL')
             with self.assertRaisesRegex(ValueError, '版本已变化'):
                 self.credit(sale, 'pc05-denied', receipt_version=1)
             wrong_boss = ClubAccount.objects.create(username='another-pc05-boss', account_no='another-pc05-boss',
@@ -684,7 +684,7 @@ class StoreCardIssuanceTest(StoreCardIssuanceFixtures, TestCase):
             with (patch('django.utils.timezone.now', return_value=sale.grant.ends_at + timedelta(days=10)),
                   self.assertRaisesRegex(ValueError, 'License 暂不支持发卡')):
                 self.credit(sale, 'pc05-denied')
-            reversal = self.record_reversal(sale, 'XA-PC05-OPENING-REVERSED')
+            reversal = self.record_reversal(sale, 'PILOT-PC05-OPENING-REVERSED')
             with self.assertRaisesRegex(ValueError, '银行原款已冲正'):
                 self.credit(sale, 'pc05-denied')
             verify_store_card_bank_reversal(sale.clerk, **self.confirm_fields(reversal))
@@ -727,7 +727,7 @@ class StoreCardIssuanceTest(StoreCardIssuanceFixtures, TestCase):
             card = opened.receipt.card
             for suffix, paid_fen, reason in (
                     ('small', 99, '最低续充金额'), ('large', 550_001, '本金上限'), ('permit', 100, '缺少有效许可')):
-                renewal = self.seed_renewal(sale, card, f'XA-PC05-RENEWAL-{suffix}', paid_fen)
+                renewal = self.seed_renewal(sale, card, f'PILOT-PC05-RENEWAL-{suffix}', paid_fen)
                 with self.assertRaisesRegex(ValueError, reason):
                     self.credit(renewal, f'pc05-renewal-{suffix}')
             card.refresh_from_db()
@@ -735,7 +735,7 @@ class StoreCardIssuanceTest(StoreCardIssuanceFixtures, TestCase):
             self.assertEqual((StoreReceiptClaim.objects.count(), StoreCardReceipt.objects.count(),
                               StoreCardCredit.objects.count(),
                               IdempotencyKey.objects.filter(scope='store-card.credit').count()), (1, 1, 1, 1))
-        permit = StoreCardHighAmountPermit('隔离发卡主体', self.certificate(self.store), 'XA-PC05-RENEWAL-PERMIT',
+        permit = StoreCardHighAmountPermit('隔离发卡主体', self.certificate(self.store), 'PILOT-PC05-RENEWAL-PERMIT',
             OPENING_FEN + 100, self.now - timedelta(days=1), self.now + timedelta(days=1))
         self.configure(version=1, permit=permit)
         with store_context(self.store):
@@ -752,8 +752,8 @@ class StoreCardIssuanceTest(StoreCardIssuanceFixtures, TestCase):
         with store_context(self.store):
             opened = self.credit(sale, 'pc05-reversed-opening')
             card = opened.receipt.card
-            renewal = self.seed_renewal(sale, card, 'XA-PC05-OPENING-REVERSED-RENEWAL', 10_000)
-            reversal = self.record_reversal(sale, 'XA-PC05-REVERSED-FUNDED-RECEIPT')
+            renewal = self.seed_renewal(sale, card, 'PILOT-PC05-OPENING-REVERSED-RENEWAL', 10_000)
+            reversal = self.record_reversal(sale, 'PILOT-PC05-REVERSED-FUNDED-RECEIPT')
             verify_store_card_bank_reversal(sale.clerk, **self.confirm_fields(reversal))
             with self.assertRaisesRegex(ValueError, '本卡有银行冲正待财务核对'):
                 self.credit(renewal, 'pc05-reversed-opening-renewal')
@@ -903,7 +903,7 @@ class StoreCardFundingCommitTest(StoreCardIssuanceFixtures, TransactionTestCase)
             files = sorted(path for path in Path(settings.MEDIA_ROOT).rglob('*') if path.is_file())
             with (patch('wallet.store_card_bank._audit_bank', side_effect=RuntimeError('银行凭证审计不可用')),
                   self.assertRaisesRegex(RuntimeError, '银行凭证审计不可用')):
-                register_store_card_bank_entry(sale.registrar, trade_no='XA-PC01-BANK-AUDIT-ROLLBACK',
+                register_store_card_bank_entry(sale.registrar, trade_no='PILOT-PC01-BANK-AUDIT-ROLLBACK',
                     recipient_ref=sale.entry.recipient_ref, paid_fen=OPENING_FEN, settled_at=sale.entry.settled_at,
                     proof_image=proof_image('navy'), purchase_reference=sale.order.order_no)
             self.assertEqual(list(StoreCardBankEntry.objects.values_list('pk', flat=True)), [sale.entry.pk])
@@ -944,7 +944,7 @@ class StoreCardFundingCommitTest(StoreCardIssuanceFixtures, TransactionTestCase)
             self.assertEqual(StoreCardCredit.objects.get(pk=opened.pk).request.response,
                              {'credit_id': opened.pk})
             card = opened.receipt.card
-            renewal = self.seed_renewal(sale, card, 'XA-PC05-RETRY-RENEWAL', 10_000)
+            renewal = self.seed_renewal(sale, card, 'PILOT-PC05-RETRY-RENEWAL', 10_000)
             with (patch.object(StoreCardCredit.objects, 'create', side_effect=credit_log_unavailable),
                   self.assertRaisesRegex(RuntimeError, '入账流水保存失败')):
                 self.credit(renewal, 'pc05-retry-renewal')

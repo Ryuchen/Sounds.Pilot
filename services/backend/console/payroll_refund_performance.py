@@ -10,9 +10,10 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from orders.models import Order, OrderRefund, OrderAddonPayment, OrderAddonRefund, OrderStatusLog
+from orders.store_card_evidence import verified_card_refund_posting
 from wallet.models import Transaction
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
-from wallet.store_card_payment import is_card_principal_order, verified_original_card_payment, verify_order_card_return
+from wallet.store_card_payment import is_card_principal_order, verified_original_card_payment
 from stores.db import transaction
 from .payroll_calculation import month_bounds, raw_to_fen, round_ratio
 from .payroll_models import PayrollLock, PayrollRefundPerformanceAdjustment, PayrollRun, SalaryActivity
@@ -62,51 +63,9 @@ def card_payment_for_payroll(order):
     return payment
 
 
-def verified_card_refund_posting(refund, *, lock=False):
-    """Verify the original principal return and its persisted posting time."""
-    order = refund.order
-    execution = getattr(refund, 'negotiation_execution', None)
-    if execution and execution.store_card_return_id:
-        from orders.store_card_refund import verify_execution
-        if lock:
-            with transaction.atomic():
-                verify_execution(execution)
-        else:
-            verify_execution(execution, lock=False)
-        if execution.operator_id != refund.operator_account_id:
-            raise ValidationError('店存卡原退款经办待核对，不能计算月度业绩')
-        returned = execution.store_card_return
-        moment = _card_refund_time(refund, returned.payment.created_at, execution.termination_processed_at)
-        if (not execution.created_at or timezone.is_naive(execution.created_at)
-                or not refund.created_at <= execution.created_at <= moment):
-            raise ValidationError('店存卡原返款时点待核对，不能计算月度业绩')
-        return moment, returned
-    try:
-        returned = verify_order_card_return(refund, order)
-    except ValueError as exc:
-        raise ValidationError('店存卡原返款凭证待核对，不能计算月度业绩') from exc
-    approval_times = list(order.status_logs.filter(
-        action=OrderStatusLog.Action.REFUND, from_status=Order.Status.GRABBED, to_status=Order.Status.CANCELLED,
-        operator_id=refund.operator_id, operator_account_id=refund.operator_account_id, reason=refund.reason,
-    ).values_list('created_at', flat=True)[:2])
-    if not refund.operator_account_id or len(approval_times) != 1:
-        raise ValidationError('店存卡原退款经办待核对，不能计算月度业绩')
-    moment = _card_refund_time(refund, returned.payment.created_at, approval_times[0])
-    return moment, returned
-
-
 def _card_refund_event(refund):
     moment, returned = verified_card_refund_posting(refund, lock=_lock_card_refunds.get())
     return moment, raw_to_fen(returned.returned_hundredths, COIN_HUNDREDTHS)
-
-
-def _card_refund_time(refund, payment_at, recorded_at):
-    # Both original-card writers set refunded_at after posting the principal return.
-    created_at, posted_at = refund.created_at, refund.order.refunded_at
-    if (any(not value or timezone.is_naive(value) for value in (payment_at, created_at, posted_at, recorded_at))
-            or not payment_at <= created_at <= posted_at <= recorded_at):
-        raise ValidationError('店存卡原返款时点待核对，不能计算月度业绩')
-    return posted_at
 
 
 def refund_event_time(refund):

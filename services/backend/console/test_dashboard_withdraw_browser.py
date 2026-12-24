@@ -11,7 +11,7 @@ from wallet import test_withdraw_feedback_real
 from wallet.models import WithdrawRequest
 
 
-@skipUnless(os.environ.get('XA_ADMIN_WITHDRAW_BROWSER') == '1', 'Requires isolated browser and database')
+@skipUnless(os.environ.get('PILOT_ADMIN_WITHDRAW_BROWSER') == '1', 'Requires isolated browser and database')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
 class DashboardWithdrawalBrowserTest(LiveServerTestCase):

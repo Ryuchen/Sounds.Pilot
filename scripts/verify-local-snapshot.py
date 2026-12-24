@@ -21,9 +21,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--media-root', default='/app/media')
 args = parser.parse_args()
 database = connection.settings_dict
-assert os.environ.get('XA_LOCAL_VALIDATION') == 'true', 'Missing local opt-in'
+assert os.environ.get('PILOT_LOCAL_VALIDATION') == 'true', 'Missing local opt-in'
 assert connection.vendor == 'mysql' and database['HOST'] == 'db'
-assert database['NAME'] == 'xa_verify' or re.fullmatch(r'xa_restore_\d{14}_[0-9a-f]{8}', database['NAME'])
+assert database['NAME'] == 'pilot_verify' or re.fullmatch(r'pilot_restore_\d{14}_[0-9a-f]{8}', database['NAME'])
 
 
 def encode(value):

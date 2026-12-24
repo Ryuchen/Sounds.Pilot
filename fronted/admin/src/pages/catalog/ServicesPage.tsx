@@ -1,11 +1,11 @@
 import { useState } from "react"
 import { useSearchParams } from "react-router"
 import { toast } from "sonner"
-import { COIN_UNIT } from "@xa/shared"
+import { COIN_UNIT } from "@pilot/shared"
 import { Boxes, Plus, Search } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@xa/shared/ui"
+import { Label } from "@pilot/shared/ui"
 import {
   Dialog,
   DialogContent,

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
 
-const origin = process.env.XA_ADMIN_WEB || 'http://127.0.0.1:14103'
+const origin = process.env.PILOT_ADMIN_WEB || 'http://127.0.0.1:14103'
 const host = new URL(origin).hostname
 assert.ok(['127.0.0.1', 'localhost'].includes(host), 'Use the registered local admin frontend')
 const actor = { id: 7, username: 'fixture-operator', role: 'admin', permissions: ['order:view', 'order:refund'] }
@@ -9,8 +9,8 @@ const order = { id: 42, order_no: 'UI-REFUND-42', service_name: '隔离验证订
 const ticket = { id: 19, status: 'OPEN', affected_provider_account_ids: [8], affected_provider_names: ['隔离陪玩'], reason: '隔离协商工单' }
 const execution = '/api/admin/aftersales/19/negotiation-execution/'
 const funding = '/api/admin/aftersales/19/negotiation-funding/'
-const intentKey = 'xa:negotiation-refund:shenglang:7:19'
-const reviewKey = 'xa:store:shenglang:xa:fronted:admin:review:7:/admin/aftersales/19/negotiation-execution/'
+const intentKey = 'pilot:negotiation-refund:shenglang:7:19'
+const reviewKey = 'pilot:store:shenglang:pilot:fronted:admin:review:7:/admin/aftersales/19/negotiation-execution/'
 
 async function exercise(browser) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 1024 } })
@@ -18,8 +18,8 @@ async function exercise(browser) {
   const paths = []
   try {
     await context.addInitScript(user => {
-      sessionStorage.setItem('xa:fronted:admin:active-store:v1', 'shenglang')
-      localStorage.setItem('xa:store:shenglang:xa:fronted:admin:session:v1', JSON.stringify({
+      sessionStorage.setItem('pilot:fronted:admin:active-store:v1', 'shenglang')
+      localStorage.setItem('pilot:store:shenglang:pilot:fronted:admin:session:v1', JSON.stringify({
         token: 'ui-fixture-only', user, sessionId: 'refund-fixture',
       }))
     }, actor)
@@ -269,7 +269,7 @@ async function exercise(browser) {
 }
 
 ;(async () => {
-  const browser = await chromium.launch({ headless: true, channel: process.env.XA_BROWSER_CHANNEL })
+  const browser = await chromium.launch({ headless: true, channel: process.env.PILOT_BROWSER_CHANNEL })
   try { await exercise(browser) }
   finally { await browser.close() }
 })().catch(error => { console.error(error.stack); process.exitCode = 1 })

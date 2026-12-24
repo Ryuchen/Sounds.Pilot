@@ -17,15 +17,15 @@ from console.permissions import ALL_PERMISSION_SET
 from users.models import EscortProfile
 from wallet.models import Wallet
 
-if (os.environ.get('XA_LOCAL_VALIDATION') != 'true'
-        or settings.DATABASES['default']['NAME'] != 'xa_round01'
+if (os.environ.get('PILOT_LOCAL_VALIDATION') != 'true'
+        or settings.DATABASES['default']['NAME'] != 'pilot_round01'
         or settings.DATABASES['default']['HOST'] != 'db'
-        or settings.DATABASES['default']['USER'] != 'xa_round01'
+        or settings.DATABASES['default']['USER'] != 'pilot_round01'
         or settings.DEBUG):
     raise SystemExit('Refusing non-isolated database or debug environment')
 with connection.cursor() as cursor:
     cursor.execute('SELECT DATABASE()')
-    if cursor.fetchone()[0] != 'xa_round01':
+    if cursor.fetchone()[0] != 'pilot_round01':
         raise SystemExit('Unexpected connected database')
 executor = MigrationExecutor(connection)
 if executor.migration_plan(executor.loader.graph.leaf_nodes()):
@@ -33,7 +33,7 @@ if executor.migration_plan(executor.loader.graph.leaf_nodes()):
 
 credentials = json.load(sys.stdin)
 if (set(credentials) != {'project', 'accounts'}
-        or not credentials['project'].startswith('xa-round01-')
+        or not credentials['project'].startswith('pilot-round01-')
         or set(credentials['accounts']) != {'sl_round01_admin', 'sl_round01_provider'}
         or any(not isinstance(value, str) or len(value) < 20
                for value in credentials['accounts'].values())):

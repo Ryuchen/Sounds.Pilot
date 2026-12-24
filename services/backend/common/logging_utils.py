@@ -20,7 +20,7 @@ import uuid
 from typing import Any, Dict, Optional
 
 # 资金事件专用 logger 名称：运维侧按此名单独采集与告警。
-MONEY_LOGGER_NAME = 'xa.money'
+MONEY_LOGGER_NAME = 'pilot.money'
 
 # 业务字段白名单：只有这些键会被 Formatter 从 record 上提取到 JSON 顶层，
 # 避免 LogRecord 的内部属性（args/exc_info/...）被误当成业务字段输出。

@@ -1,4 +1,4 @@
-import { HUNDREDTH_COIN_UNIT, TRIAL_ORDER_PATHS, TRIAL_WALLET_PATHS } from "@xa/shared"
+import { HUNDREDTH_COIN_UNIT, TRIAL_ORDER_PATHS, TRIAL_WALLET_PATHS } from "@pilot/shared"
 import { api, queryUrl, readIntent, type Intent, type Row } from "./ui"
 
 export type { Intent } from "./ui"

@@ -6,7 +6,7 @@ from orders.direct_callback_models import DirectCallbackQuarantine
 from orders.direct_payment_delivery_models import DirectPaymentInbox, DirectPaymentOutbox
 
 
-class CallbackQuarantineConflictAudit(test_wechatpay_test_callback.IsolatedCallbackTest):
+class CallbackQuarantineConflictAudit(test_wechatpay_test_callback.CallbackFixture):
     def test_previously_quarantined_signed_event_id_cannot_later_activate_conflicting_event(self):
         # This signed envelope is durable but cannot be interpreted as a
         # supported event. Its id equals the later payment event's id.

@@ -56,9 +56,9 @@ class WalletKeywordSearchTest(APITestCase):
     def test_legacy_wallet_number_without_linked_account(self):
         self.other_wallet.account = None
         self.other_wallet.save(update_fields=['account'])
-        self.other.boss_no = 'XALEGACY987'
+        self.other.boss_no = 'PILOTLEGACY987'
         self.other.save(update_fields=['boss_no'])
-        self.assertEqual(self.ids(keyword='XALEGACY987'), {self.other_wallet.id})
+        self.assertEqual(self.ids(keyword='PILOTLEGACY987'), {self.other_wallet.id})
 
     def test_migrated_account_is_used_for_wallet_display_and_filters(self):
         account = self.provider_wallet.account

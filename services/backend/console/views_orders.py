@@ -91,7 +91,7 @@ from orders.customer_wallet_cancellation import request_key as request_key__cust
 from orders.customer_wallet_cancellation import supports_receipt
 from orders.delta_personal_commission import lock_and_verify_pending_snapshot
 from orders.delta_personal_commission import lock_providers
-from orders.delta_personal_commission import mixed_funding_available
+from orders.delta_personal_commission import mixed_funding_unavailable
 from orders.delta_personal_commission import points_funding_available
 from orders.delta_personal_commission import verify_formal_points_checkout
 from orders.direct_payment import DirectPaymentCancellationUnconfirmed
@@ -284,6 +284,15 @@ from wallet.services import normalize_request_id
 from wallet.store_card_payment import is_card_principal_order
 
 User = get_user_model()
+
+
+def _locked_transfer_events(order, transfer_at):
+    """在各分支原有锁序中读取本次交接，逐席限制由调用方核对。"""
+    return list(
+        OrderOriginalShareTransfer.objects.select_for_update()
+        .filter(previous_segment__attribution__order=order, created_at=transfer_at)
+        .order_by("pk")
+    )
 
 
 def _legacy_user_for_account(account):
@@ -1248,6 +1257,8 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     {account.pk: account.business_cycle for account in lifecycle[0]} if lifecycle is not None else None
                 )
                 locked_order = Order.objects.select_for_update().get(pk=order.pk)
+                if locked_order.wallet_split_snapshot is not None:
+                    raise IllegalTransitionError('该订单已按原陪玩冻结分账，暂不支持改派或转单')
                 original_transfer = replay_ordinary(locked_order, request) or replay_penalty(locked_order, request)
                 if original_transfer is not None:
                     return original_transfer
@@ -1888,11 +1899,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     ):
                         from orders.ordinary_post_refund_transfer import record_locked
 
-                        events = list(
-                            OrderOriginalShareTransfer.objects.select_for_update()
-                            .filter(previous_segment__attribution__order=locked_order, created_at=transfer_at)
-                            .order_by("pk")
-                        )
+                        events = _locked_transfer_events(locked_order, transfer_at)
                         if len(events) != len(parsed):
                             raise IllegalTransitionError("追加退款后转单的履约事实缺失")
                         try:
@@ -1913,11 +1920,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                         OrderAddonPayment.objects.filter(intent__order=locked_order).exists()
                         and OrderPointsFundingAllocation.objects.filter(service_order=locked_order).exists()
                     ):
-                        events = list(
-                            OrderOriginalShareTransfer.objects.select_for_update()
-                            .filter(previous_segment__attribution__order=locked_order, created_at=transfer_at)
-                            .order_by("pk")
-                        )
+                        events = _locked_transfer_events(locked_order, transfer_at)
                         if len(events) != len(parsed):
                             raise IllegalTransitionError("主单退款前转单的履约事实缺失")
                         try:
@@ -1938,11 +1941,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     if ordinary_transfer_permits(locked_order):
                         from orders.ordinary_post_refund_transfer import record_locked
 
-                        events = list(
-                            OrderOriginalShareTransfer.objects.select_for_update()
-                            .filter(previous_segment__attribution__order=locked_order, created_at=transfer_at)
-                            .order_by("pk")
-                        )
+                        events = _locked_transfer_events(locked_order, transfer_at)
                         if len(events) != len(parsed):
                             raise IllegalTransitionError("退款后转单的履约事实缺失")
                         try:
@@ -1964,11 +1963,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 ):
                     try:
                         if locked_order.refund_records.exists():
-                            events = list(
-                                OrderOriginalShareTransfer.objects.select_for_update()
-                                .filter(previous_segment__attribution__order=locked_order, created_at=transfer_at)
-                                .order_by("pk")
-                            )
+                            events = _locked_transfer_events(locked_order, transfer_at)
                             if len(events) != 1 or len(parsed) != 1:
                                 raise IllegalTransitionError("积分退款后转单须逐席办理")
                             with verification_scope(locked_order):
@@ -2441,7 +2436,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         except PricingError as exc:
             return error_from_status(400, str(exc))
         commission_pending = bool(commission_plan.get("commission_allocation_pending"))
-        mixed_unavailable = bool((gift_balance_amount or compensation_balance_amount) and not mixed_funding_available())
+        mixed_unavailable = mixed_funding_unavailable(gift_balance_amount, compensation_balance_amount)
         formal_pending_points = bool(
             points_quote
             and commission_pending

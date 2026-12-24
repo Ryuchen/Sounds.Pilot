@@ -1,6 +1,6 @@
 {
   "run": "XA-TRANSFERRED-TEAM-REFUND-20261020-18ce30",
-  "unit": "10 raw = 1 XA coin",
+  "unit": "10 raw = 1 store coin",
   "stages": [
     {
       "stage": "before-settlement",

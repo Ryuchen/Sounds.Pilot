@@ -254,7 +254,12 @@ def basis_for(order, *, lock, refund=None, refund_amount=None, settlement_transa
     original_share_base = discount_terms['original_coin_hundredths'] if discount_terms else paid
     provider_amount = (price_terms['provider_coin_hundredths'] if price_terms
                        else compute_provider_income(paid, mode, rate, fixed_deduction))
-    retained = provider_amount - requested_hundredths
+    from .payment_policy import native_refund
+    split = native_refund(order, plan, requested_hundredths, [assignment.provider_account_id])
+    if split and principal != paid:
+        raise ValidationError('混合来源须先核对赔偿和补资')
+    liability = split['seats'][0]['provider_due'] if split else requested_hundredths
+    retained = provider_amount - liability
     shortfall = discount_terms.get(SHORTFALL_KEY, 0) if discount_terms else 0
     if shortfall and not (full_mixed or release_partial
                           or selected and partial and retained == principal - requested_hundredths + shortfall):
@@ -343,6 +348,8 @@ def basis_for(order, *, lock, refund=None, refund_amount=None, settlement_transa
             raise ValidationError('百分位协商的原本金返还金额待核对')
         result['snapshot_id'] = snapshot.pk
         result['sources'] = [[source.pk, source.allocation_id, source.allocation.lot_id, source.amount] for source in sources]
+    if split:
+        result['refund_split'] = split
     if partial:
         result['partial_refund'] = {'commission_rate': rate, 'provider_income': provider_amount,
             'shop_income': max(-retained, 0) if release_partial else plan.shop_income,
@@ -352,6 +359,11 @@ def basis_for(order, *, lock, refund=None, refund_amount=None, settlement_transa
     elif rate or fixed or selected or discounted:
         result['commissioned_full_refund'] = {'commission_rate': rate, 'provider_income': provider_amount,
             'shop_income': requested_hundredths - provider_amount if full_mixed else plan.shop_income}
+    if split:
+        terms = exact_terms(result)
+        if terms is None:
+            raise ValidationError('原分账缺少精确退款依据')
+        terms['shop_income'] = split['shop_remaining']
     return result
 
 
@@ -369,6 +381,8 @@ def preview(order, scope, amount, *, lock):
     term_units = terms_unit(basis)
     exact = exact_terms(basis)
     burden = convert_coin_units(amount, LEGACY_COIN_UNITS, term_units)
+    if basis.get('refund_split'):
+        burden = basis['refund_split']['seats'][0]['provider_due']
     original_income = exact['provider_income'] if exact else amount
     return {'refund_units': amount, 'rounding_to_store_units': 0, 'precise_basis': basis,
             'provider_terms': [{'account_id': scope[0], 'retained_units': max(original_income - burden, 0),
@@ -544,7 +558,8 @@ def verify_refund(execution, *, lock_sources=True, verify_staff_funding=True, te
         verify_team_funding_posted(order, execution)
         if staff_team_basis(basis):
             verify_recovery(execution, shares)
-    recovery = max(0, paid - exact['provider_income']) if exact else 0
+    due = basis['refund_split']['seats'][0]['provider_due'] if basis.get('refund_split') else paid
+    recovery = max(0, due - exact['provider_income']) if exact else 0
     wallet_key = full_refund_wallet_key(basis)
     wallet_keys = {VIP_RENEWAL_FULL_WALLET_EVIDENCE, ORDINARY_DISCOUNT_FULL_WALLET_EVIDENCE,
                    STAFF_GRAB_FULL_WALLET_EVIDENCE} & effects.keys()
@@ -562,13 +577,13 @@ def verify_refund(execution, *, lock_sources=True, verify_staff_funding=True, te
         mixed_full = is_mixed_full_refund(basis)
         if not execution.accepted_at <= refund.created_at <= tx.created_at <= execution.created_at:
             raise ValidationError('百分位本单退款时间待核对')
-        if (mixed_full or releases_funding_after_partial_refund(basis)) and (
+        if (mixed_full or releases_funding_after_partial_refund(basis) or basis.get('refund_split')) and (
                 share.assignment.order_id != order.pk
                 or share.account_id != basis['scope'] or share.assignment.provider_account_id != share.account_id
-                or share.coin_units_per_coin != COIN_HUNDREDTHS or share.burden != paid
+                or share.coin_units_per_coin != COIN_HUNDREDTHS or share.burden != due
                 or share.original_income != exact['provider_income']
-                or share.pending_deduction != min(share.original_income, paid)
-                or share.retained_income != max(share.original_income - paid, 0)
+                or share.pending_deduction != min(share.original_income, due)
+                or share.retained_income != max(share.original_income - due, 0)
                 or debit and (not _exact_credit(debit, order, Transaction.TxType.REFUND, -share.wallet_deduction,
                                                 execution.created_at)
                     or (debit.operator_id, debit.operator_account_id) != (refund.operator_id, execution.operator_id))):

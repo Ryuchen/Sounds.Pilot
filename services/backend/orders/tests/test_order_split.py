@@ -1,17 +1,20 @@
 """订单拆账（推荐人分佣 + 老板折扣 + 完成入账）单元测试。"""
 
-from rest_framework.test import APITestCase
+from uuid import uuid4
+
+from django.test import override_settings
+from rest_framework.test import APITestCase, APITransactionTestCase
+
+from club_accounts.services import get_or_create_account_for_legacy_user
+from orders.tests import test_platform_service_fee as scenario
 
 from orders.models import Order
 from orders.settlement import compute_split
 from orders.tests.factories import (
     Transaction,
     make_boss_type,
-    make_order,
-    make_provider,
     make_service,
     make_user,
-    make_wallet,
 )
 from wallet.models import SystemConfig, get_commission_rate
 from wallet.models import COMMISSION_RATE_KEY
@@ -62,16 +65,39 @@ class ComputeSplitTest(APITestCase):
         self.assertEqual(total, 333 + split.funding_required)
 
 
-class CreateOrderSplitTest(APITestCase):
-    """下单时按服务抽成率 + 推荐人配置 + 老板折扣落库拆账。"""
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
+                   REQUIRE_ORDER_EVIDENCE_IMAGES=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
+                   CELERY_TASK_ALWAYS_EAGER=False, ORDER_PAYMENT_WRITERS={})
+class LegacySplitFixture(APITransactionTestCase):
+    """原付款无新版本时仍按原口径结算，服务完成和实际到账分开验证。"""
+
+    fixture = scenario.PlatformServiceFeeTests
+    login = fixture.login
+    ok = fixture.ok
+    prepare = fixture.prepare
+    settle = fixture.settle
 
     def setUp(self):
-        self.customer = make_user()
-        make_wallet(self.customer, balance=1000000)
-        self.client.force_authenticate(self.customer)
+        self.fixture.setUp(self)
+        self.customer = self.accounts[self.boss.pk]
+        self.login(self.boss)
 
+    def invite(self, rate):
+        user = make_user()
+        self.customer.inviter = get_or_create_account_for_legacy_user(user)
+        self.customer.inviter_commission_rate = rate
+        self.customer.save(update_fields=['inviter', 'inviter_commission_rate'])
+        return user
+
+
+class CreateOrderSplitTest(LegacySplitFixture):
     def _create(self, service):
-        return self.client.post('/api/orders/create/', {'service_id': service.id})
+        response = self.client.post('/api/orders/create/', {
+            'service_id': service.pk, 'provider_id': self.accounts[self.provider.pk].pk,
+            'client_request_id': str(uuid4()),
+        }, format='json')
+        self.ok(response)
+        return response
 
     def test_service_commission_rate_used(self):
         service = make_service(price=10000, commission_rate=30)
@@ -95,10 +121,7 @@ class CreateOrderSplitTest(APITestCase):
         self.assertEqual(order.provider_income, 7500)
 
     def test_inviter_commission_recorded(self):
-        inviter = make_user()
-        self.customer.inviter = inviter
-        self.customer.inviter_commission_rate = 50
-        self.customer.save(update_fields=['inviter', 'inviter_commission_rate'])
+        inviter = self.invite(50)
         service = make_service(price=10000, commission_rate=20)
         res = self._create(service)
         order = Order.objects.get(id=res.data['data']['id'])
@@ -128,64 +151,34 @@ class CreateOrderSplitTest(APITestCase):
         self.assertEqual(order.shop_income, 1800)
 
 
-class CompleteOrderSplitSettlementTest(APITestCase):
-    """完成订单时按拆账字段给陪玩/推荐人分别入账。"""
-
-    def setUp(self):
-        self.customer = make_user()
-        self.provider = make_provider()
-        self.inviter = make_user()
-        make_wallet(self.provider, balance=0)
-        make_wallet(self.inviter, balance=0)
-        self.service = make_service(price=10000, commission_rate=20)
-
-    def _in_service_order(self, **kwargs):
-        return make_order(
-            self.customer,
-            service=self.service,
-            provider=self.provider,
-            status=Order.Status.IN_SERVICE,
-            amount=10000,
-            **kwargs,
-        )
-
-    def _complete(self, order):
-        self.client.force_authenticate(self.provider)
-        return self.client.post(f'/api/orders/orders/{order.id}/complete/')
+class CompleteOrderSplitSettlementTest(LegacySplitFixture):
+    def complete(self):
+        pk, _ = self.prepare()
+        order = Order.objects.get(pk=pk)
+        self.assertEqual(order.status, Order.Status.COMPLETED)
+        self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
+        self.settle(pk)
+        order.refresh_from_db()
+        self.assertIsNotNone(order.settled_at)
+        return order
 
     def test_provider_credited_split_income(self):
-        order = self._in_service_order(
-            commission_rate=20, provider_income=8000, shop_income=2000,
-        )
-        res = self._complete(order)
-        self.assertEqual(res.data['code'], 0)
-        self.provider.wallet.refresh_from_db()
-        self.assertEqual(self.provider.wallet.balance, 8000)
-        tx = Transaction.objects.get(order=order, wallet=self.provider.wallet)
-        self.assertEqual(tx.amount, 8000)
-        self.assertEqual(tx.tx_type, Transaction.TxType.INCOME)
+        order = self.complete()
+        tx = Transaction.objects.get(order=order, wallet__account=self.accounts[self.provider.pk])
+        self.assertEqual((tx.wallet.balance, tx.amount, tx.tx_type), (8000, 8000, Transaction.TxType.INCOME))
 
     def test_inviter_credited_commission(self):
-        order = self._in_service_order(
-            commission_rate=20, provider_income=8000,
-            inviter=self.inviter, inviter_commission=1000, shop_income=1000,
-        )
-        self._complete(order)
-        self.provider.wallet.refresh_from_db()
-        self.inviter.wallet.refresh_from_db()
-        self.assertEqual(self.provider.wallet.balance, 8000)
-        self.assertEqual(self.inviter.wallet.balance, 1000)
-        inv_tx = Transaction.objects.get(order=order, wallet=self.inviter.wallet)
-        self.assertEqual(inv_tx.amount, 1000)
-        self.assertEqual(inv_tx.tx_type, Transaction.TxType.INCOME)
+        self.invite(10)
+        order = self.complete()
+        provider = order.transactions.get(wallet__account=self.accounts[self.provider.pk])
+        inviter = order.transactions.get(wallet__account=self.customer.inviter)
+        self.assertEqual((provider.wallet.balance, inviter.wallet.balance), (8000, 1000))
+        self.assertEqual((inviter.amount, inviter.tx_type), (1000, Transaction.TxType.INCOME))
 
     def test_single_provider_zero_income_credits_nothing(self):
-        # P0-2：抽成率 100% 时 provider_income=0 是合法配置，完成订单不得凭空造钱。
-        # 陪玩实得恒为 0，平台全额留存，订单仍正常完成（绝不可回落成全额入账）。
-        order = self._in_service_order(provider_income=0, shop_income=10000)
-        res = self._complete(order)
-        self.assertEqual(res.data['code'], 0)
-        order.refresh_from_db()
-        self.assertEqual(order.status, Order.Status.COMPLETED)
-        self.provider.wallet.refresh_from_db()
-        self.assertEqual(self.provider.wallet.balance, 0)  # 不造钱
+        self.service.commission_rate = 100
+        self.service.save(update_fields=['commission_rate'])
+        order = self.complete()
+        self.assertEqual((order.provider_income, order.shop_income), (0, 10000))
+        self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
+        self.assertEqual(order.transactions.get(tx_type='SHOP_INCOME').amount, 10000)

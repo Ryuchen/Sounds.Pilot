@@ -2,7 +2,7 @@
 # Provision two preview accounts only inside the designated round-01 stack.
 set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd -P)"
-state_dir=/var/lib/xa-round01/state
+state_dir=/var/lib/pilot-round01/state
 if [[ ! -d "$state_dir" || -L "$state_dir" || ! -f "$state_dir/env" || -L "$state_dir/env" ]]; then
   echo 'The designated private state directory is missing or unsafe.' >&2
   exit 1
@@ -23,7 +23,7 @@ if not re.fullmatch(r'ROUND_ID=[0-9a-f]{16}\nROUND_SECRET=[0-9a-f]{64}\nROUND_RO
 print(value.splitlines()[0].split('=', 1)[1])
 PY
 )"
-project="xa-round01-$round_id"
+project="pilot-round01-$round_id"
 compose=(env -i "PATH=$PATH" "HOME=$HOME" docker compose -p "$project"
   --env-file "$state_dir/env" -f "$repo_root/deploy/compose.round01-isolated.yml")
 bash "$repo_root/deploy/round01-isolated.sh" config "$state_dir"
@@ -43,11 +43,11 @@ for item, service in zip(items, ("db", "web")):
     assert item["State"]["Running"]
     assert labels.get("com.docker.compose.project") == project
     assert labels.get("com.docker.compose.service") == service
-    assert env.get("MYSQL_DATABASE") == "xa_round01" and env.get("MYSQL_USER") == "xa_round01"
+    assert env.get("MYSQL_DATABASE") == "pilot_round01" and env.get("MYSQL_USER") == "pilot_round01"
     assert not item["HostConfig"].get("PortBindings")
     if service == "web":
-        assert item["Config"]["Image"].startswith("xa-round01/backend:")
-        assert env.get("MYSQL_HOST") == "db" and env.get("XA_LOCAL_VALIDATION") == "true"
+        assert item["Config"]["Image"].startswith("pilot-round01/backend:")
+        assert env.get("MYSQL_HOST") == "db" and env.get("PILOT_LOCAL_VALIDATION") == "true"
         for key in ("WECHAT_APPID", "WECHAT_SECRET", "KOOK_BOT_TOKEN", "WECOM_DISPATCH_WEBHOOK"):
             assert not env.get(key)
         assert env.get("KOOK_ENABLED") == "false" and env.get("WECOM_DISPATCH_ENABLED") == "false"

@@ -530,6 +530,12 @@ function LicenseWorkspace({
   async function submitReissue() {
     const target = reissueTarget
     if (!target || busyRef.current) return
+    if (Date.parse(target.ends_at) <= Date.now()) {
+      setActionError("授权有效期已到期，不能补发，请刷新记录核对")
+      setReissueTarget(null)
+      setListVersion(value => value + 1)
+      return
+    }
     const blocked = blockedWriteMessage()
     if (blocked) { setActionError(blocked); return }
     const pendingValue: LicensePending = { kind: "reissue", codeId: target.id }
@@ -1130,6 +1136,12 @@ function LicenseWorkspace({
                       setVoidTarget(row)
                     }}>作废</Button>}
                     {row.voided_at && Date.parse(row.ends_at) > now && <Button type="button" size="sm" variant="outline" disabled={writesBlocked} onClick={() => {
+                      const current = Date.now()
+                      setNow(current)
+                      if (Date.parse(row.ends_at) <= current) {
+                        setActionError("授权有效期已变化，请刷新记录后核对")
+                        return
+                      }
                       setActionError("")
                       setNotice("")
                       setReissueTarget(row)

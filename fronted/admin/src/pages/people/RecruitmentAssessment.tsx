@@ -6,6 +6,7 @@ import { DataRegion } from "@/components/page-data-state"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAdminAuth } from "@/lib/auth"
+import { useDeadlineNow } from "./use-deadline-now"
 import { formatDateTime } from "@/lib/format"
 import { RecordSection as FormSection } from "../OrderRecordVisual"
 type Stage = "TRAINING" | "ASSESSMENT"
@@ -180,7 +181,13 @@ export function RecruitmentAssessment({
   const progress = sourceData?.kind === "progress" ? sourceData.progress : null
   const initialSource = sourceData?.kind === "initial" ? sourceData : null
   const { training: initialTraining, assessment: initialAssessment } = initialEvidence(initialSource, revision)
-  const [now, setNow] = useState(() => Date.now())
+  const trainingLike = initialSource
+    ? initialTraining ? { passed: initialTraining.passed, validUntil: initialTraining.validUntil } : null
+    : progress?.training ? { passed: progress.training.passed, validUntil: progress.training.validUntil } : null
+  const assessmentLike = initialSource
+    ? initialAssessment ? { passed: initialAssessment.passed, validUntil: initialAssessment.validUntil } : null
+    : progress?.assessment ? { passed: progress.assessment.passed, validUntil: progress.assessment.validUntil } : null
+  const now = useDeadlineNow([trainingLike?.validUntil, assessmentLike?.validUntil])
   let usable: Usability
   if (!canView) usable = { id: null, reason: "当前角色没有查看权限", validUntil: null }
   else if (ruleState.loading || sourceState.loading) usable = { id: null, reason: "正在读取岗位规则与实绩记录", validUntil: null }
@@ -188,12 +195,6 @@ export function RecruitmentAssessment({
   else if (sourceData.kind === "initial") usable = evaluateInitial(rule, initialTraining, initialAssessment, now)
   else if (sourceData.kind === "progress") usable = evaluateProgress(sourceData.progress, now)
   else usable = { id: null, reason: "本期暂无重入申请", validUntil: null }
-  const trainingLike = initialSource
-    ? initialTraining ? { passed: initialTraining.passed, validUntil: initialTraining.validUntil } : null
-    : progress?.training ? { passed: progress.training.passed, validUntil: progress.training.validUntil } : null
-  const assessmentLike = initialSource
-    ? initialAssessment ? { passed: initialAssessment.passed, validUntil: initialAssessment.validUntil } : null
-    : progress?.assessment ? { passed: progress.assessment.passed, validUntil: progress.assessment.validUntil } : null
   const trainingStatus = resultStatus(trainingLike, now)
   const assessmentStatus = resultStatus(assessmentLike, now)
   const onChangeRef = useRef(onAssessmentChange)
@@ -206,14 +207,6 @@ export function RecruitmentAssessment({
     onChangeRef.current(usable.id)
   }, [scopeKey, usable.id])
   useEffect(() => () => { emittedRef.current = null; onChangeRef.current(null) }, [])
-  useEffect(() => {
-    const validUntil = usable.validUntil
-    if (!validUntil) return
-    const delay = Date.parse(validUntil) - Date.now()
-    if (!(delay > 0)) return
-    const timer = globalThis.setTimeout(() => setNow(Date.now()), Math.min(delay + 50, 2_147_483_647))
-    return () => globalThis.clearTimeout(timer)
-  }, [usable.validUntil])
   const [pageChoice, setPageChoice] = useState<{ scope: string; page: number }>({ scope: "", page: 1 })
   const [extraPage, setExtraPage] = useState<{ scope: string; page: number; source: SourceData; rows: ResultRow[]; error: string } | null>(null)
   const [pageRetry, setPageRetry] = useState(0)

@@ -205,6 +205,38 @@ class FirstReleaseChannelHardDisableTest(APITestCase):
         self.assertEqual(response.data['errorCode'], DISABLED_ERROR_CODE)
         self.assertFalse(KookDispatchProbe.objects.exists())
 
+    def test_residual_kook_points_config_cannot_connect_or_challenge(self):
+        from engagement.kook_points import enabled_config, challenge
+        from engagement.models import KookPointsConfig
+        from rest_framework.exceptions import ValidationError
+
+        KookPointsConfig.objects.update_or_create(pk=1, defaults={'enabled': True})
+        self.assertIsNone(enabled_config())
+
+        account = get_or_create_account_for_legacy_user(make_user())
+        with self.assertRaises(ValidationError):
+            challenge(account)
+
+    def test_kook_channel_check_requires_permission_and_blocked_before_external_call(self):
+        KookDispatchConfig.objects.update_or_create(pk=1, defaults={
+            'enabled': False, 'bot_token_ciphertext': encrypt_token('check-token'),
+            'routes': [{'id': 'main', 'name': '规则', 'enabled': True, 'channel_id': '123456',
+                        'game_category_id': None, 'gameplay_id': None, 'platform': '',
+                        'template': '', 'mention_role_ids': []}],
+        })
+        url = '/api/admin/config/kook-dispatch/check/'
+        denied = self.client_with(['order:view']).post(url, {}, format='json')
+        self.assertEqual(denied.status_code, 403)
+
+        allowed_client = self.client_with(['dispatch_config:edit'])
+        with patch('integrations.kook.KookClient.get_channel') as get_channel, \
+                patch('integrations.kook.urlopen') as http:
+            response = allowed_client.post(url, {}, format='json')
+            get_channel.assert_not_called()
+            http.assert_not_called()
+        self.assertEqual(response.status_code, 409, response.data)
+        self.assertEqual(response.data['errorCode'], DISABLED_ERROR_CODE)
+
     @override_settings(FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
     def test_central_switch_can_lift_gate_for_future_paid_release(self):
         self.assertTrue(external_channels_enabled())

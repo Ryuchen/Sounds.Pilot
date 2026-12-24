@@ -33,6 +33,7 @@ class KookGatewayPermissionTests(SimpleTestCase):
             with self.assertRaises(KookAPIError):seed_presence('test-token',['normal'])
 
 
+@override_settings(FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class KookPointsTests(TestCase):
     def setUp(self):
         self.now=timezone.now()
@@ -129,6 +130,7 @@ class KookPointsTests(TestCase):
 
 
 @override_settings(STORE_CERTIFICATE_ENFORCEMENT_ENABLED=True)
+@override_settings(FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class KookCertificateTests(TestCase):
     databases = {'default', 'store_b'}
 
@@ -334,6 +336,7 @@ class KookCertificateTests(TestCase):
 
 
 @skipUnlessDBFeature('has_select_for_update')
+@override_settings(FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class KookConcurrencyTests(TransactionTestCase):
     def setUp(self):
         self.now=timezone.now();self.account=mapped(make_user())

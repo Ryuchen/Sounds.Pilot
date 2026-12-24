@@ -12,6 +12,9 @@ from .services import change_points, config, locked_profile
 
 
 def enabled_config():
+    from common.external_channels import external_channels_enabled
+    if not external_channels_enabled():
+        return None
     return KookPointsConfig.objects.filter(pk=1, enabled=True).first()
 
 

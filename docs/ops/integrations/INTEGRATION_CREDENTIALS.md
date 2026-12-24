@@ -57,7 +57,7 @@
 
 ### 微信充值商户配置
 
-由服务端环境变量 `WECHAT_RECHARGE_CREDENTIALS_FILE` 指向容器内只读的 JSON 文件。两份发布编排（`docker-compose.remote.yml` + `docker-compose.release.yml`、`docker-compose.managed.yml`）已将宿主机凭据目录 `WECHAT_RECHARGE_CREDENTIALS_HOST_DIR` 只读挂载到容器内 `/run/secrets/wechat-recharge`，并向全部后端进程转发 `WECHAT_RECHARGE_CREDENTIALS_FILE`；部署时把 JSON 与 `private_key_file`／`platform_key_files` 指向的 PEM 放在同一宿主机目录，变量填容器内路径（如 `/run/secrets/wechat-recharge/merchants.json`）。未配置时挂载为空目录且变量留空，后端按未配置处理。每个门店 slug 对应一组 `appid`、`mchid`、`serial`、`private_key_file`、`api_v3_key`、`platform_key_files`。`platform_key_files` 按微信支付公钥 ID 或证书序列号映射到容器内 PEM 文件路径。配置 `enabled` 为 `true` 且 `appid` 与当前公众号 H5 登录配置一致时允许预下单。未配置的店沿用线下充值。
+由服务端环境变量 `WECHAT_RECHARGE_CREDENTIALS_FILE` 指向容器内只读的 JSON 文件。两份发布编排（`docker-compose.remote.yml` + `docker-compose.release.yml`、`docker-compose.managed.yml`）已将宿主机凭据目录 `WECHAT_RECHARGE_CREDENTIALS_HOST_DIR` 只读挂载到容器内 `/run/secrets/wechat-recharge`，并向全部后端进程转发 `WECHAT_RECHARGE_CREDENTIALS_FILE`；部署时把 JSON 与 `private_key_file`／`platform_key_files` 指向的 PEM 放在同一宿主机目录，变量填容器内路径（如 `/run/secrets/wechat-recharge/merchants.json`）。未配置时挂载为空目录且变量留空，后端按未配置处理。每个门店 slug 对应一组 `appid`、`mchid`、`serial`、`private_key_file`、`api_v3_key`、`platform_key_files`。`private_key_file` 与 `platform_key_files`（按微信支付公钥 ID 或证书序列号映射）都必须写**容器内绝对路径**（挂载目录下如 `/run/secrets/wechat-recharge/apiclient_key.pem`；写宿主机路径或相对文件名会在容器内找不到文件），且所有 JSON/PEM 放在同一被忽略的宿主机挂载目录内。配置 `enabled` 为 `true` 且 `appid` 与当前公众号 H5 登录配置一致时允许预下单。未配置的店沿用线下充值。
 
 校验约束（`wallet/wechat_recharge_gateway.py`）：`mchid` 须匹配 `[0-9]{6,32}`，`appid` 须匹配 `wx[A-Za-z0-9_-]{1,30}`，同一 `mchid` 不得出现在配置文件中其他门店 slug 的配置项下；可选 `notify_host`（缺省取门店注册域名）须匹配小写 `[a-z0-9.-]+` 且按域名解析归属当前门店。以上任一不符统一报「本店微信收款配置待核对」；未配置文件或本店条目时报「本店微信收款尚未配置」。
 

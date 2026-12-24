@@ -1,6 +1,7 @@
 """首版外部渠道硬禁用：KOOK／企微派单与 KOOK 积分属后续付费能力，首版保持关闭。
 
-集中在此处判定，后续付费版本需要解除时只改 ``FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED``。
+集中在此处判定。开关是 Django 代码设置 ``FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED``（默认 False，
+不接环境变量，运维无法误开）；后续付费版本需显式修改代码设置或用 ``override_settings`` 测试解除。
 """
 from django.conf import settings
 

@@ -64,3 +64,7 @@ services/backend/celerybeat-schedule*
 /.wt-r3/
 /.baseline-wt/
 /.tools/arch-governance/
+
+# 微信充值商户凭据目录（仅保留 .gitkeep 占位，禁止提交商户 JSON 与私钥 PEM）
+deploy/compose/wechat-recharge/*
+!deploy/compose/wechat-recharge/.gitkeep

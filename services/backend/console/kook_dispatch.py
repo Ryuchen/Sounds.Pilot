@@ -166,6 +166,8 @@ class KookChannelCheckView(APIView):
 
     def post(self, request):
         require_edit(request)
+        if not external_channels_enabled():
+            return error_response(409, DISABLED_ERROR_CODE, DISABLED_MESSAGE)
         config, route = selected_route(request)
         try:
             result = KookClient(token=config.token).get_channel(route['channel_id'], guild_id=route.get('guild_id', ''))

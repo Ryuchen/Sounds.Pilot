@@ -18,6 +18,7 @@ from orders.tests.factories import make_provider, make_user
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
+    FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True,
     CHANNEL_LAYERS={'default':{'BACKEND':'channels.layers.InMemoryChannelLayer'}})
 class KookBindingLiveTest(TransactionTestCase):
     @skipUnless(os.environ.get('PILOT_KOOK_POINTS_FORMAL') == '1',

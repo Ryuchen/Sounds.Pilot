@@ -8,7 +8,9 @@ from identifiers.services import prime_entity_numbers
 
 from club_accounts.models import LegacyAccountMap
 from orders.direct_payment_models import DirectPaymentIntent
-from orders.models import OrderProvider, OrderRefund, refund_summary_prefetch_queryset
+from orders.models import (NegotiationExecution, Order, OrderOrdinaryRefundAddonSettlementEvidence,
+                           OrderPlatformSubsidyShare, OrderProvider, OrderRefund, OrderSegmentPersonSettlement,
+                           OrderSegmentSettlementManifest, refund_summary_prefetch_queryset)
 from .models import ProviderReport, Transaction
 from .money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 
@@ -86,7 +88,6 @@ def prepare_order_settlement_display(orders, *, points_prepared=False, order_lis
             prepare_transfer_display(chunk)
         subsidies = defaultdict(dict)
         if getattr(settings, 'VIP_SAFE_BOX_SUBSIDY_ENABLED', False):
-            from orders.models import OrderPlatformSubsidyShare
             for item in OrderPlatformSubsidyShare.objects.filter(subsidy__order_id__in=[order.pk for order in chunk]).select_related('subsidy', 'expense_transaction__wallet__user', 'income_transaction'):
                 subsidies[item.subsidy.order_id][item.assignment_id] = item
         direct_ids = {order.pk for order in chunk if order._state.fields_cache.get('direct_payment') is not None}
@@ -117,7 +118,6 @@ def prepare_order_settlement_display(orders, *, points_prepared=False, order_lis
                 prepare_transfer_display([order for order in chunk if order.pk in refunded_ids])
             # 只复用本次查询明确排除的结果。有记录时仍需逐单核验。
             from orders.legacy_negotiation_wallet import cutover_refund_filter
-            from orders.models import NegotiationExecution
             precise_hit_ids = set(NegotiationExecution.objects.filter(
                 refund__order_id__in=refunded_ids, proposal__precise_basis__isnull=False
             ).values_list('refund__order_id', flat=True))
@@ -171,7 +171,6 @@ def prepare_order_settlement_display(orders, *, points_prepared=False, order_lis
             if expected_account_users:
                 legacy_accounts = dict(LegacyAccountMap.objects.filter(legacy_user_id__in=expected_account_users)
                                        .values_list('legacy_user_id', 'account_id'))
-        from orders.models import OrderSegmentSettlementManifest
         matured_ids = [order.pk for order in chunk if order.settled_at and
                        (order.pk in eligible_ids or order.pk in refunded_ids)]
         precise_manifests = {row.order_id: row for row in OrderSegmentSettlementManifest.objects.filter(
@@ -338,7 +337,6 @@ def _precise_direct_subsidy(order):
     if hasattr(order, '_display_subsidies'):
         rows = order._display_subsidies.values()
     else:
-        from orders.models import OrderPlatformSubsidyShare
         rows = OrderPlatformSubsidyShare.objects.filter(subsidy__order=order).select_related(
             'assignment', 'subsidy', 'income_transaction__wallet', 'expense_transaction__wallet__user', 'precise_entitlement',
         )
@@ -365,7 +363,6 @@ def precise_order_income(order):
                 'provider_income': sum(seat.expected_income for seat in dual.seats.values()) if known else None,
                 'shop_income': dual.shop_income if known else None}
 
-    from orders.models import OrderSegmentSettlementManifest
     from orders.segment_wallet_cutover import POINTS_ADDON_CUTOVER
 
     refund = order.payment_status == order.PaymentStatus.PARTIALLY_REFUNDED
@@ -521,7 +518,6 @@ def precise_report_income(report, *, include_addons=True):
 
 def precise_provider_income(order, account_id, user_id, *, report=None, include_addons=True):
     if _display_native_transfer(order):
-        from orders.models import OrderSegmentPersonSettlement
         from orders.segment_settlement import verified_person_credit
         amount = None
         if report is None and LegacyAccountMap.objects.filter(account_id=account_id, legacy_user_id=user_id).exists():
@@ -784,7 +780,6 @@ def _report_settlement_status(read):
                 return REVIEW
             return SETTLED if report.status == report.Status.APPROVED and precise['posted_at'] else WAITING
         from django.conf import settings
-        from orders.models import OrderOrdinaryRefundAddonSettlementEvidence
         if (getattr(settings, 'ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING', False)
                 and OrderOrdinaryRefundAddonSettlementEvidence.objects.filter(settlement__order_id=report.order_id).exists()):
             from orders.negotiation_settlement import report_settlement_snapshot

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { api, message, requestId, useViewGuard } from "@/lib/provider"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { PrivateAudio, storeStorageKey, useSession } from "@pilot/shared"
 
 type Recording = { id: number; title: string; duration_ms: number; audio_url: string; available: boolean }
@@ -19,8 +19,8 @@ function readPending(prefix: string): string | null {
   } catch { return null }
 }
 
-export function VoicePicker({ value, onChange, onBusyChange }: {
-  value: number | null; onChange: (id: number | null) => void; onBusyChange: (busy: boolean) => void
+export function VoicePicker({ value, onChange, onBusyChange, disabled = false }: {
+  value: number | null; onChange: (id: number | null) => void; onBusyChange: (busy: boolean) => void; disabled?: boolean
 }) {
   const session = useSession("provider")
   const guardView = useViewGuard()
@@ -91,7 +91,7 @@ export function VoicePicker({ value, onChange, onBusyChange }: {
     setRows(old => old.some(row => row.id === result.id) ? old : [result, ...old])
   }
   async function resolve() {
-    if (!pending) return
+    if (!pending || disabled) return
     const current = guardView()
     setLoading(true); setError("")
     try {
@@ -104,6 +104,7 @@ export function VoicePicker({ value, onChange, onBusyChange }: {
     finally { if (current()) setLoading(false) }
   }
   async function upload(file: File) {
+    if (disabled) return
     const current = guardView()
     const id = pending || requestId("voice")
     try { localStorage.setItem(pendingPrefix + id, "1") } catch {
@@ -130,20 +131,21 @@ export function VoicePicker({ value, onChange, onBusyChange }: {
     finally { if (current()) setLoading(false) }
   }
   const chosen = rows.find(row => row.id === selected)
+  const locked = loading || disabled
   return <div className="space-y-2 rounded-md border p-3">
     <label className="block text-sm font-medium" htmlFor="audition-recording">选择本人试音录音</label>
     <select id="audition-recording" className="h-10 w-full rounded-md border bg-background px-2 text-sm" value={selected ?? ""}
-      disabled={loading} onChange={event => changeSelection(event.target.value ? Number(event.target.value) : null)}>
+      disabled={locked} onChange={event => changeSelection(event.target.value ? Number(event.target.value) : null)}>
       <option value="">请选择录音</option>
       {rows.map(row => <option key={row.id} value={row.id} disabled={!row.available}>{row.title} · {Math.ceil(row.duration_ms / 1000)} 秒{!row.available ? " · 暂不可用" : ""}</option>)}
     </select>
     {chosen?.available && <PrivateAudio role="provider" className="w-full" src={chosen.audio_url} label="试听本人录音" />}
     {chosen && !chosen.available && <p role="alert" className="text-sm text-destructive">录音暂不可用，请选择其他录音或重新上传。</p>}
-    {more && <Button type="button" variant="outline" disabled={loading} onClick={() => void load(page + 1)}>加载更多录音</Button>}
+    {more && <Button type="button" variant="outline" disabled={locked} onClick={() => void load(page + 1)}>加载更多录音</Button>}
     {pending && <div className="space-y-2"><p className="text-sm">上次上传结果待核对。</p>
-      <Button type="button" variant="outline" disabled={loading} onClick={() => void resolve()}>核对上传结果</Button></div>}
+      <Button type="button" variant="outline" disabled={locked} onClick={() => void resolve()}>核对上传结果</Button></div>}
     <label className="block text-sm">上传新录音
-      <input className="mt-1 block w-full text-sm" type="file" accept=".mp3,.m4a,.wav,.ogg,.opus,audio/*" disabled={loading}
+      <input className="mt-1 block w-full text-sm" type="file" accept=".mp3,.m4a,.wav,.ogg,.opus,audio/*" disabled={locked}
         onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void upload(file) }} />
     </label>
     <p className="text-xs text-muted-foreground">上传成功后保存到本人录音库，可再次使用。</p>

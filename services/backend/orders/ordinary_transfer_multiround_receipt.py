@@ -292,8 +292,7 @@ def _verify(run, witness_receipt_id):
         compensation_units=paid['COMPENSATION'], returned_prepaid_units=returned['PREPAID'],
         returned_gift_units=returned['GIFT'], returned_compensation_units=returned['COMPENSATION'],
         provider_income_units=sum(retained.values()) + sum(deductions.values()), pending_deduction_units=0,
-        provider_external_units=external, inviter_rate=order.inviter_commission_rate_snapshot
-            if order.inviter_id or order.inviter_account_id else 0, allocated_units=run.allocated_before)
+        provider_external_units=external, order=order, allocated_units=run.allocated_before)
     from .addon_funding_history import combined_at
     from .refunded_addon_funding import combine_refunded_history
     addons = list(OrderAddonPayment.objects.filter(intent__order=order, buyer_transaction__created_at__lt=run.created_at))

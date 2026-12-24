@@ -4,10 +4,7 @@ from dataclasses import asdict
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
-from common.canonical_json import digest
-from .models import OrderAddonFundingRelease, OrderAddonFundingReleaseRun
-from .points_checkout_test import require_isolated_checkout
-from .points_funding_allocation import PointsFundingAllocationError, plan_release
+from .points_checkout import require_isolated_checkout
 from .points_funding_plan import PointsFundingPlanError
 
 
@@ -50,12 +47,6 @@ def _facts(run, allocated):
             'combined': asdict(result.combined), 'addon_history': list(result.addon_history)}
 
 
-def _digest(run, facts):
-    data = [run.handover_id, run.created_at.isoformat(), run.allocation_snapshot,
-            run.required_amount, run.allocated_before, run.released_amount, facts]
-    return digest(data)
-
-
 def verify_zero_handover_run(run):
     require_isolated_checkout()
     if not transaction.get_connection().in_atomic_block or not run.handover_id:
@@ -64,7 +55,7 @@ def verify_zero_handover_run(run):
         facts = _facts(run, run.allocated_before)
     except PointsFundingPlanError as exc:
         raise ValidationError('加购交接后的整单资金凭证异常') from exc
-    if (run.ordinary_refund_snapshot != facts or run.ordinary_refund_hash != _digest(run, facts)
+    if (run.ordinary_refund_snapshot != facts or run.ordinary_refund_hash != run.ordinary_digest(run.handover_id, facts)
             or facts['combined']['required_units'] != run.required_amount):
         raise ValidationError('加购交接补资快照异常')
     return run
@@ -76,36 +67,7 @@ def record_locked(order, handover):
     if not transaction.get_connection().in_atomic_block or handover.payment.intent.order_id != order.pk:
         raise ValidationError('加购交接补资须在门店事务内处理')
     from .points_funding_evidence import verified_order_allocations_locked
-    from .addon_funding_release import addon_release_totals, verify_run
-    from .ordinary_refunded_addon_funding import plan_locked
-    allocations = verified_order_allocations_locked(order)
-    previous = addon_release_totals(allocations)
-    snapshot = [[row.pk, row.amount, previous[row.pk], []] for row in allocations]
-    normalized = [[row[0], row[1], row[2]] for row in snapshot]
-    before = sum(row[1] - row[2] for row in normalized)
-    try:
-        # Other add-ons may still be awaiting their own confirmations. Their
-        # last agreed shares remain the liability for this release; normal
-        # settlement continues to require every affected item to be resolved.
-        plan = plan_locked(order.pk, _allow_unconfirmed_addons=True)
-        if plan.allocated != before:
-            raise ValidationError('加购交接补资分配已变化')
-        parts = plan_release(allocations=normalized, amount=plan.releasable)
-    except (PointsFundingPlanError, PointsFundingAllocationError) as exc:
-        raise ValidationError('加购交接补资计算待核对') from exc
-    if not plan.releasable:
-        return None
-    run = OrderAddonFundingReleaseRun.objects.create(handover=handover, required_amount=plan.required,
-        allocated_before=before, released_amount=plan.releasable, allocation_snapshot=snapshot)
-    try:
-        facts = _facts(run, before)
-    except PointsFundingPlanError as exc:
-        raise ValidationError('加购交接补资依据待核对') from exc
-    if facts['combined']['required_units'] != plan.required:
-        raise ValidationError('加购交接补资计算已变化')
-    run.ordinary_refund_snapshot = facts
-    run.ordinary_refund_hash = _digest(run, facts)
-    run.save(update_fields=['ordinary_refund_snapshot', 'ordinary_refund_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
-    return verify_run(run)
+    from .addon_funding_release import verify_run
+    from .ordinary_refunded_addon_release import record_combined_release
+    run = record_combined_release(order, verified_order_allocations_locked(order), handover=handover)
+    return verify_run(run) if run else None

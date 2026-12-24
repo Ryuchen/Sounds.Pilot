@@ -13,8 +13,8 @@ import {
   UsersRound,
 } from "lucide-react"
 import { Link } from "react-router"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import { DetailGrid, Notice, Panel, Status } from "@/components/provider-ui"
 import { date, money } from "@/lib/provider"
 import {
@@ -22,6 +22,8 @@ import {
   formatApplicationMembers,
   getApplicationStatusLabel,
   getOrderDepartureNotice,
+  getOrderReportRecordDestination,
+  getOrderVisibleNumber,
   isGameAccountVisible,
   isOrderReportRelevant,
 } from "./order-helpers"
@@ -56,6 +58,8 @@ export function ProviderOrderCard({
   const business = orderBusinessDetails(order, "provider", userId)
   const gameVisible = isGameAccountVisible(order, userId)
   const departureNotice = getOrderDepartureNotice(order)
+  const reportRecordDestination = getOrderReportRecordDestination(order, userId)
+  const visibleOrderNumber = getOrderVisibleNumber(order)
   const pendingApplications = (order.my_applications || []).filter(
     (row) => row.status === "PENDING",
   )
@@ -65,9 +69,9 @@ export function ProviderOrderCard({
       <div className="flex items-center justify-between gap-3">
         <span
           className="min-w-0 truncate font-mono text-xs text-muted-foreground"
-          title={order.entity_no || order.order_no}
+          title={visibleOrderNumber}
         >
-          {order.entity_no || order.order_no}
+          {visibleOrderNumber}
         </span>
         <Status value={order.status} label={orderLifecycle(order).status} />
       </div>
@@ -76,7 +80,7 @@ export function ProviderOrderCard({
         type="button"
         className="provider-order-detail-trigger mt-4 flex w-full items-start justify-between gap-4 rounded-[8px] text-left hover:bg-accent/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:bg-accent/30"
         onClick={() => onSelectDetail(order.id)}
-        aria-label={`查看订单 ${order.order_no} 详情`}
+        aria-label={`查看订单 ${visibleOrderNumber} 详情`}
       >
         <span className="min-w-0">
           {(order.service?.game_category_name ||
@@ -233,7 +237,7 @@ export function ProviderOrderCard({
           variant="outline"
           className="provider-order-detail-footer rounded-[6px]"
           onClick={() => onSelectDetail(order.id)}
-          aria-label={`订单详情 ${order.order_no}`}
+          aria-label={`订单详情 ${visibleOrderNumber}`}
         >
           订单详情
           <ChevronRight className="size-4" />
@@ -244,6 +248,11 @@ export function ProviderOrderCard({
         {order.report_entry?.available && (
           <Button className="h-11" variant="outline" asChild>
             <Link to={providerReportDestination(order)}>查看/创建报单</Link>
+          </Button>
+        )}
+        {reportRecordDestination && (
+          <Button className="h-11" variant="outline" asChild>
+            <Link to={reportRecordDestination}>查看报单记录</Link>
           </Button>
         )}
         {order.status === "COMPLETED" && (

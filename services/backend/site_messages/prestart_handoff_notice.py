@@ -1,7 +1,7 @@
 """Store-local notices for actual staff pre-service reassignment."""
 from django.conf import settings
 
-from .delivery import DeliveryDecision, account_matches_cycle, deliver_intent, record_intent, require_atomic
+from .delivery import DeliveryDecision, account_matches_cycle, deliver_order_event, record_intent, require_atomic
 
 
 def enabled():
@@ -34,19 +34,8 @@ def record_all(order, status_log, handoffs):
 
 
 def deliver(intent_id):
-    from club_accounts.models import ClubAccount
     from orders.models import Order, OrderPrestartHandoff, OrderStatusLog
     from .models import PrestartHandoffNotice
-
-    def lock_targets(initial):
-        account = ClubAccount.objects.select_for_update().filter(pk=initial['account_id']).first()
-        order_id = OrderStatusLog.objects.filter(pk=initial['status_log_id']).values_list('order_id', flat=True).first()
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        log = OrderStatusLog.objects.select_for_update().filter(
-            pk=initial['status_log_id'], order=order).first() if order else None
-        intent = PrestartHandoffNotice.objects.select_for_update().filter(
-            pk=intent_id, account_id=initial['account_id'], status_log_id=initial['status_log_id']).first()
-        return intent, (account, order, log)
 
     def evaluate(intent, ctx):
         account, order, log = ctx
@@ -89,10 +78,4 @@ def deliver(intent_id):
             related_order_id=order.pk,
         )
 
-    deliver_intent(
-        intent_id,
-        model=PrestartHandoffNotice,
-        initial_fields=('account_id', 'status_log_id'),
-        lock_targets=lock_targets,
-        evaluate=evaluate,
-    )
+    deliver_order_event(intent_id, PrestartHandoffNotice, 'status_log', evaluate)

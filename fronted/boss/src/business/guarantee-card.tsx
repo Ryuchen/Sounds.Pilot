@@ -7,8 +7,8 @@ import {
 import { api as guaranteeApi } from "./api"
 import { useEffect, useState } from "react"
 import { AlertCircle, RefreshCw, ShieldCheck } from "lucide-react"
-import { Badge } from "../components/ui/badge"
-import { Button } from "../components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import { Skeleton } from "@pilot/shared/ui"
 import {
   completeStoreGuaranteeLoad,

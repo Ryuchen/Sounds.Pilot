@@ -26,9 +26,22 @@ import { Textarea } from "@/components/ui/textarea"
 import { reportPayoutDisplay, reportSettlementLabel } from "@/lib/reports"
 import { displayCoin } from "./FinancialShared"
 
-export function ReportSettlement({ row }: { row: Row }) {
+export function ReportSettlement({
+  row,
+  inline = false,
+}: {
+  row: Row
+  inline?: boolean
+}) {
   const label = reportSettlementLabel(row)
   const tone = label.includes("退款") ? "muted" : label.startsWith("已") ? "success" : "warning"
+  if (inline) {
+    return (
+      <small className="fin-reports-settlement" data-tone={tone}>
+        {label}
+      </small>
+    )
+  }
   return <Status label={label} tone={tone} />
 }
 
@@ -51,7 +64,7 @@ export function ReportDetailDialog({
         if (!value) onClose()
       }}
     >
-      <DialogContent className="max-h-[94dvh] overflow-y-auto sm:max-w-[1120px]">
+      <DialogContent className="fin-dialog max-h-[94dvh] overflow-y-auto sm:max-w-[1120px]">
         <DialogHeader>
           <DialogTitle>报单凭证 #{detail}</DialogTitle>
           <DialogDescription>
@@ -71,7 +84,13 @@ export function ReportDetailDialog({
               <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.4fr)_340px]">
                 <FormSection title="报单与归属">
                   <Details
-                    data={current.data}
+                    data={{
+                      ...current.data,
+                      order_no:
+                        current.data.order_entity_no ||
+                        current.data.order_no ||
+                        "独立报单",
+                    }}
                     fields={[
                       ["provider_name", "陪玩"],
                       ["provider_no", "陪玩编号"],
@@ -165,6 +184,7 @@ export function ReportActionDialog({
   const [unknown, setUnknown] = useState(false)
   return (
     <MutationDialog
+      contentClassName="fin-dialog sm:max-w-2xl"
       title={action.kind === "approve" ? "通过报单审核" : "驳回报单"}
       submitVariant={action.kind === "reject" ? "destructive" : "default"}
       description={`报单 #${action.row.id} · ${action.row.provider_name} · ${action.row.provider_no} · ${action.row.order_entity_no || action.row.order_no || "独立报单"}。`}

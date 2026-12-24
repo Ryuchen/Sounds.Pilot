@@ -541,7 +541,7 @@ def verify_purchase(order, intent, wallet, *, lock):
     plan = OrderPreciseSettlement.objects.select_related('payment__wallet').filter(order=order).first()
     if not plan:
         raise ValidationError('加购缺少原百分位主单分账')
-    fee, funding = _commission_plan(intent, 0)
+    fee, funding, covered = _commission_plan(intent, 0, wallet=wallet)
     discount_funded = recorded(order)
     already_funded = any(has_funding_terms(row) for row in existing)
     had_refunds = order.addon_refunds.exists()
@@ -557,7 +557,7 @@ def verify_purchase(order, intent, wallet, *, lock):
     terms = None
     try:
         if funding.additional_store_funding_units and supported_at_checkout(funding.additional_store_funding_units):
-            terms = funding_quote(order, intent, plan)
+            terms = funding_quote(order, intent, plan, covered=_hundredths(covered))
         group_funding = bool(terms or already_funded)
         if existing:
             same_segment = all((row.intent.segment_id, row.intent.provider_id) == (intent.segment_id, intent.provider_id)
@@ -1117,9 +1117,10 @@ def _payment_amounts(order, plan, payment, *, group_funded=False, mixed_refund_c
         except ValidationError as exc:
             raise SettlementError(str(exc)) from exc
         if mixed:
-            # The full refund is borne by this seat. Restored gifts and compensation free the same amount of principal.
-            original_shop += sum(entry['amount_raw'] for refund in refunds for entry in refund.proposal.source_plan
-                                 if entry['kind'] in ('GIFT', 'COMPENSATION'))
+            from .compensation import returned_addon_collection
+            original_shop += sum(sum(entry['amount_raw'] for entry in refund.proposal.source_plan
+                                     if entry['kind'] in ('GIFT', 'COMPENSATION'))
+                                 - returned_addon_collection(payment, refund.proposal.source_plan) for refund in refunds)
         return AddonAmounts(payment, original_provider - deduction, original_shop, 0)
     if not refunds and not group_funded:
         return AddonAmounts(payment, original_provider, original_shop, 0)
@@ -1163,7 +1164,10 @@ def _payment_amounts(order, plan, payment, *, group_funded=False, mixed_refund_c
                            if entry['kind'] == 'PREPAID')
         else:
             returned = sum(refunded for _, refunded in sources)
-        shop = sum(paid for paid, _ in sources) - returned + backing - provider
+        from .compensation import collected, returned_addon_collection
+        covered = collected(order, _hundredths(payment.intent.compensation), payment=payment, units=COIN_HUNDREDTHS)
+        covered -= sum(returned_addon_collection(payment, r.proposal.source_plan) for r in refunds)
+        shop = sum(paid for paid, _ in sources) - returned + covered + backing - provider
     if provider < 0 or (shop < 0 and not group_funded):
         raise SettlementError('百分位加购退款后的本金分账待核对')
     return AddonAmounts(payment, provider, max(shop, 0), main_deduction, zero_main, max(-shop, 0))
@@ -1310,11 +1314,11 @@ def post_addon(order, plan, addon, report, trace_id, *, share, settled_at, multi
         remark=_income_remark(order, addon.payment, Transaction.TxType.INCOME, multiple=multiple),
         event='order.settle.addon.provider', trace_id=trace_id,
         user_id=share.provider_id, account_id=share.provider_account_id, coin_units_per_coin=COIN_HUNDREDTHS,
-        log_after_commit=True, posting_clock=posting_clock)
+        posting_clock=posting_clock)
     shop = _credit_wallet(order=order, amount=addon.shop, tx_type=Transaction.TxType.SHOP_INCOME,
         remark=_income_remark(order, addon.payment, Transaction.TxType.SHOP_INCOME, multiple=multiple),
         event='order.settle.addon.shop', trace_id=trace_id,
-        platform=True, coin_units_per_coin=COIN_HUNDREDTHS, log_after_commit=True, posting_clock=posting_clock)
+        platform=True, coin_units_per_coin=COIN_HUNDREDTHS, posting_clock=posting_clock)
     row = OrderAddonSettlement.objects.create(payment=addon.payment, segment_id=addon.payment.intent.segment_id,
         precise_settlement=plan, report=report, amount=addon.provider, income_transaction=income,
         shop_income_transaction=shop, settled_at=settled_at)

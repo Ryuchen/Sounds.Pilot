@@ -6,8 +6,6 @@ the order and receipt locks.
 """
 from contextlib import nullcontext
 from dataclasses import dataclass
-import json
-from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -19,12 +17,12 @@ from rest_framework.exceptions import ValidationError
 from stores.context import current_database, current_store
 from stores.db import connection, transaction
 from common.canonical_json import digest
-from .models import (OrderOriginalShareTransfer, OrderPointsFundingAction, OrderPointsFundingAllocation,
+from .models import (OrderOriginalShareTransfer, OrderPointsFundingAllocation,
                      OrderPointsFundingRelease, OrderPointsTransferFundingRelease, OrderPointsTransferFundingRevision)
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_funding_allocation import PointsFundingAllocationError, plan_rebalance
 from .points_funding_plan import PointsFundingPlanError
-from .points_transfer_history import plan_historic_points_transfer
+from .points_transfer_history import transfer_prefixes_locked
 
 
 @dataclass(frozen=True)
@@ -72,31 +70,24 @@ def _digest(order_id, revision):
     return digest(payload)
 
 
+def transfer_allocations(order, *, lock):
+    from .points_funding_release import _paged
+    query = OrderPointsFundingAllocation.objects.filter(
+        Q(redemption__order=order) | Q(service_order=order)).select_related('receipt', 'redemption', 'platform_action')
+    return list(_paged(query.select_for_update() if lock else query))
+
+
 def _verify_allocation(order, allocation, *, verified_receipts=None):
     """Reconcile each allocation with its own platform and tenant actions."""
-    from stores.models import PlatformPointsFundingOperation
-    from stores.platform_pass_repayment import RepaymentError, _claimed_receipt, _sha
+    from stores.platform_pass_repayment import RepaymentError, _claimed_receipt
     from stores.platform_points_funding import _verified_receipt
-    key = allocation.request_key
+    from .points_funding_evidence import InvalidAllocationKey, legacy_allocation_records
     try:
-        if not key.startswith('points:') or len(key) != 39:
-            raise ValueError('invalid operation key')
-        operation_id = UUID(hex=key[7:])
-    except (ValueError, TypeError, AttributeError):
+        operation, _ = legacy_allocation_records(allocation, order.pk, action=getattr(allocation, 'platform_action', None))
+    except InvalidAllocationKey:
         raise PointsFundingPlanError('转单补资原分配编号异常') from None
-    operation = (PlatformPointsFundingOperation.objects.using('default').select_related('claim')
-                 .filter(pk=operation_id, claim__store__slug=current_store().slug).first())
-    action = OrderPointsFundingAction.objects.filter(request_key=key).first()
-    expected = {'receipt_id': allocation.receipt_id, 'allocation_id': allocation.pk,
-                'order_id': order.pk, 'amount': allocation.amount}
-    if (not operation or not operation.completed_at or operation.rejected_at or operation.voided_at
-            or operation.tenant_action_id is None or not action or operation.tenant_action_id != action.pk
-            or action.allocation_id != allocation.pk or action.actor != str(operation.actor_id)
-            or allocation.allocated_by != str(operation.actor_id) or action.result != expected
-            or not allocation.redemption_id or allocation.service_order_id is not None
-            or allocation.redemption.order_id != order.pk or operation.claim.tenant_receipt_id != allocation.receipt_id
-            or operation.payload_digest != _sha(json.dumps([str(operation.claim_id), order.pk, allocation.amount],
-                                                           separators=(',', ':')))):
+    if (not operation or not allocation.redemption_id or allocation.service_order_id is not None
+            or allocation.redemption.order_id != order.pk):
         raise PointsFundingPlanError('转单补资原分配凭证异常')
     receipt, usage = (verified_receipts or {}).get(allocation.receipt_id, (allocation.receipt, None))
     try:
@@ -132,7 +123,7 @@ def verify_revisions_locked(order, *, allow_missing_last=False, locked_receipt_i
         if locked_receipt_ids is None or getattr(settings, 'RECEIPT_USAGE_LEDGER_ENABLED', False) is not True:
             return _verify_revisions_locked(order, allow_missing_last=allow_missing_last)
         from .points_addon_receipt_usage import reuse_history_locked
-        with reuse_history_locked(order, locked_receipt_ids):
+        with reuse_history_locked(order, locked_receipt_ids, replay_releases=True):
             return _verify_revisions_locked(order, allow_missing_last=allow_missing_last,
                                             locked_receipt_ids=locked_receipt_ids)
 
@@ -144,8 +135,7 @@ def _verify_revisions_locked(order, *, allow_missing_last, locked_receipt_ids=No
     events = list(_paged(OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order)))
     from .points_transfer_refund_access import _verify_prestart_history
     _verify_prestart_history(order, events)
-    owner = Q(redemption__order=order) | Q(service_order=order)
-    allocations = list(_paged(OrderPointsFundingAllocation.objects.filter(owner).select_related('receipt', 'redemption')))
+    allocations = transfer_allocations(order, lock=False)
     if OrderPointsFundingRelease.objects.filter(Q(allocation__redemption__order=order)
                                                   | Q(allocation__service_order=order)).exists():
         raise PointsFundingPlanError('转单补资历史涉及退款，须先核对')
@@ -169,6 +159,7 @@ def _verify_revisions_locked(order, *, allow_missing_last, locked_receipt_ids=No
             groups.append([event])
     used_revisions, released_before, previous = set(), {}, 0
     pending = None
+    histories = None
     for index, group in enumerate(groups):
         end = group[-1]
         _check_multiple_addon_scope(order, group)
@@ -179,8 +170,10 @@ def _verify_revisions_locked(order, *, allow_missing_last, locked_receipt_ids=No
         if present or has_prior_addon_refund:
             if any(completed_at[item.pk] > end.created_at for item in present):
                 raise PointsFundingPlanError('转单前平台分配尚未完成')
-            before = plan_historic_points_transfer(order.pk, through_transfer_id=previous, allow_recorded=True)
-            after = plan_historic_points_transfer(order.pk, through_transfer_id=end.pk, allow_recorded=True)
+            if histories is None:
+                boundaries = [previous, *(batch[-1].pk for batch in groups[index:])]
+                histories = transfer_prefixes_locked(order.pk, boundaries, allow_recorded=True)
+            before, after = histories[previous], histories[end.pk]
             from .addon_funding_history import combined_at
             before_funding = combined_at(order, before.funding, end.created_at, segment_shares=before.segment_shares)
             after_funding = combined_at(order, after.funding, end.created_at, segment_shares=after.segment_shares)
@@ -255,15 +248,9 @@ def record_latest_revision_locked(order):
     if versioned:
         from types import SimpleNamespace
         from .points_transfer_receipt_usage import facts
-        from users.receipt_usage_sources import record_transfer_revision_release_locked, verify_allocations_locked
+        from users.receipt_usage_sources import record_transfer_revision_release_locked, record_release_usage_locked
         facts(SimpleNamespace(revision=revision, allocation=versioned[0], pk=0, amount=0))
-        touched = set()
-        for row in revision.releases.select_related('allocation__receipt', 'allocation__redemption', 'revision__order')\
-                .order_by('allocation__receipt_id', 'pk'):
-            if row.allocation.receipt.usage_version is not None:
-                record_transfer_revision_release_locked(row)
-                touched.add(row.allocation.receipt_id)
-        for receipt_id in sorted(touched):
-            verify_allocations_locked(receipt_id)
+        record_release_usage_locked(revision.releases, record_transfer_revision_release_locked,
+            'allocation__redemption', 'revision__order', versioned_only=True)
     verify_revisions_locked(order)
     return revision

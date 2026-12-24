@@ -1,5 +1,5 @@
 """Recruitment eligibility for new business in a provider's current cycle."""
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 
 from stores.context import current_database
 
@@ -102,4 +102,97 @@ def roster_recruitment_errors(accounts):
     for account_id, cycle in _current_admissions(missing).values_list('account_id', 'business_cycle'):
         if missing[account_id] == cycle:
             errors[account_id] = MISSING_CURRENT_ADMISSION
+    return errors
+
+
+_ROSTER_ANNOTATIONS = (
+    'roster_recruitment_application_id',
+    'roster_recruitment_application_account_id',
+    'roster_recruitment_application_status',
+    'roster_recruitment_rule_id',
+    'roster_admission_account_id',
+    'roster_admission_business_cycle',
+    'roster_assessment_application_id',
+    'roster_assessment_position_rule_id',
+    'roster_current_admission',
+)
+
+
+def _roster_annotations():
+    # Same store-local reads as _applications(), folded into the profile query;
+    # one-to-one links keep one row per profile and never touch identity material.
+    registration = 'account__provider_registration'
+    admission = f'{registration}__recruitment_admission'
+    assessment = f'{admission}__assessment_result'
+    return {
+        'roster_recruitment_application_id': F(f'{registration}__id'),
+        'roster_recruitment_application_account_id': F(f'{registration}__account_id'),
+        'roster_recruitment_application_status': F(f'{registration}__status'),
+        'roster_recruitment_rule_id': F(f'{registration}__recruitment_rule_id'),
+        'roster_admission_account_id': F(f'{admission}__account_id'),
+        'roster_admission_business_cycle': F(f'{admission}__business_cycle'),
+        'roster_assessment_application_id': F(f'{assessment}__application_id'),
+        'roster_assessment_position_rule_id': F(f'{assessment}__position_rule_id'),
+        # Strict current-cycle admission, matching _current_admissions per profile.
+        'roster_current_admission': Exists(RecruitmentAdmission.objects.filter(
+            account_id=OuterRef('account_id'), business_cycle=F('account__business_cycle'))),
+    }
+
+
+def annotate_roster_recruitment(profiles):
+    """Annotate a profile queryset with the roster eligibility facts it already reads."""
+    return profiles.annotate(**_roster_annotations())
+
+
+def _annotated_application(profile):
+    application_id = profile.roster_recruitment_application_id
+    rule_id = profile.roster_recruitment_rule_id
+    if application_id is None or rule_id is None:
+        # _applications() only admits registrations that carry a recruitment rule.
+        return None
+    return {
+        'id': application_id,
+        'account_id': profile.roster_recruitment_application_account_id,
+        'status': profile.roster_recruitment_application_status,
+        'recruitment_rule_id': rule_id,
+        'recruitment_admission__account_id': profile.roster_admission_account_id,
+        'recruitment_admission__business_cycle': profile.roster_admission_business_cycle,
+        'recruitment_admission__assessment_result__application_id': profile.roster_assessment_application_id,
+        'recruitment_admission__assessment_result__position_rule_id': profile.roster_assessment_position_rule_id,
+    }
+
+
+def annotated_roster_recruitment_errors(profiles):
+    """Roster errors for profiles annotated by annotate_roster_recruitment().
+
+    Verification happens once, within this request's own query: no caching and
+    no writes. Unannotated rows or accounts from another store are never waved
+    through; they fall back to the original batch checker.
+    """
+    database = current_database()
+    errors, pending, missing, unchecked = {}, {}, {}, []
+    for profile in profiles:
+        account = profile.account
+        if account is None or account._state.db != database or not all(
+                hasattr(profile, name) for name in _ROSTER_ANNOTATIONS):
+            unchecked.append(account)
+            continue
+        application = _annotated_application(profile)
+        error = _acceptance_error(account, application)
+        errors[account.pk] = error
+        if error:
+            pending[account.pk] = account.business_cycle
+        elif application is None and profile.roster_current_admission:
+            missing[account.pk] = account.business_cycle
+    if unchecked:
+        errors.update(roster_recruitment_errors([account for account in unchecked if account is not None]))
+        errors.update({None: MISSING_CURRENT_ADMISSION} if any(a is None for a in unchecked) else {})
+    if pending:
+        for account_id, cycle in current_readmission_evidence(pending).values_list('account_id', 'business_cycle'):
+            if pending[account_id] == cycle:
+                errors[account_id] = ''
+    # Applied after the re-admission rescue, as before: a recorded admission
+    # still blocks when the application link itself is missing.
+    for account_id in missing:
+        errors[account_id] = MISSING_CURRENT_ADMISSION
     return errors

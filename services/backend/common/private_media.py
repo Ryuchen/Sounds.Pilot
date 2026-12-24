@@ -115,13 +115,17 @@ def _signed_url(request, grant):
     return request.build_absolute_uri(url) if hasattr(request, 'build_absolute_uri') else url
 
 
+def _reread_account(request, account_pk):
+    """票据重核与批量签发共用的账号重读：正式会话取 claims，其余按原 pk 重读。"""
+    if isinstance(getattr(request, 'successful_authenticator', None), ClubAccountAuthentication):
+        return account_for_claims(request.auth)
+    return ClubAccount.objects.filter(pk=account_pk).first()
+
+
 def _recheck_application_voice(request, obj, grant):
     """Recheck the original reader and verified recording after file I/O."""
     try:
-        if isinstance(getattr(request, 'successful_authenticator', None), ClubAccountAuthentication):
-            account = account_for_claims(request.auth)
-        else:
-            account = ClubAccount.objects.filter(pk=grant['account']).first()
+        account = _reread_account(request, grant['account'])
         if not _ticket_matches_account(grant, account):
             return False
         current = type(obj).objects.filter(pk=obj.pk, owner_id=obj.owner_id, audio=obj.audio.name,
@@ -134,14 +138,14 @@ def _recheck_application_voice(request, obj, grant):
         raise ClubAccountAuthenticationUnavailable() from exc
 
 
-def private_media_url(request, field, *, audition_candidate=None, application_voice=None):
-    if current_store() is None:
-        return ''
-    account = getattr(request, 'account', None)
+def _media_grant(account, field, *, audition_candidate=None, application_voice=None):
+    """纯构造票据；账号、门店与字段白名单不通过时返回 None。"""
+    if not account or not field:
+        return None
     obj = field.instance
     label = obj._meta.label_lower
-    if not account or not obj.pk or not field or field.field.name not in PRIVATE_FIELDS.get(label, ()):
-        return ''
+    if not obj.pk or field.field.name not in PRIVATE_FIELDS.get(label, ()):
+        return None
     grant = {
         'account': account.pk, 'account_type': account.account_type,
         'business_cycle': account.business_cycle if account.account_type in
@@ -156,6 +160,18 @@ def private_media_url(request, field, *, audition_candidate=None, application_vo
             'id': application_voice.pk, 'application_id': application_voice.application_id,
             'order_id': application_voice.application.order_id,
         }
+    return grant
+
+
+def private_media_url(request, field, *, audition_candidate=None, application_voice=None):
+    if current_store() is None:
+        return ''
+    account = getattr(request, 'account', None)
+    grant = _media_grant(account, field, audition_candidate=audition_candidate,
+                         application_voice=application_voice)
+    if grant is None:
+        return ''
+    obj = field.instance
     if not _may_read_grant(account, obj, grant):
         return ''
     if application_voice is not None:
@@ -163,6 +179,44 @@ def private_media_url(request, field, *, audition_candidate=None, application_vo
         if not recording_available(obj, verify_content=True) or not _recheck_application_voice(request, obj, grant):
             return ''
     return _signed_url(request, grant)
+
+
+def pending_application_voice_urls(request, voices):
+    """本店老板同一订单报名列表批量签发，避免逐条录音重复查库。"""
+    if current_store() is None:
+        return {}
+    account = getattr(request, 'account', None)
+    if not account or not voices:
+        return {}
+    from users.media_access import read_voice_recording, readable_pending_voices
+    if reader_for('users.voicerecording') is not read_voice_recording:
+        return {}
+    allowed = readable_pending_voices(account, voices)
+    if not allowed:
+        return {}
+    from users.voice_availability import recording_available
+    verified = [voice for voice in voices
+                if voice.pk in allowed and recording_available(voice.recording, verify_content=True)]
+    if not verified:
+        return {}
+    try:
+        current_account = _reread_account(request, account.pk)
+        recheck = readable_pending_voices(current_account, verified)
+    except TokenError:
+        return {}
+    except (DatabaseError, InterfaceError) as exc:
+        raise ClubAccountAuthenticationUnavailable() from exc
+    if current_account is None:
+        return {}
+    urls = {}
+    for voice in verified:
+        if voice.pk not in recheck:
+            continue
+        grant = _media_grant(account, voice.recording.audio, application_voice=voice)
+        if grant is None or not _ticket_matches_account(grant, current_account):
+            continue
+        urls[voice.pk] = _signed_url(request, grant)
+    return urls
 
 
 class RenewPrivateMediaView(APIView):

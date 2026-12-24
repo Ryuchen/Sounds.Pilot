@@ -12,9 +12,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from orders.tests import test_provider_aftersale_status as flow
+from orders.tests.test_release_flow import settlement_time
 from wallet.models import Transaction, Wallet
-from wallet.models import ProviderReport
-from orders.models import Order
 from engagement.confirmation import process_order
 
 
@@ -42,10 +41,8 @@ class ProviderVueAfterSaleHTTPTest(LiveServerTestCase):
             self.boss.save(update_fields=['inviter', 'inviter_commission_rate'])
         order_id, report_id = self.prepare()
         if partial:
-            matured = timezone.now() - timedelta(hours=73)
-            Order.objects.filter(pk=order_id).update(completed_at=matured)
-            ProviderReport.objects.filter(pk=report_id).update(submitted_at=matured)
-            self.assertTrue(process_order(order_id))
+            with settlement_time(timezone.now() + timedelta(hours=73)):
+                self.assertTrue(process_order(order_id))
         case_id = self.open_aftersale(order_id)
         role = self.staff.admin_membership.roles.first()
         role.permissions = [*role.permissions, 'order:refund']

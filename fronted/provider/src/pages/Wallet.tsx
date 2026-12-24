@@ -24,9 +24,9 @@ import {
 } from "lucide-react"
 import { COIN_UNIT, HUNDREDTH_COIN_UNIT, formatRmb, formatRmbFen, formatPilotCoin, parseCoinAmount,
   useRealtime, type CoinUnitsPerCoin } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Input } from "@pilot/shared/ui/input"
+import { Badge } from "@pilot/shared/ui/badge"
 import {
   Panel,
   PageHeader,

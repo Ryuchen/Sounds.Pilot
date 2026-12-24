@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { History } from "lucide-react"
 import { COIN_UNIT, HUNDREDTH_COIN_UNIT, coinUnit, type CoinUnitsPerCoin } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { Notice, Panel, Status } from "@/components/provider-ui"
 import { api, date, money, useLoad } from "@/lib/provider"
 import { passPath } from "@/lib/pass-recovery"

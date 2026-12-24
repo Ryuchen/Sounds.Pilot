@@ -14,6 +14,16 @@ from common.canonical_json import digest as compute_digest
 from .models import Order, OrderOriginalShareTransfer, OrderPointsRefundSettlement, OrderParticipationSegment
 
 
+def enabled():
+    from .points_negotiation_termination import enabled as negotiation_enabled
+    return bool(getattr(settings, 'NEGOTIATION_ZERO_EXECUTION_ENABLED', False) and negotiation_enabled())
+
+
+def execution_enabled(operator):
+    from .refunds import authorized_refund
+    return enabled() and authorized_refund(operator)
+
+
 def applies(order):
     from .points_service_payment import needs_integrated_processing
     from .models import PointsNegotiationPosting
@@ -31,6 +41,29 @@ def applies(order):
             and order.payment_status == Order.PaymentStatus.PARTIALLY_REFUNDED)
 
 
+def remaining_seat_locked(order, case):
+    active = list(order.providers.select_for_update().filter(released_at__isnull=True))
+    scope = case.affected_provider_account_ids
+    if len(active) != 1 or scope != [active[0].provider_account_id]:
+        raise ValidationError('只能协商当前继续履约的陪玩')
+    if active[0].settled_at:
+        raise ValidationError('受影响陪玩已结算，须另行核对')
+    segments = list(OrderParticipationSegment.objects.select_for_update().filter(
+        attribution__order=order, provider_account_id=active[0].provider_account_id,
+        released_at__isnull=True, started_at__isnull=False))
+    if (len(segments) != 1 or segments[0].started_at > case.created_at
+            or (case.affected_segment_ids is not None and case.affected_segment_ids != [segments[0].pk])):
+        raise ValidationError('继续履约段待核对')
+    return active[0], segments[0]
+
+
+def retained_term(assignment, income):
+    if type(income) is not int or income < 0:
+        raise ValidationError('继续履约的待结收益待核对')
+    return {'account_id': assignment.provider_account_id, 'original_income_units': income,
+            'burden_units': 0, 'retained_units': income, 'additional_units': 0}
+
+
 def prepare_locked(order, case, *, addon_refund=False):
     from .points_transfer_zero_followup import applies as transfer_applies, prepare_locked as transfer_prepare
     if transfer_applies(order):
@@ -40,7 +73,7 @@ def prepare_locked(order, case, *, addon_refund=False):
     if (not allowed and addon_refund and transaction.get_connection().vendor == 'sqlite'
             and getattr(settings, 'ADDON_REFUND_EXECUTION_INTERNAL_TESTING', False) is True
             and getattr(settings, 'SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING', False) is True):
-        from .points_checkout_test import require_isolated_checkout
+        from .points_checkout import require_isolated_checkout
         require_isolated_checkout()
         allowed = True
     if (not transaction.get_connection().in_atomic_block
@@ -55,7 +88,8 @@ def prepare_locked(order, case, *, addon_refund=False):
     from .negotiation_termination import continuing_team
     completed = order.status == Order.Status.COMPLETED
     prior = continuing_team(order, verify=True, allow_completed=completed)
-    if (not prior or not case.created_at
+    if (not prior or not prior.termination_processed_at or not case.created_at
+            or (not addon_refund and (not prior.termination_in_service or prior.completed_by_negotiation))
             or (prior.points_refund.is_final and order.payment_status != Order.PaymentStatus.REFUNDED)
             or (not prior.points_refund.is_final and order.payment_status != Order.PaymentStatus.PARTIALLY_REFUNDED)
             or not prior.termination_processed_at <= case.created_at <= timezone.now()):
@@ -69,29 +103,21 @@ def prepare_locked(order, case, *, addon_refund=False):
     elif (OrderPointsRefundSettlement.objects.filter(posting=prior).exists()
           or order.providers.filter(settled_at__isnull=False).exists()):
         raise ValidationError('整单结束前不能已有陪玩结算')
-    active = list(order.providers.select_for_update().filter(released_at__isnull=True))
-    scope = case.affected_provider_account_ids
-    if len(active) != 1 or scope != [active[0].provider_account_id]:
-        raise ValidationError('只能协商当前继续履约的陪玩')
-    if active[0].settled_at:
-        raise ValidationError('受影响陪玩已结算，须另行核对')
-    segments = list(OrderParticipationSegment.objects.select_for_update().filter(
-        attribution__order=order, provider_account_id=active[0].provider_account_id,
-        released_at__isnull=True, started_at__isnull=False))
-    if (len(segments) != 1 or segments[0].started_at > case.created_at
-            or (case.affected_segment_ids is not None and case.affected_segment_ids != [segments[0].pk])):
-        raise ValidationError('继续履约段待核对')
+    assignment, segment = remaining_seat_locked(order, case)
     from .points_service_participation import service_snapshots
     snapshots = service_snapshots(order)
-    target = next((row for row in snapshots if row.segment_id == segments[0].pk), None)
+    target = next((row for row in snapshots if row.segment_id == segment.pk), None)
     if not target or len(snapshots) != 2:
         raise ValidationError('继续履约的收入快照缺失')
     from .addon_main_deduction import deductions_at
-    income = target.income_at_entry - deductions_at(order).get(active[0].provider_account_id, 0)
-    if income < 0:
-        raise ValidationError('继续履约的待结收益待核对')
+    income = target.income_at_entry - deductions_at(order).get(assignment.provider_account_id, 0)
+    term = retained_term(assignment, income)
     from .points_funding_evidence import VerifiedFirstRefundFunding, verify_order_funding
-    funding = verify_order_funding(order.pk, include_net_allocations=True)
+    from .points_funding_plan import PointsFundingPlanError
+    try:
+        funding = verify_order_funding(order.pk, include_net_allocations=True)
+    except PointsFundingPlanError as exc:
+        raise ValidationError('零退款终止的首退补资凭证待核对') from exc
     if not isinstance(funding, VerifiedFirstRefundFunding):
         raise ValidationError('缺少首退后逐笔补资凭证')
     settled_person_id = None
@@ -107,13 +133,7 @@ def prepare_locked(order, case, *, addon_refund=False):
         from .points_refunded_settlement import _addon_facts_from_history, _check_person, _facts
         _check_person(order, prior, person, first_snapshot, first_share.assignment)
         addon, parts = _addon_facts_from_history(order, funding.addon_history)
-        recorded = tuple(getattr(settlement, key) for key in ('paid_units', 'principal_units', 'gift_units',
-            'compensation_units', 'recovered_units', 'funding_units', 'provider_units', 'inviter_units', 'store_units',
-            'addon_paid_units', 'addon_principal_units', 'addon_gift_units', 'addon_compensation_units',
-            'addon_recovered_units', 'addon_provider_units'))
-        net_uses = [(pk, amount) for pk, _, amount in funding.net_allocations if amount]
-        if (recorded != _facts(funding.plan, addon) or list(settlement.funding_uses.order_by('allocation_id').values_list(
-                'allocation_id', 'amount')) != net_uses):
+        if not settlement.matches(_facts(funding.plan, addon), funding.uses, funding.plan.collected_units):
             raise ValidationError('既有结算资金版本待核对')
         from .addon_settlement import verify_addon_records
         if verify_addon_records(order, settlement, parts, [person]) != {
@@ -124,12 +144,10 @@ def prepare_locked(order, case, *, addon_refund=False):
         raise ValidationError('已有收益但缺少结算凭证')
     snapshot = {'prior_posting_id': prior.pk, 'last_addon_run_id': funding.last_addon_run_id,
                 'funding': asdict(funding.plan), 'allocated_units': funding.allocated,
-                'segment_id': segments[0].pk, 'assignment_id': active[0].pk,
+                'segment_id': segment.pk, 'assignment_id': assignment.pk,
                 'income_units': income, 'completed_at': order.completed_at.isoformat() if completed else None,
                 'prior_settled_person_id': settled_person_id}
-    term = {'account_id': active[0].provider_account_id, 'original_income_units': income,
-            'burden_units': 0, 'retained_units': income, 'additional_units': 0}
-    return prior, active[0], segments[0], snapshot, term
+    return prior, assignment, segment, snapshot, term
 
 
 def digest(proposal, prior, assignment, segment, operator, request_id, snapshot):
@@ -140,7 +158,7 @@ def digest(proposal, prior, assignment, segment, operator, request_id, snapshot)
 
 def reconcile_unaffected_settlement_locked(order):
     """Advance only the unpaid funding header after B's add-on refund."""
-    from .models import OrderPointsRefundSettlementFunding, PointsNegotiationPosting
+    from .models import PointsNegotiationPosting
     from .points_funding_evidence import VerifiedFirstRefundFunding, verify_order_funding
     from .points_refunded_settlement import _addon_facts_from_history, _check_person, _facts
     from .points_service_participation import service_snapshots
@@ -166,20 +184,11 @@ def reconcile_unaffected_settlement_locked(order):
     expected = {(part.payment_id, part.segment_id) for part in parts if part.segment_id == person.segment_id}
     if verify_addon_records(order, settlement, parts, [person]) != expected:
         raise ValidationError('已结算陪玩的加购收益已变化')
-    names = ('paid_units', 'principal_units', 'gift_units', 'compensation_units', 'recovered_units',
-             'funding_units', 'provider_units', 'inviter_units', 'store_units', 'addon_paid_units',
-             'addon_principal_units', 'addon_gift_units', 'addon_compensation_units',
-             'addon_recovered_units', 'addon_provider_units')
-    for name, value in zip(names, _facts(funding.plan, addon)):
-        setattr(settlement, name, value)
-    settlement.save(update_fields=list(names))
-    settlement.funding_uses.all().delete()
-    OrderPointsRefundSettlementFunding.objects.bulk_create([
-        OrderPointsRefundSettlementFunding(settlement=settlement, allocation_id=pk, amount=amount)
-        for pk, _, amount in funding.net_allocations if amount])
+    from .points_refunded_settlement import reserve_refund_locked
+    reserve_refund_locked(prior, _facts(funding.plan, addon), funding.uses, settlement.collected_units, existing=settlement)
 
 
-def verify_proposal(case, proposal):
+def verify_proposal(case, proposal, *, lock=True):
     from copy import copy
     from .negotiation_proposals import _decisions, _digest, _snapshot_terms
     episode = copy(case)
@@ -190,33 +199,85 @@ def verify_proposal(case, proposal):
                                                proposal.provider_terms, proposal.explanation,
                                                proposal.affected_segment_ids)):
         raise ValidationError('零退款协商方案凭证不一致')
-    return _decisions(episode, proposal, lock=True)
+    return _decisions(episode, proposal, lock=lock)
+
+
+def verify_termination(record, *, pending=False, lock_decisions=True):
+    """按本次协商核对当事人、履约结束和结案凭证。到账回放只读，不额外取锁。"""
+    from .models import OrderStatusLog
+    order, proposal, snapshot = record.order, record.proposal, record.funding_snapshot
+    case = proposal.case
+    assignment, segment = record.assignment, record.segment
+    if (case.order_id != order.pk or proposal.status != 'ACCEPTED'
+            or not proposal.accepted_at or proposal.accepted_at != record.accepted_at
+            or proposal.affected_accounts != [assignment.provider_account_id]
+            or assignment.order_id != order.pk or segment.attribution.order_id != order.pk
+            or segment.provider_account_id != assignment.provider_account_id
+            or (proposal.affected_segment_ids is not None and proposal.affected_segment_ids != [record.segment_id])
+            or record.prior_posting.points_refund.redemption.order_id != order.pk
+            or not isinstance(snapshot, dict) or snapshot.get('prior_posting_id') != record.prior_posting_id
+            or snapshot.get('assignment_id') != record.assignment_id or snapshot.get('segment_id') != record.segment_id
+            or record.evidence_hash != digest(proposal, record.prior_posting, assignment, segment,
+                                              record.operator, record.request_id, snapshot)):
+        raise ValidationError('零退款终止凭证不一致')
+    verify_proposal(case, proposal, lock=lock_decisions)
+    completed_before = snapshot.get('completed_at') if snapshot.get('kind') != 'TRANSFER_ZERO_V1' else None
+    if not completed_before:
+        work = order.work_stints.filter(account_id=assignment.provider_account_id, started_at=segment.started_at)
+        if (not segment.started_at or segment.released_at != record.accepted_at
+                or assignment.released_at != record.accepted_at or order.providers.filter(released_at__isnull=True).exists()
+                or list(work.values_list('released_at', flat=True)) != [record.accepted_at]
+                or order.work_stints.filter(released_at__isnull=True).exists()):
+            raise ValidationError('零退款终止的履约范围已变化')
+    if pending:
+        if completed_before or record.terminated_at or case.status != 'OPEN' or order.status != Order.Status.IN_SERVICE:
+            raise ValidationError('零退款终止状态已变化')
+        return
+    if (not record.terminated_at or not record.created_at or record.created_at > record.terminated_at
+            or order.status != Order.Status.COMPLETED):
+        raise ValidationError('零退款履约结束凭证不一致')
+    logs = OrderStatusLog.objects.filter(order=order, action='COMPLETE', from_status='IN_SERVICE', to_status='COMPLETED')
+    rows = list(OrderStatusLog.objects.filter(order=order, reason='双方确认积分零退款协商终止'))
+    if completed_before:
+        if (not order.completed_at or order.completed_at.isoformat() != completed_before
+                or order.completed_at > proposal.case_opened_at or logs.count() != 1 or rows
+                or segment.released_at or assignment.released_at):
+            raise ValidationError('零退款前的完单凭证已变化')
+    elif (order.completed_at != record.accepted_at or len(rows) != 1
+          or rows[0].action != 'COMPLETE' or rows[0].from_status != 'IN_SERVICE' or rows[0].to_status != 'COMPLETED'
+          or rows[0].operator_account_id != record.operator_id
+          or not record.accepted_at <= rows[0].created_at <= record.terminated_at):
+        raise ValidationError('零退款终止状态凭证不一致')
+    entries = [item for item in case.history if isinstance(item, dict)
+               and item.get('status') == 'RESOLVED'
+               and item.get('created_at') == proposal.case_opened_at.isoformat()
+               and item.get('client_request_id') == proposal.case_request_id
+               and item.get('operator_id') == record.operator_id
+               and item.get('affected_provider_account_ids') == proposal.affected_accounts
+               and item.get('resolution') == proposal.explanation] if isinstance(case.history, list) else []
+    if len(entries) != 1:
+        raise ValidationError('零退款协商结案记录不一致')
+    from console.models import AdminAuditLog
+    expected = {'proposal_id': proposal.pk, 'zero_followup_id': record.pk, 'client_request_id': record.request_id}
+    audits = [row for row in AdminAuditLog.objects.filter(
+        path=f'/api/admin/aftersales/{case.pk}/negotiation-execution/', resource='aftersales',
+        object_id=str(case.pk)) if isinstance(row.request_body, dict)
+        and row.request_body.get('zero_followup_id') == record.pk]
+    if (len(audits) != 1 or audits[0].request_body != expected or audits[0].operator_account_id != record.operator_id
+            or audits[0].method != 'POST' or audits[0].status_code != 200):
+        raise ValidationError('零退款协商审计凭证不一致')
 
 
 def verify_record_locked(record, *, pending=False):
     if isinstance(record.funding_snapshot, dict) and record.funding_snapshot.get('kind') == 'TRANSFER_ZERO_V1':
         from .points_transfer_zero_followup import verify_record_locked as verify_transfer
         return verify_transfer(record, pending=pending)
-    from .models import OrderStatusLog
+    verify_termination(record, pending=pending)
     order, proposal = record.order, record.proposal
-    case = proposal.case
-    verify_proposal(case, proposal)
-    if (proposal.status != 'ACCEPTED' or not proposal.accepted_at or proposal.accepted_at != record.accepted_at
-            or proposal.affected_accounts != [record.assignment.provider_account_id]
-            or record.assignment.order_id != order.pk or record.segment.attribution.order_id != order.pk
-            or record.segment.provider_account_id != record.assignment.provider_account_id
-            or (proposal.affected_segment_ids is not None and proposal.affected_segment_ids != [record.segment_id])
-            or record.prior_posting.points_refund.redemption.order_id != order.pk
-            or order.refund_records.count() != 1
+    if (order.refund_records.count() != 1
             or order.payment_status != (Order.PaymentStatus.REFUNDED if record.prior_posting.points_refund.is_final
-                                        else Order.PaymentStatus.PARTIALLY_REFUNDED)
-            or not isinstance(record.funding_snapshot, dict)
-            or record.funding_snapshot.get('prior_posting_id') != record.prior_posting_id
-            or record.funding_snapshot.get('assignment_id') != record.assignment_id
-            or record.funding_snapshot.get('segment_id') != record.segment_id
-            or record.evidence_hash != digest(proposal, record.prior_posting, record.assignment,
-                                               record.segment, record.operator, record.request_id, record.funding_snapshot)):
-        raise ValidationError('零退款终止凭证不一致')
+                                        else Order.PaymentStatus.PARTIALLY_REFUNDED)):
+        raise ValidationError('零退款终止的首退凭证不一致')
     from .points_service_participation import service_snapshots
     from .addon_main_deduction import deductions_at
     snapshots = [row for row in service_snapshots(order) if row.segment_id == record.segment_id]
@@ -224,39 +285,11 @@ def verify_record_locked(record, *, pending=False):
         raise ValidationError('零退款协商的本人履约收益快照缺失')
     retained = snapshots[0].income_at_entry - deductions_at(order, before=record.created_at).get(
         record.assignment.provider_account_id, 0)
-    expected_term = {'account_id': record.assignment.provider_account_id, 'original_income_units': retained,
-                     'burden_units': 0, 'retained_units': retained, 'additional_units': 0}
-    if (retained < 0 or record.funding_snapshot.get('income_units') != retained
+    expected_term = retained_term(record.assignment, retained)
+    if (record.funding_snapshot.get('income_units') != retained
             or proposal.provider_terms != [expected_term]):
         raise ValidationError('零退款协商的本人保留收益与历史扣减不一致')
-    if pending:
-        if (record.terminated_at is not None or case.status != 'OPEN' or order.status != Order.Status.IN_SERVICE
-                or record.segment.released_at != record.accepted_at or record.assignment.released_at != record.accepted_at
-                or order.providers.filter(released_at__isnull=True).exists()):
-            raise ValidationError('零退款终止的履约范围已变化')
-    else:
-        rows = list(OrderStatusLog.objects.filter(order=order, reason='双方确认积分零退款协商终止'))
-        entries = [item for item in case.history if isinstance(item, dict)
-                   and item.get('status') == 'RESOLVED'
-                   and item.get('created_at') == proposal.case_opened_at.isoformat()
-                   and item.get('client_request_id') == proposal.case_request_id
-                   and item.get('operator_id') == record.operator_id
-                   and item.get('affected_provider_account_ids') == proposal.affected_accounts
-                   and item.get('resolution') == proposal.explanation] if isinstance(case.history, list) else []
-        completed_before = record.funding_snapshot.get('completed_at')
-        if completed_before:
-            original = list(OrderStatusLog.objects.filter(order=order, action='COMPLETE',
-                from_status='IN_SERVICE', to_status='COMPLETED'))
-            status_ok = (order.completed_at and order.completed_at.isoformat() == completed_before
-                         and order.completed_at <= proposal.case_opened_at and len(original) == 1 and not rows
-                         and record.segment.released_at is None and record.assignment.released_at is None)
-        else:
-            status_ok = (order.completed_at == record.accepted_at and record.segment.released_at == record.accepted_at
-                         and record.assignment.released_at == record.accepted_at and len(rows) == 1
-                         and rows[0].from_status == 'IN_SERVICE' and rows[0].to_status == 'COMPLETED'
-                         and rows[0].operator_account_id == record.operator_id)
-        if (not record.terminated_at or order.status != Order.Status.COMPLETED or not status_ok or len(entries) != 1):
-            raise ValidationError('零退款履约结束凭证不一致')
+    if not pending:
         from .points_negotiation_termination import verify_termination_locked
         verify_termination_locked(record.prior_posting)
         from .points_refunded_funding import later_addon_runs
@@ -290,15 +323,6 @@ def verify_record_locked(record, *, pending=False):
                 raise ValidationError('原陪玩已结算收益凭证缺失')
             from .points_refunded_settlement import _check_person
             _check_person(order, record.prior_posting, person, snapshot, first_share.assignment)
-        from console.models import AdminAuditLog
-        expected = {'proposal_id': proposal.pk, 'zero_followup_id': record.pk, 'client_request_id': record.request_id}
-        audits = [row for row in AdminAuditLog.objects.filter(
-            path=f'/api/admin/aftersales/{case.pk}/negotiation-execution/', resource='aftersales',
-            object_id=str(case.pk)) if isinstance(row.request_body, dict)
-            and row.request_body.get('zero_followup_id') == record.pk]
-        if (len(audits) != 1 or audits[0].request_body != expected or audits[0].operator_account_id != record.operator_id
-                or audits[0].method != 'POST' or audits[0].status_code != 200):
-            raise ValidationError('零退款协商审计凭证不一致')
     return record
 
 
@@ -333,6 +357,10 @@ def execute_locked(case_id, proposal_id, *, operator, legacy_operator, request_i
         if existing.request_id != request_id or existing.operator_id != operator.pk:
             raise ValidationError('零退款已处理，请核对原操作凭证')
         return verify_record_locked(existing)
+    if not execution_enabled(operator):
+        raise ValidationError('零退款协商终止尚未开放')
+    if order.refund_records.filter(client_request_id=request_id).exists():
+        raise ValidationError('操作凭证已用于其他退款')
     proposal = NegotiationProposal.objects.select_for_update().filter(pk=proposal_id, case=case).first()
     latest = NegotiationProposal.objects.filter(case=case).order_by('-version').first()
     if not proposal or not latest or latest.pk != proposal.pk or proposal.status != 'ACCEPTED':
@@ -350,9 +378,10 @@ def execute_locked(case_id, proposal_id, *, operator, legacy_operator, request_i
         if snapshot.get('kind') == 'TRANSFER_ZERO_V1':
             from .services import ensure_fulfillment_reports
             ensure_fulfillment_reports(order)
-        assignment.released_at = segment.released_at = proposal.accepted_at
+        from .work_stints import terminate_segment_locked
+        terminate_segment_locked(order, segment, proposal.accepted_at)
+        assignment.released_at = proposal.accepted_at
         assignment.save(update_fields=['released_at'])
-        segment.save(update_fields=['released_at'])
         from .room_completion_review import invalidate_for_transfer_locked
         invalidate_for_transfer_locked(order, operator, reason='NEGOTIATED_TERMINATION')
         from .state_machine import transition

@@ -158,11 +158,8 @@ def _verify_original_denial(order, decision):
         raise ValidationError('原实销凭证存在冲突')
     if ordinary or transferred:
         row = ordinary or transferred
-        if ordinary:
-            from .refunded_points_confirmation import _digest
-        else:
-            from .transfer_refunded_points_confirmation import _digest
-        if (row.evidence_hash != _digest(row) or row.account_id != decision.account_id
+        from .refunded_points_confirmation import refunded_consumption_digest
+        if (row.evidence_hash != refunded_consumption_digest(row) or row.account_id != decision.account_id
                 or row.business_cycle != decision.business_cycle or row.paid_units != decision.paid_units
                 or row.refunded_coin_units != decision.refunded_units or row.resolved_at != decision.decided_at
                 or row.confirmation_vip_enabled != decision.confirmation_vip_enabled or row.vip_eligible
@@ -247,7 +244,7 @@ def _resolve_locked(decision_id, *, request_id, actor_id, outcome, reason, _batc
         if transferred:
             verify_finalized(order, manifest)
         else:
-            from orders.points_settlement_test import verified_order_settlement_display
+            from orders.points_settlement import verified_order_settlement_display
             if verified_order_settlement_display(order) != 'SETTLED':
                 raise ValidationError('积分服务结算凭证待核对')
         if not verify_order_funding(order.pk, allow_finalized=True).fully_funded:
@@ -298,13 +295,12 @@ def _resolve_locked(decision_id, *, request_id, actor_id, outcome, reason, _batc
         from orders.negotiation_settlement import execution_for_order, verify_finalized
         from orders.ordinary_funding_continuation import verified_refunded_continuation
         from orders.points_service_payment import needs_integrated_processing
-        from orders.refunds import refunded_amount
         from .models import OrderFundingAllocation
         from django.db.models import Sum
         lock_order_money()
         has_addons = order.addon_intents.filter(payment__isnull=False).exists()
         transferred = OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
-        current_refunded = refunded_amount(order)
+        current_refunded = order.refunded_amount()
         if transferred:
             refunded_at_decision = (order.refund_records.filter(created_at__lte=decision.decided_at)
                                     .aggregate(value=Sum('amount'))['value'] or 0)

@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from club_accounts.permissions import IsClubAccountAuthenticated
 from stores.db import transaction
+from orders.points_receipt_usage import funding_savepoint
 from club_accounts.models import ClubAccount
 from console.permissions import get_account_permissions, is_console_account
 from common.canonical_json import digest
@@ -33,14 +34,14 @@ def _lock_case(case_id):
     return order, case
 
 
-def _scope(order, case, *, zero=False):
+def _scope(order, case, *, zero=False, for_calculation=False):
     if case.addon_payment_id is not None:
         raise ValidationError('该售后仅适用于指定加购，不能修改主单协商方案')
     if order.required_provider_count == 2:
         from .main_order_waiver import has_pending_waiver
         if has_pending_waiver(order):
             raise NegotiationProposalConflict('本单已有待补的免单，请沿原审批办理')
-    from .points_checkout_test import ordinary_production_enabled
+    from .points_checkout import ordinary_production_enabled
     if ordinary_production_enabled():
         from .models import OrderAddonRefund
         if OrderAddonRefund.objects.filter(order=order, proposal__case=case,
@@ -52,26 +53,26 @@ def _scope(order, case, *, zero=False):
         if not agreement_enabled() or not case.client_request_id:
             raise ValidationError('积分订单的协商方案尚未接通或售后标识待核对')
         if zero:
-            from .points_transfer_zero_followup import applies as transfer_zero_applies, prepare_locked as transfer_zero_prepare
-            if transfer_zero_applies(order):
-                return [transfer_zero_prepare(order, case)[4]['account_id']]
-            from .points_zero_followup import applies as points_zero_applies, prepare_locked as prepare_points_zero
-            if points_zero_applies(order):
-                return [prepare_points_zero(order, case)[4]['account_id']]
+            # 这里只确定参与人。创建和确认方案都在 _proposal_calculation 内锁定并核实唯一履约段。
+            scope = case.affected_provider_account_ids
+            if not isinstance(scope, list) or len(scope) != 1 or type(scope[0]) is not int or scope[0] <= 0:
+                raise ValidationError('请指定唯一继续履约的陪玩')
+            return scope
         from .models import OrderOriginalShareTransfer
         from .points_business_access import permits as points_permits
         transferred = OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
-        if transferred and order.refund_records.exists():
-            from .points_transfer_followup_preview import internal_agreement_enabled
+        if transferred and for_calculation and case.affected_provider_account_ids is not None:
+            # 方案按实际金额试算时会逐人核对范围，避免再按 10 单位重放全部历史。
+            scope = case.affected_provider_account_ids
+            if (not isinstance(scope, list) or not scope or any(type(pk) is not int or pk <= 0 for pk in scope)
+                    or len(set(scope)) != len(scope)):
+                raise ValidationError('积分订单受影响陪玩已变化')
+            return sorted(scope)
+        if transferred and (prior_count := order.refund_records.count()):
+            from .points_transfer_followup_preview import internal_agreement_enabled, next_preview_locked
             if not internal_agreement_enabled():
                 raise ValidationError('积分转单后续协商确认尚未开放')
-            if order.refund_records.count() >= 3:
-                from .points_round_refund_preview import preview_locked as transfer_followup_preview
-            elif order.refund_records.count() == 2:
-                from .points_third_refund_preview import preview_locked as transfer_followup_preview
-            else:
-                from .points_transfer_followup_preview import preview_locked as transfer_followup_preview
-            preview = transfer_followup_preview(case.pk, refund_equivalent_units=10)
+            preview = next_preview_locked(case, prior_count, 10)
         elif transferred:
             from .points_transfer_refund_preview import agreement_available_for_order as transfer_agreement_available
             from .points_transfer_refund_preview import preview_locked as transfer_preview
@@ -164,17 +165,10 @@ def _require_followup_zero_enabled(order, refund_units):
     if refund_units:
         return
     from .points_service_payment import needs_integrated_processing
-    from .models import OrderOriginalShareTransfer
-    if (needs_integrated_processing(order) and order.refund_records.exists()
-            and OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
-        from .points_transfer_refund_access import permits
-        from .points_transfer_zero_followup import applies
-        if applies(order) and permits(order, phase='refund'):
-            return
-        raise ValidationError('积分转单后的零退款协商终止尚未接通')
-    from .points_zero_followup import applies as points_zero_applies
-    from .points_business_access import permits as points_permits
-    if points_zero_applies(order) and any(points_permits(order, phase='refund', kind=kind) for kind in ('service', 'addon')):
+    if needs_integrated_processing(order):
+        from .points_zero_followup import enabled as zero_enabled
+        if not zero_enabled():
+            raise ValidationError('积分零退款协商终止尚未开放')
         return
     from .negotiation_followup import followup_enabled
     from .negotiation_zero import marked_execution_id
@@ -236,7 +230,7 @@ def _digest(case, version, scope, refund_units, terms, explanation, segments=Non
     return digest(payload)
 
 
-def _verified(case, proposal, *, allow_points=True):
+def verify_proposal_snapshot(case, proposal):
     scope = proposal.affected_accounts
     if (not isinstance(scope, list) or not scope or any(type(item) is not int or item <= 0 for item in scope)
             or scope != sorted(set(scope)) or _snapshot_terms(proposal.provider_terms, scope) != proposal.provider_terms
@@ -246,24 +240,31 @@ def _verified(case, proposal, *, allow_points=True):
             proposal.affected_segment_ids, proposal.ordinary_segment_pending_plan,
             proposal.ordinary_paid_settlement_snapshot, proposal.precise_basis, proposal.api_coin_units_per_coin)):
         raise ValidationError('方案内容或所属售后已变化，请联系客户服务核对')
+
+
+def _verified(case, proposal, *, allow_points=True):
+    verify_proposal_snapshot(case, proposal)
     from .points_service_payment import needs_integrated_processing
     if needs_integrated_processing(case.order):
         if not allow_points:
             raise ValidationError('店存卡退款的积分凭证待核对')
         if proposal.refund_units == 0:
             from .points_zero_followup import verify_proposal
-            verify_proposal(case, proposal)
-        else:
-            from .points_negotiation_preview import verified_asset_terms
-            verified_asset_terms(proposal)
+            return verify_proposal(case, proposal), None
+        from .points_negotiation_preview import verified_asset_terms
+        return None, verified_asset_terms(proposal)
+    return None, None
 
 
 def _decisions(case, proposal, *, lock=False):
     query = proposal.decisions.order_by('pk')
     if lock:
         query = query.select_for_update()
-    decisions = list(query)
-    expected = {(case.order.customer_account_id, 'BOSS'), *((account, 'PROVIDER') for account in proposal.affected_accounts)}
+    return verify_decisions(case.order.customer_account_id, proposal, list(query))
+
+
+def verify_decisions(customer_id, proposal, decisions):
+    expected = {(customer_id, 'BOSS'), *((account, 'PROVIDER') for account in proposal.affected_accounts)}
     if {(row.account_id, row.role) for row in decisions} != expected or len(decisions) != len(expected):
         raise ValidationError('方案确认人记录不完整，请联系管理员')
     states = [row.accepted for row in decisions]
@@ -285,8 +286,9 @@ def _decisions(case, proposal, *, lock=False):
 
 
 def serialize(proposal, *, actor, staff=False):
-    _verified(proposal.case, proposal)
-    decisions = _decisions(proposal.case, proposal)
+    decisions, points_values = _verified(proposal.case, proposal)
+    if decisions is None:
+        decisions = _decisions(proposal.case, proposal)
     mine = next((row for row in decisions if row.account_id == actor.pk), None)
     if not staff and (not mine or actor.account_type != mine.role or not actor.is_active or not actor.can_login):
         raise ValidationError('无权查看此方案')
@@ -304,16 +306,9 @@ def serialize(proposal, *, actor, staff=False):
         from .subsidy_transfer_agreement import applies as transfer_subsidy, enabled as transfer_agreement_enabled, display_terms
         if transfer_agreement_enabled() and transfer_subsidy(proposal.case.order):
             transfer_detail = display_terms(proposal)
-    points_values = None
     from .ordinary_transfer_addon_agreement import display as display_addons
     addon_terms = display_addons(proposal, account_id=None if staff or mine.role == 'BOSS' else actor.pk, staff=staff)
-    if needs_integrated_processing(proposal.case.order):
-        if proposal.refund_units == 0:
-            from .points_zero_followup import verify_proposal
-            verify_proposal(proposal.case, proposal)
-        else:
-            from .points_negotiation_preview import verified_asset_terms
-            points_values = verified_asset_terms(proposal)
+    points = needs_integrated_processing(proposal.case.order)
     from .points_negotiation_preview import provider_burden_base
     burden_base = provider_burden_base(proposal.refund_units, points_values)
     from wallet.money import LEGACY_COIN_UNITS, convert_coin_units
@@ -322,22 +317,21 @@ def serialize(proposal, *, actor, staff=False):
     rounding = (0 if subsidy or linear else convert_coin_units(sum(item['burden_units'] for item in proposal.provider_terms),
                 terms_unit(proposal.precise_basis), LEGACY_COIN_UNITS) - burden_base)
     from .points_negotiation_termination import available_for_order as points_termination_available
-    points_execution_available = points_termination_available(proposal.case.order, refund_units=proposal.refund_units)
-    if points_values is not None and points_values.get('prior_refund_id'):
+    points_execution_available = False
+    if points and proposal.refund_units == 0:
+        from .points_zero_followup import execution_enabled
+        points_execution_available = (staff and proposal.case.status == 'OPEN' and proposal.status == 'ACCEPTED'
+                                      and execution_enabled(actor))
+    elif points_values is not None and points_values.get('prior_refund_id'):
         from .models import OrderOriginalShareTransfer
         if OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=proposal.case.order).exists():
-            if proposal.case.order.refund_records.count() >= 3:
-                from .points_round_refund_preview import available_for_case
-                points_execution_available = available_for_case(proposal.case, refund_units=proposal.refund_units)
-            elif proposal.case.order.refund_records.count() == 2:
-                from .points_third_refund_preview import available_for_case
-                points_execution_available = available_for_case(proposal.case, refund_units=proposal.refund_units)
-            else:
-                from .points_transfer_followup_termination import available_for_case
-                points_execution_available = available_for_case(proposal.case)
+            from .points_transfer_followup_preview import available_for_case
+            points_execution_available = available_for_case(proposal.case, refund_units=proposal.refund_units)
         else:
             from .points_followup_termination import endpoint_available
             points_execution_available = endpoint_available(points_values['prior_refund_id'])
+    elif points:
+        points_execution_available = points_termination_available(proposal.case.order, refund_units=proposal.refund_units)
     segment_ids = proposal.affected_segment_ids
     if segment_ids and not staff and mine.role != 'BOSS':
         from .models import OrderParticipationSegment
@@ -361,7 +355,7 @@ def serialize(proposal, *, actor, staff=False):
             **({'segment_pending_plan': ordinary_segment_plan} if ordinary_segment_plan is not None else {}),
             **({'refund_coin_units': 0, 'refund_points_hundredths': 0,
                 'points_execution_available': points_execution_available}
-               if needs_integrated_processing(proposal.case.order) and proposal.refund_units == 0 else {}),
+               if points and proposal.refund_units == 0 else {}),
             **({'calculation_kind':'PLATFORM_SUBSIDY'} if subsidy else {}),
             **({'segment_evidence':transfer_detail} if transfer_detail is not None else {}),
             **({'addon_responsibilities': addon_terms} if addon_terms is not None else {}),
@@ -474,20 +468,14 @@ def _proposal_calculation(order, case, scope, refund_units, requested_terms=None
             return {'provider_terms': [term]}, None
         from .models import OrderOriginalShareTransfer
         transferred = OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
-        if transferred and order.refund_records.exists():
-            from .points_transfer_followup_preview import internal_agreement_enabled
+        if transferred and (prior_count := order.refund_records.count()):
+            from .points_transfer_followup_preview import internal_agreement_enabled, next_preview_locked
             if not internal_agreement_enabled():
                 raise ValidationError('积分转单后续协商确认尚未开放')
-            if order.refund_records.count() >= 3:
-                from .points_round_refund_preview import preview_locked as transfer_followup_preview
-            elif order.refund_records.count() == 2:
-                from .points_third_refund_preview import preview_locked as transfer_followup_preview
-            else:
-                from .points_transfer_followup_preview import preview_locked as transfer_followup_preview
-            calculation = transfer_followup_preview(case.pk, refund_equivalent_units=refund_units)
-            if order.refund_records.count() >= 2 and calculation['shortfall_units']:
+            calculation = next_preview_locked(case, prior_count, refund_units)
+            if prior_count >= 2 and calculation['shortfall_units']:
                 raise ValidationError('陪玩可用收益、钱包及押金不足，暂不能退款')
-            if order.refund_records.count() >= 2 and calculation['deposit_units']:
+            if prior_count >= 2 and calculation['deposit_units']:
                 from wallet.refund_deposit import enabled as deposit_enabled
                 from wallet.refund_recovery_order import enabled as recovery_enabled
                 if not deposit_enabled() or not recovery_enabled():
@@ -554,7 +542,29 @@ def _replay_cutover_proposal(case, previous, *, actor, expected_version, refund_
     return previous
 
 
-@transaction.atomic
+def _lock_agreement_funds(order):
+    from .financial_lock import lock_order_money
+    from .models import OrderOriginalShareTransfer
+    from .points_receipt_usage import prelock_followup_receipts, prelock_transfer_refund_receipts
+    from .points_service_payment import needs_integrated_processing
+    from .subsidy_transfer_agreement import applies as transfer_subsidy
+
+    transfer = getattr(settings, 'SERVICE_POINTS_TRANSFER_REFUND_RECEIPT_USAGE_TESTING', False)
+    followup = getattr(settings, 'SERVICE_POINTS_FOLLOWUP_RECEIPT_USAGE_TESTING', False) and order.refund_records.exists()
+    if (transfer or followup) and needs_integrated_processing(order):
+        if transfer and OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists():
+            lock_order_money()
+            prelock_transfer_refund_receipts(order)
+        if followup:
+            lock_order_money()
+            prelock_followup_receipts(order)
+    agreement = transfer_subsidy(order)
+    if agreement:
+        lock_order_money()
+    return agreement
+
+
+@funding_savepoint()
 @scoped_refund_case_operation
 def create(case_id, *, actor, request_id, expected_version, refund_units, provider_terms, explanation,
            coin_units_per_coin=None):
@@ -589,29 +599,8 @@ def create(case_id, *, actor, request_id, expected_version, refund_units, provid
     refund_units = request_amount(order, refund_units, coin_units_per_coin, api_units=api_units)
     if refund_units > 2147483647 or refund_units % 10:
         raise ValidationError('协商方案格式无效')
-    from django.conf import settings
-    if getattr(settings, 'SERVICE_POINTS_TRANSFER_REFUND_RECEIPT_USAGE_TESTING', False):
-        from .points_service_payment import needs_integrated_processing
-        from .models import OrderOriginalShareTransfer
-        if needs_integrated_processing(order) and OrderOriginalShareTransfer.objects.filter(
-                previous_segment__attribution__order=order).exists():
-            from .financial_lock import lock_order_money
-            from .points_receipt_usage import prelock_transfer_refund_receipts
-            lock_order_money()
-            prelock_transfer_refund_receipts(order)
-    if getattr(settings, 'SERVICE_POINTS_FOLLOWUP_RECEIPT_USAGE_TESTING', False) and order.refund_records.exists():
-        from .points_service_payment import needs_integrated_processing
-        if needs_integrated_processing(order):
-            from .financial_lock import lock_order_money
-            from .points_receipt_usage import prelock_followup_receipts
-            lock_order_money()
-            prelock_followup_receipts(order)
-    from .subsidy_transfer_agreement import applies as transfer_subsidy
-    transfer_agreement = transfer_subsidy(order)
-    if transfer_agreement:
-        from .financial_lock import lock_order_money
-        lock_order_money()
-    scope = _scope(order, case, zero=refund_units == 0)
+    transfer_agreement = _lock_agreement_funds(order)
+    scope = _scope(order, case, zero=refund_units == 0, for_calculation=True)
     _require_followup_zero_enabled(order, refund_units)
     terms = _terms(provider_terms, scope, limit=coin_amount_limit(input_units))
     explanation = explanation.strip()
@@ -709,38 +698,17 @@ def create(case_id, *, actor, request_id, expected_version, refund_units, provid
     return proposal
 
 
-@transaction.atomic
+@funding_savepoint()
 @scoped_refund_case_operation
 def decide(case_id, *, actor, proposal_id, accepted):
     if not enabled() or type(proposal_id) is not int or type(accepted) is not bool:
         raise ValidationError('确认请求无效')
     order, case = _lock_case(case_id)
-    from django.conf import settings
-    if getattr(settings, 'SERVICE_POINTS_TRANSFER_REFUND_RECEIPT_USAGE_TESTING', False):
-        from .points_service_payment import needs_integrated_processing
-        from .models import OrderOriginalShareTransfer
-        if needs_integrated_processing(order) and OrderOriginalShareTransfer.objects.filter(
-                previous_segment__attribution__order=order).exists():
-            from .financial_lock import lock_order_money
-            from .points_receipt_usage import prelock_transfer_refund_receipts
-            lock_order_money()
-            prelock_transfer_refund_receipts(order)
-    if getattr(settings, 'SERVICE_POINTS_FOLLOWUP_RECEIPT_USAGE_TESTING', False) and order.refund_records.exists():
-        from .points_service_payment import needs_integrated_processing
-        if needs_integrated_processing(order):
-            from .financial_lock import lock_order_money
-            from .points_receipt_usage import prelock_followup_receipts
-            lock_order_money()
-            prelock_followup_receipts(order)
-    from .subsidy_transfer_agreement import applies as transfer_subsidy
-    transfer_agreement = transfer_subsidy(order)
-    if transfer_agreement:
-        from .financial_lock import lock_order_money
-        lock_order_money()
+    transfer_agreement = _lock_agreement_funds(order)
     proposal = NegotiationProposal.objects.select_for_update().filter(pk=proposal_id, case=case).first()
     if not proposal:
         raise ValidationError('方案已变化，请刷新后核对')
-    scope = _scope(order, case, zero=proposal.refund_units == 0)
+    scope = _scope(order, case, zero=proposal.refund_units == 0, for_calculation=True)
     if (proposal.affected_accounts != scope
             or proposal.affected_segment_ids != case.affected_segment_ids):
         raise ValidationError('方案已变化，请刷新后核对')

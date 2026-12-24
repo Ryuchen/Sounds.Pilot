@@ -3322,7 +3322,7 @@ class WalletPrecisionCutoverAuditTests(TransactionTestCase):
             finally:
                 connections.close_all()
 
-        with patch('engagement.services.wallet_funding_parts', side_effect=before_parts):
+        with patch('orders.views.wallet_funding_parts', side_effect=before_parts):
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix='gift-read') as worker:
                 pending = worker.submit(fetch_original)
                 try:

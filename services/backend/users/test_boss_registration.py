@@ -21,7 +21,7 @@ from wallet.models import Wallet
 
 @override_settings(ALLOWED_HOSTS=['*'], LEGACY_FORCE_AUTH_COMPAT=False,
                    LICENSE_ACCOUNT_ADMISSION_ENABLED=False)
-class BossRegistrationTests(TestCase):
+class BossRegistrationFixture(TestCase):
     def setUp(self):
         self.client = APIClient(HTTP_HOST='sl.esports.club')
         self.codes = []
@@ -37,6 +37,8 @@ class BossRegistrationTests(TestCase):
             'smsChallenge': challenge, 'smsCode': code, 'username': username,
             'password': 'Example-Password-2026', 'nickname': '测试老板'}, format='json')
 
+
+class BossRegistrationTests(BossRegistrationFixture):
     def test_sms_registers_unbound_boss_with_wallet_then_password_login(self):
         start = self.start()
         self.assertEqual(start.status_code, 200, start.data)
@@ -104,7 +106,7 @@ class BossRegistrationTests(TestCase):
         self.assertEqual(self.register(challenge, code).status_code, 201)
 
 
-class BossRegistrationStoreTests(BossRegistrationTests):
+class BossRegistrationStoreTests(BossRegistrationFixture):
     databases = {'default', 'store_b'}
 
     def test_identical_phone_and_challenges_are_store_isolated(self):

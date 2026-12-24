@@ -4,6 +4,9 @@ This verifier does not create formal allocations, refund money or authorize
 settlement. The caller holds the locked order in a store transaction.
 """
 from dataclasses import dataclass
+from functools import cached_property
+
+from django.db.models import Sum
 
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
@@ -11,7 +14,7 @@ from wallet.models import Transaction, Wallet
 from wallet.money import LEGACY_COIN_UNITS, convert_coin_units
 
 from .default_funding_refunds import verified_sources
-from .models import DefaultPaymentPointsSnapshot
+from .models import DefaultPaymentPointsSnapshot, OrderFundingAllocation
 
 
 @dataclass(frozen=True)
@@ -25,7 +28,30 @@ class PrincipalPaymentEvidence:
     membership_terms: dict
 
 
-def verify_locked(order):
+class ConfirmationFunding:
+    """只在锁定本店订单后的本次实销确认中复用，退款、重试均重新取证。"""
+    def __init__(self, order):
+        self.order = order
+
+    @cached_property
+    def snapshot(self):
+        return DefaultPaymentPointsSnapshot.objects.select_for_update().filter(order=self.order).first()
+
+    @cached_property
+    def sources(self):
+        return verified_sources(self.order, self.snapshot)
+
+    @cached_property
+    def principal(self):
+        if self.order.funding_terms is not None:
+            totals = OrderFundingAllocation.objects.filter(order=self.order, kind='PREPAID').aggregate(
+                paid=Sum('amount'), returned=Sum('refunded_amount'))
+            return totals['paid'] or 0, totals['returned'] or 0
+        rows = [row for row in self.sources if row.kind == 'PREPAID']
+        return sum(row.amount for row in rows), sum(row.refunded_amount for row in rows)
+
+
+def verify_locked(order, *, funding=None):
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError('本金付款凭证核验须在订单事务内执行')
     from orders.financial_lock import lock_order_money
@@ -55,14 +81,17 @@ def verify_locked(order):
             or payment.balance_after != payment.balance_before + payment.amount
             or payment.reversals.exists()):
         raise ValidationError('订单付款钱包或流水待核对')
-    snapshot = DefaultPaymentPointsSnapshot.objects.select_for_update().filter(order=order).first()
+    funding = funding or ConfirmationFunding(order)
+    if funding.order is not order:
+        raise ValidationError('本金付款凭证与订单不一致')
+    snapshot = funding.snapshot
     if (not snapshot or snapshot.coin_units_per_coin != payment.coin_units_per_coin
             or snapshot.coin_units_per_coin > wallet.coin_units_per_coin
             or type(snapshot.vip_enabled) is not bool or type(snapshot.points_enabled) is not bool
             or (snapshot.vip_tier_id_snapshot is None) != (snapshot.vip_level_snapshot is None)
             or snapshot.awarded_refunded_principal is not None):
         raise ValidationError('订单付款时会员快照待核对')
-    sources = verified_sources(order, snapshot)
+    sources = funding.sources
     if not sources or any(row.kind != 'PREPAID' or row.refunded_amount for row in sources):
         raise ValidationError('订单付款不是完整纯本金来源')
     terms = {'vip_enabled': snapshot.vip_enabled, 'points_enabled': snapshot.points_enabled,

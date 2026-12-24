@@ -26,6 +26,7 @@ from console.models import AdminAuditLog
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from orders.models import AfterSale, KookDispatchRecord, Order, OrderProvider, OrderStatusLog, ServiceItem
 from orders.gift_refund_lifecycle import protect_gift_refund
+from orders.order_source import order_source_expression
 from orders.settlement import SettlementError, aggregate_order_split, build_provider_shares, compute_split
 from orders.state_machine import IllegalTransitionError, log_only, transition
 from orders.services import (
@@ -65,12 +66,9 @@ from coupons.pricing_terms import persist_checkout_coupon
 from dataclasses import asdict
 from django.db import DatabaseError
 from django.db import InterfaceError
-from engagement.funding_wallet import allocate_locked_order_funding
 from engagement.funding_wallet import funding_quote
 from engagement.funding_wallet import parse_funding_selection
-from engagement.funding_wallet import snapshot_service_funding_terms
 from engagement.service_funding_route import use_order_funding_allocation
-from engagement.services import allocate_order_points
 from identifiers.services import entity_ids_for_code
 from orders.account_fields import FIELDS as ORDER_ACCOUNT_FIELDS
 from orders.account_fields import effective
@@ -106,16 +104,12 @@ from orders.financial_lock import lock_order_money
 from orders.game_commission import lock_and_verify_payment_snapshot
 from orders.game_commission import lock_transfer_snapshot
 from orders.gameplay import validate_service_gameplay
-from orders.grab_clock_contract import production_enabled
+from orders.grab_clock_contract import grab_window_available
+from orders.service_checkout import ServiceWalletPayment, prepare_paid_service, record_coupon_subsidy, zero_payment_pool_ready
 from orders.grab_customer_review import PendingGrabCancellationReview
 from orders.grab_customer_review import require_no_pending_review
-from orders.grab_opening_intent import capture_isolated_payment
-from orders.grab_pool_snapshot import initialize_entry
 from orders.grab_round_facts import GrabRoundReviewRequired
 from orders.grab_round_facts import latest_round_state
-from orders.grab_single_flow import enabled as single_grab_enabled
-from orders.grab_single_flow import enabled as single_window_enabled
-from orders.grab_team_flow import enabled as team_grab_enabled
 from orders.inviter import buyer_inviter
 from orders.models import NegotiationExecution
 from orders.models import OrderAddonPayment
@@ -146,27 +140,24 @@ from orders.ordinary_transfer_capability import permits as refunded_transfer_per
 from orders.ordinary_transfer_receipt import SCOPE as ordinary_transfer_scope
 from orders.ordinary_transfer_receipt import replay_transfer as replay_ordinary
 from orders.ordinary_zero_post_addon import terminated_before_transfer
-from orders.original_attribution import payment_created
 from orders.original_attribution import service_transferred
 from orders.paid_service_scope import acceptance_error
 from orders.paid_service_scope import capture as capture_paid_scope
 from orders.paid_service_scope import enabled as paid_scope_enabled
-from orders.paid_service_scope import record as record_paid_scope
 from orders.paid_service_scope import verify as verify_paid_scope
 from orders.participation_entry import pending_transfer_segments
 from orders.platform_service_fee_cancellation import record_full_cancellation
 from orders.points_addon_receipt_usage import prelock as prelock_order_receipts
 from orders.points_business_access import checkout
 from orders.points_business_access import permits as points_permits
-from orders.points_checkout_test import assignment_enabled
-from orders.points_checkout_test import quote_for_checkout
-from orders.points_checkout_test import require_isolated_checkout
-from orders.points_checkout_test import verify_checkout_quote
+from orders.points_checkout import assignment_enabled
+from orders.points_checkout import quote_for_checkout
+from orders.points_checkout import require_isolated_checkout
+from orders.points_checkout import verify_checkout_quote
 from orders.points_funding_evidence import verify_order_funding
 from orders.points_funding_plan import plan_verified_order
 from orders.points_post_refund_transfer import record_locked as record_points_refunded_transfer
 from orders.points_service_payment import needs_integrated_processing
-from orders.points_service_payment import record_locked as record_locked__points_service_payment
 from orders.points_service_payment import uses_native_payment
 from orders.points_staff_checkout import pending_quote_data
 from orders.points_third_transfer import capture_locked
@@ -184,7 +175,6 @@ from orders.precise_prestart_handoff import HandoffReceiptReview
 from orders.precise_prestart_handoff import HandoffRequestConflict
 from orders.precise_prestart_handoff import replay
 from orders.precise_round_completion import agreed_precise_rounds
-from orders.precise_settlement import capture_selected_service
 from orders.precise_settlement_models import OrderPreciseSettlement
 from orders.prestart_handoff import _commands
 from orders.prestart_handoff import reassign
@@ -202,10 +192,8 @@ from orders.purchase_benefits import record_paid_benefits
 from orders.purchase_benefits import vip_safe_box_subsidy_basis
 from orders.referral_cycle import capture
 from orders.referral_cycle import lock
-from orders.referral_cycle import record
 from orders.referral_cycle import validate
 from orders.refunds import apply_admin_refund
-from orders.refunds import negotiated_aftersale_blocks_completion
 from orders.reservation_permissions import staff_can
 from orders.reservation_services import ReservationError
 from orders.reservation_services import find_conflicting_reservations
@@ -215,8 +203,6 @@ from orders.segment_financial_capture import TRANSFER_RATE_REVIEW
 from orders.segment_financial_capture import TRANSFER_REVIEW
 from orders.segment_financial_capture import enabled as segment_capture_enabled
 from orders.segment_financial_capture import enforcement_enabled as segment_enforcement_enabled
-from orders.segment_financial_capture import register_subsidy
-from orders.segment_financial_capture import subsidy_capture_enabled
 from orders.segment_native_wallet import prepare
 from orders.segment_native_wallet import record as record_native_transfer
 from orders.segment_settlement import completion_transfer_order_eligible
@@ -224,9 +210,9 @@ from orders.segment_settlement import enabled as segment_settlement_enabled
 from orders.segment_transfer_commission import lock_standard_transfer_plans
 from orders.staff_audition_checkout import EXECUTION_SCOPE
 from orders.staff_auditions import notice
-from orders.staff_dispatch_readiness import dispatch_assignment_allowed
-from orders.staff_dispatch_readiness import staff_dispatch_candidate_q
-from orders.staff_grab_funding import quoted_shortfall
+from orders.staff_dispatch_readiness import DIRECT_ASSIGNMENT_BLOCK, staff_queue_ready
+from orders.staff_dispatch_readiness import staff_dispatch_filters
+from orders.staff_grab_funding import capture_dispatch_payment, quoted_shortfall
 from orders.staff_grab_funding import required_principal
 from orders.staff_grab_funding import verify_checkout_receipt
 from orders.staff_grab_level_commission import quote as staff_level_quote
@@ -238,7 +224,6 @@ from orders.staff_wallet_cancellation import current_staff
 from orders.staff_wallet_cancellation import recover_cancellation
 from orders.staff_wallet_cancellation import verify_staff_cancellation
 from orders.subsidies import _locked_subsidy_shares
-from orders.subsidies import settle_platform_subsidy_share
 from orders.subsidy_negotiation import apply as apply__subsidy_negotiation
 from orders.subsidy_negotiation import options as options__subsidy_negotiation
 from orders.subsidy_negotiation import preview
@@ -501,6 +486,8 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             )
             .order_by("-created_at", "-pk")
         )
+        if self.action in ("list", "retrieve"):
+            qs = qs.annotate(order_source=order_source_expression())
         if self.action == "retrieve":
             pending = OrderApplication.objects.filter(
                 order_id=OuterRef("pk"), status=OrderApplication.Status.PENDING
@@ -647,15 +634,8 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             # pagination and COUNT. Balance orders do not go through this
             # scan and remain visible even if the direct-payment bound is hit.
             now = timezone.now()
-            candidate_q = staff_dispatch_candidate_q(now=now)
-            base = qs.filter(
-                Q(auto_cancel_at__isnull=True) | Q(auto_cancel_at__gt=now),
-                dispatch_route=Order.DispatchRoute.STAFF,
-                status=Order.Status.PENDING,
-                payment_status=Order.PaymentStatus.PAID,
-                provider__isnull=True,
-                provider_account__isnull=True,
-            )
+            base_q, candidate_q = staff_dispatch_filters(now=now)
+            base = qs.filter(base_q)
             # Check the earliest deadlines first before applying the bounded
             # direct-payment verification, then use the same order for pages.
             queue_order = (F("auto_cancel_at").asc(nulls_last=True), "created_at", "pk")
@@ -672,7 +652,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             valid_ids = []
             for order in direct_rows:
                 try:
-                    if dispatch_assignment_allowed(order, now=now):
+                    if staff_queue_ready(order, now=now):
                         valid_ids.append(order.pk)
                     else:
                         needs_review = True
@@ -805,9 +785,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 "discount_selection_token": token,
             }
             if formal_points:
-                if service.fulfillment_provider_count not in (1, 2) or not (
-                    team_grab_enabled() if service.fulfillment_provider_count == 2 else single_grab_enabled()
-                ):
+                if not grab_window_available(service.fulfillment_provider_count):
                     raise rest_serializers.ValidationError("当前积分抢单报价暂不可用")
                 quote_data = pending_quote_data(quote_data)
                 with transaction.atomic(), checkout(account=boss, service=service):
@@ -868,7 +846,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 staff_shortfall = 0
                 if units != LEGACY_COIN_UNITS:
                     seats = service.fulfillment_provider_count
-                    if seats not in (1, 2) or not (single_grab_enabled() if seats == 1 else team_grab_enabled()):
+                    if not grab_window_available(seats):
                         return error_response(503, "GRAB_WINDOW_UNAVAILABLE", "抢单暂不可用，请稍后代下单")
                     legacy_id = (
                         LegacyAccountMap.objects.filter(account=boss).values_list("legacy_user_id", flat=True).first()
@@ -976,7 +954,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
     def assign(self, request, pk=None):
         """New service orders are allocated by the pool or by the boss's audition choice."""
         self.get_object()
-        return error_from_status(409, "客服安排的新单由抢单池自动分发；试音由老板选人，已安排订单请使用改派或转单流程")
+        return error_from_status(409, DIRECT_ASSIGNMENT_BLOCK)
 
     @action(detail=True, methods=["post"])
     def transfer(self, request, pk=None):
@@ -1135,10 +1113,8 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         )
         if order.game_commission_snapshot and not game_transfer_enabled:
             return error_from_status(400, "游戏抽成订单的转入快照尚未完成，请暂勿转单")
-        if order.status != Order.Status.IN_SERVICE:
-            return error_from_status(400, "仅服务中的订单可转单")
-        if DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-            return error_from_status(400, "微信支付订单转单及结算尚未开放")
+        if block := order.service_transfer_error():
+            return error_from_status(400, block)
 
         transfers = request.data.get("transfers")
         if not isinstance(transfers, list) or not transfers:
@@ -1256,13 +1232,11 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     {account.pk: account.business_cycle for account in lifecycle[0]} if lifecycle is not None else None
                 )
                 locked_order = Order.objects.select_for_update().get(pk=order.pk)
-                if locked_order.wallet_split_snapshot is not None:
-                    raise IllegalTransitionError('该订单已按原陪玩冻结分账，暂不支持改派或转单')
                 original_transfer = replay_ordinary(locked_order, request) or replay_penalty(locked_order, request)
                 if original_transfer is not None:
                     return original_transfer
-                if locked_order.status != Order.Status.IN_SERVICE:
-                    raise IllegalTransitionError("订单状态已变更，无法转单")
+                if block := locked_order.service_transfer_error():
+                    raise IllegalTransitionError(block)
                 # Serialize persisted payment evidence with refund and settlement
                 # before using it to authorize any part of this transfer.
                 lock_order_money()
@@ -1359,10 +1333,6 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                             raise IllegalTransitionError("该订单仍使用旧结算模式，请先完成结算规则迁移")
                         if any(cmd["split_value"] for cmd in parsed):
                             raise IllegalTransitionError("分段订单不支持手工填写旧收益分配，请按原价份额核算")
-                if negotiated_aftersale_blocks_completion(locked_order):
-                    raise IllegalTransitionError("售后处理中，请先处理售后再转单")
-                if DirectPaymentIntent.objects.filter(order_id=locked_order.pk).exists():
-                    raise IllegalTransitionError("微信支付订单转单及结算尚未开放")
                 if subsidy_segment:
                     try:
                         _locked_subsidy_shares(locked_order)
@@ -1457,7 +1427,11 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 terminated_segment = None
                 if required_team_size(locked_order) == 2:
                     active_ids = {row.provider_account_id for row in rows.values() if not row.released_at}
-                    closed_account = terminated_before_transfer(locked_order)
+                    if third_transfer_capture is not None:
+                        terminated_segment = third_transfer_capture["terminated_segment"]
+                        closed_account = terminated_segment.provider_account_id if terminated_segment else None
+                    else:
+                        closed_account = terminated_before_transfer(locked_order)
                     if closed_account is None and not marked_execution_id(locked_order) and in_flight_refund:
                         earlier_transfer = (
                             OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=locked_order)
@@ -1609,7 +1583,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                             user_id=assignment.provider_id, account_id=account_id, for_update=True
                         )
                 receipt_scope = NATIVE_TRANSFER_SCOPE if native_transfer else penalty_scope
-                ordinary_request = terminated_segment is not None and not (native_transfer or precise_penalty)
+                ordinary_request = terminated_segment is not None and not (third_transfer_capture or native_transfer or precise_penalty)
                 ordinary_revision = None
                 if ordinary_request:
                     if not request_key__transfer_penalties(original_id):
@@ -1812,14 +1786,6 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     if funded_share:
                         funded_share.amount = funded_old
                         funded_share.save(update_fields=["amount"])
-                        if (
-                            locked_order.settlement_mode == Order.SettlementMode.COMPLETION
-                            and funded_old
-                            and not locked_order.aftersales.filter(status="OPEN").exists()
-                        ):
-                            if settle_platform_subsidy_share(funded_share.pk, transferring_order=locked_order):
-                                old_row.settled_at = timezone.now()
-                                old_row.save(update_fields=["settled_at"])
                         replacement, was_created = OrderPlatformSubsidyShare.objects.get_or_create(
                             subsidy=funded_share.subsidy, assignment=new_row, defaults={"amount": funded_new}
                         )
@@ -2279,14 +2245,11 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         providers_input = [p for p in providers_input if p and p.get("provider_id")]
         if audition_payment is None and (providers_input or request.data.get("provider_id")):
             return error_from_status(400, "客服代下新单统一进入抢单池，请勿指定陪玩")
-        window_available = team_grab_enabled() if escort_mode == Order.EscortMode.DOUBLE else single_grab_enabled()
-        if audition_payment is None and not window_available:
-            return error_response(503, "GRAB_WINDOW_UNAVAILABLE", "抢单暂不可用，请稍后代下单")
         expected = 2 if escort_mode == Order.EscortMode.DOUBLE else 1
+        if audition_payment is None and not grab_window_available(expected):
+            return error_response(503, "GRAB_WINDOW_UNAVAILABLE", "抢单暂不可用，请稍后代下单")
         if (providers_input or audition_payment is not None) and len(providers_input) != expected:
             return error_from_status(400, f"{'双陪需指定 2 名' if expected == 2 else '单陪最多 1 名'}打手")
-        if escort_mode == Order.EscortMode.DOUBLE and len(providers_input) != 2 and not team_grab_enabled():
-            return error_from_status(400, "双陪需指定 2 名打手")
         # 不可重复指派同一打手
         picked_ids = [str(p["provider_id"]) for p in providers_input]
         if len(set(picked_ids)) != len(picked_ids):
@@ -2366,7 +2329,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         points_token = request.data.get("points_checkout_test_token")
         points_quote = None
         if points_token:
-            if not assignment_enabled() or (escort_mode == Order.EscortMode.SINGLE and not single_grab_enabled()):
+            if not assignment_enabled() or (escort_mode == Order.EscortMode.SINGLE and not grab_window_available(1)):
                 raise rest_serializers.ValidationError("积分抢单链路尚未开放")
             quote_data = {
                 **asdict(pricing),
@@ -2464,14 +2427,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             and service.fulfillment_provider_count == 1
         )
         if zero_pending:
-            zero_pending = bool(
-                production_enabled()
-                and single_window_enabled()
-                and subsidy_capture_enabled()
-                and paid_scope_enabled()
-                and getattr(settings, "ORIGINAL_ATTRIBUTION_ENABLED", False)
-                and getattr(settings, "GRAB_COMMITTED_OPENING_ENABLED", False)
-            )
+            zero_pending = zero_payment_pool_ready()
         if zero_pending and not confirmation_required:
             boss_confirmation_method = request.data.get("boss_confirmation_method", "")
             boss_confirmation = request.data.get("boss_confirmation", "")
@@ -2499,26 +2455,12 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             except PricingError as exc:
                 return error_from_status(400, str(exc))
         shares = build_provider_shares(amount, selected_specs)
-        provider_rows = [
-            {
-                "provider_account": row_account,
-                "provider": pu,
-                "settlement_base": share.settlement_base,
-                "commission_type": share.commission_type,
-                "commission_rate": share.commission_rate,
-                "commission_fixed": share.commission_fixed,
-                "provider_income": share.provider_income,
-            }
-            for (row_account, pu, _item), share in zip(provider_objs, shares)
-        ]
-
-        # 订单级拆账汇总，保证打手实得总和 + 推荐分佣 + 平台留存 == 实付。
         inviter, inviter_account, inviter_rate = buyer_inviter(customer_account, customer)
         if commission_pending:
             split = SimpleNamespace(
                 commission_rate=None,
                 provider_income=None,
-                inviter_commission=amount * inviter_rate // 100,
+                inviter_commission=0,
                 shop_income=None,
             )
         elif shares:
@@ -2844,7 +2786,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 # this existing flag distinguishes the current team workflow
                 # from historical DOUBLE orders which used single-step actions.
                 requires_boss_selection=(
-                    escort_mode == Order.EscortMode.DOUBLE and (bool(provider_rows) or not team_grab_enabled())
+                    escort_mode == Order.EscortMode.DOUBLE and (bool(provider_objs) or not grab_window_available(2))
                 ),
                 provider_gender=provider_gender,
                 payment_status=Order.PaymentStatus.PAID,
@@ -2866,22 +2808,12 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 inviter_commission=split.inviter_commission,
                 shop_income=split.shop_income,
             )
-            if referral_lifecycle is not None:
-                record(order, referral_lifecycle[1])
-            try:
-                grab_pool = initialize_entry(order)
-            except ValueError as exc:
-                raise rest_serializers.ValidationError(str(exc)) from exc
-            record_paid_scope(order, paid_scope)
-            if not points_quote:
-                payment_created(order)
-            if safe_box_subsidy_basis:
-                subsidy = OrderPlatformSubsidy.objects.create(
-                    order=order, coupon_id_snapshot=locked_coupon.pk, basis=safe_box_subsidy_basis
-                )
-                register_subsidy(order, subsidy)
+            grab_pool = prepare_paid_service(
+                order, paid_scope, referral=referral_lifecycle[1] if referral_lifecycle is not None else None,
+                using_points=bool(points_quote), enter_pool=True,
+            )
+            record_coupon_subsidy(order, locked_coupon, safe_box_subsidy_basis)
             record_paid_benefits(order, locked_coupon)
-            # 打手明细落库
             if boss_confirmation:
                 order.funding_confirmation = {
                     "actor_account_id": request.account.pk,
@@ -2907,85 +2839,30 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     if staff_shortfall and not commission_pending:
                         order.funding_confirmation["expected_store_funding"] = staff_shortfall
                 order.save(update_fields=["funding_confirmation"])
-            if funding_allocated:
-                allocate_locked_order_funding(
-                    order,
-                    wallet,
-                    gift=gift_balance_amount,
-                    compensation=compensation_balance_amount,
-                    points_checkout=bool(points_quote),
-                    precise_provider=principal_required,
-                    store_funding_required=staff_shortfall,
-                )
-            else:
-                allocate_order_points(order, wallet, balance_before, units=units)
-            wallet.balance -= wallet_amount
-            wallet.save(update_fields=["balance"])
-            for index, row in enumerate(provider_rows):
-                pu = row["provider"]
-                OrderProvider.objects.create(
-                    order=order,
-                    provider=pu,
-                    provider_account=row["provider_account"],
-                    provider_business_cycle=row["provider_account"].business_cycle,
-                    provider_name_snapshot=row["provider_account"].escort_profile.display_name
-                    or pu.nickname
-                    or pu.username,
-                    settlement_base=row["settlement_base"],
-                    commission_type=row["commission_type"],
-                    commission_rate=row["commission_rate"],
-                    game_commission_snapshot=(
-                        personal_game_snapshots[index]
-                        if personal_game_snapshots is not None
-                        else order.game_commission_snapshot
-                    ),
-                    commission_fixed=row["commission_fixed"],
-                    provider_income=row["provider_income"],
-                )
-            payment = Transaction.objects.create(
-                wallet=wallet,
-                order=order,
-                amount=-wallet_amount,
-                coin_units_per_coin=units,
-                tx_type=Transaction.TxType.PAY,
-                balance_before=balance_before,
-                balance_after=wallet.balance,
-                remark=f"客服代派单：{order.order_no}",
-                operator=request.legacy_user,
-                operator_account=request.account,
+            charge = ServiceWalletPayment(
+                order=order, wallet=wallet, amount=wallet_amount, balance_before=balance_before,
+                funding_allocated=funding_allocated, precise_provider=principal_required,
+                points_token=points_receipt_token if points_quote else None, store_funding_required=staff_shortfall,
             )
-            if funding_allocated:
-                snapshot_service_funding_terms(
-                    order,
-                    paid_at=payment.created_at,
-                    precise_payment=payment if principal_required is not None else None,
-                    staff_grab=principal_required is not None,
-                    staff_personal_limit=staff_shortfall
-                    if principal_required is not None and commission_pending
-                    else None,
-                    staff_level_rules={
-                        "payment_snapshot": level_plan["staff_level_rules"],
-                        "maximum_shortfall": staff_shortfall,
-                    }
-                    if level_plan
-                    else None,
+            charge.debit(gift=gift_balance_amount, compensation=compensation_balance_amount)
+            provider_rows = [
+                OrderProvider.create_from_share(
+                    order, pu, account, share,
+                    name=account.escort_profile.display_name or pu.nickname or pu.username,
+                    snapshots=personal_game_snapshots, index=index,
                 )
-            if points_quote:
-                record_locked__points_service_payment(
-                    order_id=order.pk, payment_id=payment.pk, token=points_receipt_token
-                )
-                order.refresh_from_db()
-                payment_created(order)
-            opening = capture_isolated_payment(order, payment, grab_pool)
-            if units == COIN_HUNDREDTHS:
-                if audition_payment is not None:
-                    try:
-                        if not capture_selected_service(order, payment):
-                            raise SettlementError("百分位试音缺少原陪玩分账凭证")
-                    except SettlementError as exc:
-                        raise rest_serializers.ValidationError(str(exc)) from exc
-                elif not (grab_pool or opening):
-                    raise rest_serializers.ValidationError("百分位代下单缺少原付款开池凭证")
+                for index, ((account, pu, _), share) in enumerate(zip(provider_objs, shares, strict=True))
+            ]
+            payment = charge.record(
+                f"客服代派单：{order.order_no}", operator=request.legacy_user, operator_account=request.account,
+                staff_grab=principal_required is not None,
+                staff_personal_limit=staff_shortfall if principal_required is not None and commission_pending else None,
+                staff_level_rules={
+                    "payment_snapshot": level_plan["staff_level_rules"],
+                    "maximum_shortfall": staff_shortfall,
+                } if level_plan else None,
+            )
+            capture_dispatch_payment(order, payment, grab_pool, audition=audition_payment is not None)
             transaction.on_commit(lambda wallet=wallet: notify_wallet_update(wallet))
             log_only(
                 order,
@@ -2997,7 +2874,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
 
             # ---- 可选指派陪玩 ----
             if provider is not None:
-                all_provider_ids = [row["provider"].id for row in provider_rows]
+                all_provider_ids = [row.provider_id for row in provider_rows]
 
                 def side_effect(o):
                     o.provider = provider
@@ -3025,7 +2902,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 if audition_payment is not None:
                     audition = audition_payment.audition
                     for row in provider_rows:
-                        account = row["provider_account"]
+                        account = row.provider_account
                         notice(
                             audition,
                             account.pk,
@@ -3044,21 +2921,15 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 else:
                     for row in provider_rows:
                         _push_message_safe(
-                            recipient_id=row["provider"].id,
-                            recipient_account_id=row["provider_account"].pk,
+                            recipient_id=row.provider_id,
+                            recipient_account_id=row.provider_account.pk,
                             title="客服派单给你",
                             preview=f"客服为你派单「{order.service_name_snapshot}」，请尽快开始服务",
                             msg_type="ORDER",
                             assignment_alert=True,
                             related_order_id=order.id,
                         )
-                    participant_names = [
-                        row["provider_account"].escort_profile.display_name
-                        or row["provider"].nickname
-                        or row["provider"].username
-                        for row in provider_rows
-                    ]
-                    participant_names = [provider_display_name(name) for name in participant_names]
+                    participant_names = [provider_display_name(row.provider_name_snapshot) for row in provider_rows]
                     _push_message_safe(
                         recipient_id=order.customer_id,
                         recipient_account_id=order.customer_account_id,
@@ -3114,10 +2985,8 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             ensure_provider_dispatch_locks(start_accounts)
 
         def pre_check(o):
-            if o.payment_status != Order.PaymentStatus.PAID:
-                raise IllegalTransitionError("订单未支付或已退款，不能开始服务")
-            if not o.provider_id:
-                raise IllegalTransitionError("请先指派陪玩")
+            if block := o.staff_fulfillment_error(completing=False):
+                raise IllegalTransitionError(block)
             require_staff_team_evidence(o, "入队截图")
             if booked:
                 current_accounts = set(
@@ -3175,13 +3044,11 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         order = self.get_object()
 
         def pre_check(o):
-            if o.payment_status != Order.PaymentStatus.PAID:
-                raise IllegalTransitionError("订单未支付或已退款，不能完成服务")
+            if block := o.staff_fulfillment_error(completing=True):
+                raise IllegalTransitionError(block)
             require_provider_completion(o)
             if agreed_precise_rounds(o):
                 raise IllegalTransitionError("双方已确认提前完成局数，请由本单陪玩提交结单凭证")
-            if not o.provider_id:
-                raise IllegalTransitionError("订单没有履约陪玩，请先核对派单")
             if pending_transfer_segments(o).exists():
                 raise IllegalTransitionError("有转入陪玩尚未确认入队，请先核对")
             require_staff_team_evidence(o, "结单截图")
@@ -3280,7 +3147,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 or getattr(settings, "SERVICE_POINTS_MYSQL_ENABLED", False) is True
             )
         ):
-            from orders.points_reserved_cancel_test import preview
+            from orders.points_reserved_cancel import preview
             from orders.refunds import parse_refund_amount
 
             try:

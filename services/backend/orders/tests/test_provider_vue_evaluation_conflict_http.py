@@ -27,7 +27,7 @@ class ProviderVueEvaluationConflictHTTPTest(LiveServerTestCase):
         order_id, _ = self.prepare()
         self.login(self.boss)
         review = self.ok(self.client.post('/api/orders/evaluate/', {'order_id':order_id,
-            'provider_account_id':self.accounts[self.provider.pk].pk, 'score':5, 'content':'隔离真实评价'}, format='json'))
+            'provider_account_id':self.accounts[self.provider.pk].pk, 'score':5, 'skill_score':5, 'attitude_score':5, 'communication_score':5, 'content':'隔离真实评价'}, format='json'))
         role = self.staff.admin_membership.roles.first()
         role.permissions = [*role.permissions, 'evaluation:view', 'evaluation:reply', 'evaluation:delete']; role.save(update_fields=['permissions'])
         repo = Path(settings.BASE_DIR).parent.parent

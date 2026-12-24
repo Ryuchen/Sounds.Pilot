@@ -194,19 +194,18 @@ def _report_versions_match(row):
 
 
 def _unverified_approved_reports(segment_ids):
-    from .segment_settlement import _report_versions
-    from .segment_settlement_plan import approved_report_submission
+    from .segment_settlement import report_version_evidence
+    from .segment_settlement_plan import approved_report_submissions
 
-    approved = OrderSegmentReport.objects.filter(segment_id__in=segment_ids, status='APPROVED')
-    invalid = set()
-    for report in approved:
-        if approved_report_submission(report) is None:
-            invalid.add(report.segment_id)
-            continue
+    approved = set(OrderSegmentReport.objects.filter(
+        segment_id__in=segment_ids, status='APPROVED').values_list('segment_id', flat=True))
+    submissions = approved_report_submissions(approved)
+    invalid = approved.difference(submissions)
+    for segment_id, submission in submissions.items():
         try:
-            _report_versions(SimpleNamespace(segment_ids=[report.segment_id]))
+            report_version_evidence(submission.report, submission)
         except (SettlementError, KeyError, TypeError, ValueError):
-            invalid.add(report.segment_id)
+            invalid.add(segment_id)
     return invalid
 
 
@@ -575,7 +574,7 @@ def _native_points_addon_parts(order, account, segment, legacy_user, unknowns):
     from .financial_lock import lock_existing_order_money
     from .points_funding_plan import PointsFundingPlanError, plan_verified_order
     from .points_native_addon import verified_purchases
-    from .points_settlement_test import verified_order_settlement_display
+    from .points_settlement import verified_order_settlement_display
     from .settlement import SettlementError
 
     try:

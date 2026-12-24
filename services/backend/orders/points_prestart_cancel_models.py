@@ -1,5 +1,7 @@
 from django.db import models
 
+from .fund_ledger import FundingReleaseSource
+
 
 class PointsPrestartCancelFundingEvidence(models.Model):
     points_refund = models.OneToOneField('orders.OrderPointsRefund', on_delete=models.PROTECT,
@@ -10,7 +12,7 @@ class PointsPrestartCancelFundingEvidence(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class PointsPrestartCancelFundingRelease(models.Model):
+class PointsPrestartCancelFundingRelease(FundingReleaseSource):
     evidence = models.ForeignKey(PointsPrestartCancelFundingEvidence, on_delete=models.PROTECT,
                                  related_name='releases')
     allocation = models.OneToOneField('orders.OrderPointsFundingAllocation', on_delete=models.PROTECT,

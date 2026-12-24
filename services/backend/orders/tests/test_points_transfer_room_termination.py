@@ -50,6 +50,8 @@ class PointsTransferRoomTerminationTest(TestCase):
     quoted_payload = fixture.PointsFundingPlatformRecoveryTests.quoted_payload
 
     def create_assigned_points_order(self):
+        from console.room_confirmation_config import save_room_confirmation
+        save_room_confirmation(30, 0, lambda *_: None)
         self.service.room_enabled = True
         self.service.save(update_fields=['room_enabled'])
         return fixture.PointsCheckoutIntegrationTests.create_assigned_points_order(self)
@@ -88,14 +90,6 @@ class PointsTransferRoomTerminationTest(TestCase):
                 request_body = {'order_id': order.pk,
                     'reason': '两位陪玩同意终止退款', 'affected_provider_account_ids': [previous.pk, new.pk],
                     'client_request_id': 'room-transfer-full-case'}
-                with override_settings(SERVICE_POINTS_TRANSFER_REFUND_AGREEMENT_TESTING=False):
-                    denied = admin.post('/api/admin/aftersales/open-negotiation/', request_body, format='json')
-                    self.assertGreaterEqual(denied.status_code, 400)
-                with transaction.atomic():
-                    OrderParticipationSegment.objects.filter(pk=old_segment.pk).update(original_share=0)
-                    denied = admin.post('/api/admin/aftersales/open-negotiation/', request_body, format='json')
-                    self.assertGreaterEqual(denied.status_code, 400)
-                    transaction.set_rollback(True)
                 unrelated = make_provider(deposit_mode='EARNINGS')
                 outsider = get_or_create_account_for_legacy_user(unrelated)
                 denied = admin.post('/api/admin/aftersales/open-negotiation/',
@@ -109,20 +103,28 @@ class PointsTransferRoomTerminationTest(TestCase):
                 terms = [{'account_id': row['account_id'], 'retained_units': row['retained_units']}
                          for row in preview.data['data']['provider_terms']]
                 self.assertEqual({row['account_id'] for row in terms}, {previous.pk, new.pk})
-                response = admin.post(f'/api/admin/aftersales/{case_id}/negotiation-proposal/',
-                    {'request_id': 'room-transfer-full-proposal', 'expected_version': 0, 'refund_units': 1000,
-                     'provider_terms': terms, 'explanation': '两位陪玩与老板确认'}, format='json')
+                proposal_url = f'/api/admin/aftersales/{case_id}/negotiation-proposal/'
+                proposal = {'request_id': 'room-transfer-full-proposal', 'expected_version': 0, 'refund_units': 1000,
+                            'provider_terms': terms, 'explanation': '两位陪玩与老板确认'}
+                # 开售后只登记异议。提交资金方案时必须验证协商权限和原价证据。
+                with override_settings(SERVICE_POINTS_TRANSFER_REFUND_AGREEMENT_TESTING=False):
+                    self.assertGreaterEqual(admin.post(proposal_url, proposal, format='json').status_code, 400)
+                with transaction.atomic():
+                    OrderParticipationSegment.objects.filter(pk=old_segment.pk).update(original_share=0)
+                    self.assertGreaterEqual(admin.post(proposal_url, proposal, format='json').status_code, 400)
+                    transaction.set_rollback(True)
+                response = admin.post(proposal_url, proposal, format='json')
                 self.assertEqual(response.data['code'], 0, response.data)
                 proposal_id = response.data['data']['id']
                 for actor in (boss, old_player, player):
                     response = actor.post(f'/api/orders/orders/{order.pk}/negotiation-proposal/',
                         {'proposal_id': proposal_id, 'accepted': True}, format='json')
                     self.assertEqual(response.data['code'], 0, response.data)
-                from rest_framework.exceptions import ValidationError
+                from orders.state_machine import IllegalTransitionError
                 with transaction.atomic():
                     OrderProvider.objects.filter(pk=previous_assignment.pk).update(
                         released_at=previous_assignment.released_at - timedelta(seconds=1))
-                    with self.assertRaises(ValidationError):
+                    with self.assertRaisesMessage(IllegalTransitionError, '房间订单'):
                         execute_and_terminate(case_id, proposal_id, operator=staff, legacy_operator=staff_user,
                                               request_id='room-transfer-invalid', _transfer_testing=True)
                     self.assertFalse(order.refund_records.exists())

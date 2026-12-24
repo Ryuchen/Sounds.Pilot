@@ -1,16 +1,15 @@
-import os
-from unittest import skipUnless
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from django.db import DatabaseError
+from django.db import DatabaseError, connections
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from orders.models import GameCategory, GameCommissionProfile, OrderTimeoutConfig, ServiceCategory, ServiceItem
 from stores.context import store_context
 from stores.models import PlatformAccount, PlatformRoleGrant, Store, StoreLicenseCode, StoreLicenseContract
@@ -48,8 +47,50 @@ class OpeningReadinessTests(TransactionTestCase):
         self.assertFalse(response.data['data']['opening_implemented'])
         return {row['key']: row for row in response.data['data']['checks']}
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    def assert_grab_dispatch_ready_by_target_vendor(self, grab):
+        self.assertIsInstance(grab['details']['production_clock'], bool)
+        if connections[self.store.database_alias].vendor == 'mysql':
+            self.assertEqual(grab['status'], 'READY')
+        else:
+            self.assertEqual(grab['status'], 'BLOCKED')
+            self.assertIn('门店 MySQL 抢单时钟', grab['details']['missing'])
+
+    @override_settings(PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True,
+                       GRAB_COMMITTED_OPENING_ENABLED=True,
+                       GRAB_SINGLE_WINDOW_ENABLED=True,
+                       GRAB_TEAM_WINDOW_ENABLED=True,
+                       REFUND_DEPOSIT_DEFICIT_ENABLED=False,
+                       REFUND_DEPOSIT_DEFICIT_ENFORCE_ENABLED=False,
+                       REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=False,
+                       ORIGINAL_ATTRIBUTION_ENABLED=True)
+    def test_grab_dispatch_requires_refund_deposit_deficit_protection(self):
+        grab = self.rows()['grab_dispatch']
+        self.assertEqual(grab['status'], 'BLOCKED')
+        self.assertIn('退款押金缺口保护', grab['details']['missing'])
+        with override_settings(REFUND_DEPOSIT_DEFICIT_ENFORCE_ENABLED=True):
+            grab = self.rows()['grab_dispatch']
+            self.assertNotIn('退款押金缺口保护', grab['details']['missing'])
+            self.assert_grab_dispatch_ready_by_target_vendor(grab)
+
+    @override_settings(PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True,
+                       GRAB_COMMITTED_OPENING_ENABLED=True,
+                       GRAB_SINGLE_WINDOW_ENABLED=True,
+                       GRAB_TEAM_WINDOW_ENABLED=True,
+                       REFUND_DEPOSIT_DEFICIT_ENABLED=False,
+                       REFUND_DEPOSIT_DEFICIT_ENFORCE_ENABLED=True,
+                       REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=False,
+                       ORIGINAL_ATTRIBUTION_ENABLED=False,
+                       DEFAULT_PRINCIPAL_SEGMENTS_ENABLED=False)
+    def test_grab_dispatch_requires_original_attribution_capture(self):
+        grab = self.rows()['grab_dispatch']
+        self.assertEqual(grab['status'], 'BLOCKED')
+        self.assertIn('抢单原价归属记录', grab['details']['missing'])
+        with override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True):
+            grab = self.rows()['grab_dispatch']
+            self.assertNotIn('抢单原价归属记录', grab['details']['missing'])
+            self.assert_grab_dispatch_ready_by_target_vendor(grab)
+
+    @integration_gates.ordinary_settlement
     def test_diagnostics_are_read_only_and_cannot_be_used_to_open(self):
         before = self.store.updated_at
         rows = self.rows()
@@ -64,8 +105,7 @@ class OpeningReadinessTests(TransactionTestCase):
         self.assertEqual((self.store.status, self.store.updated_at), (Store.Status.CONFIGURING, before))
         self.assertEqual(self.client.post(self.url, {}, format='json').status_code, 503)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_license_and_service_checks_use_only_target_store(self):
         now = timezone.now()
         contract = StoreLicenseContract.objects.create(store=self.store, amount_due_fen=0,

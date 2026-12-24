@@ -1,6 +1,6 @@
 import { CalendarDays, ReceiptText, Banknote, Layers3 } from "@/components/ui/icons"
 import { FinancialHeader as PageHeader, FinancialSection, FinancialStats } from "./Financials"
-import { useState } from "react"
+import { useCallback, useState } from "react"
 import { fundRequest } from "@pilot/shared"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -14,7 +14,7 @@ import {
   MutationDialog,
   Pagination,
   RefreshButton,
-  useList,
+  Status,
   useLoad,
   type Row,
 } from "@/components/business"
@@ -24,8 +24,13 @@ import {
   PayrollNotice,
   PayrollSelect,
 } from "@/components/PayrollFields"
-import { request } from "@/api/request"
+import { request, type PageResult } from "@/api/request"
 import { useAdminAuth } from "@/lib/auth"
+import {
+  loadOperatingRead,
+  operatingDeniedMessage,
+  operatingErrorStatus,
+} from "@/lib/operating-access"
 import {
   beijingDay,
   dictionaryOptions,
@@ -41,9 +46,82 @@ export default function OperatingCostsPage() {
   const { hasPerm } = useAdminAuth()
   const [filter, setFilter] = useState<Row>({ start_date: "", end_date: "" })
   const [query, setQuery] = useState<Row>({})
-  const list = useList("operating-costs", query)
-  const [editing, setEditing] = useState<Row | null>(null)
-  const [remove, setRemove] = useState<Row | null>(null)
+  const [pageState, setPageState] = useState({ key: "", page: 1 })
+  const [pageSize, setPageSize] = useState(10)
+  const [editing, setEditing] = useState<{ source: PageResult<Row>; row: Row } | null>(null)
+  const [remove, setRemove] = useState<{ source: PageResult<Row>; row: Row } | null>(null)
+  const [writeDenied, setWriteDenied] = useState<{ source: PageResult<Row>; message: string } | null>(null)
+  const queryKey = JSON.stringify(query)
+  const pageKey = JSON.stringify([queryKey, pageSize])
+  const page = pageState.key === pageKey ? pageState.page : 1
+  const setPage = useCallback(
+    (next: number | ((value: number) => number)) =>
+      setPageState((old) => ({
+        key: pageKey,
+        page:
+          typeof next === "function"
+            ? next(old.key === pageKey ? old.page : 1)
+            : next,
+      })),
+    [pageKey]
+  )
+  const report = useLoad(
+    async () =>
+      loadOperatingRead<PageResult<Row>>(
+        async () =>
+          (
+            await request<PageResult<Row>>({
+              url: "/operating-costs/",
+              params: { ...query, page, page_size: pageSize },
+            })
+          ).data
+      ),
+    [queryKey, page, pageSize]
+  )
+  const outcome = report.data
+  const data = outcome?.kind === "ready" ? outcome.data : null
+  const denied =
+    outcome?.kind === "denied" && !report.error ? outcome : null
+  if (denied) {
+    return (
+      <DataPageState
+        loading={report.loading}
+        hasSnapshot={false}
+        error={null}
+        retry={report.reload}
+        skeleton="operating-costs"
+      >
+        <div className="fin-page space-y-4">
+          <PageHeader
+            tone="feature"
+            tag="人民币成本"
+            title="每日投流与运营成本"
+            description="按实际发生日期登记人民币成本。投流费需选择渠道，其他成本按字典类别归集。"
+          />
+          <OperatingRestrictedState
+            message={denied.message}
+            checking={report.loading}
+            onRecheck={() => void report.reload()}
+          />
+        </div>
+      </DataPageState>
+    )
+  }
+  const list = {
+    data,
+    rows: data?.list || [],
+    total: data?.total || 0,
+    page,
+    pageSize,
+    setPage,
+    setPageSize,
+    loading: report.loading,
+    error: report.error,
+    reload: report.reload,
+  }
+  const editingRow = editing && data && editing.source === data ? editing.row : null
+  const removeRow = remove && data && remove.source === data ? remove.row : null
+  const writeDeniedMessage = data && writeDenied?.source === data ? writeDenied.message : ""
   return (
     <DataPageState
       loading={list.loading}
@@ -62,17 +140,31 @@ export default function OperatingCostsPage() {
 
           >
             <RefreshButton loading={list.loading} reload={list.reload} />
-            {hasPerm("cost:edit") && (
+            {hasPerm("cost:edit") && !writeDeniedMessage && (
               <Button
                 size="sm"
-                onClick={() =>
-                  setEditing({ day: beijingDay(), amount_fen: 0, note: "" })
-                }
+                onClick={() => {
+                  if (data)
+                    setEditing({
+                      source: data,
+                      row: { day: beijingDay(), amount_fen: 0, note: "" },
+                    })
+                }}
               >
                 登记成本
               </Button>
             )}
           </PageHeader>
+          {writeDeniedMessage && (
+            <section
+              role="status"
+              data-operating-write-restricted
+              className="flex flex-wrap items-start gap-2 rounded-lg border bg-muted/20 px-4 py-3 text-sm"
+            >
+              <Status label="当前仅可查看" tone="warning" />
+              <p className="min-w-0 break-words text-muted-foreground">{writeDeniedMessage}</p>
+            </section>
+          )}
           <FinancialStats items={[
             { label: "符合条件记录", value: list.data ? list.total : "—", unit: "条", note: "服务端筛选结果总数", icon: ReceiptText },
             { label: "本页登记成本", value: list.data && list.rows.every(row => hasMoneyAmount(row.amount_fen)) ? rmb(list.rows.reduce((sum, row) => sum + Number(row.amount_fen), 0)) : "—", note: "人民币 · 仅本页已录成本", icon: Banknote },
@@ -140,13 +232,15 @@ export default function OperatingCostsPage() {
                 key: "actions",
                 label: "操作",
                 render: (row) =>
-                  hasPerm("cost:edit") && (
+                  hasPerm("cost:edit") && !writeDeniedMessage && (
                     <div className="flex flex-wrap gap-1">
                       <Button
                         actionTone="edit"
                         size="sm"
                         variant="outline"
-                        onClick={() => setEditing(row)}
+                        onClick={() => {
+                          if (data) setEditing({ source: data, row })
+                        }}
                       >
                         编辑
                       </Button>
@@ -154,7 +248,9 @@ export default function OperatingCostsPage() {
                         actionTone="reject"
                         size="sm"
                         variant="ghost"
-                        onClick={() => setRemove(row)}
+                        onClick={() => {
+                          if (data) setRemove({ source: data, row })
+                        }}
                       >
                         删除
                       </Button>
@@ -171,28 +267,37 @@ export default function OperatingCostsPage() {
             onPageSizeChange={list.setPageSize}
             loading={list.loading}
           />
-          {editing && (
+          {editingRow && (
             <CostEditor
-              row={editing}
+              row={editingRow}
               onClose={() => setEditing(null)}
-              onSaved={list.reload}
+              onSaved={() => void report.reload()}
+              onDenied={(message) => {
+                if (data) setWriteDenied({ source: data, message })
+              }}
             />
           )}
-          {remove && (
+          {removeRow && (
             <MutationDialog
               title="删除成本记录"
               submitVariant="destructive"
-              description={`删除 ${remove.day}「${remove.category_name}」${rmb(remove.amount_fen)}，${remove.channel_name || "无投流渠道"}。删除后会重新计算对应日期 ROI。`}
+              description={`删除 ${removeRow.day}「${removeRow.category_name}」${rmb(removeRow.amount_fen)}，${removeRow.channel_name || "无投流渠道"}。删除后会重新计算对应日期 ROI。`}
               submitText="确认删除"
               onClose={() => setRemove(null)}
               onSubmit={async () => {
-                await request({
-                  url: `/operating-costs/${remove.id}/`,
-                  method: "DELETE",
-                  data: { revision: remove.revision },
-                })
+                try {
+                  await request({
+                    url: `/operating-costs/${removeRow.id}/`,
+                    method: "DELETE",
+                    data: { revision: removeRow.revision },
+                  })
+                } catch (cause) {
+                  const message = operatingDeniedMessage(cause)
+                  if (message && data) setWriteDenied({ source: data, message })
+                  throw cause
+                }
                 toast.success("成本记录已删除")
-                void list.reload()
+                void report.reload()
               }}
             />
           )}
@@ -206,10 +311,12 @@ function CostEditor({
   row,
   onClose,
   onSaved,
+  onDenied,
 }: {
   row: Row
   onClose: () => void
   onSaved: () => void
+  onDenied: (message: string) => void
 }) {
   const [form, setForm] = useState<Row>({
     ...row,
@@ -274,8 +381,11 @@ function CostEditor({
               data,
             })
           else await fundRequest("admin", "/admin/operating-costs/", data)
-        } catch (cause: any) {
-          if (!cause.status || cause.status >= 500) setUnknown(true)
+        } catch (cause) {
+          const denied = operatingDeniedMessage(cause)
+          if (denied) onDenied(denied)
+          const status = operatingErrorStatus(cause)
+          if (!status || status >= 500) setUnknown(true)
           throw cause
         }
         toast.success("成本已保存，请核对登记记录")
@@ -352,5 +462,37 @@ function CostEditor({
         </PayrollNotice>
       )}
     </MutationDialog>
+  )
+}
+
+function OperatingRestrictedState({
+  message,
+  checking,
+  onRecheck,
+}: {
+  message: string
+  checking: boolean
+  onRecheck: () => void
+}) {
+  return (
+    <section
+      role="alert"
+      data-operating-restricted
+      className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-muted/20 px-4 py-3 text-sm"
+    >
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <Status label="当前受限" tone="warning" />
+        <p className="min-w-0 break-words text-muted-foreground">{message}</p>
+      </div>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={checking}
+        onClick={onRecheck}
+      >
+        {checking ? "正在验证…" : "重新验证"}
+      </Button>
+    </section>
   )
 }

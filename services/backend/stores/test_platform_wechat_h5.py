@@ -40,8 +40,11 @@ class PlatformWechatH5BindingTests(TransactionTestCase):
 
     def setUp(self):
         now = timezone.now()
-        self.first = Store.objects.create(slug='shenglang', name='测试甲店', database_alias='store_a',
-                                         status=Store.Status.ACTIVE, initialized_at=now)
+        self.first, _ = Store.objects.update_or_create(
+            slug='shenglang',
+            defaults={'name': '测试甲店', 'database_alias': 'store_a',
+                      'status': Store.Status.ACTIVE, 'initialized_at': now},
+        )
         self.second = Store.objects.create(slug='xinan', name='测试乙店', database_alias='store_b',
                                           status=Store.Status.ACTIVE, initialized_at=now)
         with store_context(self.first), transaction.atomic():

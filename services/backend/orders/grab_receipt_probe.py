@@ -344,7 +344,16 @@ def record_intent(round_id, actor_id, kind, request_key, payload, *, single_flow
                         or not all(provider_membership_current(account) for account in lifecycle_accounts)):
                     raise GrabRequestConflict('原组队成员身份已变化，请重新组队')
             evidence = OrderGrabReceiptPassEvidence.objects.select_for_update().filter(receipt=old).first()
-            state = _effective_state(old, evidence, recorded=order_cancel and order.status == Order.Status.CANCELLED)
+            cancelled_order_replay = order_cancel and order.status == Order.Status.CANCELLED
+            # 登记隔离测试库没有正式时钟，BEFORE/AFTER 旧证据缺 clock_evidence 时按原窗核对，避免同号重放误报 REVIEW
+            isolated_replay = (cancelled_order_replay and old.state in ('BEFORE', 'AFTER')
+                               and old.clock_evidence is None
+                               and not getattr(old.round, 'opening_evidence', None))
+            if isolated_replay:
+                from .grab_clock_contract import production_enabled
+                from .grab_opening_intent import isolated_payment_hook_enabled
+                isolated_replay = isolated_payment_hook_enabled() and not production_enabled()
+            state = _effective_state(old, evidence, recorded=cancelled_order_replay and not isolated_replay)
             current = True
             if order_single or (order_cancel and state != 'AFTER' and order.status != Order.Status.CANCELLED):
                 latest_id = pool.rounds.select_for_update().order_by('-number').values_list('pk', flat=True).first()

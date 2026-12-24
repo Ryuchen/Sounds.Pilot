@@ -1,9 +1,10 @@
-import { coinText, orderLifecycle, OrderSource } from "@pilot/shared"
+import { coinText, orderLifecycle } from "@pilot/shared"
 import type { Column, Row } from "@/components/business"
 import { Status } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { ChevronRight } from "@/components/ui/icons"
 import { amountToPilotCoin, formatDateTime, providerNames } from "@/lib/format"
+import { responsibleStaffNo, supportContactName } from "./order-helpers"
 
 export function buildOrderColumns({
   hasPerm,
@@ -18,16 +19,15 @@ export function buildOrderColumns({
     {
       key: "order_no",
       label: "订单号 / 下单时间",
-      className: "min-w-40",
       render: (row) => (
         <>
           <button
-            className="font-mono text-xs font-medium text-primary hover:underline"
+            className="admin-orders-order-link font-mono text-xs font-medium text-primary hover:underline"
             onClick={() => onSelectDetail(row.id)}
           >
             {row.entity_no || row.order_no}
           </button>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="mt-1 whitespace-nowrap text-xs text-muted-foreground">
             {formatDateTime(row.created_at)}
           </p>
         </>
@@ -36,37 +36,57 @@ export function buildOrderColumns({
     {
       key: "customer_name",
       label: "老板",
-      className: "min-w-40",
-      render: (row) => (
-        <>
-          <p className="whitespace-nowrap">{row.customer_name}</p>
-          <p className="whitespace-nowrap text-xs text-muted-foreground">
-            {row.customer_entity_no || row.customer_username}
-          </p>
-        </>
-      ),
+      render: (row) => {
+        const account = row.customer_entity_no || row.customer_username
+        return (
+          <>
+            <p
+              className="admin-orders-single-line"
+              title={row.customer_name || undefined}
+            >
+              {row.customer_name}
+            </p>
+            <p
+              className="admin-orders-single-line mt-1 text-xs text-muted-foreground"
+              title={account || undefined}
+            >
+              {account}
+            </p>
+          </>
+        )
+      },
     },
     {
       key: "service_name_snapshot",
       label: "服务 / 陪玩",
-      className: "min-w-56",
-      render: (row) => (
-        <>
-          <p>{row.service_name_snapshot}</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {providerNames(row)}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {row.game_rounds} 份 · {row.escort_mode_display}
-          </p>
-        </>
-      ),
+      render: (row) => {
+        const providers = providerNames(row)
+        return (
+          <>
+            <p
+              className="admin-orders-clamp-2"
+              title={row.service_name_snapshot || undefined}
+            >
+              {row.service_name_snapshot}
+            </p>
+            <p
+              className="admin-orders-clamp-2 mt-1 text-xs text-muted-foreground"
+              title={providers || undefined}
+            >
+              {providers}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {row.game_rounds} 份 · {row.escort_mode_display}
+            </p>
+          </>
+        )
+      },
     },
     {
       key: "amount",
       label: "订单金额",
       render: (row) => (
-        <span className="whitespace-nowrap tabular-nums">
+        <span className="admin-orders-amount tabular-nums">
           {amountToPilotCoin(row.amount, row.coin_units_per_coin)} {coinText(" 浪花")}
         </span>
       ),
@@ -75,13 +95,11 @@ export function buildOrderColumns({
       key: "status",
       label: "订单状态",
       render: (row) => (
-        <div className="flex flex-col items-start gap-1">
-          <Status
-            value={row.status}
-            label={orderLifecycle(row).status}
-            readState={row.status == null ? "unread" : undefined}
-          />
-        </div>
+        <Status
+          value={row.status}
+          label={orderLifecycle(row).status}
+          readState={row.status == null ? "unread" : undefined}
+        />
       ),
     },
     {
@@ -94,42 +112,60 @@ export function buildOrderColumns({
     {
       key: "dispatch_route",
       label: "接单路径",
-      render: (row) => (
-        <>
-          <OrderSource order={row} />
-          <p className="mt-1 text-xs text-muted-foreground">
-            {orderLifecycle(row).dispatch}
-          </p>
-          {row.auto_cancel_at && row.status === "PENDING" && (
-            <p className="mt-1 text-xs text-warning-foreground dark:text-warning">
-              截止 {formatDateTime(row.auto_cancel_at)}
-            </p>
-          )}
-        </>
-      ),
+      render: (row) => {
+        const { source, route, dispatch } = orderLifecycle(row)
+        return (
+          <>
+            <p className="admin-orders-dispatch-line text-xs leading-4 text-muted-foreground">{source}</p>
+            <p className="admin-orders-dispatch-line text-xs leading-4 text-muted-foreground">{route}</p>
+            <p className="admin-orders-dispatch-line text-xs leading-4 text-muted-foreground">{dispatch}</p>
+            {row.auto_cancel_at && row.status === "PENDING" && (
+              <p className="mt-1 text-xs leading-4 text-warning-foreground dark:text-warning">
+                截止 {formatDateTime(row.auto_cancel_at)}
+              </p>
+            )}
+          </>
+        )
+      },
     },
     {
       key: "support_contact_name_snapshot",
       label: "负责客服",
-      render: (row) =>
-        row.support_contact_name_snapshot || row.support_contact?.name || "—",
+      render: (row) => {
+        const cardName = supportContactName(
+          row.support_contact_name_snapshot,
+          row.support_contact,
+        )
+        const staffNo = responsibleStaffNo(row.responsible_staff)
+        const primary = cardName || staffNo || "—"
+        return (
+          <>
+            <p className="admin-orders-clamp-2" title={primary}>
+              {primary}
+            </p>
+            {cardName && staffNo && (
+              <p className="mt-1 text-xs text-muted-foreground">{staffNo}</p>
+            )}
+          </>
+        )
+      },
     },
     {
       align: "center",
       key: "settlement_status",
       label: "结算 / 售后",
       render: (row) => (
-        <>
+        <div className="admin-orders-status-stack">
           <Status value={row.settlement_status} />
           {row.aftersale_status && <Status value={row.aftersale_status} />}
-        </>
+        </div>
       ),
     },
     {
       key: "actions",
       label: "操作",
       render: (row) => (
-        <div className="flex max-w-64 flex-wrap gap-1">
+        <div className="flex flex-wrap justify-end gap-1">
           <Button
             actionTone="read"
             size="sm"

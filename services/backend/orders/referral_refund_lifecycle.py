@@ -12,6 +12,7 @@ from club_accounts.tokens import account_for_claims
 from stores.db import transaction
 from wallet.book_write_gate import WalletBookGateUnavailable, WalletBookWritePaused, admit_wallet_write
 from wallet.money import LEGACY_COIN_UNITS
+from .financial_lock import lock_payroll_if_enabled
 from .refunds import current_refund_staff
 
 
@@ -265,9 +266,7 @@ def protect_execution(method):
                 if completed:
                     return method(self, request, *args, **kwargs)
                 lock(accounts)
-                if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                    from console.payroll_event_barrier import lock_payment_refund_events
-                    lock_payment_refund_events()
+                lock_payroll_if_enabled()
                 Order.objects.select_for_update().get(pk=case.order_id)
                 if not _completed(case.pk, proposal_id, request_id, request.account.pk):
                     from .financial_lock import lock_order_money

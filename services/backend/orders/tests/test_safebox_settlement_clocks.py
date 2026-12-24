@@ -16,7 +16,6 @@ from club_accounts.services import get_or_create_account_for_legacy_user
 from orders.models import AfterSale, Order, OrderPlatformSubsidy, OrderPlatformSubsidyShare, OrderProvider
 from orders.services import settle_order
 from orders.settlement import SettlementError
-from orders.subsidies import settle_platform_subsidy_share
 from orders.tests.factories import make_console_user, make_order, make_provider, make_service, make_user
 from orders.tests.test_release_flow import screenshot
 from stores.db import transaction
@@ -75,7 +74,7 @@ class SafeBoxSettlementClocksTest(SafeBoxSettlementFixture, TestCase):
     def test_transfer_cannot_pay_before_entire_order_finishes(self):
         Order.objects.filter(pk=self.order.pk).update(status='IN_SERVICE', completed_at=None)
         order=Order.objects.get(pk=self.order.pk)
-        self.assertFalse(settle_platform_subsidy_share(self.shares[0].pk, transferring_order=order))
+        self.assertFalse(self.settle(self.completed + timedelta(hours=82)))
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').exists())
 
     def test_each_provider_waits_for_own_report_and_order_aftersale_clock(self):
@@ -84,6 +83,7 @@ class SafeBoxSettlementClocksTest(SafeBoxSettlementFixture, TestCase):
 
 
         self.settle(self.completed+timedelta(hours=72))
+        self.assertEqual(self.settle(self.completed+timedelta(hours=72)), [])
         for share in self.shares: share.refresh_from_db()
         self.order.refresh_from_db()
         self.assertIsNotNone(self.shares[0].paid_at)
@@ -135,14 +135,6 @@ class SafeBoxSettlementClocksTest(SafeBoxSettlementFixture, TestCase):
         self.assertEqual([get_wallet(account=account).balance for account in self.accounts], [0, 0])
         self.settle(self.completed+timedelta(hours=82))
         self.assertEqual(Transaction.objects.filter(order=self.order, tx_type='SUBSIDY_EXPENSE').count(), 2)
-
-    def test_direct_share_retry_keeps_assignment_and_ledger_consistent(self):
-        with patch('django.utils.timezone.now', return_value=self.completed+timedelta(hours=82)):
-            self.assertTrue(settle_platform_subsidy_share(self.shares[0].pk))
-            self.assertTrue(settle_platform_subsidy_share(self.shares[0].pk))
-            self.settle(self.completed+timedelta(hours=82))
-        self.assertEqual(Transaction.objects.filter(order=self.order, tx_type='SUBSIDY_EXPENSE').count(), 2)
-        self.assertEqual([get_wallet(account=account).balance for account in self.accounts], [3200, 4800])
 
     @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True)
     def test_subsidy_income_replenishes_existing_refund_deposit_deficit_first(self):
@@ -267,19 +259,23 @@ class SafeBoxSettlementClocksTest(SafeBoxSettlementFixture, TestCase):
 @skipUnlessDBFeature('has_select_for_update')
 class SafeBoxSettlementRaceTest(SafeBoxSettlementFixture, TransactionTestCase):
     def test_simultaneous_settlement_posts_each_share_once(self):
+        from common.mysql_test_support import mysql_session_time
+        from orders.tests.test_release_flow import settlement_time
+        from stores.context import resolve_store, store_context
+        store = resolve_store()
+        deadline = self.completed + timedelta(hours=82)
         gate=Barrier(2)
         def worker():
             close_old_connections()
             try:
                 gate.wait(timeout=10)
-                with transaction.atomic():
+                with store_context(store), mysql_session_time(deadline), transaction.atomic():
                     order=Order.objects.select_for_update().get(pk=self.order.pk)
                     return settle_order(order)
             finally:
                 close_old_connections()
-        with patch('django.utils.timezone.now', return_value=self.completed+timedelta(hours=82)):
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                results=list(pool.map(lambda _:worker(), range(2)))
+        with settlement_time(deadline), ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:worker(), range(2)))
         self.assertEqual(sorted(len(row) for row in results), [0, 2])
         self.assertEqual(Transaction.objects.filter(order=self.order, tx_type='SUBSIDY_EXPENSE').count(), 2)
         self.assertEqual([get_wallet(account=account).balance for account in self.accounts], [3200, 4800])
@@ -460,6 +456,8 @@ class SafeBoxSettlementApiTest(APITransactionTestCase):
                                     'amount': 10, 'coin_units_per_coin': 100}, format='json'))
         self.assertEqual(retry_completion_subsidies.run(), 1)
         self.assertEqual(retry_completion_subsidies.run(), 0)
+        vouchers = UserCoupon.objects.filter(account=self.account, coupon__scope='SAFE_BOX').order_by('pk')
+        self.assertEqual(list(vouchers.values_list('status', flat=True)), ['USED', 'UNUSED'])
         self.assertEqual(list(order.transactions.order_by('pk').values_list('tx_type', 'amount', 'coin_units_per_coin')),
                          [('PAY', 0, 100), ('SUBSIDY_EXPENSE', -1395, 100), ('INCOME', 1395, 100)])
         funds = self.ok(operator.get('/api/admin/wallets/platform-funds/'))
@@ -568,18 +566,18 @@ class SafeBoxSettlementApiTest(APITransactionTestCase):
             Transaction.objects.create(wallet=recipient, order=order, amount=80000, coin_units_per_coin=100,
                 tx_type='INCOME', balance_before=0, balance_after=80000)
             with self.assertRaisesMessage(SettlementError, '已有补贴流水'):
-                settle_platform_subsidy_share(share.pk)
+                settle_order(Order.objects.select_for_update().get(pk=order.pk))
             transaction.set_rollback(True)
         with transaction.atomic():
             Transaction.objects.create(wallet=payment.wallet, order=order, amount=100, coin_units_per_coin=100,
                 tx_type='REFUND', balance_before=500000, balance_after=500100)
             with self.assertRaisesMessage(SettlementError, '已有补贴流水'):
-                settle_platform_subsidy_share(share.pk)
+                settle_order(Order.objects.select_for_update().get(pk=order.pk))
             transaction.set_rollback(True)
         with transaction.atomic():
             OrderPlatformSubsidyShare.objects.filter(pk=share.pk).update(amount=0)
             with self.assertRaisesMessage(SettlementError, '预期补贴与接单抽成不一致'):
-                settle_platform_subsidy_share(share.pk)
+                settle_order(Order.objects.select_for_update().get(pk=order.pk))
             transaction.set_rollback(True)
         from django.db import connection
         if connection.features.has_select_for_update:
@@ -649,8 +647,8 @@ class SafeBoxSettlementApiTest(APITransactionTestCase):
         self.assertEqual(self.ok(operator.get(f'/api/admin/orders/{order.pk}/'))['settlement_status'], 'REVIEW')
         self.assertIsNone(self.ok(operator.get(f'/api/admin/orders/{order.pk}/'))['precise_income']['provider_income'])
         self.assertIsNone(self.ok(operator.get(roi, period))['operating']['subsidy_cost_fen'])
-        with self.assertRaises(SettlementError):
-            settle_platform_subsidy_share(share.pk)
+        with transaction.atomic(), self.assertRaises(SettlementError):
+            settle_order(Order.objects.select_for_update().get(pk=order.pk))
         self.assertEqual(order.transactions.count(), 3)
 
     def test_vip_coupon_to_report_and_delayed_subsidy_settlement(self):

@@ -9,14 +9,16 @@ from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 
 from club_accounts.models import LegacyAccountMap
-from wallet.models import Transaction, Wallet
+from wallet.models import Wallet
+from .negotiation_financial import original_payment
+from .negotiation_posting import credit_followup_locked, debit_provider_locked, lock_original_payment
 from .financial_lock import lock_order_money
 from .models import (NegotiationExecution, NegotiationExecutionShare, NegotiationFollowupLink,
                      NegotiationProposal, OrderRefund)
 from .negotiation_execution import _allocation_hash, verify_execution
 from .negotiation_followup import _preview_followup_locked, followup_enabled
 from .negotiation_proposals import _decisions, _lock_case, _require_followup_zero_enabled, _verified, enabled
-from .refunds import authorized_refund, request_fingerprint
+from .refunds import authorized_refund
 
 FOLLOWUP_MARKER = 'negotiation_followup_v1'
 
@@ -94,15 +96,9 @@ def verify_followup_accounting(link):
     expected_ids = {receipt.refund_id for receipt in (previous, current) if receipt.refund_id}
     if {row.pk for row in actual_refunds} != expected_ids or sum(row.amount for row in actual_refunds) != prior_refund + current_refund:
         raise ValidationError('追加协商退款记录不完整')
-    payment = list(order.transactions.select_for_update().filter(
-        tx_type='PAY', status='SUCCESS', reversal_of__isnull=True).select_related('wallet'))
-    if (len(payment) != 1 or payment[0].amount != -order.amount
-            or payment[0].wallet.account_id != order.customer_account_id or payment[0].wallet.user_id != order.customer_id
-            or payment[0].balance_after != payment[0].balance_before + payment[0].amount
-            or payment[0].reversals.exists()):
-        raise ValidationError('追加协商原付款凭证不一致')
+    payment = original_payment(order, lock=True, legacy_only=True)
     customer_refunds = set(order.transactions.select_for_update().filter(
-        wallet_id=payment[0].wallet_id, tx_type='REFUND', amount__gt=0,
+        wallet_id=payment.wallet_id, tx_type='REFUND', amount__gt=0,
         status='SUCCESS', reversal_of__isnull=True).values_list('pk', flat=True))
     expected_refunds = {receipt.customer_transaction_id for receipt in (previous, current)
                         if receipt.customer_transaction_id}
@@ -111,10 +107,11 @@ def verify_followup_accounting(link):
     if (customer_refunds != expected_refunds or order.payment_status != status
             or (total_refund == 0) != (order.refunded_at is None)):
         raise ValidationError('追加协商付款状态或退款流水不一致')
-    referral_rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    if order.inviter_commission != order.amount * referral_rate // 100:
+    from .referral import original as original_commission, after_refund
+    if order.inviter_commission != original_commission(order):
         raise ValidationError('主单推荐佣金快照待核对')
-    inviter_income = (order.amount - prior_refund - current_refund) * referral_rate // 100
+    inviter_income = after_refund(order, total_refund,
+        retained=before[0].retained_income + after[0].retained_income - prior_recovered - current_recovered)
     store_income = order.shop_income + order.inviter_commission - inviter_income
     expected = {'previous_refund_units':prior_refund, 'previous_recovered_units':prior_recovered,
                 'previous_retained_units':before[0].retained_income, 'current_retained_units':after[0].retained_income,
@@ -207,34 +204,13 @@ def _apply_followup(case_id, proposal_id, *, operator, legacy_operator, request_
             'retained':term['retained_units'] if own else row.provider_income, 'settled':bool(row.settled_at)})
     refund = customer_tx = wallet_tx = deficit = None
     if proposal.refund_units:
-        payment = order.transactions.select_for_update().select_related('wallet').get(
-            tx_type='PAY', status='SUCCESS', reversal_of__isnull=True)
-        customer = Wallet.objects.select_for_update().get(pk=payment.wallet_id)
-        if not customer.is_active or customer.balance + proposal.refund_units > 2147483647:
-            raise ValidationError('老板钱包不可用或余额超出范围')
+        payment = lock_original_payment(order, followup_units=proposal.refund_units)
         from engagement.refunds import lock_refund_vip_operation
         vip_operation = lock_refund_vip_operation()
-        refund = OrderRefund.objects.create(order=order, amount=proposal.refund_units, reason=proposal.explanation,
-            operator=legacy_operator, operator_account=operator, client_request_id=request_id,
-            request_fingerprint=request_fingerprint(proposal.refund_units, proposal.explanation,
-                                                    {'proposal_id':proposal.pk, 'terms_hash':proposal.terms_hash}),
-            negotiated_allocation=allocations)
-        before = customer.balance; customer.balance += proposal.refund_units; customer.save(update_fields=['balance'])
-        customer_tx = Transaction.objects.create(wallet=customer, order=order, tx_type='REFUND',
-            amount=proposal.refund_units, balance_before=before, balance_after=customer.balance,
-            operator=legacy_operator, operator_account=operator, remark=f'协商退款：{order.order_no}')
-        from engagement.funding_wallet import refund_locked_order_funding
-        refund_locked_order_funding(order, customer, proposal.refund_units)
-        from engagement.services import reverse_order_points
-        from engagement.refunds import reverse_refund_benefits
-        reverse_order_points(order, refund=refund)
-        refund.benefit_effects = reverse_refund_benefits(order, refund, operator, vip_operation=vip_operation)
-        refund.benefit_effects['negotiation_execution_version'] = 1
+        refund, customer_tx = credit_followup_locked(order, payment, proposal, allocations, operator=operator,
+            legacy_operator=legacy_operator, request_id=request_id, vip_operation=vip_operation)
         if wallet_part:
-            before = wallet.balance; wallet.balance -= wallet_part; wallet.save(update_fields=['balance'])
-            wallet_tx = Transaction.objects.create(wallet=wallet, order=order, tx_type='REFUND', amount=-wallet_part,
-                balance_before=before, balance_after=wallet.balance, operator=legacy_operator, operator_account=operator,
-                remark=f'协商退款承担：{order.order_no}')
+            wallet_tx = debit_provider_locked(refund, assignment, wallet, wallet_part)
         if deposit_part:
             from wallet.refund_deposit import charge_refund_deposit
             deficit = charge_refund_deposit(refund=refund, profile=profile, amount=deposit_part,
@@ -251,20 +227,9 @@ def _apply_followup(case_id, proposal_id, *, operator, legacy_operator, request_
         wallet_deduction=wallet_part, deposit_deduction=deposit_part, retained_income=term['retained_units'],
         wallet_transaction=wallet_tx, deposit_deficit=deficit)
     if refund:
-        from django.utils import timezone
+        from .negotiation_execution import record_followup_refund_locked
         cumulative = plan['projected_ledger']['previous_refund_units'] + refund.amount
-        order.payment_status = order.PaymentStatus.REFUNDED if cumulative == order.amount else order.PaymentStatus.PARTIALLY_REFUNDED
-        order.refunded_at = timezone.now(); order.save(update_fields=['payment_status', 'refunded_at', 'updated_at'])
-        if cumulative == order.amount:
-            from coupons.benefits import restore_order_coupons
-            from coupons.models import UserCoupon
-            coupons = list(UserCoupon.objects.select_for_update().filter(order=order, status=UserCoupon.Status.USED)
-                           .select_related('coupon').order_by('pk'))
-            restore_order_coupons(order)
-            if coupons:
-                refund.benefit_effects['order_coupon_results'] = [{'name':row.coupon.name,
-                    'outcome':'RETURNED' if row.restore_on_refund else 'NOT_RETURNED'} for row in coupons]
-                refund.save(update_fields=['benefit_effects'])
+        record_followup_refund_locked(order, refund, cumulative)
     projected = dict(plan['projected_ledger'])
     if 'completion_evidence' in plan:
         projected['completion_evidence'] = plan['completion_evidence']

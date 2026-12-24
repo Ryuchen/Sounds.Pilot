@@ -37,7 +37,11 @@ class StoreContextRunner(DiscoverRunner):
                 # TransactionTestCase 会清表；每个用例前重新确保目录行存在。
                 # SimpleTestCase 等不访问数据库的用例跳过引导。
                 if getattr(cls, 'databases', None):
-                    ensure_bootstrap_store()
+                    from stores.context import current_store, store_context
+                    store = ensure_bootstrap_store()
+                    current = current_store()
+                    if current is not None and current.slug == store.slug and current.pk != store.pk:
+                        cls.enterClassContext(store_context(store))
                 _original(cls)
 
             _pre_setup_with_store._store_bootstrap = True

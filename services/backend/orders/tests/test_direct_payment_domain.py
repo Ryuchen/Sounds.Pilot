@@ -1,4 +1,3 @@
-from unittest import skipUnless
 from dataclasses import replace
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +11,7 @@ from django.test import TestCase, TransactionTestCase, override_settings, skipUn
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.direct_payment import DirectPaymentError, VerifiedPayment, confirm_verified_payment, prepare_direct_order
@@ -55,8 +55,7 @@ class DirectPaymentDomainTest(TestCase):
         return replace(base, **overrides)
 
     @override_settings(CELERY_TASK_ALWAYS_EAGER=False)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_staged_direct_payment_does_not_pollute_operational_dashboard(self):
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(self.account)[0])
@@ -246,7 +245,7 @@ class DirectPaymentDomainTest(TestCase):
     def test_paid_simulation_cannot_authorize_dispatch_outside_test_environment(self):
         from orders.applications import ApplicationError, public_order
         from orders.direct_payment_quote import quote_matches_intent
-        from orders.staff_dispatch_readiness import dispatch_assignment_allowed
+        from orders.staff_dispatch_readiness import staff_queue_ready
 
         intent = self.prepare()
         confirm_verified_payment(intent.order_id, self.evidence(intent))
@@ -256,7 +255,7 @@ class DirectPaymentDomainTest(TestCase):
         self.assertTrue(quote_matches_intent(intent, order))
         with patch.dict(os.environ, {'DJANGO_SETTINGS_MODULE': 'config.settings'}):
             self.assertFalse(quote_matches_intent(intent, order))
-            self.assertFalse(dispatch_assignment_allowed(order))
+            self.assertFalse(staff_queue_ready(order))
             with self.assertRaises(ApplicationError):
                 public_order(order)
             with self.assertRaises(IllegalTransitionError):
@@ -362,8 +361,7 @@ class DirectPaymentDomainTest(TestCase):
         self.assertFalse(Order.objects.exists())
         self.assertFalse(DirectPaymentIntent.objects.exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_existing_balance_refund_path_refuses_direct_payment(self):
         intent = self.prepare()
         confirm_verified_payment(intent.order_id, self.evidence(intent))
@@ -376,8 +374,7 @@ class DirectPaymentDomainTest(TestCase):
         self.assertEqual(Wallet.objects.get(pk=self.wallet.pk).balance, 50000)
         self.assertFalse(Transaction.objects.filter(order_id=intent.order_id, tx_type='REFUND').exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_balance_refund_preview_and_transfer_refuse_direct_payment(self):
         from orders.refunds import RefundError, build_refund_plan
         intent = self.prepare()
@@ -404,8 +401,7 @@ class DirectPaymentDomainTest(TestCase):
         groups = [call.args[0] for call in layer.group_send.call_args_list]
         self.assertNotIn('providers', groups)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_visibility_delay_starts_when_payment_enters_pool(self):
         provider = make_provider()
         account = get_or_create_account_for_legacy_user(provider)

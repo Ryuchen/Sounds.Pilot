@@ -1,5 +1,5 @@
 import { coinText, coinUnit, orderStatusText } from "@pilot/shared"
-import { useBossBrand } from "./h5-module"
+import { h5OrderGateBlocks, useBossBrand } from "./h5-module"
 import { WalletRecharge } from "./wallet-recharge"
 import { WalletStoreCards } from "./wallet-store-cards"
 import { useCurrentStore, getStoreSlug, useH5Auth } from "@pilot/shared"
@@ -47,8 +47,8 @@ import {
   updateProfile,
   useSession,
 } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
 import { Avatar, AvatarFallback, AvatarImage } from "@pilot/shared/ui"
 import { Skeleton } from "@pilot/shared/ui"
 import {
@@ -251,6 +251,7 @@ function HomeCarousel({ announcements, activities, content }: { announcements: R
 export function HomePage() {
   const brand = useBossBrand()
   const store = useCurrentStore()
+  const giftBlocked = h5OrderGateBlocks(store)
   const session = useSession("boss"),
     navigate = useNavigate(),
     [keyword, setKeyword] = useState(""),
@@ -351,8 +352,11 @@ export function HomePage() {
           "membership",
           "support",
         ].includes(value)
-      )
+      ) {
+        if (value === "gifts" && giftBlocked)
+          throw new Error("自主下单暂未开放，仅可核对原赠礼结果")
         void navigate("/" + value)
+      }
       else if (current.link_type === "URL" && value.startsWith("https://"))
         window.open(value, "_blank", "noopener,noreferrer")
     } catch (error) {
@@ -406,7 +410,7 @@ export function HomePage() {
         {!session?.token && <section className="boss-home-guest"><UserRound size={24} /><div><h2>登录，继续你的游戏生活</h2><p>查看钱包、服务进度与专属权益</p></div><Button asChild><Link to="/login">微信登录</Link></Button></section>}
         {session?.token && initial && <section className="boss-home-progress-skeleton" aria-busy="true" aria-label="正在加载服务进度"><Skeleton className="h-5 w-40" /><Skeleton className="h-4 w-52" /><div>{[1, 2, 3].map(key => <Skeleton className="h-14 w-full" key={key} />)}</div></section>}
         {data?.stats && <section className="boss-service-progress"><div className="boss-service-progress-heading"><div><h2>你的服务有新进度</h2><p>接单与履约状态，随时掌握</p></div><Button asChild variant="ghost"><Link to="/orders">全部<ChevronRight size={14} /></Link></Button></div><div className="boss-stats">{[["pending", orderStatusText("PENDING", "boss")], ["grabbed", orderStatusText("GRABBED", "boss")], ["in_service", orderStatusText("IN_SERVICE", "boss")]].map(([key = "", title]) => <Link key={key} to={"/orders?status=" + (key === "in_service" ? "in_progress" : key)}><strong>{data.stats[key] || 0}</strong><span>{title}</span></Link>)}</div></section>}
-        <section className="boss-home-shortcuts"><h2>快捷入口</h2><div className="boss-quick-grid">{[{ title: "每日签到", path: "checkin", icon: CalendarDays }, { title: "领券中心", path: "coupons", icon: Ticket }, { title: "门店榜单", path: "rankings", icon: Trophy }, { title: "心意礼物", path: "gifts", icon: Heart }].map(item => <Link key={item.path} to={"/" + item.path}><item.icon size={20} strokeWidth={1.8} />{item.title}</Link>)}</div></section>
+        <section className="boss-home-shortcuts"><h2>快捷入口</h2><div className="boss-quick-grid">{[{ title: "每日签到", path: "checkin", icon: CalendarDays }, { title: "领券中心", path: "coupons", icon: Ticket }, { title: "门店榜单", path: "rankings", icon: Trophy }, { title: "心意礼物", path: "gifts", icon: Heart }].filter(item => !giftBlocked || item.path !== "gifts").map(item => <Link key={item.path} to={"/" + item.path}><item.icon size={20} strokeWidth={1.8} />{item.title}</Link>)}</div></section>
         <section className="boss-home-gameplays" id="home-gameplays">{sectionHeading("今天，想怎么玩", "/catalog", "全部服务", "从轻松体验到默契陪伴")}
           {initial ? <div className="boss-home-gameplay-loading" aria-busy="true" aria-label="正在加载玩法"><Skeleton className="h-40 w-full rounded-lg" /><Skeleton className="h-40 w-full rounded-lg" /></div> : data?.gameplaysError || (!data && load.error) ? moduleError("服务内容暂时没有加载成功", data?.gameplaysError || load.error) : filteredGameplays.length ? <div className="boss-home-gameplay-grid" role="region" tabIndex={0} aria-label="玩法列表，可左右滑动或使用方向键滚动">{filteredGameplays.slice(0, 4).map((item: Row) => <Link key={item.id} to={"/catalog?gameplay=" + item.id} className="boss-home-gameplay-card"><span className="boss-home-gameplay-art"><HomeGameplayIcon name={item.name} /></span><span className="boss-home-gameplay-copy"><strong>{item.name}</strong><small>{item.subtitle || item.description}</small><span>{item.starting_price != null ? <>{money(item.starting_price, item.coin_units_per_coin)}<small>{coinUnit()}{item.starting_price_unit ? " / " + item.starting_price_unit : ""}起</small></> : <>—<small>价格待公布</small></>}</span></span></Link>)}</div> : <div className="boss-home-module-empty"><Search size={24} /><h3>{keyword.trim() ? "没有找到相关玩法" : "玩法正在准备中"}</h3><p>{keyword.trim() ? "试试其他关键词，或查看全部服务。" : "暂未上架玩法，请稍后查看或联系客服。"}</p>{keyword.trim() && <Button variant="outline" onClick={() => setKeyword("")}>清空搜索</Button>}</div>}
         </section>
@@ -416,7 +420,7 @@ export function HomePage() {
           {initial ? <Skeleton className="h-24 w-full rounded-lg" /> : data?.activitiesError ? moduleError("活动暂时没有加载成功", data.activitiesError) : featuredActivity ? <Link className="boss-home-activity-feature" to={"/club-content?id=" + featuredActivity.id + "&kind=HOT&from=home"}><span><Trophy size={28} /></span><div><Badge variant="secondary">俱乐部活动</Badge><h3>{featuredActivity.title}</h3><p>了解活动与参与规则 <ChevronRight size={12} /></p></div></Link> : <div className="boss-home-activity-feature empty"><span><Trophy size={28} /></span><div><h3>新的活动正在准备中</h3><p>活动发布后，会在这里展示。</p></div></div>}
           <div className="boss-home-activity-links"><Link to="/points"><Sparkles size={16} /><strong>积分商城</strong><small>积分兑换好礼</small></Link><Link to="/club-content?kind=HOT&from=home"><Megaphone size={16} /><strong>活动回顾</strong><small>查看往期活动</small></Link></div>
         </section>
-        <section className="boss-home-rights">{sectionHeading("老板专属权益", "/club-content?kind=RIGHTS&from=home", "权益说明")}<Link className="boss-home-gift-feature" to="/gifts"><div><h3>把欣赏，送给 TA</h3><p>一份礼物，让默契更进一步</p><span>进入礼物单<ArrowRight size={14} /></span></div><Gift size={64} strokeWidth={1.2} /></Link><div className="boss-home-rights-links">{[{ label: "我的好券", note: "领券享优惠", path: "/coupons?tab=mine", icon: Ticket }, { label: "积分好礼", note: "兑换心愿", path: "/points", icon: Sparkles }, { label: "专属权益", note: "了解规则", path: "/club-content?kind=RIGHTS&from=home", icon: ShieldCheck }].map(item => <Link key={item.path} to={item.path}><item.icon size={16} /><strong>{item.label}</strong><small>{item.note}</small></Link>)}</div></section>
+        <section className="boss-home-rights">{sectionHeading("老板专属权益", "/club-content?kind=RIGHTS&from=home", "权益说明")}{!giftBlocked && <Link className="boss-home-gift-feature" to="/gifts"><div><h3>把欣赏，送给 TA</h3><p>一份礼物，让默契更进一步</p><span>进入礼物单<ArrowRight size={14} /></span></div><Gift size={64} strokeWidth={1.2} /></Link>}<div className="boss-home-rights-links">{[{ label: "我的好券", note: "领券享优惠", path: "/coupons?tab=mine", icon: Ticket }, { label: "积分好礼", note: "兑换心愿", path: "/points", icon: Sparkles }, { label: "专属权益", note: "了解规则", path: "/club-content?kind=RIGHTS&from=home", icon: ShieldCheck }].map(item => <Link key={item.path} to={item.path}><item.icon size={16} /><strong>{item.label}</strong><small>{item.note}</small></Link>)}</div></section>
         {!!data?.feed.length && <section className="boss-home-feed boss-home-extra">{sectionHeading("俱乐部动态", "/messages?tab=feed", "全部动态")}<div className="boss-home-extra-card">{data.feed.slice(0, 5).map((item: Row) => <div className="boss-home-feed-row" key={item.id}><span><Sparkles size={16} /></span><div><p>{item.content || item.text || item.message}</p><small>{date(item.created_at)}</small></div></div>)}</div></section>}
         {data?.privateError && <section className="boss-home-module-error" role="alert"><p>个人服务进度未能更新。</p><Button variant="outline" onClick={load.reload}>重新读取</Button></section>}
         {load.loading && data && <p className="boss-home-update" role="status">正在更新最新首页内容…</p>}
@@ -439,6 +443,7 @@ export function HomePage() {
 
 export function MinePage() {
   const store = useCurrentStore()
+  const giftBlocked = h5OrderGateBlocks(store)
   const guest = useGuestData()
   const load = useLoad(async () => {
     const [profile, wallet, stats, member] = await Promise.all([
@@ -456,7 +461,7 @@ export function MinePage() {
     { path: "achievements", title: "我的成就", icon: Trophy },
   ]
   const memberLinks = [
-    { path: "gifts", title: "礼物单", icon: Gift },
+    { path: giftBlocked ? "orders?type=gift" : "gifts", title: "礼物单", icon: Gift },
     { path: "membership", title: "我的会员", icon: Sparkles },
     { path: "points", title: "积分与幸运转盘", icon: Trophy },
     { path: "club-content?kind=RIGHTS", title: "老板权益", icon: ShieldCheck },

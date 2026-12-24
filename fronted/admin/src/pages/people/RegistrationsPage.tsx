@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { request } from "@/api/request"
 import { AdminFilters } from "@/components/AdminFilters"
 import {
@@ -22,8 +22,17 @@ import {
 import { buildRegistrationColumns } from "./RegistrationColumns"
 import { RegistrationConfirmDialog } from "./RegistrationConfirmDialog"
 import { RegistrationDetailDialog } from "./RegistrationDetailDialog"
+import { RecruitmentPositions } from "./RecruitmentPositions"
 import {
+  buildRecruitmentAssessmentContext,
+  hasRecruitmentAdmitAccess,
+  hasRecruitmentViewAccess,
+  pendingRegistrationAdmission,
+  readReentryProgress,
+  registrationHasRecruitment,
   resolveRegistrationReview,
+  validAssessmentResultId,
+  type ReentryProgress,
   type RegistrationReviewDraft,
 } from "./people-helpers"
 
@@ -31,6 +40,7 @@ export function RegistrationsPage() {
   const [query, setQuery] = useState<Row>({ status: "PENDING", search: "" })
   const [searchDraft, setSearchDraft] = useState("")
   const list = useList("provider-registrations", query)
+  const reloadPending = useRef(false)
   const [id, setId] = useState<number | null>(null)
   const current = useLoad(
     async () =>
@@ -52,14 +62,103 @@ export function RegistrationsPage() {
   }
   const auth = useAdminAuth()
   const canAudit = auth.hasPerm("registration:audit")
+  const canViewRecruitment = hasRecruitmentViewAccess(auth.hasPerm)
+  const canAdmitRecruitment = hasRecruitmentAdmitAccess(auth.hasPerm)
+  const [reviewVersion, setReviewVersion] = useState(0)
+  useEffect(() => {
+    const update = () => setReviewVersion((value) => value + 1)
+    window.addEventListener("pilot:admin-reviews", update)
+    window.addEventListener("storage", update)
+    return () => {
+      window.removeEventListener("pilot:admin-reviews", update)
+      window.removeEventListener("storage", update)
+    }
+  }, [])
+  const pendingAdmission = useMemo(
+    () => pendingRegistrationAdmission(id),
+    [id, reviewVersion, auth.revision, auth.profile?.id],
+  )
+  const hasRecruitment = registrationHasRecruitment(current.data)
+  const shouldCheckReentry =
+    id != null &&
+    current.data != null &&
+    current.data.status === "APPROVED" &&
+    hasRecruitment &&
+    canViewRecruitment
+  const reentry = useLoad<ReentryProgress | null>(
+    async () => {
+      if (!shouldCheckReentry || id == null) return null
+      const result = await request<unknown>({
+        url: `/provider-registrations/${id}/reentry/`,
+      })
+      return readReentryProgress(result.data)
+    },
+    [id, shouldCheckReentry],
+  )
+  const reentryLoading = shouldCheckReentry && reentry.loading
+  const reentryError = shouldCheckReentry ? reentry.error : ""
+  const reentrySettled =
+    !shouldCheckReentry || (!reentryLoading && !reentryError)
+  const assessmentContext = useMemo(
+    () =>
+      canViewRecruitment && reentrySettled
+        ? buildRecruitmentAssessmentContext(id, current.data, reentry.data)
+        : null,
+    [id, current.data, reentry.data, reentrySettled, canViewRecruitment],
+  )
+  const assessmentKey = assessmentContext?.key ?? ""
+  const [assessmentSelection, setAssessmentSelection] = useState<{
+    key: string
+    id: number | null
+  }>({ key: "", id: null })
+  useEffect(() => {
+    setAssessmentSelection((old) =>
+      current.loading || current.error || old.key !== assessmentKey
+        ? { key: assessmentKey, id: null }
+        : old,
+    )
+  }, [assessmentKey, current.loading, current.error])
+  const assessmentResultId =
+    assessmentContext && assessmentSelection.key === assessmentContext.key
+      ? assessmentSelection.id
+      : null
+  const handleAssessmentChange = useCallback(
+    (next: number | null) => {
+      setAssessmentSelection({
+        key: assessmentKey,
+        id: validAssessmentResultId(next),
+      })
+    },
+    [assessmentKey],
+  )
+  const recheck = async () => {
+    await current.reload()
+    if (shouldCheckReentry) await reentry.reload()
+  }
   useLiveReload(list.reload)
   const columns = buildRegistrationColumns({
     canAudit,
     onSelect: setId,
   })
+  // 相同筛选也主动重读；条件或页码变化交给 useList，已有请求不重复发起。
+  const applyQuery = (next: Row) => {
+    if (JSON.stringify(next) === JSON.stringify(query)) {
+      if (list.page !== 1) {
+        list.setPage(1)
+      } else if (!list.loading && !reloadPending.current) {
+        reloadPending.current = true
+        void list.reload().finally(() => {
+          reloadPending.current = false
+        })
+      }
+      return
+    }
+    list.setPage(1)
+    setQuery(next)
+  }
   const resetFilters = () => {
     setSearchDraft("")
-    setQuery({ status: "PENDING", search: "" })
+    applyQuery({ status: "PENDING", search: "" })
   }
   return (
     <DataPageState
@@ -94,6 +193,7 @@ export function RegistrationsPage() {
           description="核对实名材料与押金，审核通过后开通业务账号。"
         >
           <RefreshButton loading={list.loading} reload={list.reload} />
+          <RecruitmentPositions />
         </PageHeader>
         <RecordNotice title="私密材料仅限授权审核">
           请核对证件正反面、姓名与号码；现金押金还须核实实际到账，不能仅凭图片通过。
@@ -105,7 +205,7 @@ export function RegistrationsPage() {
             <form
               onSubmit={(event) => {
                 event.preventDefault()
-                setQuery((old) => ({ ...old, search: searchDraft.trim() }))
+                applyQuery({ ...query, search: searchDraft.trim() })
               }}
             >
               <AdminFilters
@@ -132,20 +232,19 @@ export function RegistrationsPage() {
                       }}
                       value={query.status}
                       onChange={(value) =>
-                        setQuery((old) => ({ ...old, status: value }))
+                        applyQuery({ ...query, status: value })
                       }
                     />
                   </>
                 }
                 actions={
                   <>
-                    <Button type="submit" className="h-11">
+                    <Button type="submit">
                       查询申请
                     </Button>
                     <Button
                       type="button"
                       variant="ghost"
-                      className="h-11"
                       onClick={resetFilters}
                     >
                       重置
@@ -164,7 +263,7 @@ export function RegistrationsPage() {
               返回待审核
             </Button>
           }
-          minWidth={1120}
+          minWidth={1080}
           rows={list.rows}
           error={list.error}
           retry={list.reload}
@@ -187,11 +286,22 @@ export function RegistrationsPage() {
           error={current.error}
           reload={current.reload}
           canAudit={canAudit}
+          canAdmitRecruitment={canAdmitRecruitment}
+          canViewRecruitment={canViewRecruitment}
+          assessmentContext={assessmentContext}
+          assessmentResultId={assessmentResultId}
+          onAssessmentChange={handleAssessmentChange}
+          reentryLoading={reentryLoading}
+          reentryError={reentryError}
+          reentryReload={reentry.reload}
+          pendingAdmission={pendingAdmission}
+          onRecheck={recheck}
           review={review}
           setReview={setReview}
           onClose={() => {
             setAction(null)
             setId(null)
+            setAssessmentSelection({ key: "", id: null })
           }}
           onApprove={() => setAction("approve")}
           onReject={() => setAction("reject")}
@@ -204,10 +314,17 @@ export function RegistrationsPage() {
             loading={current.loading}
             error={current.error}
             review={review}
+            canAudit={canAudit}
+            canAdmitRecruitment={canAdmitRecruitment}
+            assessmentContext={assessmentContext}
+            assessmentResultId={assessmentResultId}
+            pendingAdmission={pendingAdmission}
+            onRecheck={recheck}
             onClose={() => setAction(null)}
             onSubmitted={() => {
               setAction(null)
               setId(null)
+              setAssessmentSelection({ key: "", id: null })
               void list.reload()
             }}
           />

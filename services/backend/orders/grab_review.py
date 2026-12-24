@@ -10,6 +10,7 @@ from console.permissions import get_account_permissions, is_console_account
 from stores.db import transaction
 from wallet.book_write_gate import WalletBookWritePaused, admit_wallet_write
 from common.api_envelope import error_response, error_from_status
+from .financial_lock import lock_payroll_if_enabled
 from .grab_round_facts import (GrabRoundReviewRequired, current_round, latest_round_state, latest_status_for_pool,
                                paid_pending_grab_order, pool_exists)
 from .grab_review_refund import (GrabReviewReceiptReview, current_review_staff, recover_original,
@@ -204,9 +205,7 @@ class GrabReviewActionView(APIView):
                 admit_wallet_write()
                 actor = current_review_staff(actor)
             if data['action'] == 'CANCEL':
-                if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                    from console.payroll_event_barrier import lock_payment_refund_events
-                    lock_payment_refund_events()
+                lock_payroll_if_enabled()
             order = Order.objects.select_for_update().filter(pk=order_id).first()
             if not order:
                 return error_from_status(404, '抢单订单不存在')

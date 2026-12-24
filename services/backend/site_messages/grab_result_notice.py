@@ -1,4 +1,4 @@
-"""Recover committed single-grab results without repeating allocation."""
+"""Recover committed grab results without repeating allocation."""
 import logging
 
 from django.utils import timezone
@@ -14,12 +14,39 @@ from .delivery import (
 log = logging.getLogger(__name__)
 
 
-def _deliver_one(state_id, position, intent):
-    from club_accounts.models import ClubAccount
-    from orders.models import Order, OrderGrabSingleAdmission, OrderGrabSingleRoundState
-    from .models import GrabResultNoticeDelivery
+def _provider_source(state, intent, account_id, cycle, team):
+    from orders.models import OrderGrabSingleAdmission, OrderGrabTeamDraft
+    from .grab_cycle import receipt_cycle, team_cycle
+    if team:
+        draft = OrderGrabTeamDraft.objects.filter(pk=intent.get('team_id'), round_id=state.round_id).first()
+        return (draft and account_id in (draft.captain_id, draft.partner_id)
+                and team_cycle(draft, account_id) == cycle
+                and bool(intent.get('assignment_alert')) == (state.winner_id == draft.pk))
+    admission = OrderGrabSingleAdmission.objects.select_related('receipt').filter(
+        receipt_id=intent.get('receipt_id'), round_id=state.round_id, account_id=account_id).first()
+    return (admission and receipt_cycle(admission.receipt, account_id, round_id=state.round_id, kind='SINGLE') == cycle
+            and bool(intent.get('assignment_alert')) == (state.winner_id == admission.receipt_id))
 
-    hint = OrderGrabSingleRoundState.objects.filter(pk=state_id).values('round__pool__order_id').first()
+
+def _winner_matches(state, assignments, operator_id, team):
+    from .grab_cycle import receipt_cycle, team_cycle
+    winner = state.winner
+    if not winner:
+        return False
+    if team:
+        members = {winner.captain_id, winner.partner_id}
+        return (winner.round_id == state.round_id and operator_id == winner.captain_id
+                and len(members) == len(assignments) == 2 and {row[0] for row in assignments} == members
+                and all(cycle and team_cycle(winner, pk) == cycle for pk, cycle in assignments))
+    cycle = receipt_cycle(winner, winner.actor_id, round_id=state.round_id, kind='SINGLE')
+    return cycle and operator_id == winner.actor_id and assignments == [(winner.actor_id, cycle)]
+
+
+def _deliver_one(state_model, state_id, position, intent, team):
+    from club_accounts.models import ClubAccount
+    from orders.models import Order
+
+    hint = state_model.objects.filter(pk=state_id).values('round__pool__order_id').first()
     if not hint:
         return
 
@@ -28,12 +55,12 @@ def _deliver_one(state_id, position, intent):
         account_id = intent.get('account_id') if isinstance(intent, dict) else None
         account = (ClubAccount.objects.select_for_update().filter(pk=account_id).first()
                    if type(account_id) is int and account_id > 0 else None)
-        state = OrderGrabSingleRoundState.objects.select_for_update().filter(
+        state = state_model.objects.select_for_update().filter(
             pk=state_id, status__in=('ASSIGNED', 'REOPENED')).first()
         if (not state or not isinstance(state.notification_intents, list)
                 or position >= len(state.notification_intents) or state.notification_intents[position] != intent):
             return None, False, None
-        delivery, created = GrabResultNoticeDelivery.objects.get_or_create(state=state, position=position)
+        delivery, created = state.notice_deliveries.get_or_create(position=position)
         return delivery, created, (order, account_id, account, state)
 
     def evaluate(ctx):
@@ -42,13 +69,7 @@ def _deliver_one(state_id, position, intent):
         role = intent.get('account_type') if isinstance(intent, dict) else None
         source_ok = False
         if role == 'PROVIDER':
-            from .grab_cycle import receipt_cycle
-            admission = OrderGrabSingleAdmission.objects.select_related('receipt').filter(
-                receipt_id=intent.get('receipt_id'), round_id=state.round_id, account_id=account_id).first()
-            source_ok = bool(
-                admission and receipt_cycle(admission.receipt, account_id, round_id=state.round_id, kind='SINGLE') == cycle
-                and bool(intent.get('assignment_alert')) == bool(state.winner_id == admission.receipt_id)
-            )
+            source_ok = _provider_source(state, intent, account_id, cycle, team)
         elif role == 'BOSS':
             source_ok = bool(
                 order and state.status == 'ASSIGNED' and state.winner_id
@@ -58,18 +79,12 @@ def _deliver_one(state_id, position, intent):
         if not source_ok or not order or not account_matches_cycle(account, cycle, account_type=role):
             return DeliveryDecision.skip('原抢单来源不可核验或收件账号周期已变化')
         if state.status == 'ASSIGNED' and (role == 'BOSS' or intent.get('assignment_alert') is True):
-            from .grab_cycle import receipt_cycle
-            winner = state.winner
-            winner_cycle = receipt_cycle(winner, winner.actor_id, round_id=state.round_id, kind='SINGLE') if winner else None
             assignments = list(order.providers.filter(released_at__isnull=True).values_list(
                 'provider_account_id', 'provider_business_cycle'))
             logs = list(order.status_logs.filter(created_at__lte=state.updated_at).order_by('-pk')[:1])
-            proof = bool(
-                winner and winner_cycle and len(logs) == 1
-                and logs[0].action == 'GRAB' and logs[0].from_status == 'PENDING'
-                and logs[0].to_status == 'GRABBED' and logs[0].operator_account_id == winner.actor_id
-                and assignments == [(winner.actor_id, winner_cycle)]
-            )
+            proof = (logs and logs[0].action == 'GRAB' and logs[0].from_status == 'PENDING'
+                     and logs[0].to_status == 'GRABBED'
+                     and _winner_matches(state, assignments, logs[0].operator_account_id, team))
             changed = bool(logs and order.status_logs.filter(
                 pk__gt=logs[0].pk, action__in=('REJECT', 'TRANSFER', 'CANCEL', 'REFUND')).exists())
             if (not proof or changed or order.status not in (Order.Status.GRABBED, Order.Status.IN_SERVICE)
@@ -77,7 +92,7 @@ def _deliver_one(state_id, position, intent):
                     or (role == 'PROVIDER' and order.status != Order.Status.GRABBED)):
                 return DeliveryDecision.skip('分配事实、原席位或当前订单状态待核对')
         elif state.status == 'REOPENED':
-            latest = OrderGrabSingleRoundState.objects.filter(round__pool_id=state.round.pool_id).order_by(
+            latest = state_model.objects.filter(round__pool_id=state.round.pool_id).order_by(
                 '-round__number').first()
             if (order.status != Order.Status.PENDING or order.payment_status != Order.PaymentStatus.PAID
                     or not latest or latest.round.number <= state.round.number
@@ -97,27 +112,30 @@ def _deliver_one(state_id, position, intent):
     deliver_delivery_record(lock_and_get_or_create=lock_and_get_or_create, evaluate=evaluate)
 
 
-def deliver(state_id):
-    from orders.models import OrderGrabSingleRoundState
-    from .models import GrabResultNoticeBatch, GrabResultNoticeDelivery
+def deliver(state_id, *, team=False):
+    from orders.models import OrderGrabSingleRoundState, OrderGrabTeamRoundState
+    from .models import GrabResultNoticeBatch, GrabTeamResultNoticeBatch
 
-    state = OrderGrabSingleRoundState.objects.filter(pk=state_id, status__in=('ASSIGNED', 'REOPENED')).first()
+    state_model = OrderGrabTeamRoundState if team else OrderGrabSingleRoundState
+    batch_model = GrabTeamResultNoticeBatch if team else GrabResultNoticeBatch
+
+    state = state_model.objects.filter(pk=state_id, status__in=('ASSIGNED', 'REOPENED')).first()
     intents = state.notification_intents if state else None
 
     def finalize_batch():
-        locked = OrderGrabSingleRoundState.objects.select_for_update().filter(pk=state_id).first()
+        locked = state_model.objects.select_for_update().filter(pk=state_id).first()
         if not locked or locked.notification_intents != intents:
             return
-        positions = set(GrabResultNoticeDelivery.objects.filter(state=locked).values_list('position', flat=True))
+        positions = set(locked.notice_deliveries.values_list('position', flat=True))
         if positions == set(range(len(intents))):
-            batch, _ = GrabResultNoticeBatch.objects.get_or_create(state=locked)
+            batch, _ = batch_model.objects.get_or_create(state=locked)
             if not batch.completed_at:
                 batch.completed_at = timezone.now()
                 batch.save(update_fields=['completed_at'])
 
     deliver_intent_batch(
         intents=intents,
-        deliver_item=lambda position, intent: _deliver_one(state_id, position, intent),
+        deliver_item=lambda position, intent: _deliver_one(state_model, state_id, position, intent, team),
         finalize_batch=finalize_batch,
         logger=log,
         item_error_message='抢单结果通知待恢复 state=%s position=%s',
@@ -127,5 +145,5 @@ def deliver(state_id):
     )
 
 
-def schedule(state_id):
-    transaction.on_commit(lambda: deliver(state_id), robust=True)
+def schedule(state_id, *, team=False):
+    transaction.on_commit(lambda: deliver(state_id, team=team), robust=True)

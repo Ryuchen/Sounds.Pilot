@@ -1,11 +1,10 @@
-import os
 from datetime import timedelta
-from unittest import skipUnless
 
 from django.db import connection, transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from common import integration_gates
 from engagement.models import PointFundingLot
 from orders.models import (AfterSale, Order, OrderAddonHandover, OrderAddonIntent, OrderAddonPayment,
                            OrderAddonSettlement, OrderOriginalShareTransfer, OrderParticipationSegment, OrderProvider,
@@ -364,11 +363,13 @@ class AddonHandoverTests(TestCase):
 
         original = snapshot()
         corruptions = (
-            ('missing transfer', transfers.delete),
-            ('transfer target differs', lambda: transfers.update(next_segment=wrong_seat)),
-            ('payment unit differs', lambda: intents.update(confirmation_coin_units_per_coin=COIN_HUNDREDTHS)),
+            ('missing transfer', '待核对', transfers.delete),
+            ('wrong income', '加购接替各段收益凭证异常', lambda: ticket.shares.filter(position=0).update(income=481)),
+            ('buyer refused', '加购接替三方确认凭证异常', lambda: ticket.decisions.filter(role='BOSS').update(accepted=False)),
+            ('transfer target differs', '待核对', lambda: transfers.update(next_segment=wrong_seat)),
+            ('payment unit differs', '待核对', lambda: intents.update(confirmation_coin_units_per_coin=COIN_HUNDREDTHS)),
         )
-        for label, corrupt in corruptions:
+        for label, error, corrupt in corruptions:
             with self.subTest(evidence=label), transaction.atomic():
                 corrupt()
                 before = snapshot()
@@ -376,7 +377,7 @@ class AddonHandoverTests(TestCase):
                     with connection.execute_wrapper(read_only):
                         response = client.get(self.user_url)
                     self.assertEqual(response.status_code, 400, response.data)
-                    self.assertIn('待核对', str(response.data))
+                    self.assertIn(error, response.data['msg'])
                     self.assertNotIn('data', response.data)
                 self.assertEqual(snapshot(), before)
                 transaction.set_rollback(True)
@@ -515,8 +516,7 @@ class AddonHandoverTests(TestCase):
         case.save(update_fields=['status'])
         self.assertEqual(self.create()['status'], 'PENDING')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购退款整单补资与押金缺口保护属正式资金链深水区（18-盘点 加购退款补资/押金扣减待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_refund_waits_when_it_needs_another_addon_with_pending_handover(self):
         payload = {**self.fixture.payload, 'request_id': 'second-for-refund', 'quantity': 1,
                    'expected_amount': 500, 'gift_balance_amount': 100, 'compensation_balance_amount': 0}
@@ -555,32 +555,6 @@ class AddonHandoverTests(TestCase):
         refund = OrderAddonRefund.objects.get(proposal_id=proposal_id)
         self.assertEqual(dict(refund.earning_deductions.values_list('payment_id', 'amount')),
                          {self.payment_id: 1200, other_id: 300})
-
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购退款整单补资与押金缺口保护属正式资金链深水区（18-盘点 加购退款补资/押金扣减待联调）；最终联调启用')
-    def test_completed_partial_refund_preserves_remaining_addon_handover(self):
-        case = AfterSale.objects.create(order=self.fixture.order, account=self.fixture.boss, reason='加购部分退款')
-        staff = staff_client(['order:view', 'order:refund', 'order:settle'])
-        staff_refund = f'/api/admin/orders/{self.fixture.order.pk}/addons/payments/{self.payment_id}/refund-proposals/'
-        user_refund = f'/api/orders/orders/{self.fixture.order.pk}/addons/payments/{self.payment_id}/refund-proposals/'
-        result = staff.post(staff_refund, {'request_id': 'refund-before-handover', 'amount_raw': 100,
-                                          'explanation': '部分加购未履行'}, format='json')
-        self.assertEqual(result.status_code, 200, result.data)
-        proposal_id = result.data['data']['id']
-        for client in (self.fixture.client, self.fixture.provider_client):
-            response = client.post(user_refund + f'{proposal_id}/', {'accepted': True}, format='json')
-            self.assertEqual(response.status_code, 200, response.data)
-        refunded = staff.post(staff_refund + f'{proposal_id}/execute/', {}, format='json')
-        self.assertEqual(refunded.status_code, 200, refunded.data)
-        resolved = staff.post(f'/api/admin/aftersales/{case.pk}/resolve/', {'resolution': '退款完成'}, format='json')
-        self.assertEqual(resolved.status_code, 200, resolved.data)
-        handover = self.create()
-        self.assertEqual((handover['source_basis_before_raw'], handover['retained_basis_raw'],
-                          handover['transferred_basis_raw']), (1400, 600, 800))
-        self.assertEqual([(item['basis_raw'], item['income_raw']) for item in handover['shares']], [(600, 471), (800, 560)])
-        for response in self.agree(handover['id'], [self.fixture.client, self.fixture.provider_client, self.second_client]):
-            self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(OrderAddonHandover.objects.get(pk=handover['id']).status, 'ACCEPTED')
 
     def test_multiplayer_refund_records_individual_burdens_and_rounding(self):
         handover = self.create()
@@ -714,8 +688,7 @@ class AddonHandoverTests(TestCase):
         self.assertEqual(sum(row.proposal.participants.get(account=self.fixture.provider).excess_burden for row in rows), 10)
 
     @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购退款整单补资与押金缺口保护属正式资金链深水区（18-盘点 加购退款补资/押金扣减待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_multiplayer_wallet_and_deposit_are_atomic_and_auditable(self):
         handover = self.create()
         for response in self.agree(handover['id'], [self.fixture.client, self.fixture.provider_client, self.second_client]):

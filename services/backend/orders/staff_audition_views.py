@@ -23,9 +23,10 @@ from .models import Order, ServiceItem, StaffAudition, StaffAuditionCandidate, S
 from .staff_audition_checkout import (ConfirmedAuditionPayment, confirmed_quote, quote_units, read_quote, signed_quote, terms,
                                       verify_original_confirmation, verify_service)
 from .staff_auditions import (
-    ACTIVE, WAITING, AuditionConflict, check_boss, check_staff, creation_deadline, eligibility, end, expire_if_due,
-    locked_audition, locked_session, members, notice, notify_ended_candidates, own_recording,
-    recording_is_current, require_new_dispatch, staff_allowed, store_now, verify_candidate,
+    ACTIVE, WAITING, AuditionConflict, check_boss, check_staff, candidate_recipients, creation_deadline,
+    eligibility, end, expire_if_due, locked_audition, locked_session, members, notice, notify_ended_candidates,
+    notify_messages_after_commit, own_recording, recording_is_current, require_new_dispatch, staff_allowed,
+    store_now, verify_candidate,
 )
 
 
@@ -129,7 +130,13 @@ def candidate_data(request, candidate, *, playback=False):
     for account, cycle, recording in members(candidate):
         available = not candidate.withdrawn_at and recording_is_current(account, cycle, recording)
         url = private_media_url(request, recording.audio, audition_candidate=candidate.pk) if playback and available else ''
-        entries.append({'account_id': account.pk, 'nickname': account.nickname, 'recording_submitted': bool(available),
+        nickname = ''
+        if account.business_cycle == cycle:
+            nickname = (account.nickname or '').strip()
+            if not nickname:
+                profile = getattr(account, 'escort_profile', None)
+                nickname = (profile.display_name or '').strip() if profile else ''
+        entries.append({'account_id': account.pk, 'nickname': nickname, 'recording_submitted': bool(available),
                         'recording': {'id': recording.pk, 'title': recording.title, 'audio_url': url,
                                       'duration_ms': recording.duration_ms} if url else None})
     return {'id': candidate.pk, 'members': entries, 'withdrawn': candidate.withdrawn_at is not None,
@@ -138,7 +145,8 @@ def candidate_data(request, candidate, *, playback=False):
 
 def detail(request, audition, *, staff=False):
     body = summary(audition)
-    candidates = audition.candidates.select_related('lead', 'partner', 'lead_recording', 'partner_recording')
+    candidates = audition.candidates.select_related(
+        'lead', 'partner', 'lead_recording', 'partner_recording', 'lead__escort_profile', 'partner__escort_profile')
     boss = request.account.account_type == ClubAccount.AccountType.BOSS
     if not (boss or staff):
         candidates = candidates.filter(Q(lead=request.account, lead_cycle=request.account.business_cycle)
@@ -397,6 +405,8 @@ class BossAuditionActionView(StoreAuditionView):
             audition.save(update_fields=['status'])
             if session.claimed_by_id:
                 notice(audition, session.claimed_by_id, '老板已确认代派试音人选与付款方式')
+            for account_id, cycle in candidate_recipients(audition):
+                notify_messages_after_commit(account_id, business_cycle=cycle)
             return ok({**summary(audition), 'confirmation': confirmation_data(confirmation)})
 
 

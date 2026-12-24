@@ -89,3 +89,30 @@ export function isUnknownNetworkOrServerError(error: unknown): boolean {
   const status = (error as { status?: number } | null | undefined)?.status
   return !status || status >= 500
 }
+
+export function responsibleStaffId(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : null
+}
+
+export function responsibleStaffNo(value: unknown): string {
+  const id = responsibleStaffId(value)
+  return id === null ? "" : `客服编号 ${id}`
+}
+
+export function supportContactName(
+  snapshot: unknown,
+  supportContact: unknown,
+): string {
+  if (typeof snapshot === "string" && snapshot.trim() !== "") return snapshot
+  if (
+    typeof supportContact === "object" &&
+    supportContact !== null &&
+    "name" in supportContact
+  ) {
+    const name = supportContact.name
+    if (typeof name === "string" && name.trim() !== "") return name
+  }
+  return ""
+}

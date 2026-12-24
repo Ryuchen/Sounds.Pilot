@@ -53,11 +53,25 @@ class ReportFixtures:
                 completed_at=timezone.now(), amount=10000, commission_rate=20,
                 provider_income=8000, shop_income=2000,
             )
-        return ProviderReport.objects.create(
+            self.seat(order, provider, account or self.account)
+        if linked and status == ProviderReport.Status.PENDING:
+            from orders.service_settlement import legacy_report_next_subject_id
+            from wallet.settlement_clocks import record, sample
+            clock = sample(fresh=True)
+            kwargs['submitted_at'] = clock.at
+        report = ProviderReport.objects.create(
             provider=provider, provider_account=account, order=order,
             game_name='报单实时通知测试', amount=10000,
             status=status, **kwargs,
         )
+
+        if linked and status == ProviderReport.Status.PENDING:
+            record(order, 'SUBMISSION', legacy_report_next_subject_id(order, report.pk), 'SUBMIT', clock)
+        return report
+
+    def seat(self, order, provider, account):
+        OrderProvider.objects.create(order=order, provider=provider, provider_account=account,
+            provider_business_cycle=account.business_cycle, settlement_base=10000, commission_rate=20, provider_income=8000)
 
     def event(self, report, *, status=None):
         return {
@@ -71,7 +85,10 @@ class ReportFixtures:
     def notifications(self, report, account):
         events = [('report_reviewers', self.event(report))]
         if account:
-            events.append((f'account_{account.pk}', self.event(report)))
+            event = self.event(report)
+            if report.order_id:
+                event['data']['recipient_business_cycle'] = account.business_cycle
+            events.append((f'account_{account.pk}', event))
         return events
 
 
@@ -109,22 +126,22 @@ class ReportAuditRealtimeTest(ReportFixtures, APITestCase):
                         self.assertEqual(self.layer.sent, [])
                     report.refresh_from_db()
                     self.assertEqual(report.status, expected_status)
-                    self.assertCountEqual(self.layer.sent, self.notifications(report, self.account))
+                    report_events = [item for item in self.layer.sent if item[1]['type'] == 'report_status_update']
+                    self.assertCountEqual(report_events, self.notifications(report, self.account))
+                    groups = [f'account_{self.account.pk}', 'operators'] if linked and action == 'approve' else []
+                    self.assertCountEqual([(g, e['type']) for g, e in self.layer.sent if e['type'] != 'report_status_update'],
+                                          [(g, 'order_status_update') for g in groups])
 
     @override_settings(REQUIRE_ORDER_EVIDENCE_IMAGES=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
     def test_report_approval_mode_notifies_during_aftersale_window_without_settling(self):
         report = self.make_report(
-            self.provider, self.account, linked=True, submitted_at=timezone.now(),
+            self.provider, self.account, linked=True,
             entry_image='reports/entry/realtime.png',
             completion_image='reports/completion/realtime.png',
         )
         order = report.order
         order.settlement_mode = Order.SettlementMode.REPORT_APPROVAL
         order.save(update_fields=['settlement_mode'])
-        OrderProvider.objects.create(
-            order=order, provider=self.provider, provider_account=self.account,
-            settlement_base=10000, commission_rate=20, provider_income=8000,
-        )
         ProviderReportImage.objects.create(report=report, image='reports/results/realtime.png')
         with self.captureOnCommitCallbacks(execute=True):
             result = self.audit(report, 'approve')
@@ -181,14 +198,18 @@ class ProviderReportWriteRealtimeTest(ReportFixtures, APITestCase):
         self.layer = RecordingLayer()
         self.enterContext(patch('orders.notifier.get_channel_layer', return_value=self.layer))
 
-    def completed_order(self):
-        return make_order(
+    def completed_order(self, *, team=False):
+        order = make_order(
             make_user(), provider=self.provider, provider_account=self.account,
             status=Order.Status.COMPLETED, payment_status=Order.PaymentStatus.PAID,
             settlement_mode=Order.SettlementMode.REPORT_APPROVAL,
             completed_at=timezone.now(), amount=10000, commission_rate=20,
             provider_income=8000, shop_income=2000,
         )
+
+        if not team:
+            self.seat(order, self.provider, self.account)
+        return order
 
     def complete_evidence(self, status):
         report = self.make_report(
@@ -243,11 +264,11 @@ class ProviderReportWriteRealtimeTest(ReportFixtures, APITestCase):
     def test_automatic_drafts_notify_each_provider_once_after_commit_without_replay(self):
         from orders.services import ensure_fulfillment_reports
         second_provider, second_account = self.make_owner()
-        order = self.completed_order()
+        order = self.completed_order(team=True)
         for provider, account in ((self.provider, self.account), (second_provider, second_account)):
             OrderProvider.objects.create(
                 order=order, provider=provider, provider_account=account,
-                settlement_base=5000, commission_rate=20, provider_income=4000,
+                provider_business_cycle=account.business_cycle, settlement_base=5000, commission_rate=20, provider_income=4000,
             )
         with self.captureOnCommitCallbacks(execute=True):
             with transaction.atomic():
@@ -328,6 +349,17 @@ class ReportNotifierTest(ReportFixtures, TestCase):
         from orders.notifier import notify_report_update
         notify_report_update(report)
 
+    def test_batch_recipient_cycles_never_fill_missing_cycles_from_another_member(self):
+        from site_messages.order_cycle import recipient_cycles
+
+        first = self.make_report(self.provider, self.account, linked=True).order
+        second_user, second = self.make_owner()
+        self.seat(first, second_user, second)
+        OrderProvider.objects.filter(order=first, provider_account=second).update(provider_business_cycle=None)
+        with self.assertNumQueries(1):
+            cycles = recipient_cycles(first, [self.account.pk, second.pk])
+        self.assertEqual(cycles, {self.account.pk: self.account.business_cycle, second.pk: None})
+
     def test_explicit_report_account_takes_priority_over_legacy_mapping(self):
         _, explicit_account = self.make_owner()
         report = self.make_report(self.provider, explicit_account)
@@ -389,7 +421,7 @@ class ReportConsumerTest(ReportFixtures, TransactionTestCase):
         tokens = [issue_account_tokens(account)[0] for account in accounts]
 
         async def verify():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}') for token in tokens]
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')]) for token in tokens]
             try:
                 for socket in sockets:
                     self.assertTrue((await socket.connect())[0])
@@ -418,7 +450,7 @@ class ReportConsumerTest(ReportFixtures, TransactionTestCase):
         token, _ = issue_account_tokens(reviewer)
 
         async def verify():
-            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}')
+            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')])
             self.assertTrue((await socket.connect())[0])
             try:
                 await get_channel_layer().group_send('report_reviewers', self.event(report))
@@ -449,7 +481,7 @@ class ReportConsumerTest(ReportFixtures, TransactionTestCase):
         token, _ = issue_account_tokens(reviewer)
 
         async def verify():
-            socket = WebsocketCommunicator(application, f'/api/ws/orders/?token={token}')
+            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')])
             self.assertTrue((await socket.connect())[0])
             try:
                 await database_sync_to_async(notify_report_update)(report)
@@ -473,7 +505,7 @@ class ReportConsumerTest(ReportFixtures, TransactionTestCase):
         tokens = [issue_account_tokens(account)[0] for account in accounts]
 
         async def verify():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}') for token in tokens]
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')]) for token in tokens]
             try:
                 for socket in sockets:
                     self.assertTrue((await socket.connect())[0])
@@ -502,7 +534,7 @@ class ReportConsumerTest(ReportFixtures, TransactionTestCase):
         token, _ = issue_account_tokens(owner)
 
         async def verify():
-            socket = WebsocketCommunicator(application, f'/api/ws/orders/?token={token}')
+            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')])
             self.assertTrue((await socket.connect())[0])
             try:
                 await get_channel_layer().group_send(f'account_{owner.pk}', self.event(report))
@@ -521,7 +553,7 @@ class ReportConsumerTest(ReportFixtures, TransactionTestCase):
         token, _ = issue_account_tokens(owner)
 
         async def verify():
-            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}')
+            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')])
             self.assertTrue((await socket.connect())[0])
             try:
                 await database_sync_to_async(ClubAccount.objects.filter(pk=owner.pk).update)(is_active=False)

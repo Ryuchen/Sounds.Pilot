@@ -1001,6 +1001,94 @@ test("provider order and report use verified hundredths for the provider's own s
   }
 });
 
+test("provider precise income accepts ten- or hundredth-unit verified amounts and rejects unverified values", () => {
+  for (const present of [providerOrderPresentation, providerReportPresentation]) {
+    const ten = present({
+      expected_income: 140,
+      precise_income: { coin_units_per_coin: 10, expected_income: 1395, posted_income: 1395 },
+    });
+    assert.equal(ten.displayIncome, 1395);
+    assert.equal(ten.incomeCoinUnits, 10);
+    assert.equal(formatPilotCoin(ten.displayIncome, ten.incomeCoinUnits), "139");
+    const hundred = present({
+      expected_income: 140,
+      precise_income: { coin_units_per_coin: 100, expected_income: 1395, posted_income: 1395 },
+    });
+    assert.equal(hundred.displayIncome, 1395);
+    assert.equal(hundred.incomeCoinUnits, 100);
+    assert.equal(formatPilotCoin(hundred.displayIncome, hundred.incomeCoinUnits), "13");
+    for (const unit of [10, 100]) {
+      const expected = present({
+        precise_income: { coin_units_per_coin: unit, expected_income: 0 },
+      });
+      assert.equal(expected.displayIncome, 0);
+      assert.equal(expected.incomeCoinUnits, unit);
+      const posted = present({
+        precise_income: { coin_units_per_coin: unit, posted_income: 0 },
+      });
+      assert.equal(posted.displayIncome, 0);
+      assert.equal(posted.incomeCoinUnits, unit);
+      const safeMax = present({
+        precise_income: { coin_units_per_coin: unit, posted_income: Number.MAX_SAFE_INTEGER },
+      });
+      assert.equal(safeMax.displayIncome, Number.MAX_SAFE_INTEGER);
+      assert.equal(safeMax.incomeCoinUnits, unit);
+      assert.equal(present({
+        precise_income: { coin_units_per_coin: unit, posted_income: Number.MAX_SAFE_INTEGER + 1 },
+      }).displayIncome, null);
+    }
+    for (const { precise_income, incomeCoinUnits } of [
+      { precise_income: { coin_units_per_coin: 10 }, incomeCoinUnits: 10 },
+      { precise_income: { coin_units_per_coin: 100, expected_income: null, posted_income: null }, incomeCoinUnits: 100 },
+      { precise_income: { coin_units_per_coin: 10, expected_income: -1 }, incomeCoinUnits: 10 },
+      { precise_income: { coin_units_per_coin: 10, expected_income: 1.5 }, incomeCoinUnits: 10 },
+      { precise_income: { coin_units_per_coin: 20, expected_income: 100 }, incomeCoinUnits: 100 },
+      { precise_income: { coin_units_per_coin: "10", expected_income: 100 }, incomeCoinUnits: 100 },
+      { precise_income: { coin_units_per_coin: undefined, expected_income: 100 }, incomeCoinUnits: 100 },
+    ]) {
+      const view = present({ precise_income });
+      assert.equal(view.displayIncome, null);
+      assert.equal(view.incomeCoinUnits, incomeCoinUnits);
+    }
+  }
+  const expectedTen = providerOrderPresentation({
+    precise_income: { coin_units_per_coin: 10, expected_income: 0 },
+  });
+  assert.equal(expectedTen.displayIncome, 0);
+  assert.equal(expectedTen.incomeLabel, "预计");
+  assert.match(expectedTen.zeroIncomeNotice, /预计收益为0/);
+  const postedZero = providerOrderPresentation({
+    precise_income: { coin_units_per_coin: 10, posted_income: 0 },
+  });
+  assert.equal(postedZero.displayIncome, 0);
+  assert.equal(postedZero.incomeLabel, "已入账");
+  assert.equal(postedZero.zeroIncomeNotice, "");
+});
+
+test("refunded provider net income stays in its ledger unit and negotiated income keeps its precise unit", () => {
+  const refunded = {
+    status: "APPROVED",
+    order_status: "CANCELLED",
+    payment_status: "REFUNDED",
+    expected_income: 960,
+    precise_income: { coin_units_per_coin: 10, expected_income: 1395, posted_income: 1395 },
+    refund_summary: { income_coin_units_per_coin: 100, net_income: -105, remaining_frozen_amount: 0 },
+  };
+  for (const present of [providerOrderPresentation, providerReportPresentation]) {
+    const view = present(refunded);
+    assert.equal(view.displayIncome, -105);
+    assert.equal(view.incomeCoinUnits, 100);
+    assert.equal(view.incomeLabel, "服务收益流水净额");
+    assert.equal(formatPilotCoin(view.displayIncome, view.incomeCoinUnits), "-2");
+  }
+  const negotiated = providerReportPresentation({ ...refunded, negotiated_settlement: true });
+  assert.equal(negotiated.incomeLabel, "协商保留收益");
+  assert.equal(negotiated.displayIncome, 1395);
+  assert.equal(negotiated.incomeCoinUnits, 10);
+  assert.equal(negotiated.netIncome, -105);
+  assert.equal(negotiated.refundIncomeCoinUnits, 100);
+});
+
 test("refunded order and report retain the verified unit for net and frozen income", () => {
   const refund = {
     payment_status: "PARTIALLY_REFUNDED",

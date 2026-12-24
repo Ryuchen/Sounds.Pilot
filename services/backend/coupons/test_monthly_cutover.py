@@ -1,11 +1,10 @@
-import os
 from datetime import datetime
-from unittest import skipUnless
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.test import TestCase, override_settings
 
+from common import integration_gates
 from club_accounts.models import ClubAccount
 from club_accounts.services import get_or_create_account_for_legacy_user
 from coupons.benefits import grant_periodic, restore_order_coupons
@@ -39,8 +38,7 @@ class MonthlyCutoverTest(TestCase):
     def rows(self):
         return UserCoupon.objects.filter(account=self.account, coupon__grant_key__startswith='vip-month:')
 
-    @skipUnless(os.environ.get('PILOT_VIP_MONTHLY_CUTOVER_FORMAL') == '1',
-                'VIP 月券切换语义随首版定价接线变化（18-盘点 VIP 月券及券条款保护待最终联调）；断言保留')
+    @integration_gates.vip_monthly_cutover
     def test_historic_unknown_is_recorded_as_zero_then_new_month_issues(self):
         self.existing_account()
         with patch('django.utils.timezone.now', return_value=self.when(11)):
@@ -84,8 +82,7 @@ class MonthlyCutoverTest(TestCase):
         grant = VipMonthlyCouponGrant.objects.get(account=self.account)
         self.assertEqual((grant.business_cycle, grant.source, grant.issued_count), (2, 'SYSTEM', 2))
 
-    @skipUnless(os.environ.get('PILOT_VIP_MONTHLY_CUTOVER_FORMAL') == '1',
-                'VIP 月券切换语义随首版定价接线变化（18-盘点 VIP 月券及券条款保护待最终联调）；断言保留')
+    @integration_gates.vip_monthly_cutover
     def test_missing_prior_cycle_evidence_fails_closed(self):
         from rest_framework.exceptions import ValidationError
         self.existing_account()
@@ -107,8 +104,7 @@ class MonthlyCutoverTest(TestCase):
         self.assertFalse(VipMonthlyCouponGrant.objects.exists())
         self.assertFalse(self.rows().exists())
 
-    @skipUnless(os.environ.get('PILOT_VIP_MONTHLY_CUTOVER_FORMAL') == '1',
-                'VIP 月券切换语义随首版定价接线变化（18-盘点 VIP 月券及券条款保护待最终联调）；断言保留')
+    @integration_gates.vip_monthly_cutover
     def test_enabled_code_without_store_cutover_keeps_legacy_until_activation(self):
         VipMonthlyCutover.objects.all().delete()
         with patch('django.utils.timezone.now', return_value=self.when(11)):
@@ -117,8 +113,7 @@ class MonthlyCutoverTest(TestCase):
         self.assertEqual(self.rows().count(), 1)
 
     @override_settings(VIP_MONTHLY_DECISIONS_ENABLED=False)
-    @skipUnless(os.environ.get('PILOT_VIP_MONTHLY_CUTOVER_FORMAL') == '1',
-                'VIP 月券切换语义随首版定价接线变化（18-盘点 VIP 月券及券条款保护待最终联调）；断言保留')
+    @integration_gates.vip_monthly_cutover
     def test_existing_marker_blocks_reverting_to_legacy_issuance(self):
         from rest_framework.exceptions import ValidationError
         with self.assertRaises(ValidationError):

@@ -1,21 +1,19 @@
 """Real paid orders, team applications and cancellation notice handoff."""
-import os
 from datetime import timedelta
-from unittest import skipUnless
 
 from django.core.management import call_command
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
 
+from common import integration_gates
 from orders.models import Order
 from orders.tasks import auto_cancel_pending_order
 from orders.tests import test_team_invitation_detail as fixture_module
 from site_messages.models import Message
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '团队报名取消通知须本人录音资格＋正式抢单池入池快照（18-盘点客服安排抢单/试音录音）；最终联调启用')
+@integration_gates.ordinary_settlement
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_RECHARGE_PROOF=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False,
@@ -39,7 +37,7 @@ class CancelApplicationNoticesTest(APITransactionTestCase):
             self.assertEqual(detail['order']['status'], 'CANCELLED')
             self.assertEqual(detail['closed_reason'], '订单已取消，本次报名结束。')
             self.assertFalse(detail['can_confirm'])
-            self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json').data['code'], 0)
+            self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json').data['code'], 0)
         self.login(self.outsider)
         self.assertFalse(any(row['title'] == '报名订单已取消' for row in self.ok(self.client.get('/api/messages/'))['messages']))
         self.assertEqual(self.client.get(self.path).status_code, 404)
@@ -47,7 +45,7 @@ class CancelApplicationNoticesTest(APITransactionTestCase):
     def test_boss_cancels_pending_team_application(self):
         self.invite()
         self.login(self.partner)
-        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         self.login(self.boss)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/cancel/', {}, format='json'))
         self.assertNotEqual(self.client.post(f'/api/orders/orders/{self.order.pk}/cancel/', {}, format='json').data['code'], 0)

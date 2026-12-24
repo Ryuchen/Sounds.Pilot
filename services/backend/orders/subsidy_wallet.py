@@ -11,7 +11,7 @@ def subsidy_postings(order):
 
 def _direct_subsidy_source(order, share):
     """Identify the original zero payment and funded seat before using a share."""
-    from coupons.models import UserCoupon
+    from coupons.benefits import used_safety_box
     from .direct_payment_models import DirectPaymentIntent
     from .models import (OrderOriginalShareTransfer, OrderPrestartHandoff, OrderSegmentFinancialCoverage,
                          OrderSegmentFinancialSnapshot, Reservation)
@@ -47,12 +47,7 @@ def _direct_subsidy_source(order, share):
             or payment.wallet.user_id != order.customer_id or payment.wallet.account_id != order.customer_account_id
             or payment.reversal_of_id or payment.reversals.exists()):
         return None
-    if not UserCoupon.objects.filter(
-        pk=subsidy.coupon_id_snapshot, order=order, account_id=order.customer_account_id,
-        business_cycle=order.business_cycle, status=UserCoupon.Status.USED, used_at__isnull=False,
-        coupon__scope='SAFE_BOX', coupon__discount_type='RATE', coupon__discount_rate=0,
-        coupon__grant_key__startswith=f'vip-safe:{order.customer_account_id}:{order.business_cycle}:',
-    ).exists():
+    if not used_safety_box(order, subsidy.coupon_id_snapshot):
         return None
     entry = OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order=order,
         segment__provider_account_id=assignment.provider_account_id).first()

@@ -3,12 +3,13 @@ import { useMemo, useState, type ReactNode } from "react"
 import { Link, useNavigate } from "react-router"
 import { Heart, Gamepad2, Headphones, ChevronRight, AudioLines, ShieldCheck, SlidersHorizontal, Check, Gift, MapPin, Sparkles, BadgeCheck, Star, CalendarClock, RotateCcw, ArrowDownUp, ArrowRight, ChevronDown, ChevronUp, X, Ticket, PackageCheck, WalletCards, Clock3, MessageCircleMore, AlertCircle, CircleUserRound } from "lucide-react"
 import { toast } from "sonner"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
 import { Skeleton } from "@pilot/shared/ui"
 import { DirectoryCard, DirectoryFilter, DirectoryState } from "./companion-directory"
 import { formatProviderName, ProviderName } from "./provider-name"
 import { ProviderPickerCard } from "./provider-picker-card"
+import { h5OrderGateBlocks } from "./h5-module"
 import {
   api,
   Choice,
@@ -264,6 +265,7 @@ function ServiceReviews({ serviceId }: { serviceId: number }) {
 
 export function ServicePage() {
   const session = useSession("boss")
+  const store = useCurrentStore()
   const query = useQuery(),
     navigate = useNavigate(),
     id = query.get("id"),
@@ -340,14 +342,17 @@ export function ServicePage() {
     ])],
     actionDisabled = busy || load.loading || !!load.error,
     checkoutPath = queryUrl("/checkout", { service_id: service?.id, provider_id: providerId, coupon_id: couponId }),
-    pickerPath = queryUrl("/companion-picker", { service_id: service?.id, coupon_id: couponId, selected_provider_ids: providerId })
+    pickerPath = queryUrl("/companion-picker", { service_id: service?.id, coupon_id: couponId, selected_provider_ids: providerId }),
+    orderBlocked = h5OrderGateBlocks(store, true),
+    giftBlocked = h5OrderGateBlocks(store),
+    supportPath = service ? queryUrl("/support", { service_id: service.id, provider_id: providerId }) : "/support"
   return (
     <div className="boss-service-fidelity-page">
       <div className="boss-service-detail-back"><BackLink to="/catalog">服务目录</BackLink><Badge variant="outline">{service?.game_category_name || "服务详情"}</Badge></div>
       {couponId && <div className="boss-service-coupon-context"><Ticket size={16} /><p>当前展示优惠券适用套餐</p><Button asChild variant="ghost" className="h-11"><Link to={queryUrl("/service", { id, provider_id: providerId })}>查看完整套餐</Link></Button></div>}
       <State {...load}>
         {service && <>
-          {load.data?.provider && <section className="boss-catalog-context boss-service-provider-context"><span className="boss-catalog-context-icon"><Headphones size={20} /></span><div><h2>已指定 <ProviderName value={load.data.provider.nickname} /></h2><p>确认服务时将保留这位陪玩</p></div></section>}
+          {load.data?.provider && <section className="boss-catalog-context boss-service-provider-context"><span className="boss-catalog-context-icon"><Headphones size={20} /></span><div><h2>已指定 <ProviderName value={load.data.provider.nickname} /></h2><p>{orderBlocked ? "可由客服协助安排这位陪玩" : "确认服务时将保留这位陪玩"}</p></div></section>}
           <section className="boss-service-hero-grid" aria-labelledby="service-detail-title">
             <div className="boss-service-fidelity-hero">
               <span className="boss-service-hero-orbit first" aria-hidden="true" /><span className="boss-service-hero-orbit second" aria-hidden="true" />
@@ -368,20 +373,20 @@ export function ServicePage() {
               <div className="boss-service-card-heading"><div><h2 id="service-variants-title">选择套餐</h2><p>切换档位后同步核对价格</p></div><Badge variant="secondary">{regular.length} 个档位</Badge></div>
               <div className="boss-service-fidelity-variants">{regular.map(item => <button type="button" key={item.id} aria-pressed={item.id === service.id} disabled={busy} onClick={() => choose(String(item.id))}><span>{[item.platform_name, item.security_level_name, item.catalog_variant || item.name].filter(Boolean).join(" · ")}</span><strong>{money(item.price, item.coin_units_per_coin)}<small>{coinUnit()} / {item.price_unit || "份"}</small></strong></button>)}</div>
             </section>}
-            <ServiceDetailCard title="服务亮点" icon={<Sparkles size={16} />}>
-              {highlights.length ? <div className="boss-service-highlights">{highlights.map((item, index) => <p key={index}><Check size={16} /><span>{item}</span></p>)}</div> : <p className="boss-service-card-copy">服务亮点待补充，具体内容可查看服务规则或联系客服确认。</p>}
-            </ServiceDetailCard>
+            {highlights.length > 0 && <ServiceDetailCard title="服务亮点" icon={<Sparkles size={16} />}>
+              <div className="boss-service-highlights">{highlights.map((item, index) => <p key={index}><Check size={16} /><span>{item}</span></p>)}</div>
+            </ServiceDetailCard>}
             {consult && <ServiceDetailCard title="下单前确认" icon={<MessageCircleMore size={16} />} className="boss-service-consult-card"><p className="boss-service-card-copy">{service.purchase_note || "该服务需由客服确认目标、陪玩安排与最终方案，请先联系客服核对。"}</p></ServiceDetailCard>}
-            <ServiceDetailCard title="附加项目" icon={<PackageCheck size={16} />}>
+            {addons.length > 0 && <ServiceDetailCard title="附加项目" icon={<PackageCheck size={16} />}>
               <p className="boss-service-card-note">需关联主套餐，由客服确认办理</p>
-              {addons.length ? <div className="boss-service-addons">{addons.map(item => <Link key={item.id} to={queryUrl("/support", { service_id: item.id })}><span>{item.catalog_variant || item.name}</span><strong>{money(item.price, item.coin_units_per_coin)} {coinUnit()} / {item.price_unit || "份"}</strong><ChevronRight size={16} /></Link>)}</div> : <div className="boss-service-addons-empty"><PackageCheck size={18} /><p>当前套餐暂无附加项目</p></div>}
-            </ServiceDetailCard>
+              <div className="boss-service-addons">{addons.map(item => <Link key={item.id} to={queryUrl("/support", { service_id: item.id })}><span>{item.catalog_variant || item.name}</span><strong>{money(item.price, item.coin_units_per_coin)} {coinUnit()} / {item.price_unit || "份"}</strong><ChevronRight size={16} /></Link>)}</div>
+            </ServiceDetailCard>}
             <ServiceDetailCard title="服务规则" icon={<ShieldCheck size={16} />}>
               <p className="boss-service-card-copy">{service.rules || service.purchase_note || "下单前可联系客服核对服务内容及时间安排。"}</p>
               {providerLimit(service) === 2 && <p className="boss-service-card-note">双陪套餐 · 选择两位陪玩，套餐总价不变。</p>}
               {rows(service.roulette_pool).length > 0 && <div className="boss-service-roulette-pool">{rows(service.roulette_pool).map(item => <div key={item.name}><div><strong>{item.name}</strong>{item.description && <p>{item.description}</p>}</div><span>{item.probability}%</span></div>)}</div>}
             </ServiceDetailCard>
-            {!consult && !service.is_gift && <ServiceDetailCard title="服务如何开始" wide>
+            {!consult && !service.is_gift && !orderBlocked && <ServiceDetailCard title="服务如何开始" wide>
               <div className="boss-service-start-steps">{[
                 { number: "01", title: "填写游戏资料", detail: "选择平台派单或指定陪玩", icon: Gamepad2 },
                 { number: "02", title: "核对订单", detail: `确认优惠、${coinUnit()}余额与支付信息`, icon: WalletCards },
@@ -394,11 +399,11 @@ export function ServicePage() {
           </div>
           <div className="boss-service-fidelity-actionbar" aria-label="服务价格与下单操作"><div>
             <div className="boss-service-action-summary"><p>{service.catalog_variant || service.name}{service.platform_name ? ` · ${service.platform_name}` : ""}</p><strong>{money(service.price, service.coin_units_per_coin)}<span>{coinUnit()} / {service.price_unit || "份"}</span></strong></div>
-            <div className={`boss-service-action-buttons${consult || service.is_gift ? " is-consult" : ""}`}>
+            <div className={`boss-service-action-buttons${consult || service.is_gift || orderBlocked ? " is-consult" : ""}`}>
               <Button variant="ghost" className="h-12 boss-service-favorite" disabled={actionDisabled} aria-label={service.is_favorited ? "取消收藏" : "收藏服务"} aria-pressed={!!service.is_favorited} onClick={toggleFavorite}>
                 <Heart size={16} fill={service.is_favorited ? "currentColor" : "none"} />{service.is_favorited ? "已收藏" : "收藏"}
               </Button>
-              {service.is_gift ? <Button asChild className="h-12"><Link to="/gifts">前往赠礼</Link></Button> : consult ? <Button asChild className="h-12"><Link to="/support">确认方案</Link></Button> : <>
+              {service.is_gift ? (!giftBlocked && <Button asChild className="h-12"><Link to="/gifts">前往赠礼</Link></Button>) : orderBlocked ? <Button asChild className="h-12"><Link to={supportPath}>联系客服安排</Link></Button> : consult ? <Button asChild className="h-12"><Link to={supportPath}>确认方案</Link></Button> : <>
                 <Button asChild variant="outline" className="h-12" disabled={actionDisabled}><Link to={pickerPath} aria-disabled={actionDisabled || undefined} tabIndex={actionDisabled ? -1 : undefined} onClick={event => { if (actionDisabled) event.preventDefault() }}>挑选陪玩</Link></Button>
                 <Button asChild className="h-12" disabled={actionDisabled}><Link to={checkoutPath} aria-disabled={actionDisabled || undefined} tabIndex={actionDisabled ? -1 : undefined} onClick={event => { if (actionDisabled) event.preventDefault() }}>确认服务</Link></Button>
               </>}
@@ -535,16 +540,18 @@ function CompanionsView({ store, query, navigate, serviceId, couponId, picker, c
   const hasFilters = Boolean(keyword || gender || category || voiceOnly || sort || Object.values(scope).some(Boolean))
   function resetFilters() { setKeyword(""); setGender(""); setCategory(""); setSort(""); setVoiceOnly(false); setScope({ provider_kind: "", platform: "", security_level: "", grade: "" }) }
   const detailTarget = (item: Row) => queryUrl("/companion-detail", { id: item.id, service_id: serviceId, coupon_id: couponId, provider_gender: gender, from_picker: picker ? 1 : undefined, selected_provider_ids: picker ? selected.join(",") : undefined })
+  const orderBlocked = h5OrderGateBlocks(store, true),
+    supportPath = serviceId ? queryUrl("/support", { service_id: serviceId }) : "/support"
   return (
     <>
       <Title title={picker ? "挑选本次陪玩" : "陪玩"} description={picker ? "为当前服务核对接单资格与档期" : "先听听声音，再决定和谁组队"} support={!picker} />
       <div className="boss-companion-search"><SearchField value={keyword} onChange={setKeyword} placeholder="搜索昵称、段位或城市" label="搜索陪玩" /></div>
-      {picker && load.data && <section className="boss-picker-service"><p>为这项服务挑选陪玩</p><h2>{load.data?.service?.name || "指定套餐"}</h2><p>可选择 {limit} 位，未指定时由平台安排</p><div className="boss-actions">
+      {picker && load.data && <section className="boss-picker-service"><p>为这项服务挑选陪玩</p><h2>{load.data?.service?.name || "指定套餐"}</h2><p>{orderBlocked ? "由客服协助安排本次服务" : `可选择 ${limit} 位，未指定时由平台安排`}</p><div className="boss-actions">
         {selected.map(id => <Button variant="outline" key={id} onClick={() => setSelected(values => values.filter(value => value !== id))}><ProviderName value={load.data?.items.find(item => item.id === id)?.nickname || `陪玩 #${id}`} /> · 移除</Button>)}
 
       </div></section>}
       {picker && invalidSelected.length > 0 && <div className="boss-feedback error" role="alert">部分已选陪玩的接单状态已变化，请取消失效选择后重新挑选。</div>}
-      {!picker && serviceId && load.data?.service && <section className="boss-directory-service-context"><p>为这项服务挑选陪玩</p><h2>{load.data.service.name}</h2><p>{load.data.service.provider_requirement?.label || "接单资格与档期以实时状态为准"}</p><Button type="button" variant="outline" className="mt-3 h-11 w-full" asChild><Link to={queryUrl("/checkout", { service_id: serviceId, coupon_id: couponId, provider_gender: gender })}>交给平台派单</Link></Button></section>}
+      {!picker && serviceId && load.data?.service && <section className="boss-directory-service-context"><p>为这项服务挑选陪玩</p><h2>{load.data.service.name}</h2><p>{load.data.service.provider_requirement?.label || "接单资格与档期以实时状态为准"}</p>{orderBlocked ? <Button type="button" variant="outline" className="mt-3 h-11 w-full" asChild><Link to={supportPath}>联系客服安排</Link></Button> : <Button type="button" variant="outline" className="mt-3 h-11 w-full" asChild><Link to={queryUrl("/checkout", { service_id: serviceId, coupon_id: couponId, provider_gender: gender })}>交给平台派单</Link></Button>}</section>}
       {!serviceId && <section className="boss-game-filter" aria-label="游戏筛选"><div className="boss-horizontal-options">{[{ value: "", label: "全部" }, ...(load.data?.categories || directoryMetadata.categories).map(item => ({ value: String(item.id), label: item.name }))].map(item => <button key={item.value} type="button" aria-pressed={category === item.value} onClick={() => setCategory(item.value)}>{item.value ? <Gamepad2 size={16} /> : <Sparkles size={16} />}{item.label}</button>)}</div></section>}
       <section className="boss-companion-filters" aria-label="陪玩条件筛选">
         {!serviceId && <>
@@ -561,7 +568,7 @@ function CompanionsView({ store, query, navigate, serviceId, couponId, picker, c
       <Results {...load} empty={!visible.length} emptyAction={<Button type="button" variant="outline" className="mt-5 h-11 w-full" onClick={resetFilters}>重置筛选</Button>}>
         <div className={picker ? "boss-companion-list boss-picker-list" : "boss-companion-list"}>{visible.map(item => picker && serviceId ? <ProviderPickerCard key={item.id} item={item} selected={selected.includes(item.id)} disabled={busy} storePrefix={store.provider_name_prefix} onToggle={() => toggle(item)} detailTo={detailTarget(item)} /> : <DirectoryCard key={item.id} item={item} to={detailTarget(item)} activeVoiceId={activeVoiceId} onVoiceChange={setActiveVoiceId} />)}</div>
       </Results>
-      {picker && load.data && <div className="boss-picker-actionbar"><div><strong>已选 {selected.length} / {limit} 位</strong><p>{invalidSelected.length ? "部分选择暂不可约，请先调整" : selected.length ? "确认前重新核对接单资格" : "也可以交给平台安排"}</p></div><Button disabled={busy || load.loading || !!load.error || (selected.length > 0 && selected.length !== limit)} onClick={() => void run(confirmSelection, "").catch(() => load.reload())}>{busy ? "正在核对资格…" : selected.length ? "确认选择并下单" : "不指定陪玩，继续"}</Button></div>}
+      {picker && load.data && <div className="boss-picker-actionbar"><div><strong>已选 {selected.length} / {limit} 位</strong><p>{orderBlocked ? "由客服协助安排本次服务" : invalidSelected.length ? "部分选择暂不可约，请先调整" : selected.length ? "确认前重新核对接单资格" : "也可以交给平台安排"}</p></div>{orderBlocked ? <Button asChild><Link to={supportPath}>联系客服安排</Link></Button> : <Button disabled={busy || load.loading || !!load.error || (selected.length > 0 && selected.length !== limit)} onClick={() => void run(confirmSelection, "").catch(() => load.reload())}>{busy ? "正在核对资格…" : selected.length ? "确认选择并下单" : "不指定陪玩，继续"}</Button>}</div>}
     </>
   )
 }
@@ -589,6 +596,9 @@ export function CompanionPage() {
     }, [id, serviceId, gender])
   const provider = load.data?.provider,
     service = load.data?.service,
+    orderBlocked = h5OrderGateBlocks(store, true),
+    giftBlocked = h5OrderGateBlocks(store),
+    supportPath = queryUrl("/support", { service_id: serviceId, provider_id: provider?.id }),
     fromPicker = !!serviceId && query.get("from_picker") === "1",
     selected = providerIds(query.get("selected_provider_ids")),
     alreadySelected = !!provider && selected.includes(provider.id),
@@ -649,7 +659,7 @@ export function CompanionPage() {
           <Panel className="boss-companion-exclusives"><div className="boss-companion-section-heading"><Star size={16} /><h2>专属标签</h2></div><div className="boss-actions">{rows(provider.display_tags).length ? rows(provider.display_tags).map(item => <Badge variant="secondary" key={item.id || item.key}>{item.title}</Badge>) : <p className="boss-muted">暂无专属标签</p>}</div><div className="boss-companion-namings"><div className="boss-companion-section-heading"><Gift size={16} /><h2>专属冠名</h2></div>{rows(provider.namings).length ? rows(provider.namings).map(item => <p key={item.id}><strong>{item.title}</strong><span>有效至 {date(item.expires_at)}</span></p>) : <p className="boss-muted">暂无专属冠名</p>}</div></Panel>
           {serviceId && providerLimit(service) === 1 && <Panel className="boss-companion-reserve"><div className="boss-companion-section-heading"><CalendarClock size={16} /><h2>先约时间</h2></div><p>提交后等待陪玩确认；成单时再确认价格。</p><LinkButton variant="outline" disabled={load.loading || !!load.error || !provider.can_order} to={queryUrl("/reservation-create", { service_id: serviceId, provider_id: provider.id })}>预约 TA<ChevronRight size={16} /></LinkButton></Panel>}
           {full && <p className="boss-companion-unavailable" role="status">已选齐 {providerLimit(service)} 位陪玩，请返回列表取消一位后更换。</p>}
-          <div className="boss-companion-actionbar"><Button asChild variant="outline"><Link to={"/gifts?provider_id=" + provider.id}><Gift size={16} />送礼物</Link></Button><LinkButton variant={fromPicker && alreadySelected ? "outline" : "default"} disabled={(!(fromPicker && alreadySelected) && !provider.can_order) || full || load.loading || !!load.error} to={selectionTarget}>{fromPicker && alreadySelected ? "返回挑选列表" : fromPicker ? "选择 TA" : "选择 TA 的服务"}</LinkButton>{fromPicker && !alreadySelected && <Button asChild variant="ghost"><Link to={pickerTarget}>返回挑选列表</Link></Button>}</div>
+          <div className="boss-companion-actionbar">{!giftBlocked && <Button asChild variant="outline"><Link to={"/gifts?provider_id=" + provider.id}><Gift size={16} />送礼物</Link></Button>}{fromPicker && alreadySelected ? <LinkButton variant="outline" disabled={load.loading || !!load.error} to={selectionTarget}>返回挑选列表</LinkButton> : orderBlocked ? <Button asChild><Link to={supportPath}>联系客服安排</Link></Button> : <LinkButton variant="default" disabled={(!(fromPicker && alreadySelected) && !provider.can_order) || full || load.loading || !!load.error} to={selectionTarget}>{fromPicker ? "选择 TA" : "选择 TA 的服务"}</LinkButton>}{fromPicker && !alreadySelected && <Button asChild variant="ghost"><Link to={pickerTarget}>返回挑选列表</Link></Button>}</div>
         </div>}
       </State>
     </>

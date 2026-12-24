@@ -19,7 +19,7 @@ from wallet.models import Transaction
                    ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_SEGMENT_SETTLEMENT_INTERNAL_TESTING=True,
                    ADDON_HANDOVER_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
                    ADDON_SEGMENT_REFUND_REVISION_INTERNAL_TESTING=True)
-class SegmentAddonSettlementTest(fixture.OrdinaryTransferFundingTest):
+class SegmentAddonSettlementTest(fixture.TransferFundingFixture):
     def next_observation(self):
         self.settlement_time += timedelta(milliseconds=1)
         return self.settlement_time
@@ -290,6 +290,28 @@ class SegmentAddonSettlementTest(fixture.OrdinaryTransferFundingTest):
             {'completion_image': flow.screenshot()}, format='multipart'))
         order.refresh_from_db()
         return order, replacement, old, current, paid['payment_id']
+
+    def test_transferred_addon_requires_income_for_each_started_segment(self):
+        from orders.segment_addon_settlement import ordinary_parts_locked
+        from orders.segment_settlement_plan import refunded_people_locked
+        from orders.settlement import SettlementError
+        from stores.db import transaction
+
+        order, replacement, old, current, payment_id = self.handover_addon_after_transfer()
+        self.submit_and_approve(order, old, self.provider)
+        self.submit_and_approve(order, current, replacement)
+        self.mature(order)
+        with store_context(Store.objects.get(slug='shenglang')), transaction.atomic():
+            parts = ordinary_parts_locked(order, {})
+            self.assertEqual([(part['payment_id'], part['segment_id'], part['provider_income_units'])
+                              for part in parts], [(payment_id, old.pk, 1600), (payment_id, current.pk, 2400)])
+            incomes = {old.provider_account_id: 0, current.provider_account_id: 4800}
+            people = refunded_people_locked(order, incomes, parts, {}, now=self.settlement_time, error='份额缺失')
+            self.assertCountEqual([(p.account_id, p.segment_ids, p.income, p.blockers) for p in people],
+                [(old.provider_account_id, (old.pk,), 0, ()), (current.provider_account_id, (current.pk,), 4800, ())])
+            del incomes[old.provider_account_id]
+            with self.assertRaisesMessage(SettlementError, '份额缺失'):
+                refunded_people_locked(order, incomes, parts, {}, now=self.settlement_time, error='份额缺失')
 
     def test_addon_handover_after_main_transfer_pays_each_completed_share(self):
         order, replacement, old, current, payment_id = self.handover_addon_after_transfer()

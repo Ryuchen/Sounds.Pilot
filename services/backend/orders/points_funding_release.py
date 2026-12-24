@@ -4,8 +4,6 @@ Order-side writers acquire receipt locks after the order and money locks.
 Receipt-side readers verify source facts without acquiring order locks.
 """
 from dataclasses import asdict
-import json
-from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -17,9 +15,9 @@ from rest_framework.exceptions import ValidationError
 from stores.context import current_database, current_store
 from stores.db import connection, transaction
 from common.canonical_json import digest
-from .models import (OrderPointsFundingAction, OrderPointsFundingAllocation, OrderPointsFundingRelease, OrderPointsFundingReleaseEvidence,
+from .models import (OrderPointsFundingAllocation, OrderPointsFundingRelease, OrderPointsFundingReleaseEvidence,
                      OrderPointsSettlement, OrderSegmentFinancialSnapshot, PointsNegotiationPosting)
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_funding_allocation import PointsFundingAllocationError, plan_release
 from .points_negotiation_execution import verify_posting_locked
 from .points_negotiation_preview import funding_after_refund
@@ -33,6 +31,8 @@ def _paged(query):
         if not page:
             return
         yield from page
+        if len(page) < 256:
+            return
         last = page[-1].pk
 
 
@@ -127,12 +127,11 @@ def _compute(posting, allocations, provider_income, *, include_addons=True, read
             or len({item.segment.provider_account_id for item in snapshots}) != len(snapshots)):
         raise ValidationError('退款后的原付款或陪玩收益快照异常')
     external = sum(item.wallet_deduction + item.deposit_deduction for item in shares)
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    result = funding_after_refund(principal_units=paid['PREPAID'], gift_units=paid['GIFT'],
+    result = funding_after_refund(through=proof, principal_units=paid['PREPAID'], gift_units=paid['GIFT'],
         compensation_units=paid['COMPENSATION'], returned_prepaid_units=proof.prepaid_units,
         returned_gift_units=proof.gift_units, returned_compensation_units=proof.compensation_units,
         provider_income_units=provider_income, pending_deduction_units=sum(item.pending_deduction for item in shares),
-        provider_external_units=external, inviter_rate=rate, allocated_units=sum(item[1] for item in allocations),
+        provider_external_units=external, order=order, allocated_units=sum(item[1] for item in allocations),
         rounding_reserved_units=posting.rounding_to_store_units)
     if not include_addons:
         return result, None
@@ -203,9 +202,9 @@ def verify_release_locked(evidence, *, _skip_usage=False):
     net_items, addon_released = _net_allocations(items, prior_addon)
     # Recheck platform authorization without calling the order-level totals
     # helper, which would recurse back into this verifier.
-    from stores.models import PlatformPointsFundingOperation
-    from stores.platform_pass_repayment import RepaymentError, _claimed_receipt, _sha
+    from stores.platform_pass_repayment import RepaymentError, _claimed_receipt
     from stores.platform_points_funding import _verified_receipt
+    from .points_funding_evidence import InvalidAllocationKey, legacy_allocation_records
     from users.models import PassRefundRepaymentReceipt
     from users.receipt_usage_guard import capture_allocation_usage_locked, isolated_allocation_state_locked
     from .points_addon_receipt_usage import reuse_history_locked
@@ -222,30 +221,17 @@ def verify_release_locked(evidence, *, _skip_usage=False):
             raise ValidationError('补资释放原到账凭证缺失')
     verified_usage = {}
     for allocation in OrderPointsFundingAllocation.objects.filter(pk__in=[item[0] for item in items]).select_related('receipt'):
-        key = allocation.request_key
         try:
-            if not key.startswith('points:') or len(key) != 39:
-                raise ValueError('invalid allocation key')
-            operation_id = UUID(hex=key[7:])
-        except (ValueError, TypeError, AttributeError) as exc:
+            operation, _ = legacy_allocation_records(allocation, order.pk)
+        except InvalidAllocationKey as exc:
             raise ValidationError('补资释放原分配编号异常') from exc
-        operation = PlatformPointsFundingOperation.objects.using('default').select_related('claim').filter(
-            pk=operation_id, claim__store__slug=current_store().slug).first()
-        action = OrderPointsFundingAction.objects.filter(request_key=key).first()
-        expected_action = {'receipt_id': allocation.receipt_id, 'allocation_id': allocation.pk,
-                           'order_id': order.pk, 'amount': allocation.amount}
-        if (not operation or not operation.completed_at or operation.rejected_at or operation.voided_at
-                or not action or operation.tenant_action_id != action.pk or action.allocation_id != allocation.pk
-                or operation.claim.tenant_receipt_id != allocation.receipt_id
-                or action.actor != str(operation.actor_id) or allocation.allocated_by != str(operation.actor_id)
-                or action.result != expected_action or operation.payload_digest != _sha(json.dumps(
-                    [str(operation.claim_id), order.pk, allocation.amount], separators=(',', ':')))):
+        if not operation:
             raise ValidationError('补资释放原平台分配凭证异常')
         receipt = locked_receipts.get(allocation.receipt_id, allocation.receipt)
         try:
             _claimed_receipt(operation.claim, current_store().slug, receipt)
             if ledger_enabled and receipt.pk not in verified_usage:
-                with reuse_history_locked(order, {receipt.pk}):
+                with reuse_history_locked(order, {receipt.pk}, replay_releases=True):
                     verified_usage[receipt.pk] = capture_allocation_usage_locked(receipt)
             _verified_receipt(operation.claim, receipt, verified_usage=verified_usage.get(receipt.pk))
         except (RepaymentError, DjangoValidationError) as exc:
@@ -298,9 +284,33 @@ def verify_release_locked(evidence, *, _skip_usage=False):
     if not _skip_usage and (formal_service or getattr(settings, 'SERVICE_POINTS_FIRST_REFUND_USAGE_TESTING', False)):
         for receipt in PassRefundRepaymentReceipt.objects.select_for_update().filter(
                 pk__in=receipt_ids - verified_usage.keys()).order_by('pk'):
-            with reuse_history_locked(order, {receipt.pk}):
+            with reuse_history_locked(order, {receipt.pk}, replay_releases=True):
                 isolated_allocation_state_locked(receipt)
     return result
+
+
+def first_allocations_locked(order, conflict):
+    owner = Q(redemption__order=order) | Q(service_order=order)
+    allocations = list(OrderPointsFundingAllocation.objects.select_for_update().filter(owner).order_by('pk'))
+    if OrderPointsFundingRelease.objects.filter(allocation__in=allocations).exists():
+        raise ValidationError(conflict)
+    return allocations
+
+
+def record_first_release_locked(posting, items, prior, *, income, settlement_id, release_units,
+                                addon_snapshot, prior_addon, invalid_amount):
+    try:
+        parts = plan_release(allocations=[(pk, amount, prior.get(pk, 0)) for pk, amount, *_ in items],
+                             amount=release_units)
+    except PointsFundingAllocationError as exc:
+        raise ValidationError(invalid_amount) from exc
+    evidence = OrderPointsFundingReleaseEvidence.objects.create(posting=posting, allocations=items,
+        original_provider_income=income, original_settlement_id=settlement_id, expected_release=release_units,
+        addon_funding_snapshot=addon_snapshot, prior_addon_release_snapshot=prior_addon,
+        evidence_hash=_digest(posting, items, income, settlement_id, release_units, addon_snapshot, prior_addon,
+                              sort_keys=True))
+    OrderPointsFundingRelease.record_parts(posting, ((part.allocation_id, part.amount) for part in parts))
+    return evidence
 
 
 def record_release_locked(posting, calculation):
@@ -317,12 +327,7 @@ def record_release_locked(posting, calculation):
     if OrderPointsFundingReleaseEvidence.objects.filter(posting=posting).exists():
         return verify_release_locked(posting.funding_release_evidence)
     order = posting.proposal.case.order
-    owner = Q(redemption__order=order) | Q(service_order=order)
-    allocations = list(OrderPointsFundingAllocation.objects.select_for_update().filter(owner).order_by('pk'))
-    # The preview already holds the same order/receipt locks and checks actual
-    # platform verification. Never release previously released allocation.
-    if OrderPointsFundingRelease.objects.filter(allocation__in=allocations).exists():
-        raise ValidationError('订单已有补资释放记录，须先核对')
+    allocations = first_allocations_locked(order, '订单已有补资释放记录，须先核对')
     items = [[item.pk, item.amount, item.receipt_id] for item in allocations]
     prior_addon = _prior_addon_releases(allocations, posting.created_at)
     net_items, addon_released = _net_allocations(items, prior_addon)
@@ -340,7 +345,7 @@ def record_release_locked(posting, calculation):
             # first-refund gates remain until release and settlement can both
             # consume this evidence and preserve the original payout.
             from .models import PointsFirstRefundPaidPersonEvidence, OrderProvider
-            from .points_settlement_test import _verify_person
+            from .points_settlement import _verify_person
             from .settlement import SettlementError
             if (len(paid_people) != 1 or order.required_provider_count != 2 or settlement.finalized_at
                     or settlement.order_id != order.pk or settlement.redemption_id != posting.points_refund.redemption_id
@@ -376,37 +381,19 @@ def record_release_locked(posting, calculation):
                 else calculation['conditional_funding_if_recovered'])
     if expected is None or asdict(actual) != asdict(expected):
         raise ValidationError('实际退款承担与补资测算不一致')
-    try:
-        parts = plan_release(allocations=[(item[0], item[1], addon_released.get(item[0], 0)) for item in items],
-                             amount=actual.release_units)
-    except PointsFundingAllocationError as exc:
-        raise ValidationError('补资释放金额异常') from exc
-    evidence = OrderPointsFundingReleaseEvidence.objects.create(posting=posting, allocations=items,
-        original_provider_income=income, original_settlement_id=settlement_id, expected_release=actual.release_units,
-        addon_funding_snapshot=addon_snapshot,
-        prior_addon_release_snapshot=prior_addon,
-        evidence_hash=_digest(posting, items, income, settlement_id, actual.release_units, addon_snapshot, prior_addon,
-                              sort_keys=True))
-    OrderPointsFundingRelease.objects.bulk_create([OrderPointsFundingRelease(posting=posting,
-        allocation_id=item.allocation_id, amount=item.amount) for item in parts])
-    # Receipt verification checks the full usage chain, including the release
-    # rows above. Append their events before verifying the completed write.
+    evidence = record_first_release_locked(posting, items, addon_released, income=income, settlement_id=settlement_id,
+        release_units=actual.release_units, addon_snapshot=addon_snapshot, prior_addon=prior_addon,
+        invalid_amount='补资释放金额异常')
     if formal_service or getattr(settings, 'SERVICE_POINTS_FIRST_REFUND_USAGE_TESTING', False):
         from .points_receipt_usage import eligible
         if not eligible(order):
             raise ValidationError('该积分退款到账用途尚未接入')
-        from users.receipt_usage_sources import record_first_negotiation_release_locked, verify_allocations_locked
-        rows = list(OrderPointsFundingRelease.objects.filter(posting=posting).select_related(
-            'allocation__receipt', 'posting__proposal__points_terms', 'posting__points_refund__redemption__payment',
+        from users.receipt_usage_sources import record_first_negotiation_release_locked, record_release_usage_locked
+        record_release_usage_locked(
+            OrderPointsFundingRelease.objects.filter(posting=posting), record_first_negotiation_release_locked,
+            'posting__proposal__points_terms', 'posting__points_refund__redemption__payment',
             'posting__points_refund__refund', 'posting__points_refund__coin_transaction',
-            'posting__points_refund__points_ledger').order_by('allocation__receipt_id', 'pk'))
-        touched = set()
-        for row in rows:
-            if row.allocation.receipt.usage_version is not None:
-                record_first_negotiation_release_locked(row)
-                touched.add(row.allocation.receipt_id)
-        for receipt_id in sorted(touched):
-            verify_allocations_locked(receipt_id)
+            'posting__points_refund__points_ledger', versioned_only=True)
     return verify_release_locked(evidence, _skip_usage=True)
 
 
@@ -414,6 +401,21 @@ def receipt_points_used_locked(receipt, *, pending_followup_posting_id=None):
     """Verified net funding; allocation writers must hold the receipt lock."""
     if not transaction.get_connection().in_atomic_block:
         raise ValidationError('到账分配须在门店事务内核对')
+    from .points_addon_receipt_usage import locked_proofs
+    from .points_followup_context import _active
+    from users.receipt_usage_guard import history_reads
+    scope = history_reads.get()
+    if scope and receipt._state.db == scope.connection.alias:
+        proofs = locked_proofs(scope.order_id, receipt_id=receipt.pk)
+        if proofs is not None:
+            key = (receipt_points_used_locked, receipt.pk, pending_followup_posting_id, _active.get())
+            if key not in proofs:
+                proofs[key] = _receipt_points_used(receipt, pending_followup_posting_id)
+            return proofs[key]
+    return _receipt_points_used(receipt, pending_followup_posting_id)
+
+
+def _receipt_points_used(receipt, pending_followup_posting_id):
     gross = sum(receipt.points_funding_allocations.values_list('amount', flat=True))
     verified_transfer_followups = set()
 
@@ -541,7 +543,7 @@ def receipt_points_used_locked(receipt, *, pending_followup_posting_id=None):
             except PointsFundingPlanError as exc:
                 raise ValidationError('转单补资释放凭证待核对') from exc
             released += sum(row.amount for row in transfer_rows)
-    from .reservation_cancel_funding_test import receipt_released_locked
+    from .reservation_cancel_funding import receipt_released_locked
     released += receipt_released_locked(receipt)
     from .models import PointsPrestartCancelFundingRelease
     from users.receipt_usage_sources import prestart_cancel_release_facts

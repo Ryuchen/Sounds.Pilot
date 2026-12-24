@@ -5,29 +5,35 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.conf import settings
-import os
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
+from common import integration_gates
 from engagement.confirmation import process_order
 from engagement.models import ConsumptionConfirmation, PointFundingLot, PointLedger
 from engagement.services import completed_consumption, config
 from orders.models import (GameCategory, Order, OrderAddonConsumption, OrderAddonSettlement,
                            OrderPointsSettlement, ServiceAddonConfiguration, ServiceAddonPriceOption)
 from orders.tests import test_service_funding_api as funding_fixture
+from orders.tests.test_addon_configuration import staff_client
 from orders.tests.factories import make_console_user, make_provider, make_service
-from orders.tests.test_release_flow import screenshot
+from orders.tests.test_release_flow import screenshot, settlement_time
 from stores import test_platform_pass_repayment as platform_fixture
 from stores.context import store_context
+from stores.db import transaction
 from wallet.models import ProviderReport, Transaction
 from wallet.services import get_wallet
+
+
+_mysql = settings.DATABASES.get('store_b', {}).get('ENGINE') == 'django.db.backends.mysql'
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated store databases')
 @override_settings(ALLOWED_HOSTS=['*'], PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
     BOSS_FUNDING_SELECTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
+    ORDINARY_SERVICE_FUNDING_ENABLED=_mysql, RECEIPT_USAGE_LEDGER_ENABLED=_mysql,
     ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
     ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
     ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True, ADDON_HANDOVER_INTERNAL_TESTING=True,
@@ -42,13 +48,9 @@ class AddonSettlementIntegrationTests(TestCase):
     post_receipt = platform_fixture.PlatformPassRepaymentTests.post
     action = platform_fixture.PlatformPassRepaymentTests.action
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
     def test_addon_full_refund_uses_other_addon_earnings_then_settles(self):
         self._addon_refund_settlement(use_other_addon=True)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
     def test_addon_full_refund_deducts_unsettled_main_and_preserves_referral(self):
         self._addon_refund_settlement(use_other_addon=False)
 
@@ -106,7 +108,7 @@ class AddonSettlementIntegrationTests(TestCase):
                 claim = registered.data['data']['claim_id']
                 self.assertEqual(self.action(claim, 'verify', {'request_id': str(uuid4())}).status_code, 200)
                 allocation = self.client.post(f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation',
-                    {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 400}, format='json',
+                    {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 400 if use_other_addon else 300}, format='json',
                     HTTP_AUTHORIZATION='Bearer ' + self.token)
                 self.assertEqual(allocation.status_code, 200, allocation.data)
             if not use_other_addon:
@@ -118,7 +120,6 @@ class AddonSettlementIntegrationTests(TestCase):
                 from orders.points_negotiation_preview import funding_after_refund
                 from orders.refunded_addon_funding import combine_refunded_funding, combine_refunded_history
                 from django.utils import timezone
-                from stores.db import transaction
                 main = funding_after_refund(principal_units=600, gift_units=400, compensation_units=0,
                     returned_prepaid_units=200, returned_gift_units=0, returned_compensation_units=0,
                     provider_income_units=800, pending_deduction_units=200, provider_external_units=0,
@@ -128,23 +129,19 @@ class AddonSettlementIntegrationTests(TestCase):
                     cutoff = timezone.now()
                     historical = combine_refunded_history(main, combined_at(order, main, cutoff))
                     self.assertEqual(historical, combined)
-                self.assertEqual((main.required_units, main.release_units), (280, 120))
+                self.assertEqual((main.required_units, main.release_units), (200, 200))
                 self.assertEqual((combined.net_coin_units, combined.net_principal_units, combined.net_gift_units,
                                   combined.provider_income_units, combined.inviter_income_units),
-                                 (1300, 700, 600, 1000, 80))
+                                 (1300, 700, 600, 1000, 0))
                 self.assertEqual((combined.required_units, combined.release_units, combined.remaining_units),
-                                 (380, 20, 0))
+                                 (300, 100, 0))
             self.assertEqual(player.post(f'/api/orders/orders/{order.pk}/complete/',
                 {'completion_image': screenshot()}, format='multipart').data['code'], 0)
             case = fixture.boss.post(f'/api/orders/orders/{order.pk}/aftersale/', {'reason': '第一项加购未履行',
                 'affected_provider_account_ids': [fixture.provider.pk], 'client_request_id': 'cross-addon-case'}, format='json')
             self.assertEqual(case.status_code, 200, case.data)
             case_id = case.data['data']['id']
-            staff_user = make_console_user(['order:view', 'order:refund', 'order:settle', 'report:view', 'report:audit', 'roi:view'])
-            staff = get_or_create_account_for_legacy_user(staff_user)
-            staff_user.admin_membership.account = staff
-            staff_user.admin_membership.save(update_fields=['account'])
-            admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
+            admin = staff_client(['order:view', 'order:refund', 'order:settle', 'report:view', 'report:audit', 'roi:view'])
             refund_url = f'/api/admin/orders/{order.pk}/addons/payments/{payments[0]}/refund-proposals/'
             proposal = admin.post(refund_url, {'request_id': 'cross-addon-refund', 'amount_raw': 500,
                 'case_id': case_id, 'explanation': '第一项全部退款'}, format='json')
@@ -176,12 +173,13 @@ class AddonSettlementIntegrationTests(TestCase):
             from console.roi_period import service_payment_cost
             from django.utils import timezone
             payment_time = order.transactions.get(tx_type='PAY', amount__lt=0).created_at
-            prior_cost = service_payment_cost(order, payment_time, receipt.created_at)
-            refund_cost = service_payment_cost(order, receipt.created_at, timezone.now() + timedelta(seconds=1))
+            refund_at = receipt.buyer_transaction.created_at
+            prior_cost = service_payment_cost(order, payment_time, refund_at)
+            refund_cost = service_payment_cost(order, refund_at, timezone.now() + timedelta(seconds=1))
             self.assertIsNotNone(prior_cost)
             self.assertIsNotNone(refund_cost)
             self.assertEqual(prior_cost, {'provider': 1600 if use_other_addon else 1200,
-                                          'referral': 0 if use_other_addon else 100,
+                                          'referral': 0,
                                           'gift_compensation': 800 if use_other_addon else 600})
             self.assertEqual(refund_cost, {'provider': -500, 'referral': 0, 'gift_compensation': -200})
             from console.test_operating_workflow import seed_payroll_fixture
@@ -192,7 +190,7 @@ class AddonSettlementIntegrationTests(TestCase):
             operating = roi.data['data']['operating']
             self.assertEqual((operating['net_consumption_fen'], operating['provider_cost_fen'],
                               operating['referral_cost_fen'], operating['gift_compensation_cost_fen']),
-                             (1500, 1100, 0, 600) if use_other_addon else (1000, 700, 100, 400), roi.data)
+                             (1500, 1100, 0, 600) if use_other_addon else (1000, 700, 0, 400), roi.data)
             if not use_other_addon:
                 # Later add-on refunds must not rewrite the earlier funding
                 # basis used by a main-order refund at this cutoff.
@@ -204,7 +202,7 @@ class AddonSettlementIntegrationTests(TestCase):
             from orders.models import OrderAddonFundingReleaseRun
             release = OrderAddonFundingReleaseRun.objects.get(refund=receipt)
             self.assertEqual((release.allocated_before, release.required_amount, release.released_amount),
-                             (400, 200, 200))
+                             (400, 200, 200) if use_other_addon else (300, 100, 200))
             resolved = admin.post(f'/api/admin/aftersales/{case_id}/resolve/', {'resolution': '加购退款完成'}, format='json')
             self.assertEqual(resolved.status_code, 200, resolved.data)
             report = ProviderReport.objects.get(order=order)
@@ -213,14 +211,13 @@ class AddonSettlementIntegrationTests(TestCase):
             self.assertEqual(player.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json').data['code'], 0)
             self.assertEqual(admin.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json').data['code'], 0)
             report.refresh_from_db()
-            with patch('django.utils.timezone.now', return_value=report.submitted_at + timedelta(hours=73)):
+            with settlement_time(report.submitted_at + timedelta(hours=73)):
                 self.assertTrue(process_order(order.pk))
                 self.assertFalse(process_order(order.pk))
             order.refresh_from_db()
-            self.assertEqual(service_payment_cost(order, payment_time, receipt.created_at), prior_cost)
-            self.assertEqual(service_payment_cost(order, receipt.created_at, timezone.now() + timedelta(seconds=1)), refund_cost)
+            self.assertEqual(service_payment_cost(order, payment_time, refund_at), prior_cost)
+            self.assertEqual(service_payment_cost(order, refund_at, timezone.now() + timedelta(seconds=1)), refund_cost)
             if not use_other_addon:
-                from django.db import transaction
                 from orders.addon_refund_execution import _main_pending_income
                 # The settlement receipt is authoritative even when the original
                 # provider assignment does not carry its own settlement time.
@@ -236,78 +233,126 @@ class AddonSettlementIntegrationTests(TestCase):
             if use_other_addon:
                 self.assertEqual(OrderAddonConsumption.objects.get(payment_id=payments[1]).paid_units, 500)
             else:
-                self.assertEqual(get_wallet(account=inviter).balance, 100)
+                self.assertEqual(get_wallet(account=inviter).balance, 0)
                 settlement = OrderPointsSettlement.objects.get(order=order)
                 self.assertEqual((settlement.provider_units, settlement.inviter_units, settlement.funding_units),
-                                 (700, 100, 200))
+                                 (700, 0, 100))
                 displayed = player.get('/api/wallet/reports/').data['data'][0]
                 self.assertEqual(displayed['settlement_status'], 'SETTLED')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
+    def _start_pair(self):
+        fixture = funding_fixture.ServiceFundingApiTest(methodName='test_ordinary_service_funding_uses_principal_not_gift_as_cash')
+        fixture.setUp()
+        fixture.boss.defaults['HTTP_HOST'] = 'xa.esports.club'
+        game = GameCategory.objects.create(name='加购换人整单结算')
+        fixture.service.game_category = game
+        fixture.service.billing_provider_count = 2
+        fixture.service.fulfillment_provider_count = 2
+        fixture.service.save(update_fields=['game_category', 'billing_provider_count', 'fulfillment_provider_count'])
+        fixture.provider_user.escort_profile.service_items.add(fixture.service)
+        other_user = make_provider(deposit_mode='CASH', deposit_paid=40000)
+        other = get_or_create_account_for_legacy_user(other_user)
+        other_user.escort_profile.account = other
+        other_user.escort_profile.save(update_fields=['account'])
+        other_user.escort_profile.service_items.add(fixture.service)
+        addon = make_service(name='换人加购', game_category=game, is_addon=True)
+        relation = ServiceAddonConfiguration.objects.create(service=fixture.service, addon=addon, enabled=True,
+            conditions='', condition_mode='NONE', version=1)
+        ServiceAddonPriceOption.objects.create(configuration=relation, unit='HOUR', price=500)
+        lot = PointFundingLot.objects.get(account=fixture.account, kind='PREPAID')
+        lot.remaining += 3500
+        lot.save(update_fields=['remaining'])
+        gift_lot = PointFundingLot.objects.get(account=fixture.account, kind='GIFT')
+        gift_lot.remaining += 800
+        gift_lot.save(update_fields=['remaining'])
+        fixture.wallet.balance += 4300
+        fixture.wallet.save(update_fields=['balance'])
+        payload = fixture.payload()
+        payload.pop('provider_id')
+        payload.update(provider_ids=[fixture.provider.pk, other.pk], gift_balance_amount=400)
+        created = fixture.boss.post('/api/orders/create/', payload, format='json')
+        self.assertEqual(created.data['code'], 0, created.data)
+        order = Order.objects.get(pk=created.data['data']['id'])
+        players = [APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
+                   for account in (fixture.provider, other)]
+        for player in players:
+            result = player.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart')
+            self.assertEqual(result.data['code'], 0, result.data)
+        return fixture, other, addon, order, players
+
+    def _paid_handover_order(self, quantity):
+        fixture, other, addon, order, players = self._start_pair()
+        intent_url = f'/api/orders/orders/{order.pk}/addons/intents/'
+        intent = fixture.boss.post(intent_url, {'addon_id': addon.pk, 'unit': 'HOUR', 'quantity': quantity,
+            'configuration_version': 1, 'provider_account_id': fixture.provider.pk, 'request_id': 'handover-settlement',
+            'expected_amount': 500 * quantity, 'gift_balance_amount': 400, 'compensation_balance_amount': 0}, format='json')
+        self.assertEqual(intent.status_code, 200, intent.data)
+        paid = fixture.boss.post(intent_url + str(intent.data['data']['id']) + '/pay/', {}, format='json')
+        self.assertEqual(paid.status_code, 200, paid.data)
+        payment_id = paid.data['data']['payment_id']
+        # Exercise different already-snapshotted rates: switching the add-on
+        # from A (20%) to B (30%) reduces its funding requirement.
+        from orders.models import OrderProvider, OrderSegmentFinancialSnapshot
+        assignment_b = OrderProvider.objects.get(order=order, provider_account=other)
+        old_income = assignment_b.provider_income
+        assignment_b.commission_rate = 30
+        assignment_b.provider_income = assignment_b.settlement_base * 70 // 100
+        assignment_b.save(update_fields=['commission_rate', 'provider_income'])
+        order.provider_income -= old_income - assignment_b.provider_income
+        order.shop_income += old_income - assignment_b.provider_income
+        order.save(update_fields=['provider_income', 'shop_income'])
+        OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order=order,
+            segment__provider_account=other).update(commission_rate=30, income_at_entry=assignment_b.provider_income)
+        return fixture, other, order, players, payment_id
+
+    @integration_gates.ordinary_settlement
+    def test_completed_partial_refund_preserves_remaining_addon_handover(self):
+        from orders.models import OrderAddonHandover
+        folder = self.enterContext(TemporaryDirectory())
+        self.enterContext(override_settings(MEDIA_ROOT=folder, ORDINARY_SERVICE_FUNDING_ENABLED=True))
+        self.enterContext(store_context(self.second))
+        fixture, other, order, players, payment_id = self._paid_handover_order(3)
+        staff = staff_client(['order:view', 'order:refund', 'order:settle', 'support:edit'])
+        case = staff.post('/api/admin/aftersales/open-negotiation/', {
+            'order_id': order.pk, 'reason': '加购部分退款', 'affected_provider_account_ids': [fixture.provider.pk],
+            'client_request_id': 'partial-before-handover'}, format='json')
+        self.assertEqual(case.status_code, 200, case.data)
+        case_id = case.data['data']['id']
+        staff_refund = f'/api/admin/orders/{order.pk}/addons/payments/{payment_id}/refund-proposals/'
+        user_refund = f'/api/orders/orders/{order.pk}/addons/payments/{payment_id}/refund-proposals/'
+        result = staff.post(staff_refund, {
+            'request_id': 'refund-before-handover', 'case_id': case_id, 'amount_raw': 100,
+            'explanation': '部分加购未履行'}, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        proposal_id = result.data['data']['id']
+        for client in (fixture.boss, players[0]):
+            response = client.post(user_refund + f'{proposal_id}/', {'accepted': True}, format='json')
+            self.assertEqual(response.status_code, 200, response.data)
+        refunded = staff.post(staff_refund + f'{proposal_id}/execute/', {}, format='json')
+        self.assertEqual(refunded.status_code, 200, refunded.data)
+        resolved = staff.post(f'/api/admin/aftersales/{case_id}/resolve/', {'resolution': '退款完成'}, format='json')
+        self.assertEqual(resolved.status_code, 200, resolved.data)
+        dispatcher = staff_client(['order:view', 'order:dispatch'])
+        result = dispatcher.post(f'/api/admin/orders/{order.pk}/addons/payments/{payment_id}/handovers/',
+            {'request_id': 'handover-1', 'target_provider_account_id': other.pk, 'retained_basis_raw': 600,
+             'completed_work': '甲完成前两局', 'remaining_work': '乙接替剩余三局'}, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        handover = result.data['data']
+        self.assertEqual((handover['source_basis_before_raw'], handover['retained_basis_raw'],
+                          handover['transferred_basis_raw']), (1400, 600, 800))
+        self.assertEqual([(item['basis_raw'], item['income_raw']) for item in handover['shares']], [(600, 471), (800, 560)])
+        url = f'/api/orders/orders/{order.pk}/addons/payments/{payment_id}/handovers/{handover["id"]}/decision/'
+        for client in (fixture.boss, *players):
+            response = client.post(url, {'accepted': True}, format='json')
+            self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(OrderAddonHandover.objects.get(pk=handover['id']).status, 'ACCEPTED')
+
     def test_handover_waits_for_whole_order_funding_and_pays_each_player_once(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.enterContext(override_settings(MEDIA_ROOT=folder.name))
+        self.enterContext(override_settings(MEDIA_ROOT=folder.name, ORDINARY_SERVICE_FUNDING_ENABLED=True))
         with store_context(self.second):
-            fixture = funding_fixture.ServiceFundingApiTest(methodName='test_ordinary_service_funding_uses_principal_not_gift_as_cash')
-            fixture.setUp()
-            fixture.boss.defaults['HTTP_HOST'] = 'xa.esports.club'
-            game = GameCategory.objects.create(name='加购换人整单结算')
-            fixture.service.game_category = game
-            fixture.service.billing_provider_count = 2
-            fixture.service.fulfillment_provider_count = 2
-            fixture.service.save(update_fields=['game_category', 'billing_provider_count', 'fulfillment_provider_count'])
-            fixture.provider_user.escort_profile.service_items.add(fixture.service)
-            other_user = make_provider(deposit_mode='CASH', deposit_paid=40000)
-            other = get_or_create_account_for_legacy_user(other_user)
-            other_user.escort_profile.account = other
-            other_user.escort_profile.save(update_fields=['account'])
-            other_user.escort_profile.service_items.add(fixture.service)
-            addon = make_service(name='换人加购', game_category=game, is_addon=True)
-            relation = ServiceAddonConfiguration.objects.create(service=fixture.service, addon=addon, enabled=True,
-                conditions='', condition_mode='NONE', version=1)
-            ServiceAddonPriceOption.objects.create(configuration=relation, unit='HOUR', price=500)
-            lot = PointFundingLot.objects.get(account=fixture.account, kind='PREPAID')
-            lot.remaining += 3500
-            lot.save(update_fields=['remaining'])
-            gift_lot = PointFundingLot.objects.get(account=fixture.account, kind='GIFT')
-            gift_lot.remaining += 800
-            gift_lot.save(update_fields=['remaining'])
-            fixture.wallet.balance += 4300
-            fixture.wallet.save(update_fields=['balance'])
-            payload = fixture.payload()
-            payload.pop('provider_id')
-            payload.update(provider_ids=[fixture.provider.pk, other.pk], gift_balance_amount=400)
-            created = fixture.boss.post('/api/orders/create/', payload, format='json')
-            self.assertEqual(created.data['code'], 0, created.data)
-            order = Order.objects.get(pk=created.data['data']['id'])
-            players = [APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
-                       for account in (fixture.provider, other)]
-            for player in players:
-                result = player.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart')
-                self.assertEqual(result.data['code'], 0, result.data)
-            intent_url = f'/api/orders/orders/{order.pk}/addons/intents/'
-            intent = fixture.boss.post(intent_url, {'addon_id': addon.pk, 'unit': 'HOUR', 'quantity': 1,
-                'configuration_version': 1, 'provider_account_id': fixture.provider.pk, 'request_id': 'handover-settlement',
-                'expected_amount': 500, 'gift_balance_amount': 400, 'compensation_balance_amount': 0}, format='json')
-            self.assertEqual(intent.status_code, 200, intent.data)
-            paid = fixture.boss.post(intent_url + str(intent.data['data']['id']) + '/pay/', {}, format='json')
-            self.assertEqual(paid.status_code, 200, paid.data)
-            payment_id = paid.data['data']['payment_id']
-            # Exercise different already-snapshotted rates: switching the add-on
-            # from A (20%) to B (30%) reduces its funding requirement.
-            from orders.models import OrderProvider, OrderSegmentFinancialSnapshot
-            assignment_b = OrderProvider.objects.get(order=order, provider_account=other)
-            old_income = assignment_b.provider_income
-            assignment_b.commission_rate = 30
-            assignment_b.provider_income = assignment_b.settlement_base * 70 // 100
-            assignment_b.save(update_fields=['commission_rate', 'provider_income'])
-            order.provider_income -= old_income - assignment_b.provider_income
-            order.shop_income += old_income - assignment_b.provider_income
-            order.save(update_fields=['provider_income', 'shop_income'])
-            OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order=order,
-                segment__provider_account=other).update(commission_rate=30, income_at_entry=assignment_b.provider_income)
+            fixture, other, order, players, payment_id = self._paid_handover_order(1)
             with store_context(self.first):
                 recorded = self.post_receipt('xinan', {**self.data, 'amount': 200})
                 self.assertEqual(recorded.status_code, 200, recorded.data)
@@ -318,11 +363,7 @@ class AddonSettlementIntegrationTests(TestCase):
                     {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 200},
                     format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
                 self.assertEqual(allocation.status_code, 200, allocation.data)
-            staff_user = make_console_user(['report:view', 'report:audit', 'order:view', 'order:dispatch', 'order:refund', 'order:settle', 'transaction:view'])
-            staff = get_or_create_account_for_legacy_user(staff_user)
-            staff_user.admin_membership.account = staff
-            staff_user.admin_membership.save(update_fields=['account'])
-            admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
+            admin = staff_client(['report:view', 'report:audit', 'order:view', 'order:dispatch', 'order:refund', 'order:settle', 'transaction:view'])
             staff_url = f'/api/admin/orders/{order.pk}/addons/payments/{payment_id}/handovers/'
             handover = admin.post(staff_url, {'request_id': 'split-addon', 'target_provider_account_id': other.pk,
                 'retained_basis_raw': 200, 'completed_work': '甲完成两份', 'remaining_work': '乙继续三份'}, format='json')
@@ -330,7 +371,6 @@ class AddonSettlementIntegrationTests(TestCase):
             from orders.addon_funding import include_paid_addons
             from orders.points_funding_plan import PointsFundingPlanError
             from orders.service_funding_plan import plan_verified_ordinary_order
-            from stores.db import transaction
             with transaction.atomic():
                 with self.assertRaises(PointsFundingPlanError):
                     include_paid_addons(order, plan_verified_ordinary_order(order.pk))
@@ -367,7 +407,8 @@ class AddonSettlementIntegrationTests(TestCase):
             self.assertEqual((release.allocated_before, release.required_amount, release.released_amount), (170, 190, 0))
             from orders.points_funding_evidence import verify_order_funding
             evidence = verify_order_funding(order.pk)
-            self.assertEqual((evidence.allocated, evidence.remaining, evidence.fully_funded), (170, 20, False))
+            self.assertEqual((evidence.required, evidence.allocated, evidence.remaining, evidence.fully_funded),
+                             (190, 170, 20, False))
             from orders.models import AfterSale
             refund_case = AfterSale.objects.create(order=order, account=fixture.account, reason='双人加购协商退款')
             refund_data = {'request_id': 'multi-refund-after-handover', 'amount_raw': 10, 'explanation': '共同退款',
@@ -384,13 +425,15 @@ class AddonSettlementIntegrationTests(TestCase):
             from orders.models import OrderAddonRefund
             refund = OrderAddonRefund.objects.get(proposal_id=refund_id)
             self.assertEqual((refund.amount, refund.addon_pending_deduction, refund.rounding_surplus), (10, 20, 10))
-            evidence = verify_order_funding(order.pk)
-            self.assertEqual((evidence.allocated, evidence.remaining, evidence.fully_funded), (170, 10, False))
             resolved = admin.post(f'/api/admin/aftersales/{refund_case.pk}/resolve/', {'resolution': '加购退款完成'}, format='json')
             self.assertEqual(resolved.status_code, 200, resolved.data)
+            # 两人合计承担 20，退给老板 10，另 10 留作尾差，补资缺口不变。
+            evidence = verify_order_funding(order.pk)
+            self.assertEqual((evidence.required, evidence.allocated, evidence.remaining, evidence.fully_funded),
+                             (190, 170, 20, False))
             with store_context(self.first):
                 allocation = self.client.post(allocation_url,
-                    {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 10},
+                    {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 20},
                     format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
                 self.assertEqual(allocation.status_code, 200, allocation.data)
             blocked = admin.post(refund_url, {'request_id': 'after-handover', 'amount_raw': 100,
@@ -413,11 +456,11 @@ class AddonSettlementIntegrationTests(TestCase):
             self.assertEqual(case.status_code, 200, case.data)
             case_id = case.data['data']['id']
             matured = max(report.submitted_at for report in reports) + timedelta(hours=73)
-            with patch('django.utils.timezone.now', return_value=matured):
+            with settlement_time(matured):
                 self.assertFalse(process_order(order.pk))
             self.assertEqual(OrderAddonSettlement.objects.filter(payment_id=payment_id).count(), 1)
 
-        with store_context(self.second), patch('django.utils.timezone.now', return_value=matured):
+        with store_context(self.second), settlement_time(matured):
             self.assertFalse(process_order(order.pk))
             first = OrderAddonSettlement.objects.get(payment_id=payment_id)
             self.assertEqual((first.segment.provider_account_id, first.amount), (fixture.provider.pk, 310))
@@ -495,7 +538,7 @@ class AddonSettlementIntegrationTests(TestCase):
             self.assertEqual(approved.data['code'], 0, approved.data)
             report.refresh_from_db()
             matured = report.submitted_at + timedelta(hours=73)
-            with patch('django.utils.timezone.now', return_value=matured):
+            with settlement_time(matured):
                 self.assertFalse(process_order(order.pk))
             self.assertFalse(OrderPointsSettlement.objects.filter(order=order).exists())
             self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
@@ -509,7 +552,7 @@ class AddonSettlementIntegrationTests(TestCase):
         allocation = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 100},
                                       format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
         self.assertEqual(allocation.status_code, 200, allocation.data)
-        with store_context(self.second), patch('django.utils.timezone.now', return_value=matured):
+        with store_context(self.second), settlement_time(matured):
             with patch('orders.addon_settlement.OrderAddonSettlement.objects.create', side_effect=RuntimeError('写入失败')):
                 with self.assertRaisesMessage(RuntimeError, '写入失败'):
                     process_order(order.pk)
@@ -534,51 +577,14 @@ class AddonSettlementIntegrationTests(TestCase):
             self.assertFalse(process_order(order.pk))
             self.assertEqual(OrderAddonSettlement.objects.filter(payment_id=payment_id).count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
+    @skipUnless(_mysql, '双人多笔加购须用 MySQL 正式到账用途账本')
     def test_double_order_other_players_open_aftersale_does_not_retract_paid_addon(self):
+        from django.utils import timezone
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=folder.name))
         with store_context(self.second):
-            fixture = funding_fixture.ServiceFundingApiTest(methodName='test_ordinary_service_funding_uses_principal_not_gift_as_cash')
-            fixture.setUp()
-            fixture.boss.defaults['HTTP_HOST'] = 'xa.esports.club'
-            game = GameCategory.objects.create(name='双陪加购结算')
-            fixture.service.game_category = game
-            fixture.service.billing_provider_count = 2
-            fixture.service.fulfillment_provider_count = 2
-            fixture.service.save(update_fields=['game_category', 'billing_provider_count', 'fulfillment_provider_count'])
-            fixture.provider_user.escort_profile.service_items.add(fixture.service)
-            other_user = make_provider(deposit_mode='CASH', deposit_paid=40000)
-            other = get_or_create_account_for_legacy_user(other_user)
-            other_user.escort_profile.account = other
-            other_user.escort_profile.save(update_fields=['account'])
-            other_user.escort_profile.service_items.add(fixture.service)
-            addon = make_service(name='双陪加购', game_category=game, is_addon=True)
-            relation = ServiceAddonConfiguration.objects.create(service=fixture.service, addon=addon, enabled=True,
-                conditions='', condition_mode='NONE', version=1)
-            ServiceAddonPriceOption.objects.create(configuration=relation, unit='HOUR', price=500)
-            lot = PointFundingLot.objects.get(account=fixture.account, kind='PREPAID')
-            lot.remaining += 3500
-            lot.save(update_fields=['remaining'])
-            gift_lot = PointFundingLot.objects.get(account=fixture.account, kind='GIFT')
-            gift_lot.remaining += 800
-            gift_lot.save(update_fields=['remaining'])
-            fixture.wallet.balance += 4300
-            fixture.wallet.save(update_fields=['balance'])
-            payload = fixture.payload()
-            payload.pop('provider_id')
-            payload['provider_ids'] = [fixture.provider.pk, other.pk]
-            payload['gift_balance_amount'] = 400
-            created = fixture.boss.post('/api/orders/create/', payload, format='json')
-            self.assertEqual(created.data['code'], 0, created.data)
-            order = Order.objects.get(pk=created.data['data']['id'])
-            players = [APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
-                       for account in (fixture.provider, other)]
-            for player in players:
-                result = player.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart')
-                self.assertEqual(result.data['code'], 0, result.data)
+            fixture, other, addon, order, players = self._start_pair()
             addon_url = f'/api/orders/orders/{order.pk}/addons/intents/'
             payments = []
             for index, account in enumerate((fixture.provider, other)):
@@ -593,11 +599,7 @@ class AddonSettlementIntegrationTests(TestCase):
                 result = player.post(f'/api/orders/orders/{order.pk}/complete/',
                                      {'completion_image': screenshot()}, format='multipart')
                 self.assertEqual(result.data['code'], 0, result.data)
-            staff_user = make_console_user(['report:view', 'report:audit', 'order:view', 'order:settle', 'order:refund'])
-            staff = get_or_create_account_for_legacy_user(staff_user)
-            staff_user.admin_membership.account = staff
-            staff_user.admin_membership.save(update_fields=['account'])
-            admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
+            admin = staff_client(['report:view', 'report:audit', 'order:view', 'order:settle', 'order:refund'])
             reports = []
             for player, account in zip(players, (fixture.provider, other)):
                 report = ProviderReport.objects.get(order=order, provider_account=account)
@@ -609,12 +611,8 @@ class AddonSettlementIntegrationTests(TestCase):
                 self.assertEqual(result.data['code'], 0, result.data)
                 report.refresh_from_db()
                 reports.append(report)
-            case_result = fixture.boss.post(f'/api/orders/orders/{order.pk}/aftersale/',
-                {'reason': '乙的加购问题', 'affected_provider_account_ids': [other.pk], 'client_request_id': 'case-addon-b'}, format='json')
-            self.assertEqual(case_result.status_code, 200, case_result.data)
-            case_id = case_result.data['data']['id']
             matured = max(report.submitted_at for report in reports) + timedelta(hours=73)
-            with patch('django.utils.timezone.now', return_value=matured):
+            with settlement_time(matured):
                 self.assertFalse(process_order(order.pk))
             self.assertFalse(OrderAddonSettlement.objects.filter(payment_id__in=payments).exists())
             self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
@@ -629,14 +627,20 @@ class AddonSettlementIntegrationTests(TestCase):
                                           format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
             self.assertEqual(allocation.status_code, 200, allocation.data)
             if index == 0:
-                with store_context(self.second), patch('django.utils.timezone.now', return_value=matured):
+                with store_context(self.second), settlement_time(matured):
                     from orders.points_funding_evidence import verify_order_funding
                     self.assertFalse(verify_order_funding(order.pk).fully_funded)
                     self.assertFalse(process_order(order.pk))
                     self.assertFalse(OrderAddonSettlement.objects.filter(payment_id__in=payments).exists())
                     self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
         with store_context(self.second):
-            self.enterContext(patch('django.utils.timezone.now', return_value=matured))
+            case_result = fixture.boss.post(f'/api/orders/orders/{order.pk}/aftersale/',
+                {'reason': '乙的加购问题', 'affected_provider_account_ids': [other.pk], 'client_request_id': 'case-addon-b'}, format='json')
+            self.assertEqual(case_result.status_code, 200, case_result.data)
+            case_id = case_result.data['data']['id']
+            now, start = timezone.now, timezone.now()
+            self.enterContext(settlement_time(matured))
+            self.enterContext(patch('django.utils.timezone.now', side_effect=lambda: matured + (now() - start)))
             self.assertFalse(process_order(order.pk))
             self.assertTrue(OrderAddonSettlement.objects.filter(payment_id=payments[0]).exists())
             self.assertFalse(OrderAddonSettlement.objects.filter(payment_id=payments[1]).exists())
@@ -655,10 +659,10 @@ class AddonSettlementIntegrationTests(TestCase):
             self.assertEqual(refunded.status_code, 200, refunded.data)
             self.assertEqual(get_wallet(account=fixture.provider).balance, first_balance)
             from orders.points_funding_evidence import verify_order_funding
-            proof = verify_order_funding(order.pk)
-            self.assertEqual((proof.required, proof.allocated, proof.remaining), (550, 550, 0))
             resolved = admin.post(f'/api/admin/aftersales/{case_id}/resolve/', {'resolution': '乙的加购已退'}, format='json')
             self.assertEqual(resolved.status_code, 200, resolved.data)
+            proof = verify_order_funding(order.pk)
+            self.assertEqual((proof.required, proof.allocated, proof.remaining), (550, 550, 0))
             self.assertTrue(process_order(order.pk))
             self.assertEqual(get_wallet(account=fixture.provider).balance, first_balance)
             self.assertEqual(OrderAddonSettlement.objects.get(payment_id=payments[1]).amount, 250)
@@ -713,17 +717,13 @@ class AddonSettlementIntegrationTests(TestCase):
                                  {'kind': 'RESULT', 'image': screenshot()}, format='multipart')
             self.assertEqual(result.data['code'], 0, result.data)
             self.assertEqual(player.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json').data['code'], 0)
-            staff_user = make_console_user(['report:view', 'report:audit'])
-            staff = get_or_create_account_for_legacy_user(staff_user)
-            staff_user.admin_membership.account = staff
-            staff_user.admin_membership.save(update_fields=['account'])
-            reviewer = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
+            reviewer = staff_client(['report:view', 'report:audit'])
             self.assertEqual(reviewer.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json').data['code'], 0)
             report.refresh_from_db()
             operation = config()
             operation.vip_enabled = False
             operation.save(update_fields=['vip_enabled'])
-            with patch('django.utils.timezone.now', return_value=report.submitted_at + timedelta(hours=73)):
+            with settlement_time(report.submitted_at + timedelta(hours=73)):
                 self.assertFalse(process_order(order.pk))
                 order.refresh_from_db()
                 self.assertIsNotNone(order.settled_at)

@@ -24,6 +24,8 @@ import {
 import {
   PageHeader,
   Status,
+  columnAlignment,
+  isActionColumn,
   isStatusField,
   statusFieldLabel,
   textValue,
@@ -108,40 +110,25 @@ export function SourceDirectoryCard({
   const busy = loading ?? (snapshotAvailable === undefined ? parentState?.loading : false) ?? false
   const readError = error ?? (snapshotAvailable === undefined ? parentState?.error : undefined) ?? undefined
   const reload = retry ?? parentState?.retry
-  const isActionColumn = (column: Column) =>
-    column.key === "actions" || column.label === "操作"
-  const alignment = (column: Column) =>
-    column.align ||
-    (isActionColumn(column)
-      ? "right"
-      : ["is_active", "enabled", "status", "visibility", "is_pinned"].includes(
-            column.key
-          )
-        ? "center"
-        : /(?:amount|price|balance|stock|count|point_cost|sort_order|_fen|_bps)$/.test(
-              column.key
-            )
-          ? "right"
-          : "left")
   return (
     <PageDataContext.Provider value={{ loading: busy, hasSnapshot: available, error: readError, retry: reload, noticeTarget: "region" }}>
     <Card
-      className="admin-source-directory min-w-0 overflow-hidden"
+      className="admin-source-directory min-w-0 overflow-hidden gap-0 py-0"
       data-admin-table-state={available ? "ready" : busy ? "loading" : "unavailable"}
       aria-busy={busy || undefined}
     >
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 px-4 pt-4 pb-3">
         <div>
           <CardTitle
             role="heading"
             aria-level={2}
-            className="flex items-center gap-2 text-base"
+            className="flex items-center gap-2 text-sm font-semibold"
           >
             {Icon && <Icon className="size-4 text-primary" />}
             {title}
           </CardTitle>
           {(description || !available) && (
-            <CardDescription className="mt-1">{available ? description : busy ? "记录与总数读取中" : "记录与总数未读取"}</CardDescription>
+            <CardDescription className="mt-0.5 text-xs leading-5">{available ? description : busy ? "记录与总数读取中" : "记录与总数未读取"}</CardDescription>
           )}
         </div>
         {actions && <fieldset disabled={!available} inert={!available || undefined}>{actions}</fieldset>}
@@ -149,14 +136,14 @@ export function SourceDirectoryCard({
       {filters && (
         <fieldset
           disabled={busy}
-          className="admin-directory-filters min-w-0 border-t p-4"
+          className="admin-directory-filters min-w-0 border-t px-4 py-3"
           aria-label={`${title}筛选条件`}
         >
           {filters}
         </fieldset>
       )}
       {busy && <p className="sr-only" role="status">{available ? "正在更新列表，保留已读取的内容。" : "正在读取列表。"}</p>}
-      {readError && (parentState?.error !== readError || parentState.noticeTarget !== "header") && <div className="px-4 py-3"><ReadErrorNotice error={readError} retry={reload} hasSnapshot={available} /></div>}
+      {readError && (parentState?.error !== readError || parentState.noticeTarget !== "header") && <div className="border-t px-4 py-3"><ReadErrorNotice error={readError} retry={reload} hasSnapshot={available} /></div>}
       <fieldset disabled={busy || !!readError || locked || !available} className="min-w-0">
         <div className="border-t">
           <Table style={{ minWidth }}>
@@ -168,8 +155,8 @@ export function SourceDirectoryCard({
                     key={column.key}
                     scope="col"
                     data-table-action={isActionColumn(column) ? true : undefined}
-                    className={`whitespace-nowrap ${column.className || ""}`}
-                    style={{ textAlign: isActionColumn(column) ? "center" : column.headerAlign || alignment(column) }}
+                    className={`h-10 whitespace-nowrap ${columnAlignment(column)} ${column.className || ""}`}
+                    style={{ textAlign: isActionColumn(column) ? "center" : column.headerAlign }}
                   >
                     {column.label}
                   </TableHead>
@@ -183,8 +170,7 @@ export function SourceDirectoryCard({
                     <TableCell
                       key={column.key}
                       data-table-action={isActionColumn(column) ? true : undefined}
-                      className={`max-w-[390px] ${isActionColumn(column) ? "whitespace-nowrap [&>*]:justify-end" : "break-words whitespace-normal"} ${column.className || ""}`}
-                      style={{ textAlign: alignment(column) }}
+                      className={`max-w-[390px] px-4 py-2 break-words ${columnAlignment(column)} ${column.className || ""}`}
                     >
                       {isActionColumn(column) ? <div className="admin-table-actions">{column.render ? column.render(row) : textValue(row[column.key])}</div> : column.render
                         ? column.render(row)
@@ -199,9 +185,9 @@ export function SourceDirectoryCard({
                 </TableRow>
               ))}
               {!rows.length && busy && !available && Array.from({ length: 5 }, (_, index) => <TableRow key={`loading-${index}`}>
-                {columns.map(column => <TableCell key={column.key}><span className="block h-5 w-full animate-pulse rounded bg-muted motion-reduce:animate-none" /></TableCell>)}
+                {columns.map(column => <TableCell key={column.key} className="px-4 py-2"><span className="block h-5 w-full animate-pulse rounded bg-muted motion-reduce:animate-none" /></TableCell>)}
               </TableRow>)}
-              {!rows.length && (!busy || available) && <TableRow><TableCell colSpan={columns.length} className="p-4 text-center">
+              {!rows.length && (!busy || available) && <TableRow><TableCell colSpan={columns.length} className="p-0 text-center">
                 <TablePlaceholder available={available} error={readError} title={empty} description={emptyDescription} icon={EmptyIcon}>
                   {!readError && (clearFilters ? <Button type="button" variant="outline" onClick={clearFilters}>清除筛选</Button> : emptyAction)}
                 </TablePlaceholder>
@@ -210,9 +196,9 @@ export function SourceDirectoryCard({
           </Table>
         </div>
       </fieldset>
-      {!available && !busy && reload && <div className="flex justify-center border-t p-3"><Button type="button" variant="outline" onClick={reload}>重试读取本区块</Button></div>}
+      {!available && !busy && reload && !readError && <div className="flex justify-center border-t p-3"><Button type="button" variant="outline" onClick={reload}>重试读取本区块</Button></div>}
       {footer && (
-        <div className="admin-source-directory-footer border-t px-4 py-3">
+        <div className="admin-source-directory-footer border-t px-4 py-2">
           {footer}
         </div>
       )}

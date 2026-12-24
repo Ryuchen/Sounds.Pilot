@@ -370,10 +370,10 @@ function providerRefundBalances(refund: BusinessRecord | null | undefined) {
 
 function providerPreciseIncome(precise: BusinessRecord) {
   const amount = precise.posted_income ?? precise.expected_income;
+  const knownUnit = precise.coin_units_per_coin === COIN_UNIT || precise.coin_units_per_coin === HUNDREDTH_COIN_UNIT;
   return {
-    displayIncome: precise.coin_units_per_coin === HUNDREDTH_COIN_UNIT &&
-      Number.isSafeInteger(amount) && amount >= 0 ? amount : null,
-    incomeCoinUnits: HUNDREDTH_COIN_UNIT,
+    displayIncome: knownUnit && Number.isSafeInteger(amount) && amount >= 0 ? amount : null,
+    incomeCoinUnits: knownUnit ? precise.coin_units_per_coin : HUNDREDTH_COIN_UNIT,
     posted: precise.posted_income != null,
   };
 }

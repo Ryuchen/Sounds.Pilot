@@ -68,16 +68,6 @@ export function ResourcePage({
   const keywordSupported = ["promotions", "support-cards"].includes(
     spec.resource
   )
-  const prototypeFilters = [
-    "gameplays",
-    "escort-levels",
-    "announcements",
-    "club-content",
-    "broadcast-rules",
-    "club-rewards",
-  ].includes(spec.resource)
-  const searchable =
-    keywordSupported || (prototypeFilters && spec.resource !== "escort-levels")
   const statusSupported = [
     "promotions",
     "coupons",
@@ -85,29 +75,6 @@ export function ResourcePage({
     "checkin-gifts",
     "escort-levels",
   ].includes(spec.resource)
-  const activeFilter =
-    statusSupported || (prototypeFilters && spec.resource !== "gameplays")
-  const unavailableFilters =
-    spec.resource === "announcements"
-      ? [
-          {
-            key: "is_pinned",
-            label: "置顶状态",
-            options: [
-              ["true", "仅置顶"],
-              ["false", "普通公告"],
-            ] as Array<[string, string]>,
-          },
-        ]
-      : spec.resource === "club-rewards"
-        ? spec.fields.filter((field) =>
-            ["kind", "audience"].includes(field.key)
-          )
-        : ["gameplays", "club-content", "broadcast-rules"].includes(
-              spec.resource
-            )
-          ? spec.fields.filter((field) => field.key === "kind")
-          : []
   function open(row: Row = {}) {
     let initial = spec.resource === "boss-types" && row.id != null ? { ...row } : { ...spec.defaults, ...row }
     if (spec.resource === "coupons") {
@@ -195,24 +162,18 @@ export function ResourcePage({
     <ResourceStatusSelect
       resource={spec.resource}
       value={query.is_active}
-      statusSupported={statusSupported}
       onChange={(nextValue) => setQuery((old) => ({ ...old, is_active: nextValue }))}
     />
   )
   const filters =
-    searchable ||
-    unavailableFilters.length > 0 ||
-    (activeFilter && spec.resource !== "escort-levels") ? (
+    keywordSupported || (statusSupported && spec.resource !== "escort-levels") ? (
       <ResourceFilterBar
         spec={spec}
         keyword={keyword}
         setKeyword={setKeyword}
         setQuery={setQuery}
-        searchable={searchable}
         keywordSupported={keywordSupported}
         statusSupported={statusSupported}
-        activeFilter={activeFilter}
-        unavailableFilters={unavailableFilters}
         statusFilter={statusFilter}
       />
     ) : undefined

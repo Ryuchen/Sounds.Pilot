@@ -7,6 +7,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError
 from common.canonical_json import digest as compute_digest
 
+from . import addon_handover_evidence as handover_facts
+
 
 def digest(snapshot):
     return compute_digest(snapshot)
@@ -92,12 +94,11 @@ def permits_locked(order, pending, refund_payment):
 
 
 def capture(handover, refund, *, witness_receipt_id=None):
-    from .addon_handover import current_responsibilities, _income
+    from .addon_handover import current_responsibilities
     from .addon_intents import _commission
     from .addon_offers import AddonSelectionError
     from .addon_payment import verify_receipt
     from .models import OrderAddonFundingReleaseRun, PointsNegotiationPosting
-    from console.models import AdminAuditLog
     payment, order = handover.payment, handover.payment.intent.order
     postings = list(PointsNegotiationPosting.objects.filter(points_refund__redemption__order=order,
                     created_at__lt=refund.created_at)
@@ -193,29 +194,12 @@ def capture(handover, refund, *, witness_receipt_id=None):
     except AddonSelectionError as exc:
         raise ValidationError('失效方案的抽成快照异常') from exc
     source = active[0]
-    expected = [(row['segment_id'], row['basis'], row['income'], row['commission_snapshot'], False)
-                for row in shares if not row['is_current']]
-    if handover.retained_basis:
-        full = _income(source['basis'], source['commission_snapshot'])
-        retained = (_income(handover.retained_basis, source['commission_snapshot']) if source['income'] == full
-                    else source['income'] * handover.retained_basis // source['basis'])
-        expected.append((handover.source_segment_id, handover.retained_basis, retained,
-                         source['commission_snapshot'], False))
-    expected.append((handover.target_segment_id, handover.transferred_basis,
-                     _income(handover.transferred_basis, target_snapshot), target_snapshot, True))
+    expected = handover_facts.split(handover, source, target_snapshot, shares)
     rows = list(handover.shares.order_by('position'))
     if (not handover.transferred_basis or handover.retained_basis + handover.transferred_basis != source['basis']
-            or [row.position for row in rows] != list(range(len(rows)))
-            or [(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in rows] != expected):
+            or not handover_facts.matches(rows, expected)):
         raise ValidationError('失效方案的逐段份额异常')
-    path = f'/api/admin/orders/{order.pk}/addons/payments/{payment.pk}/handovers/'
-    body = {'order_id': order.pk, 'payment_id': payment.pk,
-            'source_provider': handover.source_segment.provider_account_id,
-            'target_provider': handover.target_segment.provider_account_id, 'retained_basis': handover.retained_basis,
-            'completed_work': handover.completed_work, 'remaining_work': handover.remaining_work}
-    audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(handover.pk),
-                                               path=path, method='POST', status_code=200))
-    if len(audits) != 1 or audits[0].operator_account_id != handover.created_by_id or audits[0].request_body != body:
+    if not handover_facts.matches_audit(payment, handover):
         raise ValidationError('失效方案的原请求审计异常')
     result = {'kind': ('VOLUNTARY_INVALIDATION_V1' if voluntary else
                        'TRANSFER_FIRST_INVALIDATION_V1' if first_transfer else 'TRANSFER_FOLLOWUP_INVALIDATION_V1'),

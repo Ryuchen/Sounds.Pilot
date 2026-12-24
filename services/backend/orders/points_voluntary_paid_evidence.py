@@ -5,6 +5,8 @@ from stores.context import current_store
 from stores.db import transaction
 from common.canonical_json import digest
 
+from . import segment_paid_evidence as paid_evidence
+
 
 def _digest(value):
     return digest(value, allow_nan=False)
@@ -37,43 +39,27 @@ def _verify_removed_payments(order_id, removed, refund_ids, *, before=None):
 
 def capture_before_locked(order, payment=None):
     """Capture only actual credited people, before changing refund assets."""
-    from .models import OrderSegmentPersonSettlement
-    from .points_transfer_refund_evidence import _prior_settlement, _verify_prior_settlement
     from .points_voluntary_handover_event import entry_matches
     from .points_transfer_followup_addon_version import refund_preflight_active
     if (not transaction.get_connection().in_atomic_block or not (entry_matches(order)
             or (payment is not None and refund_preflight_active(order, payment)))):
         raise ValidationError('已付快照须在本单退款事务中核对')
-    if not OrderSegmentPersonSettlement.objects.filter(manifest__order=order).exists():
-        return None
-    snapshot = _prior_settlement(order)
-    if not snapshot:
-        raise ValidationError('已结算人员的真实清单缺失')
-    from .models import OrderSegmentSettlementManifest
-    from .segment_addon_settlement_revision import verify_revisions
-    manifest = OrderSegmentSettlementManifest.objects.select_for_update().get(pk=snapshot['manifest_id'])
-    verify_revisions(manifest)
-    _verify_prior_settlement(order, snapshot)
-    return snapshot
+    return _capture_paid_locked(order, '已结算人员的真实清单缺失')
 
 
 def capture_before_payment_locked(order):
-    """Capture real credited people while the payment scope owns the order lock."""
-    from .models import OrderSegmentPersonSettlement, OrderSegmentSettlementManifest
     from .points_business_access import permits
-    from .points_transfer_refund_evidence import _prior_settlement, _verify_prior_settlement
-    from .segment_addon_settlement_revision import verify_revisions
     if not transaction.get_connection().in_atomic_block or not permits(order, phase='payment', kind='transfer'):
         raise ValidationError('加购付款的已付快照须在本单事务核对')
+    return _capture_paid_locked(order, '加购付款前缺少真实已付清单')
+
+
+def _capture_paid_locked(order, missing):
+    from .models import OrderSegmentPersonSettlement
+    from .points_transfer_refund_evidence import verified_addon_snapshot_locked
     if not OrderSegmentPersonSettlement.objects.filter(manifest__order=order).exists():
         return None
-    snapshot = _prior_settlement(order)
-    if not snapshot:
-        raise ValidationError('加购付款前缺少真实已付清单')
-    manifest = OrderSegmentSettlementManifest.objects.select_for_update().get(pk=snapshot['manifest_id'])
-    verify_revisions(manifest)
-    _verify_prior_settlement(order, snapshot)
-    return snapshot
+    return verified_addon_snapshot_locked(order, missing)
 
 
 def record_payment_locked(payment, before):
@@ -134,19 +120,19 @@ def verify_payment_current_read(run):
                                   payment.buyer_transaction.created_at, evidence.manifest_id)
 
 
-def _paid_aftersale_start(order, account_id, segment_ids, cutoff):
+def _paid_aftersale_start(order, row, postings):
     """Use each actual terminated segment's clock; the whole order must be complete."""
-    from .models import PointsNegotiationPosting
+    account_id, segment_ids, cutoff = row.account_id, row.segment_ids, row.settled_at
     if (not order.completed_at or not isinstance(segment_ids, list) or not segment_ids
             or len(set(segment_ids)) != len(segment_ids)
             or any(type(item) is not int or item <= 0 for item in segment_ids)):
         raise ValidationError('已付人员的履约范围或整单完成时间异常')
-    postings = list(PointsNegotiationPosting.objects.filter(points_refund__redemption__order=order,
-        created_at__lte=cutoff, termination_in_service=True).select_related('proposal').order_by('created_at', 'pk'))
     endings = []
     for segment_id in segment_ids:
         matches = []
         for posting in postings:
+            if posting.created_at > cutoff:
+                break
             participants = posting.participants
             rows = (participants.get('facts', {}).get('segments', []) if isinstance(participants, dict)
                     else participants if isinstance(participants, list) else [])
@@ -168,73 +154,19 @@ def _paid_aftersale_start(order, account_id, segment_ids, cutoff):
     return max(endings)
 
 
-def verify_historical_paid(order, paid, cutoff, manifest_id):
+def verify_historical_paid(order, paid, cutoff, manifest_id, *, label='加购付款前'):
     """Verify credited people and immutable ledgers at a real event time."""
-    from datetime import timedelta
-    from types import SimpleNamespace
-    from django.conf import settings
-    from django.utils.dateparse import parse_datetime
-    from wallet.models import Transaction
-    from .models import OrderSegmentPersonSettlement
+    from .models import PointsNegotiationPosting
     from .points_transfer_paid_addons import verify as verify_addons
-    from .segment_settlement import _hash, _report_versions, _valid_tx
-    from .settlement import SettlementError
+    from .segment_settlement import _hash
     if (not isinstance(paid, dict) or paid.get('manifest_id') != manifest_id
             or not isinstance(paid.get('plan'), dict) or paid.get('plan_hash') != _hash(paid['plan'])
             or not isinstance(paid.get('people'), list) or not paid['people']):
-        raise ValidationError('加购付款前已付清单异常')
-    rows = list(OrderSegmentPersonSettlement.objects.filter(manifest_id=manifest_id,
-        settled_at__lte=cutoff).select_related('income_transaction__wallet', 'deposit_debit__wallet',
-        'deposit_credit__wallet__user').order_by('pk'))
-    if [row.pk for row in rows] != [item.get('id') for item in paid['people']]:
-        raise ValidationError('加购付款前已付人员不完整')
-    people = {item['account_id']: item for item in paid['plan'].get('people', [])}
-    for row, expected in zip(rows, paid['people']):
-        actual = {'id': row.pk, 'account_id': row.account_id, 'amount': row.amount,
-            'segment_ids': row.segment_ids, 'report_versions': row.report_versions,
-            'income_transaction_id': row.income_transaction_id, 'deposit_debit_id': row.deposit_debit_id,
-            'deposit_credit_id': row.deposit_credit_id,
-            'settled_at': row.settled_at.isoformat() if row.settled_at else None}
-        person = people.get(row.account_id)
-        start = _paid_aftersale_start(order, row.account_id, row.segment_ids,
-                                       min(cutoff, row.settled_at) if row.settled_at else cutoff)
-        if (actual != expected or not person or person.get('income') != row.amount
-                or person.get('segment_ids') != row.segment_ids or not row.settled_at or not start
-                or order.service_aftersale_hours is None or row.settled_at < order.completed_at
-                or row.settled_at < start + timedelta(hours=order.service_aftersale_hours)):
-            raise ValidationError('加购付款前已付人员收益异常')
-        try:
-            if _report_versions(SimpleNamespace(segment_ids=tuple(row.segment_ids))) != row.report_versions:
-                raise ValidationError('加购付款前报单版本异常')
-        except SettlementError as exc:
-            raise ValidationError('加购付款前报单凭证异常') from exc
-        for report in row.report_versions:
-            submitted = parse_datetime(report.get('submitted_at') or '')
-            reviewed = parse_datetime(report.get('reviewed_at') or '')
-            if (not submitted or not reviewed or reviewed < submitted or reviewed > row.settled_at
-                    or order.service_freeze_hours is None
-                    or submitted + timedelta(hours=order.service_freeze_hours) > row.settled_at):
-                raise ValidationError('加购付款前报单时钟异常')
-        if row.amount:
-            if (not _valid_tx(row.income_transaction, order=order, account_id=row.account_id,
-                    amount=row.amount, kind=Transaction.TxType.INCOME)
-                    or not row.income_transaction.created_at or row.income_transaction.created_at > row.settled_at):
-                raise ValidationError('加购付款前收益流水异常')
-        elif row.income_transaction_id:
-            raise ValidationError('零收益人员存在收益流水')
-        debit, credit = row.deposit_debit, row.deposit_credit
-        if bool(debit) != bool(credit):
-            raise ValidationError('加购付款前押金流水缺少配对')
-        if debit and (not _valid_tx(debit, order=order, account_id=row.account_id,
-                amount=debit.amount, kind=Transaction.TxType.DEPOSIT)
-                or not -row.amount <= debit.amount < 0 or credit.order_id != order.pk
-                or credit.tx_type != Transaction.TxType.DEPOSIT_INCOME or credit.status != 'SUCCESS'
-                or not credit.wallet.user_id or credit.wallet.user.username != settings.PLATFORM_SYSTEM_USERNAME
-                or credit.amount != -debit.amount or credit.balance_after != credit.balance_before + credit.amount
-                or not debit.created_at or debit.created_at > row.settled_at
-                or not credit.created_at or credit.created_at > row.settled_at
-                or credit.reversal_of_id or credit.reversals.exists()):
-            raise ValidationError('加购付款前押金流水异常')
+        raise ValidationError('加购付款前已付清单异常' if label == '加购付款前' else '已付退款清单凭证异常')
+    postings = list(PointsNegotiationPosting.objects.filter(points_refund__redemption__order=order,
+        created_at__lte=cutoff, termination_in_service=True).select_related('proposal').order_by('created_at', 'pk'))
+    paid_evidence.verify_historical_people(order, paid, cutoff, label=label,
+        start_for=lambda row: _paid_aftersale_start(order, row, postings))
     verify_addons(order, paid, cutoff=cutoff)
     return paid
 
@@ -355,16 +287,7 @@ def verify_current_read(run):
     The receipt replay already holds its receipt lock and verifies the funding
     event separately; calling its funding verifier here would recurse.
     """
-    from datetime import timedelta
-    from types import SimpleNamespace
-    from django.conf import settings
-    from django.utils.dateparse import parse_datetime
-    from wallet.models import Transaction
-    from .models import OrderSegmentPersonSettlement, PointsVoluntaryPaidRefundEvidence
-    from .points_transfer_paid_addons import verify as verify_addons
-    from .segment_settlement import _hash, _report_versions, _valid_tx
-    from .settlement import SettlementError
-
+    from .models import PointsVoluntaryPaidRefundEvidence
     evidence = PointsVoluntaryPaidRefundEvidence.objects.filter(funding_run=run).first()
     if not evidence:
         return None
@@ -379,66 +302,8 @@ def verify_current_read(run):
             or snapshot.get('addon_hash') != run.points_addon_hash
             or snapshot.get('followup_hash') != run.points_followup_hash or run.created_at < refund.created_at):
         raise ValidationError('已付退款事件凭证异常')
-    paid = snapshot.get('paid')
-    if (not isinstance(paid, dict) or paid.get('manifest_id') != evidence.manifest_id
-            or not isinstance(paid.get('plan'), dict) or paid.get('plan_hash') != _hash(paid['plan'])
-            or not isinstance(paid.get('people'), list) or not paid['people']):
-        raise ValidationError('已付退款清单凭证异常')
-    order = refund.order
-    rows = list(OrderSegmentPersonSettlement.objects.filter(manifest_id=evidence.manifest_id,
-        settled_at__lte=refund.created_at).select_related('income_transaction__wallet',
-        'deposit_debit__wallet', 'deposit_credit__wallet__user').order_by('pk'))
-    if [row.pk for row in rows] != [item.get('id') for item in paid['people']]:
-        raise ValidationError('已付退款人员清单不完整')
-    people = {item['account_id']: item for item in paid['plan'].get('people', [])}
-    for row, saved in zip(rows, paid['people']):
-        actual = {'id': row.pk, 'account_id': row.account_id, 'amount': row.amount,
-            'segment_ids': row.segment_ids, 'report_versions': row.report_versions,
-            'income_transaction_id': row.income_transaction_id, 'deposit_debit_id': row.deposit_debit_id,
-            'deposit_credit_id': row.deposit_credit_id,
-            'settled_at': row.settled_at.isoformat() if row.settled_at else None}
-        person = people.get(row.account_id)
-        start = _paid_aftersale_start(order, row.account_id, row.segment_ids,
-                                       min(refund.created_at, row.settled_at) if row.settled_at else refund.created_at)
-        if (actual != saved or not person or person.get('income') != row.amount
-                or person.get('segment_ids') != row.segment_ids or not row.settled_at
-                or not start or order.service_aftersale_hours is None or row.settled_at < order.completed_at
-                or row.settled_at < start + timedelta(hours=order.service_aftersale_hours)):
-            raise ValidationError('已付退款人员收益异常')
-        try:
-            if _report_versions(SimpleNamespace(segment_ids=tuple(row.segment_ids))) != row.report_versions:
-                raise ValidationError('已付退款报单版本异常')
-        except SettlementError as exc:
-            raise ValidationError('已付退款报单凭证异常') from exc
-        for report in row.report_versions:
-            submitted = parse_datetime(report.get('submitted_at') or '')
-            reviewed = parse_datetime(report.get('reviewed_at') or '')
-            if (not submitted or not reviewed or reviewed < submitted or reviewed > row.settled_at
-                    or order.service_freeze_hours is None
-                    or submitted + timedelta(hours=order.service_freeze_hours) > row.settled_at):
-                raise ValidationError('已付退款报单时间异常')
-        if row.amount:
-            if (not _valid_tx(row.income_transaction, order=order, account_id=row.account_id,
-                    amount=row.amount, kind=Transaction.TxType.INCOME)
-                    or not row.income_transaction.created_at or row.income_transaction.created_at > row.settled_at):
-                raise ValidationError('已付退款收益流水异常')
-        elif row.income_transaction_id:
-            raise ValidationError('零收益人员存在收益流水')
-        debit, credit = row.deposit_debit, row.deposit_credit
-        if bool(debit) != bool(credit):
-            raise ValidationError('已付退款押金流水缺少配对')
-        if debit and (not _valid_tx(debit, order=order, account_id=row.account_id,
-                amount=debit.amount, kind=Transaction.TxType.DEPOSIT)
-                or not -row.amount <= debit.amount < 0 or credit.order_id != order.pk
-                or credit.tx_type != Transaction.TxType.DEPOSIT_INCOME or credit.status != 'SUCCESS'
-                or not credit.wallet.user_id or credit.wallet.user.username != settings.PLATFORM_SYSTEM_USERNAME
-                or credit.amount != -debit.amount or credit.balance_after != credit.balance_before + credit.amount
-                or not debit.created_at or debit.created_at > row.settled_at
-                or not credit.created_at or credit.created_at > row.settled_at
-                or credit.reversal_of_id or credit.reversals.exists()):
-            raise ValidationError('已付退款押金流水异常')
-    verify_addons(order, paid, cutoff=refund.created_at)
-    return paid
+    return verify_historical_paid(refund.order, snapshot.get('paid'), refund.created_at, evidence.manifest_id,
+                                  label='已付退款')
 
 
 def transition_locked(order, manifest, plan, terms):

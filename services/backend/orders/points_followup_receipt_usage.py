@@ -535,15 +535,14 @@ def facts(row):
             raise ValidationError('后续退款释放未绑定原分配')
         net = sum(i[2] - i[3] for i in revision.allocations)
         income = evidence.original_provider_income
-        rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
         common = dict(principal_units=paid['PREPAID'], gift_units=paid['GIFT'], compensation_units=paid['COMPENSATION'],
-                      provider_income_units=income, inviter_rate=rate, allocated_units=net)
-        before = funding_after_refund(**common, returned_prepaid_units=prior.prepaid_units,
+                      provider_income_units=income, order=order, allocated_units=net)
+        before = funding_after_refund(through=prior, **common, returned_prepaid_units=prior.prepaid_units,
             returned_gift_units=prior.gift_units, returned_compensation_units=prior.compensation_units,
             pending_deduction_units=first_shares[0].pending_deduction,
             provider_external_units=first_shares[0].wallet_deduction + first_shares[0].deposit_deduction,
             rounding_reserved_units=first.rounding_to_store_units)
-        projected = funding_after_refund(**common, returned_prepaid_units=prior.prepaid_units + proof.prepaid_units,
+        projected = funding_after_refund(through=proof, **common, returned_prepaid_units=prior.prepaid_units + proof.prepaid_units,
             returned_gift_units=prior.gift_units + proof.gift_units,
             returned_compensation_units=prior.compensation_units + proof.compensation_units,
             pending_deduction_units=sum(s.pending_deduction for s in first_shares + second_shares),
@@ -562,22 +561,11 @@ def facts(row):
             fields = ('paid_units', 'principal_units', 'gift_units', 'compensation_units',
                       'recovery_units', 'provider_units')
             addon_totals = [sum(item[field] for item in addon_history) for field in fields]
-            paid, principal, gift, compensation, recovery, provider = addon_totals
+            from .points_refunded_settlement import _facts as settlement_facts
             settlement = revision.prior_settlement
-            actual_settlement = (settlement.paid_units, settlement.principal_units, settlement.gift_units,
-                settlement.compensation_units, settlement.recovered_units, settlement.funding_units,
-                settlement.provider_units, settlement.inviter_units, settlement.store_units,
-                settlement.addon_paid_units, settlement.addon_principal_units, settlement.addon_gift_units,
-                settlement.addon_compensation_units, settlement.addon_recovered_units, settlement.addon_provider_units)
-            expected_settlement = (before.net_coin_units - paid, before.net_principal_units - principal,
-                before.net_gift_units - gift, before.net_compensation_units - compensation,
-                before.planned_provider_external_units - recovery, before.required_units,
-                before.provider_income_units - provider, before.inviter_income_units, before.store_income_units,
-                *addon_totals)
-            if actual_settlement != expected_settlement or settlement.finalized_at:
+            if settlement.amounts != settlement_facts(before, addon_totals) or settlement.finalized_at:
                 raise ValidationError('先结算陪玩的整单资金快照异常')
-            reservation = list(revision.prior_settlement.funding_uses.order_by('allocation_id')
-                               .values_list('allocation_id', 'amount'))
+            reservation = settlement.reserved_funding()
             plan = plan_funding_revision(allocations=revision.allocations, original_reservation=reservation,
                 previous_required=before.required_units,
                 paid_provider_units=paid_person.amount + sum(item[4] for item in paid_addon_facts), projected=projected)

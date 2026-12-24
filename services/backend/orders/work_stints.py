@@ -31,6 +31,18 @@ def initial_entry(order, account_id, *, at, image=None):
     initial(order, stint)
 
 
+def terminate_segment_locked(order, segment, at):
+    from rest_framework.exceptions import ValidationError
+    work = list(OrderWorkStint.objects.select_for_update().filter(
+        order=order, account_id=segment.provider_account_id, released_at__isnull=True))
+    if (len(work) != 1 or not segment.started_at or work[0].started_at != segment.started_at
+            or segment.released_at or segment.started_at > at):
+        raise ValidationError('陪玩当前履约与逐段记录不一致，请先核对')
+    segment.released_at = work[0].released_at = at
+    segment.save(update_fields=['released_at'])
+    work[0].save(update_fields=['released_at'])
+
+
 def transferred(order, commands, *, at, operator):
     if not uses_work(order):
         return

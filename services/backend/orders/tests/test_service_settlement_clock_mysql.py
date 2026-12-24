@@ -17,7 +17,7 @@ from rest_framework.test import APITransactionTestCase
 from common.mysql_test_support import require_disposable_mysql
 from engagement import test_confirmation_realtime as fixture
 from engagement.confirmation import process_order
-from engagement.models import ConsumptionConfirmation
+from engagement.models import ConsumptionConfirmation, LicenseRefundVipDecision, PointLedger
 from orders.models import Order
 from orders.service_settlement import legacy_report_next_subject_id
 from orders.tests.test_release_flow import settlement_time
@@ -159,6 +159,38 @@ class OrdinaryPayoutStoreClockMySQLTest(APITransactionTestCase):
         self.assertEqual(platform.balance, platform_before)
         self.assertFalse(Transaction.objects.filter(order=order, tx_type__in=['INCOME', 'SHOP_INCOME']).exists())
         self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
+
+    def test_concurrent_confirmation_pays_and_grants_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        store, _ = self.stores()
+        with store_context(store):
+            fixture.ConfirmationRealtimeTest.setUp(self)
+            with patch.object(fixture, 'attest_legacy_report', self.attest), store_transaction.atomic():
+                order = fixture.ConfirmationRealtimeTest.order(self)
+
+        start = Barrier(2)
+
+        def confirm():
+            try:
+                with store_context(store):
+                    start.wait(timeout=10)
+                    return process_order(order.pk)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(confirm) for _ in range(2)]
+            self.assertEqual(sorted(job.result(timeout=30) for job in jobs), [False, True])
+        with store_context(store):
+            self.assertEqual(order.transactions.get(tx_type='INCOME').amount, 800)
+            self.assertEqual(order.transactions.get(tx_type='SHOP_INCOME').amount, 200)
+            self.assertEqual(ConsumptionConfirmation.objects.get(order=order).amount, 1000)
+            self.assertEqual(LicenseRefundVipDecision.objects.get(order=order).outcome, 'ALLOW')
+            self.assertEqual(PointLedger.objects.get(order=order, kind='CONSUMPTION').amount, 1000)
+            self.provider.escort_profile.refresh_from_db()
+            self.assertEqual(self.provider.escort_profile.completed_order_count, 1)
 
     def test_two_stores_each_pay_once_on_their_own_database_clock(self):
         first, second = self.stores()

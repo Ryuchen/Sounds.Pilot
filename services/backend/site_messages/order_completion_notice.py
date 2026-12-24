@@ -2,7 +2,7 @@
 from django.conf import settings
 from stores.db import transaction
 
-from .delivery import DeliveryDecision, account_matches_cycle, deliver_intent
+from .delivery import DeliveryDecision, account_matches_cycle, deliver_order_event
 
 
 def prepare(order, status_log):
@@ -28,19 +28,8 @@ def prepare(order, status_log):
 
 
 def deliver(intent_id):
-    from club_accounts.models import ClubAccount
-    from orders.models import Order, OrderStatusLog
+    from orders.models import Order
     from .models import OrderCompletionNotice
-
-    def lock_targets(initial):
-        account = ClubAccount.objects.select_for_update().filter(pk=initial['account_id']).first()
-        order_id = OrderStatusLog.objects.filter(pk=initial['status_log_id']).values_list('order_id', flat=True).first()
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        log = (OrderStatusLog.objects.select_for_update().filter(pk=initial['status_log_id'], order=order).first()
-               if order else None)
-        intent = OrderCompletionNotice.objects.select_for_update().filter(
-            pk=intent_id, account_id=initial['account_id'], status_log_id=initial['status_log_id']).first()
-        return intent, (account, order, log)
 
     def evaluate(intent, ctx):
         account, order, log = ctx
@@ -54,20 +43,6 @@ def deliver(intent_id):
         )
         if not valid:
             return DeliveryDecision.skip('完成来源不可核验、订单状态或账号周期已变化')
-        return DeliveryDecision.send(
-            account=account,
-            business_cycle=cycle,
-            msg_type='ORDER',
-            recipient_id=intent.legacy_user_id,
-            title=intent.title,
-            preview=intent.preview,
-            related_order_id=order.pk,
-        )
+        return DeliveryDecision.order_notice(intent, account, order, recipient_id=intent.legacy_user_id)
 
-    deliver_intent(
-        intent_id,
-        model=OrderCompletionNotice,
-        initial_fields=('account_id', 'status_log_id'),
-        lock_targets=lock_targets,
-        evaluate=evaluate,
-    )
+    deliver_order_event(intent_id, OrderCompletionNotice, 'status_log', evaluate)

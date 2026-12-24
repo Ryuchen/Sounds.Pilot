@@ -5,7 +5,7 @@ from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 from common.canonical_json import digest
 from .models import OrderPointsBenefitSnapshot
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 
 
 KEYS = ('vip_enabled', 'points_enabled', 'points_rate', 'birthday_multiplier')

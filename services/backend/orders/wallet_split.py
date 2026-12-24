@@ -4,6 +4,7 @@ from dataclasses import replace
 from django.conf import settings
 from django.core import signing
 from django.core.exceptions import ObjectDoesNotExist
+from django.db.models import prefetch_related_objects
 from rest_framework.exceptions import ValidationError
 
 from engagement.default_funding_refunds import verified_sources
@@ -88,7 +89,7 @@ def capture_wallet_split(order, payment):
         amounts, result = _plan(order, payment, policy, published=published)
     except ValueError as exc:
         raise ValidationError('配置或入账精度无效，不能切换') from exc
-    if order.wallet_split_snapshot or sum(amounts) != order.amount:
+    if order.has_wallet_split or sum(amounts) != order.amount:
         raise SettlementError('订单分账快照冲突')
     row = order.providers.get(provider_account_id=order.provider_account_id, released_at=None)
     if (not row.provider_business_cycle or row.settled_at or row.commission_rate != order.commission_rate or row.provider_income != order.provider_income
@@ -104,8 +105,9 @@ def capture_wallet_split(order, payment):
     row.save(update_fields=['provider_income'])
 
 
-def verify_wallet_split(order, payment, *, writing=False):
+def verify_wallet_split(funds, payment, *, writing=False):
     """Payment version survives configuration changes. Never infer one for earlier orders."""
+    order = funds.order
     if writing:
         _require_sandbox(order)
     try:
@@ -114,14 +116,16 @@ def verify_wallet_split(order, payment, *, writing=False):
             raise SettlementError('原付款身份或分账版本待核对')
         policy = Policy.parse(saved['policy'])
         amounts, result = _plan(order, payment, policy, published=saved.get('published', False))
-        sources = verified_sources(order, order.default_points_snapshot, lock=False)
+        sources = funds.sources
         if (saved['sources'] != [[s.pk, s.allocation.lot_id, s.amount] for s in sources]
                 or any(s.kind != 'PREPAID' for s in sources)
                 or saved['split'] != list(amounts) or saved['fee'] != result['fees'][0]['amount']
                 or amounts != _amounts(order)
-                or not order.providers.filter(pk=saved['assignment'], provider_account_id=order.provider_account_id,
-                    provider_id=order.provider_id, provider_business_cycle=saved['cycle'], provider_income=amounts[0], released_at=None,
-                    commission_rate=order.commission_rate, settlement_base=order.amount).exists()):
+                or not any(row.pk == saved['assignment'] and row.provider_account_id == order.provider_account_id
+                           and row.provider_id == order.provider_id and row.provider_business_cycle == saved['cycle']
+                           and row.provider_income == amounts[0] and row.released_at is None
+                           and row.commission_rate == order.commission_rate and row.settlement_base == order.amount
+                           for row in funds.providers)):
             raise SettlementError('原分账与凭证不一致')
         if writing:
             from .transfer_lifecycle import lock_active_cycle
@@ -142,17 +146,14 @@ def _refund_part(order, policy, returned, amount):
                         returned=_hundredths(returned), amount=_hundredths(amount))
 
 
-def refund_approval(order, records, amount, *, writing, exclude=None, applying=False):
+def refund_approval(funds, amount, *, writing, exclude=None, applying=False, records=None):
     """Only an explicitly linked, reviewed and already collected adjustment can fund a settled refund."""
     from .aftersale_income_adjustment import AdjustmentConflict, verify_refund_approval
-    from .models import AfterSaleIncomeAdjustment
     from .referral_evidence import paid_referral_credits
 
-    rows = list(order.transactions.filter(status='SUCCESS').select_related('wallet'))
-    payments = [t for t in rows if t.tx_type == 'PAY']
-    if len(payments) != 1:
-        raise SettlementError('原付款不唯一或已有额外冲正')
-    saved, policy = verify_wallet_split(order, payments[0], writing=writing)
+    order = funds.order
+    rows = funds.successful
+    saved, policy = (verify_wallet_split(funds, funds.payment, writing=True) if writing else funds.wallet_split)
     credits = [t for t in rows if t.tx_type in ('INCOME', 'SHOP_INCOME') and t.amount > 0]
     referrals = paid_referral_credits(order, credits, expected_amount=order.inviter_commission)
     service = [t for t in credits if t.tx_type == 'INCOME' and t not in referrals]
@@ -166,11 +167,11 @@ def refund_approval(order, records, amount, *, writing, exclude=None, applying=F
                    for t in credits)):
         raise SettlementError('原分账或补资凭证不一致')
     shop = [t for t in credits if t.tx_type == 'SHOP_INCOME']
-    approvals = AfterSaleIncomeAdjustment.objects.filter(case__order=order).exclude(
-        status='REJECTED').exclude(pk=exclude).select_related('case', 'adjustment', 'original_income')
     unused = {}
     reversals = set()
-    for item in approvals:
+    for item in funds.adjustments.values():
+        if item.status == 'REJECTED' or item.pk == exclude:
+            continue
         try:
             verify_refund_approval(item, order, service[0], saved['cycle'])
         except AdjustmentConflict as exc:
@@ -183,11 +184,16 @@ def refund_approval(order, records, amount, *, writing, exclude=None, applying=F
     returned = shop_used = 0
     linked = set()
     seen_debits = set()
+    if records is None:
+        records = funds.refunds
+    else:
+        prefetch_related_objects(records, 'recovery_lines')
+    by_id = {tx.pk: tx for tx in rows}
     for record in records:
         part = _refund_part(order, policy, returned, record.amount)
         returned += record.amount
         shop_used += part.shop_return
-        lines = list(record.recovery_lines.select_related('reversal_transaction'))
+        lines = list(record.recovery_lines.all())
         if len(lines) != int(bool(part.shop_return)):
             raise SettlementError('门店冲回凭证笔数不符')
         applied = unused.pop(record.approved_recovery_id, None)
@@ -197,13 +203,13 @@ def refund_approval(order, records, amount, *, writing, exclude=None, applying=F
                     or line.wallet_id != shop[0].wallet_id or line.reversal_transaction_id != applied.shop_reversal_id
                     or line.amount != -_tenths(part.shop_return)):
                 raise SettlementError('门店冲回与原审批不一致')
-        tx = record.customer_transaction
+        tx = by_id.get(record.customer_transaction_id)
         if (not applied or applied.adjustment_id in seen_debits or applied.refund_request_id != record.client_request_id
                 or applied.amount_hundredths != part.provider_due
                 or (applied.refund_amount_hundredths or applied.amount_hundredths) != _hundredths(record.amount)
                 or record.recovered_amount != record.amount or record.recovered_coin_units_per_coin != LEGACY_COIN_UNITS
-                or not tx or tx not in rows or tx.tx_type != 'REFUND'
-                or tx.wallet_id != payments[0].wallet_id or tx.amount != record.amount
+                or not tx or tx.tx_type != 'REFUND'
+                or tx.wallet_id != funds.payment.wallet_id or tx.amount != record.amount
                 or tx.coin_units_per_coin != LEGACY_COIN_UNITS or tx.operator_account_id != record.operator_account_id
                 or tx.balance_before + tx.amount != tx.balance_after):
             raise SettlementError('追缴核销与老板退款凭证不一致')

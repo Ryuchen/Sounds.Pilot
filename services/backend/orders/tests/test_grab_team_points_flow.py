@@ -1,13 +1,14 @@
-import os
 from unittest import skipUnless
 import time
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from console.capacity_config import save_capacity
@@ -20,7 +21,7 @@ from orders.grab_team_flow import resolve
 from orders.models import (Order, OrderGrabPoolSnapshot, OrderGrabRound, OrderPointsRedemption,
                            OrderPointsRefund, OrderSegmentFinancialCoverage, OrderSegmentFinancialSnapshot)
 from orders.tests import test_points_redemption_preview as quote_fixture
-from orders.tests.factories import make_provider
+from orders.tests.factories import configure_delta_grab, make_provider
 from wallet.models import SystemConfig, Transaction
 
 
@@ -200,8 +201,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
         self.assertEqual(action.status_code, 200, action.data)
         return actor
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_team_assignment_captures_each_share_on_pre_points_deal(self):
         self.prepare(dispatch_route='STAFF')
         self.invite_and_confirm()
@@ -218,10 +218,21 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
         self.assertGreater(sum(row.incoming_basis for row in snapshots), self.order.amount)
         self.assertFalse(Transaction.objects.filter(order=self.order, tx_type='INCOME').exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
+    @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
+    @override_settings(GAME_COMMISSION_PAYMENT_ENABLED=True, SERVICE_POINTS_MYSQL_ENABLED=True,
+                       ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_ASSIGNED_CANCEL_ENABLED=True,
+                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
+                       SERVICE_POINTS_CHECKOUT_TESTING=False,
+                       SERVICE_ORDER_POINTS_CANCEL_TESTING=False, SERVICE_POINTS_ASSIGN_TESTING=False)
     def test_boss_cancel_returns_wallet_points_and_coupon_once(self):
+        from users.models import EscortProfile, ProviderQualification
+        configure_delta_grab(self.service)
         self.prepare(mixed_sources=True)
+        for profile in EscortProfile.objects.filter(account__in=self.accounts):
+            ProviderQualification.objects.create(profile=profile, game_category=self.service.game_category,
+                provider_kind=self.service.provider_kind, platform=self.service.platform,
+                security_level=self.service.security_level, grade=self.service.provider_grade)
         self.invite_and_confirm()
         result = self.client.post(f'/api/orders/orders/{self.order.pk}/cancel/',
                                   {'reason': '不再需要'}, format='json')
@@ -238,8 +249,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
                                           {'reason': '不再需要'}, format='json').status_code, 200)
         self.assertEqual(OrderPointsRefund.objects.filter(redemption__order=self.order).count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_boss_cancel_after_empty_window_returns_points_without_worker(self):
         self.prepare(mixed_sources=True)
         time.sleep(1.05)
@@ -257,8 +267,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
         self.assertEqual(OrderPointsRefund.objects.filter(redemption__order=self.order).count(), 1)
 
     @override_settings(GRAB_SINGLE_WINDOW_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_single_points_late_first_grab_assigns_without_worker(self):
         self.enterContext(patch('orders.grab_single_flow.enqueue'))
         self.prepare(team_size=1)
@@ -275,33 +284,29 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
     @override_settings(GRAB_SINGLE_WINDOW_ENABLED=True, SERVICE_POINTS_REPORT_TESTING=True,
                        SERVICE_POINTS_FUNDING_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
                        SERVICE_POINTS_CONSUMPTION_TESTING=True, REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_single_points_grab_through_report_and_settlement(self):
         self._single_points_report_and_settlement(selected=False)
 
     @override_settings(SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_FUNDING_TESTING=True,
                        SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_boss_specified_single_points_through_report_and_settlement(self):
         self._single_points_report_and_settlement(selected=True)
 
     @override_settings(SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_FUNDING_TESTING=True,
                        SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_boss_specified_points_waits_for_store_funding(self):
         self._single_points_report_and_settlement(selected=True, high_discount=True)
 
     @override_settings(SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_FUNDING_TESTING=True,
                        SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
-    def test_boss_specified_points_referral_uses_main_paid_amount(self):
+    @integration_gates.ordinary_settlement
+    def test_boss_specified_points_referral_uses_main_margin(self):
         self._single_points_report_and_settlement(selected=True, referral=True)
 
     def _single_points_report_and_settlement(self, *, selected, high_discount=False, referral=False):
@@ -361,12 +366,11 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
             if referral:
                 referral_income = Transaction.objects.get(order=self.order, tx_type='INCOME',
                                                            wallet__account=self.referrer)
-                self.assertEqual(referral_income.amount, self.receipt.paid_units * 10 // 100)
+                self.assertEqual(referral_income.amount, (self.receipt.paid_units - snapshot.income_at_entry) * 10 // 100)
             confirmation = ConsumptionConfirmation.objects.get(order=self.order)
             self.assertEqual(confirmation.amount, self.receipt.paid_units)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_boss_specified_double_points_captures_deal_basis(self):
         self.prepare(team_size=2, selected=True)
         self.assertEqual(self.order.status, 'GRABBED')
@@ -385,8 +389,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
     @override_settings(SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_FUNDING_TESTING=True,
                        SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_boss_specified_double_points_settles_each_provider(self):
         import tempfile
         from engagement.confirmation import process_order
@@ -435,16 +438,14 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
             self.assertEqual(ConsumptionConfirmation.objects.get(order=self.order).amount, self.receipt.paid_units)
 
     @override_settings(SERVICE_POINTS_ASSIGN_TESTING=False)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_specified_points_rejected_without_assignment_integration(self):
         self.prepare(team_size=1, selected=True, expected_status=400)
         self.wallet.refresh_from_db(); self.profile.refresh_from_db()
         self.assertEqual((self.wallet.balance, self.profile.points_balance), (25000, 15000))
         self.assertFalse(Order.objects.exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_specified_points_rechecks_provider_availability_before_payment(self):
         def take_provider_offline():
             profile = self.accounts[0].escort_profile
@@ -455,8 +456,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
         self.assertEqual((self.wallet.balance, self.profile.points_balance), (25000, 15000))
         self.assertFalse(Order.objects.exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_specified_provider_cannot_also_enter_auto_grab(self):
         self.prepare(team_size=1, selected=True)
         before = (Order.objects.count(), Transaction.objects.count())
@@ -467,8 +467,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
         self.assertEqual((Order.objects.count(), Transaction.objects.count()), before)
 
     @override_settings(PROVIDER_WECHAT_GATE_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_specified_points_rechecks_wechat_binding_before_payment(self):
         def unbind_provider():
             account = self.accounts[0]
@@ -483,8 +482,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
                        SERVICE_POINTS_FUNDING_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
                        SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_specified_points_prestart_reassignment_preserves_funding_facts(self):
         import tempfile
         from engagement.confirmation import process_order
@@ -543,8 +541,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
                        SERVICE_POINTS_FUNDING_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
                        SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_points_prestart_reassignment_uses_new_rates_and_seat_limit(self):
         import tempfile
         from engagement.confirmation import process_order
@@ -608,8 +605,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
                        SERVICE_POINTS_FUNDING_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
                        SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
                        REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_points_prestart_double_replacements_keep_each_fixed_rule(self):
         import tempfile
         from engagement.confirmation import process_order
@@ -697,8 +693,7 @@ class GrabTeamPointsFlowTest(APITransactionTestCase):
                                           {'reason': '不再需要'}, format='json').status_code, 200)
         self.assertEqual(OrderPointsRefund.objects.filter(redemption__order=self.order).count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_unmatched_timeout_returns_wallet_points_and_coupon_once(self):
         self.prepare()
         pool = OrderGrabPoolSnapshot.objects.get(order=self.order)

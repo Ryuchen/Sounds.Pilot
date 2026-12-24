@@ -1,5 +1,4 @@
 """Recoverable platform-finance allocation for enabled order funding paths."""
-import json
 from collections.abc import Mapping
 from contextlib import contextmanager
 from uuid import UUID
@@ -14,20 +13,21 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from orders.models import OrderPointsFundingAction, OrderPointsFundingAllocation
-from orders.points_checkout_test import (ordinary_production_enabled, require_isolated_checkout,
+from orders.points_checkout import (ordinary_production_enabled, require_isolated_checkout,
                                          require_order_funding_access)
 from orders.points_funding_write import allocate, pending_handover_for_allocation_replay
 from stores.context import store_context
 from stores.db import transaction as tenant_transaction
 from wallet.book_write_gate import admit_wallet_write
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
+from common.canonical_json import digest as canonical_digest
 from common.api_envelope import error_response, error_from_status
 from .hosts import is_admin_host
 from .models import (PlatformAuditEvent, PlatformPassRepaymentClaim, PlatformPassRepaymentOperation,
                      PlatformPointsFundingOperation)
 from .platform_auth import IsPlatformAuthenticated, PlatformAuthentication
 from .platform_pass_repayment import (RepaymentError, _checked_action, _claimed_receipt,
-                                      _has_pending, _locked_finance, _sha)
+                                      _has_pending, _locked_finance)
 
 
 def _funding_available():
@@ -56,7 +56,7 @@ def allocation_digest(claim_id, order_id, amount, unit):
     parts = [str(claim_id), order_id, amount]
     if unit != LEGACY_COIN_UNITS:
         parts.append(unit)
-    return _sha(json.dumps(parts, separators=(',', ':')))
+    return canonical_digest(parts, sorted_keys=False)
 
 
 def allocation_result(allocation):

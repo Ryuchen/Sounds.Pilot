@@ -1,14 +1,13 @@
 """A real business account can receive an audited recharge without a legacy user."""
 from tempfile import TemporaryDirectory
 from datetime import timedelta
-import os
-from unittest import skipUnless
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.models import ClubAccount, LegacyAccountMap
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
@@ -16,8 +15,7 @@ from orders.tests.factories import make_console_user, make_provider, make_servic
 from wallet.models import RechargeRecord, Transaction, Wallet
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '纯账号充值推荐分佣经预约转正订单结算＋充值回放指纹契约属正式资金链深水区（18-盘点订单售后资金组合）；最终联调启用')
+@integration_gates.ordinary_settlement
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, REQUIRE_RECHARGE_PROOF=True, REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class AccountOnlyRechargeTest(TransactionTestCase):

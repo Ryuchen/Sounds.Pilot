@@ -2,7 +2,7 @@
 from django.db.models import Count, F, Q, Subquery, Sum
 
 from orders.models import Order
-from orders.refunds import with_net_amount
+from orders.analytics import with_net_amount
 
 
 def record_achievement_event(order, *, addon=None):
@@ -73,7 +73,7 @@ def confirmed_service_metrics(account):
     # required waiting periods; VIP can be disabled at the latter decision.
     confirmed = (Q(consumption_confirmed_at__isnull=False) | Q(funding_benefits_resolved_at__isnull=False))
     main = orders.filter(confirmed, settled_at__isnull=False,
-                         payment_status__in=['PAID', 'PARTIALLY_REFUNDED'])
+                         payment_status__in=Order.PAID_STATES)
     main_amount = with_net_amount(main).aggregate(amount=Sum('_net_paid_amount'))['amount'] or 0
     addons = OrderAddonConsumption.objects.filter(account=account, business_cycle=account.business_cycle,
         payment__intent__order__customer_account=account,

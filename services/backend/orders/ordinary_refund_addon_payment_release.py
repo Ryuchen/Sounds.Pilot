@@ -153,8 +153,8 @@ def verify(run, *, witness_receipt_id=None):
 
 def record_locked(order, payment=None, *, handover=None):
     from stores.db import transaction
-    from .addon_funding_release import addon_release_totals
-    from .models import OrderAddonFundingRelease, OrderAddonFundingReleaseRun
+    from .addon_funding_release import release_inputs
+    from .models import OrderAddonFundingReleaseRun
     from .ordinary_refunded_addon_funding import plan_locked
     from .points_funding_allocation import plan_release
     from .points_funding_evidence import verified_order_allocations_locked
@@ -175,19 +175,16 @@ def record_locked(order, payment=None, *, handover=None):
     allocations = verified_order_allocations_locked(order)
     if not allocations:
         return None
-    prior = addon_release_totals(allocations)
-    snapshot = [[item.pk, item.amount, prior[item.pk], []] for item in allocations]
-    before = sum(item[1] - item[2] for item in snapshot)
+    snapshot, normalized, before = release_inputs(allocations)
     plan = plan_locked(order.pk, _allow_unconfirmed_addons=True)
     if plan.allocated != before:
         raise ValidationError('加购付款前补资已变化')
-    parts = plan_release(allocations=[[item[0], item[1], item[2]] for item in snapshot],
+    parts = plan_release(allocations=normalized,
                          amount=plan.releasable)
     run = OrderAddonFundingReleaseRun.objects.create(payment=None if handover else payment, handover=handover,
         required_amount=plan.required,
         allocated_before=before, released_amount=plan.releasable, allocation_snapshot=snapshot)
-    OrderAddonFundingRelease.objects.bulk_create([OrderAddonFundingRelease(
-        run=run, allocation_id=item.allocation_id, amount=item.amount) for item in parts])
+    run.record_parts(parts)
     # Receipt locks are already held by verified_order_allocations_locked.
     # A zero-release prior refund has no usage row to trigger replay, so use
     # an actual allocated receipt as the direct witness for its funding run.
@@ -196,12 +193,8 @@ def record_locked(order, payment=None, *, handover=None):
     value = facts(run, witness_receipt_id=witness_receipt_id)
     run.ordinary_refund_snapshot, run.ordinary_refund_hash = value, digest(run, value)
     run.save(update_fields=['ordinary_refund_snapshot', 'ordinary_refund_hash'])
-    from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
-    touched = set()
-    for row in run.releases.select_related('allocation__receipt', 'run__payment__intent',
-                                           'run__handover__payment__intent').order_by('allocation__receipt_id', 'pk'):
-        record_first_addon_release_locked(row)
-        touched.add(row.allocation.receipt_id)
-    for receipt_id in sorted(touched):
-        verify_allocations_locked(receipt_id)
+    from users.receipt_usage_sources import record_first_addon_release_locked, record_release_usage_locked
+    record_release_usage_locked(run.releases, record_first_addon_release_locked,
+        'run__payment__intent', 'run__handover__payment__intent',
+        versioned_only=False)
     return verify(run, witness_receipt_id=witness_receipt_id)

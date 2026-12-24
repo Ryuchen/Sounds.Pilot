@@ -1,103 +1,6 @@
-.admin-record-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: start;
-  gap: 12px;
-  min-width: 0;
-}
-.admin-record-heading-copy {
-  flex: 1;
-  min-width: 260px;
-}
-.admin-record-heading-copy > div {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.admin-record-heading h1 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 32px;
-  letter-spacing: -0.03em;
-}
-.admin-record-heading-copy > p {
-  margin-top: 4px;
-  max-width: 672px;
-  color: var(--muted-foreground);
-  font-size: 14px;
-  line-height: 24px;
-}
-.admin-record-heading-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.admin-record-heading.is-feature {
-  overflow: hidden;
-  border: 1px solid #10285b;
-  border-radius: 12px;
-  padding: 24px;
-  background: #10285b;
-  color: white;
-  box-shadow: 0 1px 2px #0000000d;
-}
-.admin-record-heading.is-feature .admin-record-heading-copy > p {
-  color: #dbeafecc;
-  margin-top: 8px;
-}
-.admin-record-heading.is-feature
-  .admin-record-heading-copy
-  [data-slot="badge"] {
-  color: white;
-  border-color: #ffffff33;
-  background: #ffffff1a;
-}
-.admin-record-heading.is-feature > dl {
-  display: grid;
-  min-width: 360px;
-  gap: 20px;
-  align-self: end;
-}
-.admin-record-heading.is-feature > dl > div {
-  border-left: 1px solid #ffffff26;
-  padding-left: 16px;
-}
-.admin-record-heading.is-feature dd {
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 32px;
-  font-variant-numeric: tabular-nums;
-}
-.admin-record-heading.is-feature dt {
-  margin-top: 4px;
-  color: #dbeafea6;
-  font-size: 12px;
-  line-height: 16px;
-}
-.admin-record-heading.is-feature
-  .admin-record-heading-actions
-  [data-variant="outline"] {
-  color: white;
-  border-color: #ffffff40;
-  background: transparent;
-}
-.admin-record-heading.is-feature
-  .admin-record-heading-actions
-  [data-variant="default"] {
-  color: #10285b;
-  background: white;
-}
-.admin-record-heading.is-feature
-  .admin-record-heading-actions
-  [data-variant="outline"]:hover {
-  background: #ffffff1a;
-}
 .admin-record-section {
   min-width: 0;
-  border-radius: 12px;
+  border-radius: var(--radius);
   text-align: left;
   font-size: 14px;
   line-height: 20px;
@@ -142,7 +45,7 @@
 .admin-record-filter-card {
   min-width: 0;
   padding: 40px 24px;
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--card);
   color: var(--card-foreground);
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
@@ -156,7 +59,7 @@
 .admin-record-search > svg {
   position: absolute;
   left: 12px;
-  top: 14px;
+  top: 12px;
   color: var(--muted-foreground);
   pointer-events: none;
 }
@@ -197,7 +100,7 @@
   margin-top: 16px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in oklab, var(--muted) 30%, transparent);
 }
 .admin-order-extra-filters {
@@ -217,43 +120,91 @@
   min-height: 32px;
 }
 .admin-order-selection input,
-.admin-orders-page [data-slot="table-cell"] input[type="checkbox"],
 .admin-registration-check input {
   width: 16px;
   height: 16px;
   accent-color: var(--primary);
 }
-.admin-orders-page [data-slot="table-cell"] {
+.admin-orders-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.admin-orders-table [data-slot="table-head"] {
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.admin-orders-table [data-slot="table-cell"] {
+  padding: 8px;
   font-size: 14px;
+  line-height: 20px;
+  vertical-align: middle;
 }
-.admin-orders-page [data-slot="table-cell"]:nth-child(4) {
-  min-width: 260px;
-  white-space: nowrap;
-}
-.admin-orders-page [data-slot="table-cell"]:nth-child(4) button {
+.admin-orders-table .admin-orders-order-link {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
   text-align: left;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 16px;
 }
-.admin-orders-page [data-slot="table-cell"]:nth-child(4) > p {
-  white-space: nowrap;
+:root:has(.admin-application) .admin-orders-table [data-slot="table-cell"] button.admin-orders-order-link {
+  min-height: 20px;
 }
-.admin-orders-page [data-slot="table-cell"]:nth-child(5) {
-  min-width: 160px;
+.admin-orders-table .admin-orders-order-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
-.admin-orders-page [data-slot="table-cell"]:nth-child(5) > p,
-.admin-orders-page [data-slot="table-cell"]:nth-child(6) > p {
-  max-width: 224px;
+.admin-orders-table .admin-orders-single-line {
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.admin-orders-page [data-slot="table-cell"]:nth-child(6) {
-  min-width: 224px;
+.admin-orders-table .admin-orders-clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
-.admin-orders-page [data-slot="table-cell"]:last-child > div {
-  min-width: 240px;
-  flex-wrap: nowrap;
-  justify-content: flex-end;
+.admin-orders-table .admin-orders-amount {
+  display: block;
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.admin-orders-table .admin-status[data-slot="badge"] {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.admin-orders-table .admin-status > svg {
+  display: none;
+}
+.admin-orders-table .admin-orders-status-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.admin-orders-table .admin-table-actions > .flex {
+  min-width: 0;
+}
+.admin-orders-table .admin-orders-dispatch-line {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 .admin-order-detail-dialog,
 .admin-provider-detail-dialog,
@@ -265,11 +216,11 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 24px;
-  padding: 48px 24px;
-  border: 1px solid #10285b;
-  border-radius: 12px;
-  background: #10285b;
-  color: white;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--foreground);
   font-size: 14px;
   line-height: 20px;
 }
@@ -278,61 +229,56 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.admin-order-hero-badges [data-slot="badge"],
-.admin-registration-detail-hero [data-slot="badge"] {
-  color: white;
-  border-color: #ffffff33;
-  background: #ffffff1a;
-}
 .admin-order-number {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 16px;
+  gap: 4px;
+  margin-top: 8px;
+  min-width: 0;
 }
 .admin-order-number h2 {
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 600;
-  line-height: 32px;
-  letter-spacing: -0.025em;
+  line-height: 28px;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 .admin-order-number > [data-slot="button"] {
-  width: 36px;
-  height: 36px;
-  color: #dbeafe;
-}
-.admin-order-number > [data-slot="button"]:hover {
-  color: white;
-  background: #ffffff1a;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
 }
 .admin-order-number + p {
-  margin-top: 8px;
-  color: #dbeafebf;
-  font-size: 14px;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 .admin-order-hero-amount {
+  min-width: 0;
   text-align: right;
+  white-space: nowrap;
 }
 .admin-order-hero-amount > p {
   font-size: 12px;
   line-height: 16px;
-  color: #dbeafeb3;
+  color: var(--muted-foreground);
 }
 .admin-order-hero-amount > strong {
   display: block;
   margin-block: 4px;
-  font-size: 30px;
+  font-size: 24px;
   font-weight: 600;
-  line-height: 36px;
+  line-height: 32px;
   font-variant-numeric: tabular-nums;
+  color: var(--foreground);
 }
 .admin-order-hero-amount small {
-  margin-left: 8px;
-  color: #dbeafebf;
-  font-size: 14px;
+  margin-left: 4px;
+  color: var(--muted-foreground);
+  font-size: 13px;
   font-weight: 400;
 }
 .admin-order-detail-grid,
@@ -406,7 +352,7 @@
 .admin-order-refund-records > article {
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
 }
 .admin-order-refund-records > article > div {
   display: flex;
@@ -448,7 +394,7 @@
   margin-top: 16px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in oklab, var(--muted) 30%, transparent);
 }
 .admin-order-aftersale-reason > p {
@@ -515,7 +461,7 @@
 .admin-reservation-metrics > div {
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--card);
   box-shadow: 0 1px 2px #0000000d;
 }
@@ -556,7 +502,7 @@
 }
 .admin-reservation-records {
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--card);
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
   font-size: 14px;
@@ -596,7 +542,7 @@
   min-width: 0;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: var(--card);
   box-shadow: 0 1px 2px #0000000d;
 }
@@ -739,7 +685,7 @@
 .admin-reservation-detail-summary {
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in oklab, var(--primary) 5%, transparent);
   font-size: 14px;
   line-height: 20px;
@@ -790,7 +736,7 @@
   margin-top: 4px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in oklab, var(--muted) 30%, transparent);
 }
 .admin-provider-search-form > .admin-record-draft-note {
@@ -834,7 +780,7 @@
 .admin-provider-qualifications > section {
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in oklab, var(--muted) 20%, transparent);
 }
 .admin-provider-qualifications > section > div {
@@ -911,12 +857,96 @@
   gap: 8px;
 }
 .admin-provider-detail-hero {
-  padding-block: 48px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 20px;
 }
-.admin-provider-detail-hero [data-slot="badge"] {
-  color: white;
-  border-color: #ffffff33;
-  background: #ffffff1a;
+.admin-provider-hero-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  min-width: 0;
+}
+.admin-provider-hero-identity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.admin-provider-hero-avatar {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+  object-fit: cover;
+}
+span.admin-provider-hero-avatar {
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
+  color: var(--primary);
+  font-size: 20px;
+  font-weight: 600;
+}
+.admin-provider-hero-copy {
+  min-width: 0;
+}
+.admin-provider-hero-copy h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.admin-provider-hero-meta,
+.admin-provider-hero-bio {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.admin-provider-hero-meta {
+  margin-top: 4px;
+}
+.admin-provider-hero-bio {
+  margin-top: 4px;
+  max-width: 640px;
+  font-size: 14px;
+}
+.admin-provider-hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(84px, auto));
+  gap: 16px;
+  min-width: 0;
+}
+.admin-provider-hero-metrics > div {
+  min-width: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--border);
+}
+.admin-provider-hero-metrics dt {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 16px;
+}
+.admin-provider-hero-metrics dd {
+  margin-top: 4px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .admin-provider-performance {
   display: grid;
@@ -926,7 +956,7 @@
 .admin-provider-performance > div {
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
 }
 .admin-provider-performance strong {
   font-size: 20px;
@@ -1017,31 +1047,34 @@
 }
 .admin-registration-detail-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, auto);
   align-items: center;
   gap: 24px;
-  padding: 48px 24px;
-  border-radius: 12px;
-  border: 1px solid #10285b;
-  background: #10285b;
-  color: white;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 20px;
 }
 .admin-registration-detail-hero > div {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
 .admin-registration-detail-hero > div > span {
   display: grid;
   place-items: center;
-  width: 80px;
-  height: 80px;
+  width: 48px;
+  height: 48px;
   flex-shrink: 0;
-  border: 1px solid #ffffff26;
-  border-radius: 12px;
-  background: #ffffff1a;
-  font-size: 24px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--primary) 10%, transparent);
+  color: var(--primary);
+  font-size: 20px;
   font-weight: 600;
 }
 .admin-registration-detail-hero h2 {
@@ -1049,36 +1082,41 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 600;
-  line-height: 32px;
+  line-height: 28px;
+  overflow-wrap: anywhere;
 }
 .admin-registration-detail-hero p {
-  margin-top: 8px;
-  color: #dbeafebf;
-  font-size: 14px;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 13px;
   line-height: 20px;
+  overflow-wrap: anywhere;
 }
 .admin-registration-detail-hero > dl {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  gap: 16px;
   min-width: 360px;
 }
 .admin-registration-detail-hero > dl > div {
+  min-width: 0;
   padding-left: 16px;
-  border-left: 1px solid #ffffff26;
+  border-left: 1px solid var(--border);
 }
 .admin-registration-detail-hero dt {
-  color: #dbeafea6;
+  color: var(--muted-foreground);
   font-size: 12px;
   line-height: 16px;
 }
 .admin-registration-detail-hero dd {
-  margin-top: 8px;
-  font-size: 14px;
+  margin-top: 4px;
+  font-size: 15px;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .admin-registration-detail-grid {
   display: grid;
@@ -1106,7 +1144,7 @@
   min-width: 0;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in oklab, var(--muted) 20%, transparent);
 }
 .admin-registration-materials h3 {
@@ -1127,14 +1165,12 @@
   object-fit: contain;
 }
 .admin-registration-review-card {
-  border-color: color-mix(in oklab, var(--primary) 25%, transparent);
-  box-shadow:
-    0 4px 6px -1px #0000001a,
-    0 2px 4px -2px #0000001a;
+  border-color: color-mix(in oklab, var(--primary) 20%, var(--border));
+  box-shadow: none;
 }
 .admin-registration-review-card > [data-slot="card-header"] {
   border-bottom: 1px solid var(--border);
-  padding-bottom: 24px;
+  padding-bottom: 12px;
   background: color-mix(in oklab, var(--primary) 4%, transparent);
 }
 .admin-registration-check {
@@ -1145,7 +1181,7 @@
   min-height: 48px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 8px;
   font-size: 12px;
   line-height: 20px;
 }
@@ -1230,7 +1266,7 @@
 .admin-registration-confirm-summary {
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in oklab, var(--muted) 30%, transparent);
   font-size: 14px;
   line-height: 24px;
@@ -1265,7 +1301,7 @@
   gap: 8px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius);
   background: color-mix(in oklab, var(--muted) 30%, transparent);
   text-align: center;
 }
@@ -1316,8 +1352,10 @@
   :is(
     .admin-provider-avatar-fallback,
     .admin-provider-qualification-summary svg,
+    .admin-provider-hero-avatar,
     .admin-reservation-card-top > span,
     .admin-reservation-list-heading h2 > svg,
+    .admin-registration-detail-hero > div > span,
     .admin-registration-identity > span,
     .admin-registration-identity button,
     .admin-registration-material-count > svg,

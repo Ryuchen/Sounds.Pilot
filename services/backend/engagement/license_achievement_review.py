@@ -88,7 +88,7 @@ def _resolve_addon_locked(order, event, *, request_id, actor_id, outcome, reason
         except SettlementError as exc:
             raise ValidationError('加购逐段结算凭证待核对') from exc
     else:
-        from orders.points_settlement_test import verified_order_settlement_display
+        from orders.points_settlement import verified_order_settlement_display
         if verified_order_settlement_display(order) != 'SETTLED':
             raise ValidationError('加购原收益结算凭证待核对')
     from wallet.services import get_wallet
@@ -245,7 +245,7 @@ def resolve_locked(event_id, *, request_id, actor_id, outcome, reason):
         raise ValidationError('成就原实销汇总或后续资金变化待核对')
     from .license_points_review import _verify_award_sources
     _verify_award_sources(order)
-    from orders.points_settlement_test import verified_order_settlement_display
+    from orders.points_settlement import verified_order_settlement_display
     if verified_order_settlement_display(order) != 'SETTLED':
         raise ValidationError('原订单结算凭证待核对')
     from wallet.services import get_wallet

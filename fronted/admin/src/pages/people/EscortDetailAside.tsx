@@ -41,7 +41,6 @@ export function EscortDetailAside({
             <div className="admin-provider-detail-actions">
               {hasPerm("escort:edit") && (
                 <Button
-                  className="h-11"
                   disabled={loading || !!error}
                   onClick={() => onEdit(row)}
                 >
@@ -51,7 +50,6 @@ export function EscortDetailAside({
               {hasPerm("escort:verify") && (
                 <Button
                   variant="outline"
-                  className="h-11"
                   disabled={loading || !!error}
                   onClick={() => onOperation("verify", row)}
                 >
@@ -62,7 +60,6 @@ export function EscortDetailAside({
               {hasPerm("escort:dispose") && (
                 <Button
                   variant="outline"
-                  className="h-11"
                   disabled={loading || !!error}
                   onClick={() => onOperation("dispose", row)}
                 >
@@ -73,7 +70,6 @@ export function EscortDetailAside({
               {hasPerm("escort:deposit_refund") && (
                 <Button
                   variant="outline"
-                  className="h-11"
                   disabled={
                     loading ||
                     !!error ||
@@ -93,7 +89,6 @@ export function EscortDetailAside({
               {hasPerm("escort:deposit_topup") && row.deposit_mode === "CASH" && (
                 <Button
                   variant="outline"
-                  className="h-11"
                   disabled={loading || !!error}
                   onClick={() => onOperation("deposit-topup", row)}
                 >
@@ -103,7 +98,6 @@ export function EscortDetailAside({
               )}
               <Button
                 variant="ghost"
-                className="h-11"
                 onClick={() => onOperation("ban-history", row)}
               >
                 <ShieldAlert size={16} />

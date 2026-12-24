@@ -1,20 +1,18 @@
 """A new boss earns VIP through the actual paid-service workflow."""
-from datetime import timedelta
 from tempfile import TemporaryDirectory
 
 from django.test import override_settings
-from django.utils import timezone
 from rest_framework.test import APIClient, APITransactionTestCase
 
 from club_accounts.models import ClubAccount, LegacyAccountMap
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from coupons.models import UserCoupon
-from engagement.confirmation import process_order
-from engagement.models import ConsumptionConfirmation, VipTier
+from engagement.confirmation import aftersale_deadline, process_order
+from engagement.models import ClubOperationConfig, ConsumptionConfirmation, VipTier
 from orders.models import Order
 from orders.tests.factories import make_boss_type, make_console_user, make_provider, make_service
-from orders.tests.test_release_flow import screenshot
+from orders.tests.test_release_flow import screenshot, settlement_time
 from wallet.models import ProviderReport, Wallet
 
 
@@ -25,6 +23,7 @@ class AccountOnlyVipJourneyTest(APITransactionTestCase):
     def test_recharge_consumption_confirmation_and_vip_vouchers(self):
         media = TemporaryDirectory(prefix='pilot-vip-account-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
+        ClubOperationConfig.objects.get_or_create(pk=1)
         boss = ClubAccount.objects.create_account(username='vip-journey-boss', account_type='BOSS')
         staff = make_console_user(['wallet:recharge', 'wallet:view', 'order:view', 'report:view', 'report:audit'])
         staff_account = get_or_create_account_for_legacy_user(staff)
@@ -61,10 +60,10 @@ class AccountOnlyVipJourneyTest(APITransactionTestCase):
         ok(operator.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
         pending = ok(owner.get('/api/club/me/'))
         self.assertEqual((pending['consumption_amount'], pending['pending_consumption_amount'], pending['vip']), (0, 10000, None))
-        old = timezone.now() - timedelta(hours=73)
-        Order.objects.filter(pk=order['id']).update(completed_at=old)
-        ProviderReport.objects.filter(pk=report.pk).update(submitted_at=old)
-        self.assertTrue(process_order(order['id']))
+        approved = Order.objects.get(pk=order['id'])
+        deadline = max(aftersale_deadline(approved), approved.consumption_ready_at)
+        with settlement_time(deadline):
+            self.assertTrue(process_order(order['id']))
         current = ok(owner.get('/api/club/me/'))
         self.assertEqual((current['consumption_amount'], current['vip']['level']), (10000, 6))
         admin_wallet = ok(operator.get(f'/api/admin/wallets/{Wallet.objects.get(account=boss).pk}/'))
@@ -75,5 +74,6 @@ class AccountOnlyVipJourneyTest(APITransactionTestCase):
         self.assertEqual(UserCoupon.objects.filter(account=boss, coupon__scope='COMPANION', user__isnull=True).count(), 4)
         self.assertEqual(Wallet.objects.get(account=player).balance, 8000)
         self.assertEqual(ConsumptionConfirmation.objects.filter(order_id=order['id']).count(), 1)
-        self.assertFalse(process_order(order['id']))
+        with settlement_time(deadline):
+            self.assertFalse(process_order(order['id']))
         self.assertFalse(LegacyAccountMap.objects.filter(account=boss).exists())

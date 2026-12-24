@@ -43,6 +43,7 @@ class CombinedAddonFunding:
     additional_store_funding_units: int
     wallet_addon_shop_income: int = 0
     wallet_main_pending_deduction: int = 0
+    addon_collected_units: int = 0
 
 
 def include_paid_addons(order, main_plan, *, allow_unassigned=False, allow_open_aftersale=False):
@@ -85,7 +86,8 @@ def include_paid_addons(order, main_plan, *, allow_unassigned=False, allow_open_
     from .precise_addon import original_principal_split
     native = uses_native_payment(order)
     parts = []
-    paid = principal = gift = compensation = inviter_income = recovery = 0
+    from .compensation import collected
+    paid = principal = gift = compensation = inviter_income = recovery = backed = 0
     wallet_addon_shop_income = wallet_main_pending_deduction = 0
     main_deductions = defaultdict(int)
     deduction_events = []
@@ -158,6 +160,7 @@ def include_paid_addons(order, main_plan, *, allow_unassigned=False, allow_open_
         principal += net_principal
         gift += sources['GIFT']
         compensation += sources['COMPENSATION']
+        backed += collected(order, sources['COMPENSATION'], payment=payment)
         recovery += sum(row.wallet_deduction + row.deposit_deduction for row in refunds)
     provider_income = sum(part.provider_income_units for part in parts)
     if main_deductions:
@@ -212,18 +215,19 @@ def include_paid_addons(order, main_plan, *, allow_unassigned=False, allow_open_
         main_recovery = main_plan.provider_income_units - legacy_income_projection(
             main_plan.wallet_provider_income - wallet_main_pending_deduction)
     cash_margin = (main_plan.store_income_units - main_plan.additional_store_funding_units
-                   + principal + recovery - provider_income - inviter_income + main_recovery)
+                   + principal + backed + recovery - provider_income - inviter_income + main_recovery)
     from .points_service_payment import needs_integrated_processing
     ordinary_rounding = (sum(order.addon_refunds.values_list('rounding_surplus', flat=True))
                          if not needs_integrated_processing(order) else 0)
     reserved = ordinary_rounding + getattr(main_plan, 'rounding_reserved_units', 0)
-    funding = max(reserved - cash_margin, 0)
+    from .payment_calculation import funding
+    cash = funding(cash_margin, reserved=reserved)
     return CombinedAddonFunding(main=main_plan, addon_payment_ids=tuple(payment.pk for payment in payments),
         addon_parts=tuple(parts), addon_paid_units=paid,
         addon_principal_units=principal, addon_gift_units=gift,
         addon_compensation_units=compensation, addon_provider_income_units=provider_income,
         addon_inviter_income_units=inviter_income, addon_provider_recovery_units=recovery,
         main_deductions=tuple(sorted(main_deductions.items())),
-        store_income_units=cash_margin + funding,
-        additional_store_funding_units=funding, wallet_addon_shop_income=wallet_addon_shop_income,
+        store_income_units=cash.shop, addon_collected_units=backed,
+        additional_store_funding_units=cash.required, wallet_addon_shop_income=wallet_addon_shop_income,
         wallet_main_pending_deduction=wallet_main_pending_deduction)

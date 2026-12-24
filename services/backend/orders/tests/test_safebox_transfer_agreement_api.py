@@ -75,9 +75,18 @@ class SafeBoxTransferAgreementApiTest(TestCase):
         self.assertEqual(len(self.settle(order,now)),2)
         self.assertEqual([get_wallet(account=p).balance for p in players],[4400,1600])
         self.assertEqual(Transaction.objects.filter(order=order,tx_type='SUBSIDY_EXPENSE').count(),2)
+        from engagement.models import ConsumptionConfirmation, PointLedger
         with patch('django.utils.timezone.now',return_value=now):
             from engagement.confirmation import process_order
-            self.assertTrue(process_order(order.pk))
+            self.assertFalse(process_order(order.pk))
+            self.assertFalse(process_order(order.pk))
+        order.refresh_from_db()
+        self.assertIsNotNone(order.settled_at)
+        self.assertIsNone(order.consumption_confirmed_at)
+        self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
+        self.assertFalse(PointLedger.objects.filter(order=order).exists())
+        self.assertEqual(Transaction.objects.filter(order=order,tx_type='SUBSIDY_EXPENSE').count(),2)
+        self.assertEqual([get_wallet(account=p).balance for p in players],[4400,1600])
 
     def test_changed_evidence_blocks_confirmation_and_creates_no_payment(self):
         order,players,staff,_,case_id=self.returned()

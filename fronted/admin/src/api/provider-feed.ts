@@ -3,7 +3,7 @@ import { request } from "./request"
 export type FeedReceipt = {
   status?: string
   decision_id?: number
-  approval_id?: number
+  approval_id?: number | null
   publication_id?: number
   draft_version?: number
   published_version?: number
@@ -23,7 +23,7 @@ export type FeedRow = {
   draft_version?: number
   published_version?: number
   status?: string
-  approval_id?: number
+  approval_id?: number | null
   moderation?: FeedReceipt
   approval?: FeedReceipt | null
   publication?: { id: number; approval_id: number; status: "PUBLISHED" | "TAKEN_DOWN"; approval: FeedReceipt | null } | null

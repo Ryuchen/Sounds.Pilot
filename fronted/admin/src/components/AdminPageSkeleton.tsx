@@ -42,7 +42,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="权益交付记录加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <div className="grid grid-cols-4 gap-4">
         {[1, 2, 3, 4].map((item) => (
           <Skeleton key={item} className="h-24 rounded-xl" />
@@ -58,8 +58,8 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="订单列表加载中"
     >
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
-      <Skeleton className="h-40 rounded-xl" />
       <Skeleton className="h-[520px] rounded-xl" />
     </div>
   ),
@@ -70,7 +70,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="陪玩档案加载中"
     >
-      <Skeleton className="h-24 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-44 rounded-xl" />
       <Skeleton className="h-[560px] rounded-xl" />
     </div>
@@ -82,7 +82,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="注册申请加载中"
     >
-      <Skeleton className="h-28 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-32 rounded-xl" />
       <Skeleton className="h-[520px] rounded-xl" />
     </div>
@@ -94,7 +94,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="陪玩等级加载中"
     >
-      <Skeleton className="h-28 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
       <Skeleton className="h-[480px] rounded-xl" />
     </div>
@@ -106,7 +106,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="试音活动加载中"
     >
-      <Skeleton className="h-28 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-20 rounded-xl" />
       <Skeleton className="h-[520px] rounded-xl" />
     </div>
@@ -118,7 +118,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="试音报名加载中"
     >
-      <Skeleton className="h-28 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-20 rounded-xl" />
       <Skeleton className="h-[500px] rounded-xl" />
     </div>
@@ -130,7 +130,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="提现列表加载中"
     >
-      <Skeleton className="h-28 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-20 rounded-xl" />
       <Skeleton className="h-[520px] rounded-xl" />
     </div>
@@ -142,7 +142,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="钱包台账加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <div className="grid gap-4 md:grid-cols-4">
         <Skeleton className="h-28 rounded-xl" />
         <Skeleton className="h-28 rounded-xl" />
@@ -159,7 +159,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="资金流水加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <div className="grid gap-4 md:grid-cols-4">
         <Skeleton className="h-28 rounded-xl" />
         <Skeleton className="h-28 rounded-xl" />
@@ -176,7 +176,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="充值记录加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <div className="grid gap-4 md:grid-cols-4">
         <Skeleton className="h-28 rounded-xl" />
         <Skeleton className="h-28 rounded-xl" />
@@ -193,7 +193,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="预约列表加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <div className="grid gap-4 md:grid-cols-4">
         <Skeleton className="h-28 rounded-xl" />
         <Skeleton className="h-28 rounded-xl" />
@@ -210,7 +210,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="报单审核加载中"
     >
-      <Skeleton className="h-24 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-32 rounded-xl" />
       <Skeleton className="h-[520px] rounded-xl" />
     </div>
@@ -222,7 +222,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="服务商品加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-28 rounded-xl" />
       <Skeleton className="h-[520px] rounded-xl" />
     </div>
@@ -234,7 +234,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="玩法配置加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
       <Skeleton className="h-[520px] rounded-xl" />
     </div>
@@ -246,7 +246,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="首页轮播加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
       <Skeleton className="h-[520px] rounded-xl" />
     </div>
@@ -258,7 +258,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="公告管理加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
       <Skeleton className="h-[520px] rounded-xl" />
     </div>
@@ -270,7 +270,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="运营内容加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
       <Skeleton className="h-[560px] rounded-xl" />
     </div>
@@ -282,7 +282,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="播报规则加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
       <Skeleton className="h-[560px] rounded-xl" />
     </div>
@@ -294,7 +294,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="播报记录加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
       <Skeleton className="h-[560px] rounded-xl" />
     </div>
@@ -306,7 +306,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="积分好礼加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
       <Skeleton className="h-[560px] rounded-xl" />
     </div>
@@ -318,7 +318,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="幸运转盘加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-28 rounded-xl" />
       <Skeleton className="h-[500px] rounded-xl" />
     </div>
@@ -330,7 +330,7 @@ const prototypeLayouts = {
       className="space-y-4"
       aria-label="运营设置加载中"
     >
-      <Skeleton className="h-32 rounded-xl" />
+      <Skeleton className="h-16 rounded-xl" />
       <Skeleton className="h-24 rounded-xl" />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <Skeleton className="h-[560px] rounded-xl" />
@@ -574,130 +574,6 @@ const extensionSources = {
 
 export type AdminSkeletonKind =
   keyof typeof prototypeLayouts | keyof typeof extensionSources
-
-export const adminSkeletonSources = {
-  "reservation-quote": {
-    file: "AdminReservationsPage.tsx",
-    line: 232,
-    scope: "region",
-  },
-  "recharge-proof": {
-    file: "AdminRechargesPage.tsx",
-    line: 128,
-    scope: "region",
-  },
-  "commission-preview": {
-    file: "AdminCommissionPage.tsx",
-    line: 164,
-    scope: "region",
-  },
-  claims: { file: "AdminClaimsPage.tsx", line: 111, scope: "page" },
-  orders: { file: "AdminOrdersPage.tsx", line: 105, scope: "page" },
-  providers: { file: "AdminProvidersPage.tsx", line: 128, scope: "page" },
-  registrations: {
-    file: "AdminRegistrationsPage.tsx",
-    line: 78,
-    scope: "page",
-  },
-  levels: { file: "AdminLevelsPage.tsx", line: 149, scope: "page" },
-  "audition-links": {
-    file: "AdminAuditionLinksPage.tsx",
-    line: 233,
-    scope: "page",
-  },
-  "audition-signups": {
-    file: "AdminAuditionSignupsPage.tsx",
-    line: 105,
-    scope: "page",
-  },
-  withdrawals: { file: "AdminWithdrawPage.tsx", line: 173, scope: "page" },
-  wallets: { file: "AdminWalletPage.tsx", line: 234, scope: "page" },
-  transactions: { file: "AdminTransactionsPage.tsx", line: 105, scope: "page" },
-  recharges: { file: "AdminRechargesPage.tsx", line: 89, scope: "page" },
-  reservations: { file: "AdminReservationsPage.tsx", line: 191, scope: "page" },
-  reports: { file: "AdminReportsPage.tsx", line: 146, scope: "page" },
-  services: { file: "AdminServicesPage.tsx", line: 136, scope: "page" },
-  gameplays: { file: "AdminGameplaysPage.tsx", line: 98, scope: "page" },
-  banners: { file: "AdminBannersPage.tsx", line: 108, scope: "page" },
-  announcements: {
-    file: "AdminAnnouncementsPage.tsx",
-    line: 102,
-    scope: "page",
-  },
-  contents: { file: "AdminContentsPage.tsx", line: 112, scope: "page" },
-  "broadcast-rules": {
-    file: "AdminBroadcastRulesPage.tsx",
-    line: 82,
-    scope: "page",
-  },
-  "broadcast-records": {
-    file: "AdminBroadcastRecordsPage.tsx",
-    line: 93,
-    scope: "page",
-  },
-  rewards: { file: "AdminRewardsPage.tsx", line: 100, scope: "page" },
-  lotteries: { file: "AdminLotteriesPage.tsx", line: 88, scope: "page" },
-  "operation-config": {
-    file: "AdminOperationConfigPage.tsx",
-    line: 127,
-    scope: "page",
-  },
-  "order-detail": {
-    file: "AdminOrderDetailPage.tsx",
-    line: 103,
-    scope: "page",
-  },
-  "provider-detail": {
-    file: "AdminProviderDetailPage.tsx",
-    line: 129,
-    scope: "page",
-  },
-  "registration-detail": {
-    file: "AdminRegistrationDetailPage.tsx",
-    line: 134,
-    scope: "page",
-  },
-  dashboard: { file: "AdminDashboardPage.tsx", line: 98, scope: "page" },
-  disposes: { file: "AdminDisposesPage.tsx", line: 119, scope: "region" },
-  "pass-config": { file: "AdminPassesPage.tsx", line: 144, scope: "region" },
-  "commission-config": {
-    file: "AdminCommissionPage.tsx",
-    line: 145,
-    scope: "region",
-  },
-  "payment-fee-config": {
-    file: "AdminPaymentFeePage.tsx",
-    line: 189,
-    scope: "region",
-  },
-  "payment-fee-preview": {
-    file: "AdminPaymentFeePage.tsx",
-    line: 217,
-    scope: "region",
-  },
-  "payment-fee-history": {
-    file: "AdminPaymentFeePage.tsx",
-    line: 229,
-    scope: "region",
-  },
-  "chat-sessions": { file: "AdminChatPage.tsx", line: 260, scope: "region" },
-  "chat-messages": { file: "AdminChatPage.tsx", line: 276, scope: "region" },
-  "report-detail": { file: "AdminReportsPage.tsx", line: 195, scope: "region" },
-  "transaction-original": {
-    file: "AdminTransactionsPage.tsx",
-    line: 137,
-    scope: "region",
-  },
-  "level-impact": { file: "AdminLevelsPage.tsx", line: 187, scope: "region" },
-} as const
-
-export function skeletonScope(page: AdminSkeletonKind): "page" | "region" {
-  if (page in extensionSources)
-    return adminSkeletonSources[
-      extensionSources[page as keyof typeof extensionSources]
-    ].scope
-  return adminSkeletonSources[page as keyof typeof adminSkeletonSources].scope
-}
 
 export function AdminPageSkeleton({ page }: { page: AdminSkeletonKind }) {
   const source =

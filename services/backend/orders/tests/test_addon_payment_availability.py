@@ -37,7 +37,8 @@ class AddonPaymentAvailabilityTest(APITestCase):
         self.service.fulfillment_provider_count = 2
         game = GameCategory.objects.create(name='加购支付状态')
         self.service.game_category = game
-        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count', 'game_category'])
+        service_update_fields = ['billing_provider_count', 'fulfillment_provider_count', 'game_category']
+        self.service.save(update_fields=service_update_fields)
         for player in (self.provider, second):
             player.escort_profile.service_items.add(self.service)
         addon = make_service(name='状态加购', game_category=game, is_addon=True)
@@ -45,16 +46,13 @@ class AddonPaymentAvailabilityTest(APITestCase):
             condition_mode='NONE', conditions='', version=1)
         option = ServiceAddonPriceOption.objects.create(configuration=config, unit='HOUR', price=1000)
         if prefund:
-            from orders.tests.factories import make_user
-            inviter = get_or_create_account_for_legacy_user(make_user())
-            account = self.accounts[self.boss.pk]
-            account.inviter, account.inviter_commission_rate = inviter, 20
-            account.save(update_fields=['inviter', 'inviter_commission_rate'])
-        self.ok(self.recharge())
+            from engagement.models import RechargePackage
+            RechargePackage.objects.filter(amount=20000, active=True).update(gift_amount=5000)
+        self.ok(self.recharge(gift_amount=5000 if prefund else 1000))
         self.login(self.boss)
         order_id = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk,
             'provider_ids': [self.accounts[self.provider.pk].pk, second_account.pk],
-            'support_contact_id': self.card.pk, 'gift_balance_amount': 1000 if prefund else 0,
+            'support_contact_id': self.card.pk, 'gift_balance_amount': 5000 if prefund else 0,
             'client_request_id': 'availability-order'}, format='json'))['id']
         for player in (self.provider, second):
             self.login(player)

@@ -37,6 +37,7 @@ from wallet.models import ProviderReport, Transaction
                    ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True,
                    ROOM_AUTO_CONFIRMATION_ENABLED=True)
 class RoomPointsFundingTest(TestCase):
+    receipt_amount = 4000
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     payload = test_points_redemption_preview.PointsServiceQuoteTest.payload
     quoted_payload = test_points_checkout_integration.PointsCheckoutIntegrationTests.quoted_payload
@@ -121,6 +122,8 @@ class RoomPointsFundingTest(TestCase):
                 self.assertFalse(OrderPointsSettlement.objects.exists())
 
     @override_settings(REQUIRE_RECHARGE_PROOF=False)
+    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, GRAB_SINGLE_WINDOW_ENABLED=True,
+                       GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
     def test_double_room_requires_whole_funding_then_individual_report_clocks(self):
         from django.utils import timezone
         from engagement.models import MemberProfile
@@ -157,7 +160,7 @@ class RoomPointsFundingTest(TestCase):
                 self.assertEqual(wallet_funding_parts(self.wallet)['prepaid_balance'], 25000)
                 self.assertTrue(Transaction.objects.filter(wallet=self.wallet, tx_type='TOPUP', amount=25000).exists())
                 self.profile = MemberProfile.objects.create(account=self.account, points_balance=15000)
-                self.service = make_service(price=10000, billing_provider_count=2, commission_policy='REGULAR', room_enabled=True)
+                self.service = make_service(price=10000, billing_provider_count=2, fulfillment_provider_count=2, commission_policy='REGULAR', room_enabled=True)
                 self.client = APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer '+issue_account_tokens(self.account)[0])
                 boss = self.client
                 save_points_terms(group_point_hundredths=10000, group_coin_units=4000,
@@ -174,12 +177,13 @@ class RoomPointsFundingTest(TestCase):
                     EscortProfile.objects.filter(user=provider).update(account=account, level=level)
                     accounts.append(account)
                     players.append(APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer '+issue_account_tokens(account)[0]))
+                from orders.tests.test_points_checkout_integration import upload_recording
                 response = players[0].post(f'/api/orders/orders/{order.pk}/grab/',
-                    {'team_size': 2, 'partner_id': accounts[1].pk}, format='json')
+                    {'team_size': 2, 'partner_id': accounts[1].pk, 'recording_id': upload_recording(players[0])}, format='json')
                 self.assertEqual(response.data['code'], 0, response.data)
                 application = OrderApplication.objects.get(order=order, applicant=accounts[0])
                 response = players[1].post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/action/',
-                    {'action': 'CONFIRM_TEAM'}, format='json')
+                    {'action': 'CONFIRM_TEAM', 'recording_id': upload_recording(players[1])}, format='json')
                 self.assertEqual(response.data['code'], 0, response.data)
                 response = boss.post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/select/', {}, format='json')
                 self.assertEqual(response.data['code'], 0, response.data)
@@ -219,7 +223,7 @@ class RoomPointsFundingTest(TestCase):
                     self.assertEqual(response.data['code'], 0, response.data)
             self.client = self.platform_client
             self.assertEqual(self.verify().status_code, 200)
-            response = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 249})
+            response = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 3999})
             self.assertEqual(response.status_code, 200, response.data)
             with store_context(self.second), patch('django.utils.timezone.now', return_value=first+timedelta(hours=73)):
                 self.assertFalse(process_order(order.pk))
@@ -230,12 +234,12 @@ class RoomPointsFundingTest(TestCase):
             self.assertEqual(response.status_code, 200, response.data)
             with store_context(self.second), patch('django.utils.timezone.now', return_value=first+timedelta(hours=73)):
                 self.assertFalse(process_order(order.pk))
-                self.assertEqual(list(OrderPointsSettlementPerson.objects.filter(settlement__order_id=order.pk).values_list('amount', flat=True)), [6000])
+                self.assertEqual(list(OrderPointsSettlementPerson.objects.filter(settlement__order_id=order.pk).values_list('amount', flat=True)), [8000])
                 self.assertFalse(ConsumptionConfirmation.objects.filter(order_id=order.pk).exists())
             with store_context(self.second), patch('django.utils.timezone.now', return_value=first+timedelta(hours=97)):
                 self.assertTrue(process_order(order.pk))
                 people = OrderPointsSettlementPerson.objects.filter(settlement__order_id=order.pk)
-                self.assertEqual(sorted(people.values_list('amount', flat=True)), [5250, 6000])
+                self.assertEqual(sorted(people.values_list('amount', flat=True)), [7000, 8000])
                 self.assertTrue(ConsumptionConfirmation.objects.filter(order_id=order.pk).exists())
                 self.assertEqual(Transaction.objects.filter(order_id=order.pk, tx_type='INCOME').count(), 2)
                 self.assertFalse(process_order(order.pk))
@@ -310,7 +314,7 @@ class RoomPointsFundingTest(TestCase):
         from engagement.models import RefundedPointsConsumptionEvidence
         from orders.models import OrderPointsRefundSettlementPerson
         self.assertEqual(self.verify().status_code, 200)
-        self.assertEqual(self.fund().status_code, 200)  # First 300 of the eventual 460 shortfall.
+        self.assertEqual(self.fund().status_code, 200)  # First 300 of the eventual 800 shortfall.
         with TemporaryDirectory(prefix='pilot-room-points-refund-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
                 order = Order.objects.get(pk=self.order.pk)
@@ -334,7 +338,7 @@ class RoomPointsFundingTest(TestCase):
                 case = response.data['data']['id']
                 response = clerk.post(f'/api/admin/aftersales/{case}/negotiation-proposal/', {
                     'request_id': 'points-room-proposal', 'expected_version': 0, 'refund_units': 1000,
-                    'provider_terms': [{'account_id': assignment.provider_account_id, 'retained_units': 3800}],
+                    'provider_terms': [{'account_id': assignment.provider_account_id, 'retained_units': 4140}],
                     'explanation': '协商保留收益并按原构成退款'}, format='json')
                 self.assertEqual(response.data['code'], 0, response.data)
                 proposal_id = response.data['data']['id']
@@ -363,19 +367,19 @@ class RoomPointsFundingTest(TestCase):
                 response = clerk.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json')
                 self.assertEqual(response.data['code'], 0, response.data)
                 report.refresh_from_db()
-                self.assertEqual(report.payout_amount, 3800)
+                self.assertEqual(report.payout_amount, 4140)
                 matured = max(order.completed_at, report.submitted_at)+timedelta(hours=73)
                 with patch('django.utils.timezone.now', return_value=matured):
                     self.assertFalse(process_order(order.pk))
                 self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
                 self.assertFalse(PointLedger.objects.filter(order=order, kind='CONSUMPTION').exists())
                 self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
-            response = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 160})
+            response = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 500})
             self.assertEqual(response.status_code, 200, response.data)
             with store_context(self.second), patch('django.utils.timezone.now', return_value=matured):
                 self.assertTrue(process_order(order.pk))
                 person = OrderPointsRefundSettlementPerson.objects.get(settlement__posting__proposal__case__order_id=order.pk)
-                self.assertEqual((person.amount, person.income_transaction.amount), (3800, 3800))
+                self.assertEqual((person.amount, person.income_transaction.amount), (4140, 4140))
                 evidence = RefundedPointsConsumptionEvidence.objects.get(settlement__posting__proposal__case__order_id=order.pk)
                 self.assertEqual((evidence.paid_units, evidence.refunded_coin_units, evidence.net_paid_units,
                                   evidence.net_principal_units, evidence.awarded_points), (4000, 660, 3340, 3340, 3340))

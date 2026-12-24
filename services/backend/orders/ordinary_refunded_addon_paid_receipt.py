@@ -10,8 +10,8 @@ def verify(run):
     from .ordinary_addon_paid_refund import digest
     from .ordinary_refunded_addon_settlement import _digest
     from .negotiation_settlement import negotiated_aftersale_start
-    from .services import missing_report_evidence
-    from wallet.models import ProviderReport, Transaction
+    from .report_eligibility import assignment_report_error, report_wait_reason
+    from wallet.models import Transaction
 
     refund = run.refund
     revision = OrdinaryRefundedAddonPaidRevision.objects.filter(run=run).select_related(
@@ -75,12 +75,9 @@ def verify(run):
                 or assignment.provider_account_id != fact['account_id'] or assignment.provider_id != fact['user_id']
                 or assignment.settled_at != person.settled_at or not start
                 or person.settled_at < start + timedelta(hours=order.service_aftersale_hours)
-                or person.settled_at <= refund.proposal.case_opened_at or report.order_id != order.pk
-                or report.provider_account_id != fact['account_id'] or report.provider_id != fact['user_id']
-                or report.status != ProviderReport.Status.APPROVED or not report.submitted_at or not report.audited_at
-                or report.audited_at < report.submitted_at or report.audited_at > person.settled_at
-                or person.settled_at < report.submitted_at + timedelta(hours=order.service_freeze_hours)
-                or report.payout_amount != assignment.provider_income or missing_report_evidence(report)
+                or person.settled_at <= refund.proposal.case_opened_at
+                or report_wait_reason(order, report, person.settled_at)
+                or assignment_report_error(order, report, assignment, person.settled_at)
                 or not valid_credit(person.income_transaction, person.amount, fact['account_id'], fact['user_id'])):
             raise ValidationError('普通首退已付主单收益或报单异常')
         if share:

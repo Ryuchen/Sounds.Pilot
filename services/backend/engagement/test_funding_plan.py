@@ -1,6 +1,6 @@
 from django.test import SimpleTestCase, TestCase
 
-from .funding_plan import AvailablePart, FundingPlanError, RefundablePart, plan_payment, plan_refund
+from .funding_plan import AvailablePart, FundingPlanError, RefundablePart, plan_payment, plan_refund, refund_deltas
 
 
 class FundingPlanTest(SimpleTestCase):
@@ -45,6 +45,9 @@ class FundingPlanTest(SimpleTestCase):
     def test_historical_internal_unit_boundary_and_invalid_history(self):
         rows = [RefundablePart(1, 'PREPAID', 495), RefundablePart(2, 'GIFT', 505)]
         self.assertEqual(plan_refund(rows, 500), {1: 495, 2: 5})
+        self.assertEqual(refund_deltas(rows, 496), {1: 495, 2: 1})
+        with self.assertRaisesRegex(FundingPlanError, '整数店币'):
+            plan_refund(rows, 496)
         with self.assertRaisesRegex(FundingPlanError, '顺序'):
             plan_refund([RefundablePart(1, 'PREPAID', 500), RefundablePart(2, 'GIFT', 500, 10)], 10)
 

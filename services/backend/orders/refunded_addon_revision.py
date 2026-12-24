@@ -137,7 +137,7 @@ def _capture_transferred(order, posting, net_allocations, at, *, receipt_local=F
         provider_income_units=original.provider_income_units,
         pending_deduction_units=sum(item.pending_deduction for item in shares),
         provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in shares),
-        inviter_rate=facts['inviter_commission_rate'] if facts['inviter_id'] or facts['inviter_account_id'] else 0,
+        order=order, inviter_rate=facts['inviter_commission_rate'] if facts['inviter_id'] or facts['inviter_account_id'] else 0,
         allocated_units=sum(item[1] for item in net_allocations),
         rounding_reserved_units=posting.rounding_to_store_units)
     deductions = [(item.account_id, item.pending_deduction,

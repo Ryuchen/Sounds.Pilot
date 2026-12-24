@@ -51,6 +51,36 @@ class SegmentSettlementPlanTest(APITransactionTestCase):
         self.ok(self.act(order, segment, 'submit', f'plan-submit-{segment.pk}', version=0))
         self.ok(self.review(order, segment, 'approve', 1))
 
+    def test_newer_pending_submission_blocks_only_its_own_segment(self):
+        from orders.models import OrderSegmentReportSubmission
+        from orders.segment_settlement_plan import approved_report_submissions
+
+        order, replacement, old, current = self.finished_order()
+        self.submit_and_approve(order, old, self.provider)
+        self.submit_and_approve(order, current, replacement)
+        with self.assertNumQueries(1):
+            rows = approved_report_submissions([old.pk, current.pk])
+        self.assertEqual(set(rows), {old.pk, current.pk})
+        from orders.segment_settlement import _reports_by_account
+        clock = trusted_test_clock(timezone.now() + timedelta(hours=100))
+        plan = build_segment_settlement_plan(order, now=clock)
+        for people in (plan.persons[:1], plan.persons):
+            with self.assertNumQueries(3):
+                versions = _reports_by_account(order, people, clock)
+            for person in people:
+                self.assertEqual([v['segment_id'] for v in versions[person.account_id]], sorted(person.segment_ids))
+        previous = rows[old.pk]
+        OrderSegmentReportSubmission.objects.create(
+            report=previous.report, version=previous.version + 1, status='PENDING',
+            entry_image=previous.entry_image.name, completion_image=previous.completion_image.name,
+            submitted_at=timezone.now())
+        plan = build_segment_settlement_plan(order, now=trusted_test_clock(timezone.now() + timedelta(hours=100)))
+        with self.assertRaises(SettlementError):
+            _reports_by_account(order, plan.persons, clock)
+        blockers = {person.account_id: person.blockers for person in plan.persons}
+        self.assertIn('本人履约报单未全部通过审核', blockers[old.provider_account_id])
+        self.assertFalse(blockers[current.provider_account_id])
+
     def test_preview_calculates_segment_shares_and_independent_readiness_without_credit(self):
         order, replacement, old, current = self.finished_order()
         self.submit_and_approve(order, old, self.provider)
@@ -91,7 +121,7 @@ class SegmentSettlementPlanTest(APITransactionTestCase):
         with self.assertRaisesMessage(SettlementError, '已有收益入账或结算记录'):
             build_segment_settlement_plan(order)
 
-    def test_referral_uses_main_paid_amount_and_payment_snapshot_rate(self):
+    def test_legacy_referral_uses_main_paid_amount_and_payment_snapshot_rate(self):
         order, replacement, old, current = self.finished_order()
         order.inviter = self.provider
         order.inviter_account = self.accounts[self.provider.pk]

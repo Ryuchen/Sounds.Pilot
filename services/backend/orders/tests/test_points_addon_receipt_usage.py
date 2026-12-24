@@ -1,10 +1,9 @@
 from tempfile import TemporaryDirectory
 from unittest import skipUnless
-from unittest.mock import patch
 from uuid import uuid4
 
 from django.conf import settings
-from django.test import TestCase, override_settings
+from django.test import override_settings
 from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user
@@ -13,18 +12,17 @@ from engagement.models import PointFundingLot
 from orders.models import (GameCategory, Order, OrderAddonFundingRelease, OrderAddonFundingReleaseRun,
                            OrderProvider, ServiceAddonConfiguration, ServiceAddonPriceOption)
 from orders.tests import test_points_recharge_closure as base
-from orders.tests.factories import make_console_user, make_service
+from orders.tests.factories import fail_receipt_event, make_console_user, make_service
 from orders.tests.test_release_flow import screenshot
 from stores import test_platform_pass_repayment as platform_tests
 from stores.context import store_context
 from stores.db import transaction
-from users.models import PassReceiptUsageEvent
 from users.receipt_usage_ledger import initialize_empty_locked
 from users.receipt_usage_sources import verify_allocations_locked
 from wallet.services import get_wallet
 
 
-@override_settings(**base.PointsRealRechargeClosureTest._overridden_settings)
+@override_settings(**base.POINTS_RECHARGE_SETTINGS)
 @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
     ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True, RECEIPT_USAGE_LEDGER_INTERNAL_TESTING=True,
     RECEIPT_USAGE_ALLOCATIONS_INTERNAL_TESTING=True, SERVICE_POINTS_ADDON_REFUND_USAGE_TESTING=True,
@@ -36,15 +34,10 @@ from wallet.services import get_wallet
     SERVICE_POINTS_REFUNDED_FUNDING_TESTING=True, NEGOTIATION_PROPOSAL_ENABLED=True,
     NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated stores')
-class PointsAddonReceiptUsageTest(TestCase):
-    databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
-    admin_host = base.PointsRealRechargeClosureTest.admin_host
-    setUp = base.PointsRealRechargeClosureTest.setUp
-    create_paid_order = base.PointsRealRechargeClosureTest.create_paid_order
-    payload = base.PointsRealRechargeClosureTest.payload
-    quoted_payload = base.PointsRealRechargeClosureTest.quoted_payload
-    fund = base.PointsRealRechargeClosureTest.fund
-    verify = base.PointsRealRechargeClosureTest.verify
+class PointsAddonReceiptUsageTest(base.PointsRechargeFixture):
+    def setUp(self):
+        # 主单和加购原价共 11000，陪玩分得 5500，扣除本金 3900 后补资 1600。
+        super().setUp(commission_rate=50, recharge_gift=100)
 
     def test_first_addon_refund_release_rolls_back_retries_and_detects_tampering(self):
         with TemporaryDirectory(prefix='pilot-addon-receipt-') as media, override_settings(MEDIA_ROOT=media):
@@ -108,14 +101,8 @@ class PointsAddonReceiptUsageTest(TestCase):
                 for actor in (boss, player):
                     self.assertEqual(actor.post(user_url, {'accepted': True}, format='json').status_code, 200)
                 execute = staff_url + f'{proposal_id}/execute/'
-                original = PassReceiptUsageEvent.objects.create
-                def fail_release(**kwargs):
-                    if kwargs.get('kind') == 'RELEASE':
-                        raise RuntimeError('injected addon release failure')
-                    return original(**kwargs)
-                with patch('users.receipt_usage_ledger.PassReceiptUsageEvent.objects.create', side_effect=fail_release):
-                    with self.assertRaisesMessage(RuntimeError, 'injected addon release failure'):
-                        admin.post(execute, {}, format='json')
+                with fail_receipt_event(self):
+                    admin.post(execute, {}, format='json')
                 self.assertFalse(order.addon_refunds.exists())
                 self.assertFalse(OrderAddonFundingReleaseRun.objects.filter(refund__isnull=False).exists())
                 result = admin.post(execute, {}, format='json')

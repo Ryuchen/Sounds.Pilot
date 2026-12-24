@@ -215,7 +215,7 @@
     "orders->identifiers": 6,
     "orders->integrations": 12,
     "orders->promotions": 2,
-    "orders->site_messages": 18,
+    "orders->site_messages": 17,
     "orders->stores": 355,
     "orders->support": 1,
     "orders->users": 60,
@@ -223,7 +223,7 @@
     "site_messages->club_accounts": 3,
     "site_messages->console": 1,
     "site_messages->identifiers": 1,
-    "site_messages->stores": 25,
+    "site_messages->stores": 23,
     "site_messages->wallet": 4,
     "stores->chat": 1,
     "stores->club_accounts": 26,
@@ -280,13 +280,13 @@
     "console->chat": 4,
     "console->club_accounts": 18,
     "console->engagement": 49,
-    "console->identifiers": 3,
-    "console->orders": 463,
+    "console->identifiers": 2,
+    "console->orders": 449,
     "console->site_messages": 4,
     "console->stores": 34,
     "console->support": 1,
     "console->users": 17,
-    "console->wallet": 79,
+    "console->wallet": 76,
     "coupons->club_accounts": 5,
     "coupons->console": 1,
     "coupons->engagement": 19,
@@ -297,7 +297,7 @@
     "engagement->club_accounts": 77,
     "engagement->console": 17,
     "engagement->coupons": 30,
-    "engagement->orders": 269,
+    "engagement->orders": 254,
     "engagement->site_messages": 5,
     "engagement->stores": 50,
     "engagement->users": 16,
@@ -308,21 +308,21 @@
     "integrations->stores": 1,
     "orders->chat": 8,
     "orders->club_accounts": 150,
-    "orders->console": 141,
-    "orders->coupons": 46,
-    "orders->engagement": 282,
+    "orders->console": 109,
+    "orders->coupons": 32,
+    "orders->engagement": 276,
     "orders->integrations": 7,
     "orders->promotions": 4,
-    "orders->site_messages": 99,
-    "orders->stores": 134,
+    "orders->site_messages": 98,
+    "orders->stores": 129,
     "orders->support": 2,
-    "orders->users": 299,
-    "orders->wallet": 576,
+    "orders->users": 297,
+    "orders->wallet": 563,
     "site_messages->audition": 2,
-    "site_messages->club_accounts": 52,
+    "site_messages->club_accounts": 50,
     "site_messages->console": 7,
     "site_messages->engagement": 7,
-    "site_messages->orders": 111,
+    "site_messages->orders": 108,
     "site_messages->stores": 9,
     "site_messages->users": 2,
     "site_messages->wallet": 18,
@@ -349,7 +349,7 @@
     "wallet->console": 12,
     "wallet->engagement": 14,
     "wallet->identifiers": 3,
-    "wallet->orders": 259,
+    "wallet->orders": 238,
     "wallet->site_messages": 9,
     "wallet->stores": 19,
     "wallet->users": 10
@@ -536,10 +536,10 @@
     },
     "console->identifiers": {
       "console/serializers_orders.py": 2,
-      "console/serializers_wallet.py": 2,
       "console/auth.py": 1,
       "console/serializers_growth.py": 1,
-      "console/serializers_engagement.py": 1
+      "console/serializers_engagement.py": 1,
+      "console/views_orders.py": 1
     },
     "console->integrations": {
       "console/kook_dispatch.py": 2,
@@ -547,10 +547,10 @@
     },
     "console->orders": {
       "console/views_orders.py": 213,
-      "console/roi_period.py": 83,
+      "console/roi_period.py": 84,
       "console/deposit_points_clearance.py": 32,
       "console/serializers_orders.py": 31,
-      "console/serializers_wallet.py": 27
+      "console/deposit_clearance.py": 27
     },
     "console->promotions": {
       "console/serializers_catalog.py": 1,
@@ -584,10 +584,10 @@
     },
     "console->wallet": {
       "console/views_wallet.py": 25,
-      "console/views_orders.py": 18,
       "console/deposit_clearance.py": 18,
+      "console/views_orders.py": 17,
       "console/deposit_refund.py": 16,
-      "console/serializers_wallet.py": 14
+      "console/views_people.py": 14
     },
     "coupons->club_accounts": {
       "coupons/claims.py": 2,
@@ -661,8 +661,8 @@
       "engagement/management/commands/run_kook_points.py": 1
     },
     "engagement->orders": {
-      "engagement/confirmation.py": 63,
-      "engagement/license_refund_vip_review.py": 30,
+      "engagement/confirmation.py": 55,
+      "engagement/license_refund_vip_review.py": 29,
       "engagement/transfer_refunded_points_confirmation.py": 23,
       "engagement/license_achievement_review.py": 17,
       "engagement/refunded_points_confirmation.py": 13
@@ -730,18 +730,18 @@
       "orders/reservation_team.py": 6
     },
     "orders->console": {
-      "orders/addon_payment.py": 7,
       "orders/room_completion_review.py": 5,
       "orders/room_objections.py": 5,
-      "orders/points_business_access.py": 5,
-      "orders/addon_handover.py": 5
+      "orders/addon_payment.py": 5,
+      "orders/addon_handover.py": 5,
+      "orders/ordinary_refund_receipt_evidence.py": 4
     },
     "orders->coupons": {
       "orders/purchase_benefits.py": 5,
       "orders/services.py": 4,
-      "orders/negotiation_execution.py": 3,
       "orders/subsidy_prestart_cancel.py": 3,
-      "orders/discount_selection.py": 3
+      "orders/discount_selection.py": 3,
+      "orders/points_coupon_payment.py": 2
     },
     "orders->engagement": {
       "orders/views.py": 16,
@@ -772,18 +772,18 @@
       "orders/discount_recommendation.py": 1
     },
     "orders->site_messages": {
-      "orders/views.py": 13,
+      "orders/views.py": 12,
       "orders/applications.py": 8,
       "orders/aftersale.py": 8,
       "orders/reservation_team.py": 6,
-      "orders/grab_team_flow.py": 6
+      "orders/grab_team_flow.py": 5
     },
     "orders->stores": {
       "orders/precise_discount_funding_release.py": 9,
       "orders/views.py": 9,
+      "orders/points_funding_evidence.py": 7,
       "orders/serializers_orders.py": 7,
-      "orders/points_transfer_followup_addon_version.py": 6,
-      "orders/points_funding_evidence.py": 5
+      "orders/points_transfer_followup_addon_version.py": 6
     },
     "orders->support": {
       "orders/serializers_create.py": 1,
@@ -834,16 +834,16 @@
     "site_messages->orders": {
       "site_messages/order_refund_notice.py": 11,
       "site_messages/order_customer_cancel_notice.py": 10,
-      "site_messages/tasks.py": 7,
       "site_messages/grab_invite.py": 7,
+      "site_messages/tasks.py": 6,
       "site_messages/addon_handover_proposal_notice.py": 6
     },
     "site_messages->stores": {
       "site_messages/views.py": 2,
       "site_messages/delivery.py": 1,
       "site_messages/withdrawal_review.py": 1,
-      "site_messages/low_rating_notice.py": 1,
-      "site_messages/reservation_event.py": 1
+      "site_messages/reservation_event.py": 1,
+      "site_messages/order_completion_notice.py": 1
     },
     "site_messages->users": {
       "site_messages/tasks.py": 1,
@@ -1021,11 +1021,11 @@
       "wallet/wechat_recharge_gateway.py": 1
     },
     "wallet->orders": {
-      "wallet/settlement_display.py": 62,
-      "wallet/reporting.py": 52,
+      "wallet/settlement_display.py": 57,
+      "wallet/reporting.py": 55,
       "wallet/refund_deposit.py": 43,
-      "wallet/views.py": 36,
-      "wallet/serializers.py": 19
+      "wallet/views.py": 31,
+      "wallet/refund_priority.py": 11
     },
     "wallet->site_messages": {
       "wallet/deposit_applications.py": 4,

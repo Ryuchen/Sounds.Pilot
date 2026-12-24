@@ -1,10 +1,9 @@
-import os
-from unittest import skipUnless
 from uuid import uuid4
 
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.tokens import issue_account_tokens
 from console.dictionary_models import BusinessDictionaryItem
 from stores import test_license_account_admission as fixture
@@ -20,8 +19,7 @@ class PayrollLicenseTests(TestCase):
     databases = {'default', 'store_b'}
     setUp = fixture.LicenseAccountAdmissionTests.setUp
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_store_and_platform_configuration_and_existing_wage_access(self):
         with store_context(self.second):
             staff = admin('payroll-license', super_admin=True)

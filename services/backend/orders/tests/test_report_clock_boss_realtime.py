@@ -1,6 +1,5 @@
 """Boss order details update as the real report clock changes."""
 import io
-import tempfile
 import json
 import os
 import shutil
@@ -23,12 +22,11 @@ from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APITransactionTestCase
 
-from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from config.asgi import application
 from engagement.confirmation import refresh_report_clock
 from orders.models import Order
-from orders.tests.factories import make_console_user, make_provider, make_service, make_user, make_wallet
+from orders.tests import test_release_flow as flow
 from wallet.models import ProviderReport
 
 
@@ -44,23 +42,8 @@ def screenshot():
                    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
 class ReportClockBossRealtimeTest(APITransactionTestCase):
     def setUp(self):
-        self.media = tempfile.TemporaryDirectory()
-        self.addCleanup(self.media.cleanup)
-        self.settings_override = override_settings(MEDIA_ROOT=self.media.name)
-        self.settings_override.enable()
-        self.addCleanup(self.settings_override.disable)
-        self.boss = make_user()
-        self.provider = make_provider()
-        self.admin = make_console_user(['report:view', 'report:audit'])
-        self.accounts = {user.pk: get_or_create_account_for_legacy_user(user)
-                         for user in (self.boss, self.provider, self.admin)}
-        self.admin.admin_membership.account = self.accounts[self.admin.pk]
-        self.admin.admin_membership.save(update_fields=['account'])
-        self.provider.escort_profile.account = self.accounts[self.provider.pk]
-        self.provider.escort_profile.save(update_fields=['account'])
+        flow.ReleaseFlowTest.setUp(self)
         self.tokens = {pk: issue_account_tokens(account)[0] for pk, account in self.accounts.items()}
-        self.service = make_service(price=10000, commission_rate=20)
-        make_wallet(self.boss, balance=20000)
 
     def login(self, user):
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + self.tokens[user.pk])
@@ -71,10 +54,12 @@ class ReportClockBossRealtimeTest(APITransactionTestCase):
         return response.data.get('data')
 
     def prepare_order(self):
+        self.ok(flow.ReleaseFlowTest.recharge(self, gift_amount=0))
         self.login(self.boss)
         order = self.ok(self.client.post('/api/orders/create/', {
             'service_id': self.service.pk,
             'provider_id': self.accounts[self.provider.pk].pk,
+            'support_contact_id': self.card.pk,
             'client_request_id': 'boss-clock-realtime',
         }, format='json'))
         self.login(self.provider)
@@ -111,7 +96,7 @@ class ReportClockBossRealtimeTest(APITransactionTestCase):
         token = self.tokens[self.boss.pk]
 
         async def verify():
-            communicator = WebsocketCommunicator(application, f'/ws/orders/?token={token}')
+            communicator = WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')])
             self.assertTrue((await communicator.connect())[0])
             try:
                 for operation, clock_present in ((self.submit, True), (self.reject, False), (self.submit, True)):
@@ -147,7 +132,7 @@ class ReportClockBossRealtimeTest(APITransactionTestCase):
 
         async def verify():
             users = (self.boss, self.provider, self.admin)
-            communicators = [WebsocketCommunicator(application, f'/ws/orders/?token={self.tokens[user.pk]}') for user in users]
+            communicators = [WebsocketCommunicator(application, f'/ws/orders/?token={self.tokens[user.pk]}', headers=[(b'host', b'sl.esports.club')]) for user in users]
             for communicator in communicators:
                 self.assertTrue((await communicator.connect())[0])
             try:
@@ -218,7 +203,7 @@ class ReportClockBossRealtimeTest(APITransactionTestCase):
         token = self.tokens[self.boss.pk]
 
         async def verify():
-            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}')
+            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')])
             self.assertTrue((await socket.connect())[0])
             try:
                 await database_sync_to_async(self.approve_after_window)(report_id)

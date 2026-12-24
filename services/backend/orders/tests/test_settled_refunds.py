@@ -1,13 +1,12 @@
 """Settled refunds recover original successful cashflows, atomically and once."""
-import os
 from datetime import timedelta
-from unittest import skipUnless
 from unittest.mock import patch
 from django.db import transaction
 from django.db.models import Sum
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
 from engagement.confirmation import process_order
@@ -17,12 +16,26 @@ from orders.models import AfterSale, Order, OrderProvider, OrderRefund, RefundRe
 from orders.state_machine import transition, IllegalTransitionError
 from orders.tests.factories import make_console_user, make_order, make_provider, make_service, make_user, make_boss_type
 from wallet.income import release_due_income
-from wallet.models import IncomeHold, ProviderReport, Transaction, get_platform_wallet
+from wallet.models import IncomeHold, ProviderReport, ProviderReportImage, Transaction, get_platform_wallet
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '已结算退款追回依赖正式报单结算链（凭证齐备＋报单时点＋payout 份额＋分账守恒，18-盘点订单售后资金组合），门禁保持关闭；最终联调启用')
+def hold_settled_income(order, providers, hours):
+    from wallet.income import hold_provider_income
+    with transaction.atomic():
+        for user in providers:
+            income = order.transactions.get(wallet__user=user, tx_type='INCOME', remark=f'订单收入：{order.order_no}')
+            hold_provider_income(income, profile=user.escort_profile, hold_hours=hours)
+
+
+def open_timely_case(test, order, submitted):
+    # 历史订单存在售后期内受理、结算后仍未解决的申请。
+    with patch('django.utils.timezone.now', return_value=submitted):
+        test.ok(test.customer.post(f'/api/orders/orders/{order.pk}/aftersale/', {
+            'reason': '核对原服务费用', 'client_request_id': f'refund-case-{order.pk}'}, format='json'))
+
+
+@integration_gates.ordinary_settlement
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',LEGACY_FORCE_AUTH_COMPAT=False,REQUIRE_ORDER_EVIDENCE_IMAGES=False)
 class SettledRefundTest(APITestCase):
     def setUp(self):
@@ -60,29 +73,50 @@ class SettledRefundTest(APITestCase):
         client.credentials(HTTP_AUTHORIZATION='Bearer '+token)
         return client
 
-    def settled(self,*,amount=10000,hold=0,double=False,inviter=None,confirmed=False,perform_settlement=True):
+    def settled(self,*,amount=10000,hold=0,double=False,inviter=None,confirmed=False,perform_settlement=True, timely_case=False, pending_reports=False):
         service = make_service(price=amount,commission_rate=20)
         net, invite = amount*80//100, 0
+        inviter_account = get_or_create_account_for_legacy_user(inviter) if inviter else None
         if inviter:
             invite = amount*5//100
             net -= invite
+            # 旧版订单夹具：下单前先经老板 ClubAccount 绑定推荐人与当时比例，Order.save 才会真实快照 5%。
+            self.boss_account.inviter = inviter_account
+            self.boss_account.inviter_commission_rate = 5
+            self.boss_account.save(update_fields=['inviter', 'inviter_commission_rate'])
         order = make_order(self.boss,service,self.provider,customer_account=self.boss_account,
             provider_account=self.provider_account,status='COMPLETED',payment_status='PAID',amount=amount,
             provider_income=net,shop_income=amount-net-invite,commission_rate=20,
             completed_at=self.now-timedelta(hours=75),settlement_mode='REPORT_APPROVAL',
-            inviter=inviter,inviter_account=get_or_create_account_for_legacy_user(inviter) if inviter else None,
+            inviter=inviter,inviter_account=inviter_account,
             inviter_commission=invite,escort_mode='DOUBLE' if double else 'SINGLE')
+        if inviter:
+            self.assertEqual(order.inviter_commission_rate_snapshot, 5)
         order.income_hold_hours = hold
         order.save(update_fields=['income_hold_hours'])
         providers = (self.provider,self.other) if double else (self.provider,)
         if double:
             for user in providers:
                 OrderProvider.objects.create(order=order,provider=user,provider_account=self.accounts[user.pk],
+                    provider_business_cycle=self.accounts[user.pk].business_cycle,
                     settlement_base=amount//2,provider_income=net//2,commission_rate=20)
+        from orders.service_settlement import legacy_report_next_subject_id
+        from orders.tests.test_release_flow import settlement_time
+        from wallet.settlement_clocks import record, sample
+        submitted = self.now - timedelta(hours=74)
         for user in providers:
-            ProviderReport.objects.create(order=order,provider=user,provider_account=self.accounts[user.pk],
-                amount=amount//len(providers),payout_amount=net//len(providers),status='APPROVED',game_name='隔离追回样例',
-                submitted_at=self.now-timedelta(hours=74) if confirmed else self.now)
+            report = ProviderReport.objects.create(auditor=None if pending_reports else self.admin_user, order=order,provider=user,provider_account=self.accounts[user.pk],
+                amount=amount//len(providers),payout_amount=0 if pending_reports else net//len(providers),
+                status='PENDING' if pending_reports else 'APPROVED',game_name='隔离追回样例',
+                entry_image='test/entry.png', completion_image='test/completion.png',
+                commission_rate=20, submitted_at=submitted, audited_at=None if pending_reports else submitted)
+            ProviderReportImage.objects.create(report=report, image='test/result.png')
+            with transaction.atomic(), settlement_time(submitted):
+                subject = legacy_report_next_subject_id(order, report.pk)
+                clock = sample()
+                record(order, 'SUBMISSION', subject, 'SUBMIT', clock)
+                if not pending_reports:
+                    record(order, 'SUBMISSION', subject, 'REVIEW', clock)
         with transaction.atomic():
             self.boss_wallet.refresh_from_db()
             before = self.boss_wallet.balance
@@ -92,10 +126,19 @@ class SettledRefundTest(APITestCase):
                 balance_before=before,balance_after=self.boss_wallet.balance)
             allocate_order_points(order,self.boss_wallet,before)
         if perform_settlement:
-            process_order(order.pk)
+            with transaction.atomic():
+                if confirmed:
+                    process_order(order.pk)
+                else:
+                    from orders.services import settle_order
+                    settle_order(order)
+                if hold:
+                    hold_settled_income(order, providers, hold)
         order.refresh_from_db()
         if perform_settlement:
             self.assertIsNotNone(order.settled_at)
+        if timely_case:
+            open_timely_case(self, order, submitted)
         return order
 
     def preview(self,order):
@@ -132,7 +175,7 @@ class SettledRefundTest(APITestCase):
         return record
 
     def test_available_income_and_platform_commission_reverse_once(self):
-        order = self.settled()
+        order = self.settled(timely_case=True)
         self.ok(self.refund(order))
         self.assert_reversed(order,2)
         self.provider_wallet.refresh_from_db(); self.platform.refresh_from_db(); self.boss_wallet.refresh_from_db()
@@ -145,7 +188,7 @@ class SettledRefundTest(APITestCase):
         self.assertTrue(any(row['is_reversal'] and row['reversal_of'] for row in response.data['data']['transactions']))
 
     def test_own_hold_is_cancelled_without_touching_foreign_or_withdrawal_frozen(self):
-        order = self.settled(hold=72)
+        order = self.settled(hold=72, timely_case=True)
         foreign = self.settled(amount=5000,hold=72)
         self.provider_wallet.refresh_from_db()
         self.provider_wallet.frozen_amount += 1000
@@ -159,7 +202,9 @@ class SettledRefundTest(APITestCase):
         self.assertIsNone(hold.released_at)
         self.assertIsNone(other_hold.cancelled_at)
         self.assertEqual(self.provider_wallet.frozen_amount,5000)
-        self.assertEqual(release_due_income(now=hold.release_at,limit=1),0)
+        from orders.tests.test_release_flow import settlement_time
+        with settlement_time(hold.release_at):
+            self.assertEqual(release_due_income(limit=1),0)
 
     def test_withdrawn_shortfall_preserves_every_row_and_other_frozen(self):
         order = self.settled()
@@ -274,7 +319,7 @@ class SettledRefundTest(APITestCase):
         self.assertFalse(OrderRefund.objects.filter(order=order).exists())
 
     def test_late_refund_failure_rolls_back_recoveries_and_notifications(self):
-        order = self.settled(hold=72)
+        order = self.settled(hold=72, timely_case=True)
         token = self.preview(order)['plan_token']; before = self.snapshot()
         with patch('orders.services.notify_wallet_update') as wallet_notify,patch('console.views_orders.notify_order_update') as order_notify:
             with patch('engagement.refunds.reverse_refund_benefits',side_effect=RuntimeError('late refund failure')):
@@ -282,6 +327,8 @@ class SettledRefundTest(APITestCase):
                     self.refund(order,token=token)
             wallet_notify.assert_not_called();order_notify.assert_not_called()
         self.assertEqual(before,self.snapshot())
+        self.provider.escort_profile.refresh_from_db()
+        self.assertEqual(self.provider.escort_profile.completed_order_count, 1)
 
     def test_refund_notifications_publish_each_touched_wallet_once_after_commit(self):
         order = self.settled(hold=72)
@@ -299,7 +346,9 @@ class SettledRefundTest(APITestCase):
         self.assertEqual(release_due_income(now=hold.release_at,limit=1),1)
         self.ok(self.refund(order))
         self.assert_reversed(order,2)
-        self.assertEqual(release_due_income(now=hold.release_at,limit=1),0)
+        from orders.tests.test_release_flow import settlement_time
+        with settlement_time(hold.release_at):
+            self.assertEqual(release_due_income(limit=1),0)
         self.provider_wallet.refresh_from_db()
         self.assertEqual((self.provider_wallet.balance,self.provider_wallet.frozen_amount),(0,0))
 

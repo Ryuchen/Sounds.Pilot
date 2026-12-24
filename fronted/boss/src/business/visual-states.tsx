@@ -11,7 +11,7 @@ import {
   Trophy,
   WalletCards,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { Skeleton } from "@pilot/shared/ui"
 
 type EmptyCopy = [string, string]

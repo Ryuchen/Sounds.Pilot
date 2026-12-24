@@ -44,7 +44,7 @@ def _verify_zero_subsidy(order, payment, *, require_opening=True):
     from .grab_single_flow import enabled as single_enabled
     from .segment_financial_capture import subsidy_capture_enabled
     from .models import OrderPlatformSubsidy, OrderSegmentFinancialCoverage
-    from coupons.models import Coupon, UserCoupon
+    from coupons.benefits import used_safety_box
     if ((require_opening and (not production_enabled() or not single_enabled() or not subsidy_capture_enabled()
             or not getattr(settings, 'ORIGINAL_ATTRIBUTION_ENABLED', False)))
             or order.required_provider_count != 1 or order.dispatch_route not in (Order.DispatchRoute.PUBLIC, Order.DispatchRoute.STAFF)
@@ -54,21 +54,12 @@ def _verify_zero_subsidy(order, payment, *, require_opening=True):
     coverage = OrderSegmentFinancialCoverage.objects.select_for_update().filter(attribution__order=order).first()
     root = order.game_commission_snapshot
     frozen = root.get('personal_rules') if isinstance(root, dict) else None
-    coupon_id = (UserCoupon.objects.filter(pk=subsidy.coupon_id_snapshot).values_list('coupon_id', flat=True).first()
-                 if subsidy else None)
-    if coupon_id:
-        Coupon.objects.select_for_update().filter(pk=coupon_id).first()
-    coupon = (UserCoupon.objects.select_for_update().select_related('coupon').filter(
-        pk=subsidy.coupon_id_snapshot, account_id=order.customer_account_id,
-        business_cycle=order.business_cycle, order=order, status='USED').first() if subsidy else None)
+    coupon = subsidy and used_safety_box(order, subsidy.coupon_id_snapshot, lock=True)
     if (not isinstance(frozen, dict) or frozen.get('kind') != 'DELTA_PERSONAL_V1'
             or frozen.get('game') != 'DELTA' or root.get('game') != 'DELTA'
             or root.get('service_scope') != frozen.get('service_scope')
             or root.get('version') != frozen.get('version') or not isinstance(frozen.get('rules'), list)
-            or not subsidy or not coupon or not coupon.used_at or coupon.coupon.scope != 'SAFE_BOX'
-            or coupon.coupon.discount_type != 'RATE' or coupon.coupon.discount_rate != 0
-            or not (coupon.coupon.grant_key or '').startswith(
-                f'vip-safe:{order.customer_account_id}:{order.business_cycle}:')
+            or not coupon
             or not coverage or coverage.source != 'PLATFORM_SUBSIDY' or coverage.status != 'PENDING'
             or coverage.attribution.status != 'PENDING' or coverage.deal_amount != subsidy.basis
             or subsidy.basis <= 0 or subsidy.basis != order.original_amount
@@ -271,13 +262,8 @@ def _committed_pool_result(intent):
 
 
 def _window_enabled(order):
-    from .grab_clock_contract import production_enabled
-    from .grab_single_flow import enabled as single_window_enabled
-    from .grab_team_flow import enabled as team_window_enabled
-
-    return production_enabled() and (
-        (order.required_provider_count == 1 and single_window_enabled())
-        or (order.required_provider_count == 2 and team_window_enabled()))
+    from .grab_clock_contract import grab_window_available, production_enabled
+    return production_enabled() and grab_window_available(order.required_provider_count)
 
 
 def _prepare_opening(order_id):

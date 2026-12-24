@@ -140,6 +140,22 @@ class DigestSemanticsTest(SimpleTestCase):
 class MigratedCallersByteEquivalenceTest(SimpleTestCase):
     """验证已迁移的拆行 json.dumps + sha256/salted_hmac 调用逐字节等价。"""
 
+    def test_reservation_release_and_allocation_match_original_receipts(self):
+        from orders.points_funding_evidence import legacy_allocation_digest
+        from orders.reservation_cancel_funding import _digest
+        from stores.platform_points_funding import allocation_digest
+        from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
+
+        facts = {'order_id': 12, 'allocations': [{'receipt': '凭证', 'amount': 105}]}
+        raw = json.dumps([3, 'pilot', facts], sort_keys=True, ensure_ascii=True, separators=(',', ':'))
+        self.assertEqual(_digest(3, 'pilot', facts), hashlib.sha256(raw.encode()).hexdigest())
+        for unit, suffix in ((LEGACY_COIN_UNITS, []), (COIN_HUNDREDTHS, [COIN_HUNDREDTHS])):
+            original = json.dumps(['77', 12, 105, *suffix], separators=(',', ':'))
+            expected = hashlib.sha256(original.encode()).hexdigest()
+            self.assertEqual(allocation_digest(77, 12, 105, unit), expected)
+            if not suffix:
+                self.assertEqual(legacy_allocation_digest(SimpleNamespace(claim_id=77), 12, 105), expected)
+
     def test_site_messages_notices_match_legacy_ascii_digest(self):
         from site_messages.aftersale_closure_notice import _fingerprint as closure_fp
         from site_messages.aftersale_open_notice import _fingerprint as open_fp

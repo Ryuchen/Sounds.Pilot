@@ -1,5 +1,7 @@
 from django.db import models
 
+from .fund_ledger import FundingReleaseSource
+
 
 class ReservationPointsCancelFundingEvidence(models.Model):
     """Frozen pre-cancellation allocation and participation facts."""
@@ -12,7 +14,7 @@ class ReservationPointsCancelFundingEvidence(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class ReservationPointsCancelFundingRelease(models.Model):
+class ReservationPointsCancelFundingRelease(FundingReleaseSource):
     """Each original allocation is returned to its own receipt in full."""
 
     evidence = models.ForeignKey(ReservationPointsCancelFundingEvidence, on_delete=models.PROTECT,

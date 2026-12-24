@@ -1,12 +1,11 @@
 """A two-person service exposes its actual evidence handoff to all three roles."""
-import os
-from unittest import skipUnless
 from django.test import override_settings
 from rest_framework.test import APITransactionTestCase
 from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from config.asgi import application
@@ -60,15 +59,31 @@ class TeamProgressWorkflowTest(APITransactionTestCase):
                 self.assertEqual(order.status_logs.count(), logs_before)
                 self.assertFalse(Transaction.objects.filter(order=order, tx_type__in=('INCOME', 'SHOP_INCOME')).exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
+    @override_settings(GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_TEAM_WINDOW_ENABLED=True,
+                       GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
+                       REFUND_DEPOSIT_DEFICIT_ENFORCE_ENABLED=True)
     def test_staff_dispatch_handoff_and_reports_use_the_same_progress(self):
+        from console.grab_config import save_grab_window
+        from console.capacity_config import save_capacity
+        from orders.grab_team_flow import resolve
+        from wallet.models import SystemConfig
+        from django.utils import timezone
+        import asyncio
+        save_grab_window(2, 0, lambda *args: None)
+        save_capacity(3, 0, lambda *args: None)
+        for tier in ('BLACK', 'GOLD', 'SILVER', 'BRONZE', 'NONE'):
+            SystemConfig.objects.update_or_create(key='provider_pass_delay_seconds_' + tier, defaults={'value': '0'})
         second = make_provider(display_name='客服指派队友', deposit_paid=40000, wechat_avatar_legacy_exempt=True)
         self.accounts[second.pk] = get_or_create_account_for_legacy_user(second)
+        for user in (self.provider, second):
+            account = self.accounts[user.pk]
+            account.is_openid_bound, account.openid = True, f'progress-wechat-{account.pk}'
+            account.save(update_fields=['is_openid_bound', 'openid'])
         second.escort_profile.account = self.accounts[second.pk]
         second.escort_profile.save(update_fields=['account'])
-        self.service.billing_provider_count = 2
-        self.service.save(update_fields=['billing_provider_count'])
+        self.service.billing_provider_count = self.service.fulfillment_provider_count = 2
+        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count'])
         self.ok(self.recharge())
         self.login(self.boss)
         order = self.ok(self.client.post('/api/orders/create/', {
@@ -77,16 +92,27 @@ class TeamProgressWorkflowTest(APITransactionTestCase):
         }, format='json'))
         order_id = order['id']
         self.login(self.admin)
+        denied = self.client.post(f'/api/admin/orders/{order_id}/assign/', {
+            'provider_ids': [self.accounts[self.provider.pk].pk, self.accounts[second.pk].pk],
+        }, format='json')
+        self.assertEqual(denied.status_code, 409, denied.data)
+        self.login(self.provider)
+        team = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab-team/', {
+            'partner_id': self.accounts[second.pk].pk, 'client_request_id': 'progress-invite',
+        }, format='json'))
+        self.login(second)
+        self.ok(self.client.post(f"/api/orders/grab-team/invitations/{team['team_id']}/confirm/",
+            {'client_request_id': 'progress-accept'}, format='json'))
+        from orders.models import OrderGrabRound
+        deadline = OrderGrabRound.objects.get(pool__order_id=order_id).deadline
         tokens = [issue_account_tokens(self.accounts[user.pk])[0] for user in (self.provider, second, self.boss)]
         async def assign_and_receive():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}') for token in tokens]
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')]) for token in tokens]
             try:
                 for socket in sockets:
                     self.assertTrue((await socket.connect())[0])
-                response = await database_sync_to_async(self.client.post)(f'/api/admin/orders/{order_id}/assign/', {
-                    'provider_ids': [self.accounts[self.provider.pk].pk, self.accounts[second.pk].pk],
-                }, format='json')
-                self.ok(response)
+                await asyncio.sleep(max(0, (deadline - timezone.now()).total_seconds()) + 0.05)
+                self.assertEqual(await database_sync_to_async(resolve)(order_id), 'ASSIGNED')
                 for index, socket in enumerate(sockets):
                     for _ in range(5):
                         event = await socket.receive_json_from(timeout=2)
@@ -147,16 +173,15 @@ class TeamProgressWorkflowTest(APITransactionTestCase):
         self.assertIsNone(Order.objects.get(pk=order_id).settled_at)
         self.assertFalse(Transaction.objects.filter(order_id=order_id, tx_type='INCOME').exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_actual_two_person_entry_and_completion_are_visible_to_each_role(self):
         second = make_provider(display_name='第二陪玩', deposit_paid=40000, wechat_avatar_legacy_exempt=True)
         self.accounts[second.pk] = get_or_create_account_for_legacy_user(second)
         profile = second.escort_profile
         profile.account = self.accounts[second.pk]
         profile.save(update_fields=['account'])
-        self.service.billing_provider_count = 2
-        self.service.save(update_fields=['billing_provider_count'])
+        self.service.billing_provider_count = self.service.fulfillment_provider_count = 2
+        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count'])
         self.ok(self.recharge())
         self.login(self.boss)
         order_data = self.ok(self.client.post('/api/orders/create/', {
@@ -177,14 +202,18 @@ class TeamProgressWorkflowTest(APITransactionTestCase):
             self.assertEqual(progress['total_count'], 2)
             self.assertEqual([member['id'] for member in progress['members']], expected_ids)
             self.assertEqual([member['submitted'] for member in progress['members']], flags)
-            self.assertTrue(all(set(member) == {'id', 'nickname', 'submitted'} for member in progress['members']))
+            fields = {'id', 'nickname', 'submitted'}
+            if user != self.admin:
+                fields.update(('display_name', 'avatar_url'))
+            for member in progress['members']:
+                self.assertEqual(set(member), fields)
             return data
 
         check(self.boss, 'ENTRY', [False, False])
         self.login(self.provider)
         tokens = [issue_account_tokens(self.accounts[user.pk])[0] for user in (self.boss, second)]
         async def start_and_receive():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}') for token in tokens]
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')]) for token in tokens]
             try:
                 for socket in sockets:
                     self.assertTrue((await socket.connect())[0])

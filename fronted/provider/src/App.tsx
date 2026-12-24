@@ -21,7 +21,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import LoginPage from "./pages/Login"
 import { RegisterPage, AuditionPage } from "./pages/Auth"
 import {
@@ -40,6 +40,7 @@ import {
 } from "./pages/Account"
 import { MessagesPage, SupportPage, SupportChatPage } from "./pages/Messaging"
 import { PointsPage } from "./pages/Points"
+import { FeedDraftsPage } from "./pages/FeedDrafts"
 import { useOrderAlerts } from "./lib/alerts"
 import { client } from "./lib/provider"
 import { AuditionsPage } from "./pages/Auditions"
@@ -111,7 +112,7 @@ function Workspace() {
         ? "/wallet"
         : ["/support", "/support-chat"].includes(location.pathname)
           ? "/messages"
-          : ["/profile", "/skills", "/evaluations", "/points", "/auditions", "/pass"].includes(
+          : ["/profile", "/skills", "/evaluations", "/points", "/auditions", "/pass", "/feed-drafts"].includes(
                 location.pathname
               )
             ? "/mine"
@@ -202,6 +203,7 @@ export default function App() {
           <Route path="/skills" element={<SkillsPage />} />
           <Route path="/evaluations" element={<EvaluationsPage />} />
           <Route path="/points" element={<PointsPage />} />
+          <Route path="/feed-drafts" element={<FeedDraftsPage />} />
           <Route path="/messages" element={<MessagesPage />} />
           <Route path="/support" element={<SupportPage />} />
           <Route path="/support-chat" element={<SupportChatPage />} />

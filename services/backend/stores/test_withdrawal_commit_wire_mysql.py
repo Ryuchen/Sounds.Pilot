@@ -1,4 +1,5 @@
 """One-shot MySQL reply loss on explicitly registered test connections."""
+import os
 from select import select
 import socket
 from socketserver import BaseRequestHandler, ThreadingTCPServer
@@ -110,10 +111,26 @@ class WithdrawalCommitWireMySQLTest(TransactionTestCase):
     path = '/api/wallet/withdraw/'
 
     def setUp(self):
+        docker_regression = os.environ.get('PILOT_DOCKER_MYSQL_TESTS') == '1'
+        if docker_regression:
+            configured = settings._wrapped
+            module = getattr(configured, 'SETTINGS_MODULE', None)
+            while module is None and (configured := getattr(configured, 'default_settings', None)) is not None:
+                module = getattr(configured, 'SETTINGS_MODULE', None)
+            docker_regression = module == 'config.multitenant_mysql_test_settings'
+        docker_names = {'default': 'test_pilot_test_docker_regression_control',
+                        'store_a': 'test_pilot_test_stores_a_20261104',
+                        'store_b': 'test_pilot_test_stores_b_20261104'}
         for alias in self.databases:
             connection = connections[alias]
             require_disposable_mysql(connection)
-            self.assertEqual(connection.settings_dict['HOST'], '127.0.0.1')
+            if docker_regression:
+                self.assertEqual(connection.settings_dict['HOST'], 'db')
+                self.assertEqual(str(connection.settings_dict['PORT']), '3306')
+                self.assertEqual(connection.settings_dict['USER'], 'pilot_test_docker')
+                self.assertEqual(connection.settings_dict['NAME'], docker_names[alias])
+            else:
+                self.assertEqual(connection.settings_dict['HOST'], '127.0.0.1')
             self.assertFalse(connection.settings_dict['ATOMIC_REQUESTS'])
             with connection.cursor() as cursor:
                 cursor.execute('SELECT DATABASE()')
@@ -183,6 +200,7 @@ class WithdrawalCommitWireMySQLTest(TransactionTestCase):
         connection = connections[alias]
         require_disposable_mysql(connection)
         self.assertTrue(connection.get_autocommit())
+        host = connection.settings_dict['HOST']
         port = connection.settings_dict['PORT']
         options = connection.settings_dict['OPTIONS']
         original_commit = connection._commit
@@ -192,7 +210,7 @@ class WithdrawalCommitWireMySQLTest(TransactionTestCase):
         verb = 'UPDATE' if write_model in (IdempotencyKey, *cursor_writes) else 'INSERT INTO'
         with ThreadingTCPServer(('127.0.0.1', 0), _CommitRelay) as relay:
             relay.daemon_threads = True
-            relay.upstream = ('127.0.0.1', int(port))
+            relay.upstream = (host, int(port))
             relay.target_peer = relay.armed_peer = relay.failure = None
             relay.after_commit = after_commit
             relay.encrypted = encrypted
@@ -200,6 +218,7 @@ class WithdrawalCommitWireMySQLTest(TransactionTestCase):
             thread = Thread(target=relay.serve_forever, kwargs={'poll_interval': .02}, daemon=True)
             thread.start()
             connection.close()
+            connection.settings_dict['HOST'] = '127.0.0.1'
             connection.settings_dict['PORT'] = str(relay.server_address[1])
             connection.settings_dict['OPTIONS'] = {**options, 'ssl_disabled': not encrypted}
 
@@ -234,6 +253,7 @@ class WithdrawalCommitWireMySQLTest(TransactionTestCase):
                 try:
                     connection.close()
                 finally:
+                    connection.settings_dict['HOST'] = host
                     connection.settings_dict['PORT'] = port
                     connection.settings_dict['OPTIONS'] = options
                     relay.shutdown()

@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from common.canonical_json import digest
 from .models import Order, OrderPlatformSubsidy, OrderPlatformSubsidyShare
-from .refunds import RefundError
+from .refunds import RefundError, reverse_order_entry_locked
 
 LEGACY_AGREEMENT_BLOCK = 'SUBSIDY_NEGOTIATION_AGREEMENT_REQUIRED'
 LEGACY_AGREEMENT_MESSAGE = '安全箱协商尚未接通当事人确认及新结算规则，请先由客服核对'
@@ -137,13 +137,13 @@ def preview(order, allocation, *, lock=False, with_recovery=False):
 def apply(order_id, allocation, *, reason, request_id, plan_token, operator, operator_account):
     """Commit an agreed termination; unpaid shares remain retryable."""
     from .financial_lock import lock_order_money
-    from .models import OrderRefund, RefundRecoveryLine
+    from .models import OrderRefund
     from .refunds import authorized_refund, recover_settlement, request_fingerprint
     from .state_machine import transition
-    from .subsidies import settle_terminated_subsidy
+    from .subsidies import schedule_safety_box_replenishment
     from .services import push_message_safe, refresh_escort_status
     from .notifier import notify_order_update
-    from wallet.models import Transaction, get_platform_wallet
+    from wallet.models import get_platform_wallet
     from wallet.notifier import notify_wallet_update
 
     if not authorized_refund(operator_account):
@@ -202,15 +202,8 @@ def apply(order_id, allocation, *, reason, request_id, plan_token, operator, ope
                 taken = recovery.get(share.income_transaction_id, 0)
                 if not taken:
                     continue
-                before = platform.balance
-                platform.balance += taken
-                platform.save(update_fields=['balance'])
-                reversal = Transaction.objects.create(wallet=platform, order=locked, tx_type='SUBSIDY_EXPENSE',
-                    amount=taken, balance_before=before, balance_after=platform.balance,
-                    reversal_of=share.expense_transaction, operator=operator, operator_account=operator_account,
-                    remark=f'安全箱协商终止补贴退回：{locked.order_no}')
-                RefundRecoveryLine.objects.create(refund=refund, original_transaction=share.expense_transaction,
-                    reversal_transaction=reversal, wallet=platform, source='SUBSIDY', amount=taken)
+                reverse_order_entry_locked(locked, share.expense_transaction, platform, taken,
+                    refund=refund, source='SUBSIDY', remark=f'安全箱协商终止补贴退回：{locked.order_no}')
             transaction.on_commit(lambda: notify_wallet_update(platform))
         refund.save(update_fields=['recovered_amount', 'plan_fingerprint'])
         for share in shares.values():
@@ -224,8 +217,9 @@ def apply(order_id, allocation, *, reason, request_id, plan_token, operator, ope
     order = transition(order.pk, Order.Status.CANCELLED, operator=operator, operator_account=operator_account,
         action='REFUND', reason=reason, side_effect=effect, allow_settled_refund=True,
         update_fields=['payment_status', 'refunded_at', 'cancel_reason'])
-    settle_terminated_subsidy(order.pk)
     order.refresh_from_db()
+    if order.settled_at:
+        schedule_safety_box_replenishment(order)
     refresh_escort_status(provider_ids=list(order.providers.values_list('provider_id', flat=True)),
         account_ids=list(order.providers.values_list('provider_account_id', flat=True)), exclude_order_ids=[order.pk])
     from .aftersale import append_history, notify_aftersale_reports

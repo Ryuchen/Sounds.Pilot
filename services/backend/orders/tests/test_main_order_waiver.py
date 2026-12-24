@@ -352,7 +352,8 @@ class MainOrderWaiverTest(WaiverFixture, APITestCase):
             same_key = {**ordinary, 'client_request_id': body['client_request_id']}
             self.assert_refund_conflict(self.client.post(order_path, same_key, format='json'))
             response = self.client.post(order_path, ordinary, format='json')
-            self.assertEqual(response.data['code'], 400, response.data)
+            self.assertEqual((response.status_code, response.data['code'], response.data['errorCode'], response.data['msg']),
+                             (200, 200, 'REFUND_NOT_ALLOWED', '订单当前没有可退余额'))
             self.assertEqual(self.client.post(case_path + 'resolve/', resolution, format='json').status_code, 400)
             self.assert_single_posted_waiver(order, body, pending, posted)
 
@@ -426,10 +427,12 @@ class MainOrderWaiverTest(WaiverFixture, APITestCase):
         role = self.admin.admin_membership.roles.get()
         role.permissions += ['order:platform_fee_view']
         role.save(update_fields=['permissions'])
-        snapshot = {'lines': [], 'totals': {'total_fen': 1200}}
+        snapshot = {'month': paid_at.strftime('%Y-%m'), 'can_confirm': True,
+                    'lines': [{'account': self.escort.pk, 'total_fen': 1200}], 'totals': {'total_fen': 1200}}
+        snapshot['fingerprint'] = fingerprint(snapshot)
         with flow.settlement_time(refund_at - timedelta(minutes=2)):
             payroll = PayrollRun.objects.create(month=paid_at.date().replace(day=1),
-                confirmed_by=self.accounts[self.admin.pk], snapshot=snapshot, fingerprint=fingerprint(snapshot))
+                confirmed_by=self.accounts[self.admin.pk], snapshot=snapshot, fingerprint=snapshot['fingerprint'])
         body = self.payload(order, refund_amount=10000, coin_units_per_coin=100)
         with flow.settlement_time(refund_at):
             posted = self.ok(self.client.post(self.route, body, format='json'))
@@ -465,7 +468,7 @@ class MainOrderWaiverTest(WaiverFixture, APITestCase):
         self.assertEqual(self.operating_roi(*refund_month), later)
         self.assertEqual(prior['salary_cost_fen'], 1200)
         payroll.refresh_from_db()
-        self.assertEqual((payroll.snapshot, payroll.fingerprint), (snapshot, fingerprint(snapshot)))
+        self.assertEqual((payroll.snapshot, payroll.fingerprint), (snapshot, snapshot['fingerprint']))
         self.assertEqual((order.refund_records.count(), order.transactions.count()), (1, 5))
         self.assertEqual(order.platform_service_fees.count(), 1)
 
@@ -501,8 +504,11 @@ class MainOrderWaiverTest(WaiverFixture, APITestCase):
         self.assertEqual((order_row['status'], order_row['fully_waived']), ('COMPLETED', False))
         listed = self.ok(self.client.get('/api/orders/orders/'))
         self.assertFalse(next(row for row in listed if row['id'] == order.pk)['fully_waived'])
+        # 免单凭证失效须复核，但已退清的普通单不恢复完成单数。
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, Order.PaymentStatus.REFUNDED)
         self.login(self.provider)
-        self.assertEqual(self.ok(self.client.get('/api/users/provider-stats/'))['total_completed'], 1)
+        self.assertEqual(self.ok(self.client.get('/api/users/provider-stats/'))['total_completed'], 0)
         self.assertEqual((order.refund_records.count(), order.transactions.count()), (1, 5))
         self.assertEqual(refund.customer_transaction.amount, 1000)
 

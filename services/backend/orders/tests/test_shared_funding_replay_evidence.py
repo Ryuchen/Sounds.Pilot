@@ -2,7 +2,7 @@ from contextlib import nullcontext
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import TestCase, override_settings
 
 from orders.models import Order, OrderOriginalShareTransfer, OrderPointsFundingAllocation
 from orders.tests import test_points_checkout_integration as fixtures
@@ -12,7 +12,7 @@ from stores.platform_points_funding import _addon_funding_scope
 
 
 @override_settings(SERVICE_POINTS_MYSQL_ENABLED=True)
-class PlatformTransferFundingScopeTests(SimpleTestCase):
+class PlatformTransferFundingScopeTests(TestCase):
     def test_order_lock_precedes_classifying_transfer_for_read_and_write(self):
         order = Order(pk=31)
         for receipt_id, request_key, pending in ((None, None, None), (45, None, None), (45, 'points:original', 13)):
@@ -43,7 +43,8 @@ class PlatformTransferFundingScopeTests(SimpleTestCase):
                     return pending
 
                 replay.side_effect = replay_after_lock
-                with _addon_funding_scope(order.pk, receipt_id, request_key=request_key):
+                # 加锁后还会核对是否存在百分位加购的补资凭证。
+                with self.assertNumQueries(1), _addon_funding_scope(order.pk, receipt_id, request_key=request_key):
                     transferred.assert_called_once_with(order.pk, phase='settlement', extra_receipt_id=receipt_id,
                                                         pending_payment_id=pending, allocation_request_key=request_key)
                 lock.return_value.filter.assert_called_once_with(pk=order.pk)

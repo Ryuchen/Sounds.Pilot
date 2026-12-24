@@ -89,6 +89,7 @@ class DefaultPrincipalMultistoreTest(TestCase):
                     PointFundingLot.objects.create(account=boss, kind=kind, remaining=amount,
                                                    source_key=f'default-principal-{kind}')
                 client = APIClient(HTTP_HOST=host, HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(boss)[0])
+                ClubOperationConfig.objects.get_or_create(pk=1)
                 service = make_service(price=1500)
                 payload = {'service_id': service.pk, 'provider_id': player.pk, 'client_request_id': 'principal-only'}
                 quote = client.post('/api/orders/quote/', payload, format='json')
@@ -100,7 +101,6 @@ class DefaultPrincipalMultistoreTest(TestCase):
                 from console.reservation_deadlines import save_deadlines
                 save_grab_window(1, 0, lambda *_: None)
                 save_deadlines(30, 60, 0, lambda *_: None)
-                ClubOperationConfig.objects.get_or_create(pk=1)
                 staff_user = make_console_user(['order:view', 'order:dispatch'])
                 staff = get_or_create_account_for_legacy_user(staff_user)
                 staff_user.admin_membership.account = staff

@@ -1,4 +1,3 @@
-import { coinText } from "@pilot/shared"
 type Dict = Record<
   string,
   {
@@ -38,12 +37,6 @@ export const WITHDRAW_STATUS: Dict = {
   REJECTED: { label: "已驳回", type: "danger" },
 }
 
-export const AUDITION_SIGNUP_STATUS: Dict = {
-  PENDING: { label: "待审核", type: "warning" },
-  APPROVED: { label: "已通过", type: "success" },
-  REJECTED: { label: "已驳回", type: "danger" },
-}
-
 export const PAYEE_METHOD: Dict = {
   WECHAT: { label: "微信", type: "success" },
   ALIPAY: { label: "支付宝", type: "primary" },
@@ -62,7 +55,7 @@ export const TX_TYPE: Dict = {
   PENALTY: { label: "罚款", type: "danger" },
   DEPOSIT: { label: "押金", type: "info" },
   DEPOSIT_INCOME: { label: "押金收退", type: "info" },
-  SHOP_INCOME: { label: "平台收入", type: "success" },
+  SHOP_INCOME: { label: "门店收入", type: "success" },
   REFUND: { label: "订单退款", type: "warning" },
   PASS_PURCHASE: { label: "通行证购买", type: "warning" },
   PASS_INCOME: { label: "通行证收入", type: "success" },
@@ -70,6 +63,24 @@ export const TX_TYPE: Dict = {
   WITHDRAW_TAIL: { label: "提现尾额退回", type: "info" },
   ADJUST: { label: "后台调账", type: "primary" },
   SUBSIDY_EXPENSE: { label: "平台补贴支出", type: "warning" },
+}
+
+const TX_TYPE_LOCAL_LABEL_KEYS = new Set<string>([
+  "SHOP_INCOME",
+  "DEPOSIT_INCOME",
+])
+
+export function transactionTypeLabel(
+  txType: unknown,
+  backendDisplay?: unknown,
+): string {
+  const key = typeof txType === "string" ? txType : ""
+  if (TX_TYPE_LOCAL_LABEL_KEYS.has(key)) {
+    const localLabel = TX_TYPE[key]?.label
+    if (localLabel) return localLabel
+  }
+  if (typeof backendDisplay === "string" && backendDisplay) return backendDisplay
+  return key || "—"
 }
 
 export const DISPOSE_TYPE: Dict = {
@@ -109,11 +120,6 @@ export const PROMOTION_SCOPE: Dict = {
   ITEMS: { label: "指定商品", type: "success" },
 }
 
-export const ACHIEVEMENT_METRIC: Dict = {
-  orders: { label: "完成订单数", type: "primary" },
-  amount: { label: coinText("累计消费（浪花）"), type: "warning" },
-}
-
 export const LINK_TYPE: Dict = {
   NONE: { label: "无跳转", type: "info" },
   PRODUCT: { label: "商品详情", type: "primary" },
@@ -122,9 +128,4 @@ export const LINK_TYPE: Dict = {
   CONTENT: { label: "活动与权益", type: "success" },
   PAGE: { label: "业务入口", type: "primary" },
   URL: { label: "外部链接", type: "warning" },
-}
-
-export function dictLabel(dict: Dict, key?: string): string {
-  if (!key) return "-"
-  return dict[key]?.label || key
 }

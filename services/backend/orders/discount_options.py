@@ -7,7 +7,7 @@ Amounts are in wallet units, where ten units equal one integer store coin.
 """
 from dataclasses import dataclass
 
-COIN_UNIT = 10
+from wallet.money import LEGACY_COIN_UNITS as COIN_UNIT
 
 
 class DiscountOptionError(ValueError):

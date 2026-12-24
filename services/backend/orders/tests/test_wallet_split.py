@@ -4,7 +4,8 @@ from datetime import timedelta
 from unittest import skipUnless
 from unittest.mock import patch
 
-from django.db import transaction
+from django.db import connections, transaction
+from django.test.utils import CaptureQueriesContext
 from django.test import override_settings
 from rest_framework.test import APITransactionTestCase
 
@@ -133,7 +134,7 @@ class WalletSplitTests(APITransactionTestCase):
             self.assertEqual(order.platform_service_fees.get().fee_coin_hundredths, 1000)
             report = read(self.store, order_id=pk)
             self.assertEqual(report['frozen']['differences'], [])
-            self.assertEqual(report['checkout_split']['referral'], dict(previous=9000, current=900, delta=-8100))
+            self.assertEqual(report['checkout_split']['referral'], dict(previous=1700, current=900, delta=-800))
 
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'order:refund']
@@ -260,10 +261,30 @@ class WalletSplitTests(APITransactionTestCase):
                     self.ok(self.client.post(base + 'refund/', payload, format='json'))
                     record = order.refund_records.get(approved_recovery=approval)
                     self.assertEqual(record.recovery_lines.get().amount, (due - coins) // 10)
-        result = read(self.store, order_id=order.pk)
+        with CaptureQueriesContext(connections[self.store.database_alias]) as queries:
+            result = read(self.store, order_id=order.pk)
+        # 前后两轮独立取证，各轮原付款、退单和冲正分别只查一次。
+        for table in ('engagement_orderpointallocation', 'engagement_defaultpaymentsource',
+                      'orders_aftersaleincomeadjustment', 'orders_orderprovider', 'orders_orderrefund',
+                      'orders_refundrecoveryline'):
+            self.assertEqual(sum(f' FROM "{table}"' in row['sql'] for row in queries), 2, table)
+        self.assertFalse(any(' FROM "orders_orderpointsrefund"' in row['sql'] for row in queries))
+        wallet_reads = [row['sql'] for row in queries if ' FROM "wallet_transaction"' in row['sql']]
+        # 普通明细的 SELECT 列也含 reversal_of_id，冲正取证查询以 first_reversal 子查询别名标明。
+        reversal_reads = [sql for sql in wallet_reads if 'first_reversal' in sql]
+        self.assertEqual(len(reversal_reads), 2)
+        for sql in reversal_reads:
+            # UNION ALL 两侧各带一个按时间升序、只取首笔冲正的关联子查询。
+            self.assertEqual(sql.count('first_reversal'), 2)
+            self.assertEqual(sql.count('UNION ALL'), 1)
+            self.assertEqual(sql.count('LIMIT 1'), 2)
+            self.assertIn('reversal_of_id', sql)
+            self.assertRegex(sql, r'reversal_of_id.*created_at.*ASC.*LIMIT 1.*reversal_of_id.*created_at.*ASC.*LIMIT 1')
         self.assertEqual(result['ledger']['differences'], [])
         self.assertEqual(result['frozen']['differences'], [])
         self.assertEqual(result['frozen']['candidate']['liability'], {str(order.provider_account_id): 85850})
+        self.assertEqual(result['fees'][0]['retained'], 0)
+        self.assertEqual(len(result['fees'][0]['reversals']), 2)
 
     @override_settings(ORDER_PAYMENT_POLICIES={'shenglang': asdict(replace(RULE, refund_compensation_bps=1000))})
     def test_unrepresentable_amount_and_unavailable_shop_block_before_collection(self):

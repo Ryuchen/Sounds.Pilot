@@ -1,6 +1,4 @@
-import os
 from datetime import timedelta, timezone as fixed_timezone
-from unittest import skipUnless
 from unittest.mock import patch
 
 from django.conf import settings
@@ -11,6 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.tests.factories import make_console_user, make_provider
@@ -226,8 +225,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
                     self.assertEqual(list(traces.values_list('amount', 'balance_before', 'balance_after')),
                                      [(tax, platform_before, platform_before + tax)] if tax else [])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_store_initial_and_platform_final_do_not_pay_until_recorded(self):
         pk = self.apply(); self.initial(pk)
         with store_context(self.second):
@@ -496,8 +494,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
         self.assertEqual(restored.status_code, 200, restored.data)
         self.assertEqual(restored.data['data']['results'][0]['id'], pk)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_paid_event_audit_recovery_preserves_actor_and_never_repays(self):
         from stores.models import PlatformAuditEvent, PlatformWithdrawalAuditReceipt
         pk = self.apply(); self.initial(pk)
@@ -741,8 +738,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
         with store_context(self.second):
             self.assertEqual(get_wallet(account=self.account).frozen_amount, 20000)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @override_settings(WITHDRAWAL_NOTICE_RECOVERY_ENABLED=True)
     def test_review_and_payment_notices_follow_real_transitions_without_duplicates(self):
         pk = self.apply(); self.initial(pk)
@@ -762,8 +758,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
             self.assertFalse(Message.objects.filter(title='提现已登记打款').exists())
         self.assertEqual(self.p.get('/api/messages/').data['data']['total'], 5)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_message_failure_does_not_change_committed_payment_outcome(self):
         pk = self.apply(); self.initial(pk)
         self.action(pk, 'approve', client_request_id='notice-failure-approve')
@@ -814,8 +809,7 @@ class PlatformWithdrawalWorkflowTest(TestCase):
             row = WithdrawRequest.objects.get(pk=pk); wallet = get_wallet(account=self.account)
             self.assertEqual((row.status, wallet.frozen_amount, row.transaction.status), ('PENDING', 20000, 'PENDING'))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_reused_batch_reference_requires_explicit_acknowledgement(self):
         for suffix in ('one', 'two'):
             pk = self.apply('request-' + suffix); self.initial(pk)
@@ -835,6 +829,8 @@ class PlatformWithdrawalWorkflowTest(TestCase):
                    PLATFORM_IDENTITY_ENABLED=True, WITHDRAWAL_NOTICE_RECOVERY_ENABLED=True)
 class PlatformWithdrawalCommitRecoveryTest(TransactionTestCase):
     databases = {'default', 'store_b'}
+    if settings.ISOLATED_CONTROL_PLANE and 'store_a' in settings.DATABASES:
+        databases.add('store_a')
     apply = PlatformWithdrawalWorkflowTest.apply
     initial = PlatformWithdrawalWorkflowTest.initial
     action = PlatformWithdrawalWorkflowTest.action

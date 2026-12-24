@@ -2,7 +2,6 @@
 from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
-import os
 from unittest import skipUnless
 from unittest.mock import patch
 
@@ -199,13 +198,16 @@ class SubsidyAgreementRaceTest(SubsidyAgreementFixture, TransactionTestCase):
         proposal = self.propose()
         decide(self.case.pk, actor=self.customer, proposal_id=proposal.pk, accepted=True)
         decide(self.case.pk, actor=self.accounts[1], proposal_id=proposal.pk, accepted=True)
+        from stores.context import resolve_store, store_context
+        store = resolve_store()
         gate = Barrier(2)
         def run():
             close_old_connections()
             try:
                 gate.wait(timeout=10)
-                return execute(self.case.pk, proposal.pk, operator=account, legacy_operator=operator,
-                               request_id='subsidy-race-execution').pk
+                with store_context(store):
+                    return execute(self.case.pk, proposal.pk, operator=account, legacy_operator=operator,
+                                   request_id='subsidy-race-execution').pk
             finally:
                 close_old_connections()
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -267,8 +269,6 @@ class SubsidyAgreementApiTest(APITestCase):
     client_for = staticmethod(_flow.client_for)
     ok = _flow.ok
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '资金来源多店结算开放/付款来源快照/抢单窗口/补贴三方结算/VIP折扣重定价/店币消息属正式契约深水区（18-盘点 资金来源/结算/补贴/VIP待联调）；最终联调启用')
     def test_three_roles_confirm_execute_report_and_delayed_settlement(self):
         from coupons.benefits import grant_periodic
         from coupons.models import UserCoupon
@@ -280,21 +280,23 @@ class SubsidyAgreementApiTest(APITestCase):
         from wallet.services import get_wallet
         service = make_service(name='安全箱协商', price=10000, benefit_kind='SAFEBOX_33', platform='PC', commission_rate=20)
         tier = make_boss_type(name='安全箱协商会员', discount_rate=90)
-        VipTier.objects.create(boss_type=tier, level=6, recharge_threshold=0, safe_box_service_ids=[service.pk])
+        VipTier.objects.create(boss_type=tier, level=6, recharge_threshold=0, season_discount=0, safe_box_service_ids=[service.pk])
         self.account.boss_type = tier; self.account.save(update_fields=['boss_type']); grant_periodic(self.account)
         voucher = UserCoupon.objects.get(account=self.account, coupon__scope='SAFE_BOX')
         staff = make_console_user(['order:view','order:dispatch','support:edit','order:refund','report:view','report:audit'])
         staff_account = get_or_create_account_for_legacy_user(staff)
         staff.admin_membership.account = staff_account; staff.admin_membership.save(update_fields=['account'])
-        player = make_provider(deposit_mode='CASH', deposit_paid=40000)
+        player = make_provider(deposit_mode='CASH', deposit_paid=40000, wechat_avatar_verified_at=timezone.now())
         player_account = get_or_create_account_for_legacy_user(player)
+        player_account.openid, player_account.is_openid_bound = 'subsidy-fixture-provider', True
+        player_account.save(update_fields=['openid', 'is_openid_bound'])
         player.escort_profile.account = player_account; player.escort_profile.save(update_fields=['account'])
         player.escort_profile.service_items.add(service)
         platform = get_platform_wallet(); platform.balance = 10000; platform.save(update_fields=['balance'])
         created = self.ok(self.boss.post('/api/orders/create/', {'service_id':service.pk, 'user_coupon_id':voucher.pk,
-            'dispatch_route':'STAFF', 'client_request_id':'subsidy-agreement-api'}, format='json'))
+            'provider_id':player_account.pk, 'client_request_id':'subsidy-agreement-api'}, format='json'))
         operator, provider = self.client_for(staff_account), self.client_for(player_account)
-        self.ok(operator.post(f"/api/admin/orders/{created['id']}/assign/", {'provider_id':player_account.pk}, format='json'))
+        self.assertEqual(Order.objects.get(pk=created['id']).provider_account_id, player_account.pk)
         self.ok(provider.post(f"/api/orders/orders/{created['id']}/start/", {'entry_image':screenshot()}, format='multipart'))
         case = self.ok(operator.post('/api/admin/aftersales/open-negotiation/', {'order_id':created['id'],
             'reason':'老板请求协商终止', 'affected_provider_account_ids':[player_account.pk],
@@ -342,7 +344,8 @@ class SubsidyAgreementApiTest(APITestCase):
         order.refresh_from_db(); report.refresh_from_db()
         boundary = max(order.completed_at+timedelta(hours=order.service_aftersale_hours),
                        report.submitted_at+timedelta(hours=order.service_freeze_hours))
-        with patch('django.utils.timezone.now', return_value=boundary):
+        from orders.tests.test_release_flow import settlement_time
+        with settlement_time(boundary):
             self.assertEqual(retry_completion_subsidies.run(), 1)
             self.assertEqual(retry_completion_subsidies.run(), 0)
         self.assertEqual(get_wallet(account=player_account).balance, 3000)

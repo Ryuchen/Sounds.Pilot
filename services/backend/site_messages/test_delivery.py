@@ -33,6 +33,30 @@ class DeliveryHelpersUnitTest(TestCase):
         )
         self.order = make_order(self.user, customer_account=self.account, business_cycle=self.account.business_cycle)
 
+    def test_notice_schedule_matches_registered_recovery_tasks(self):
+        from config.settings import CELERY_BEAT_SCHEDULE
+        from . import tasks
+
+        scheduled = {name: item for name, item in CELERY_BEAT_SCHEDULE.items()
+                     if item['task'].startswith('site_messages.tasks.recover_')}
+        expected = {name.replace('_', '-'): {'task': task.name, 'schedule': 60.0}
+                    for name, task in vars(tasks).items() if name.startswith('recover_')}
+        self.assertEqual(scheduled, expected)
+
+    def test_timeout_recovery_counts_attempts_and_continues_after_error(self):
+        from .tasks import recover_order_timeout_notices
+
+        first = OrderTimeoutNotice.objects.create(order=self.order)
+        second = OrderTimeoutNotice.objects.create(order=make_order(self.user))
+        with patch('site_messages.order_timeout_notice.deliver', side_effect=[DatabaseError(), None]) as deliver:
+            with self.settings(ORDER_TIMEOUT_NOTICE_RECOVERY_ENABLED=False):
+                self.assertEqual(recover_order_timeout_notices.run(), 0)
+                deliver.assert_not_called()
+            with self.settings(ORDER_TIMEOUT_NOTICE_RECOVERY_ENABLED=True), self.assertLogs('site_messages.tasks') as log:
+                self.assertEqual(recover_order_timeout_notices.run(), 2)
+            self.assertEqual([c.args for c in deliver.call_args_list], [(first.pk,), (second.pk,)])
+            self.assertIn(f'intent={first.pk}', log.output[0])
+
     def test_account_matches_cycle_validates_type_bool_and_login(self):
         cycle = self.account.business_cycle
         self.assertTrue(account_matches_cycle(self.account, cycle, account_type='BOSS'))

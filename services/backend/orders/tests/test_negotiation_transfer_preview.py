@@ -1,39 +1,41 @@
-import os
-from unittest import skipUnless
-from django.test import TestCase, override_settings
+import time
 from datetime import timedelta
-from unittest.mock import patch
+from unittest import skipUnless
+
+from django.db import connection
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from orders.models import OrderParticipationSegment
+from common import integration_gates
+from orders.models import Order, OrderParticipationSegment, OrderSegmentPersonSettlement
 from orders.negotiation_transfer_preview import preview_locked
 from orders.tests import test_segment_financial_capture as fixture
+from orders.tests.test_release_flow import settlement_time
 from orders.tests.test_staff_team_dispatch import screenshot
 from stores.db import transaction
 from wallet.services import get_wallet
 
 
-@override_settings(ORDINARY_TRANSFER_REFUND_PREVIEW_INTERNAL_TESTING=True,
-    ORDINARY_TRANSFER_REFUND_AGREEMENT_INTERNAL_TESTING=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-    PAYROLL_REFUND_ACCOUNTING_ENABLED=True,
+@override_settings(ORDINARY_TRANSFER_REFUND_MYSQL_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
+    PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
+    GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_TEAM_WINDOW_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True,
+    PAYROLL_REFUND_ACCOUNTING_ENABLED=True, PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED=True,
     NEGOTIATION_REFUND_EXECUTION_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
     REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True,
     SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-    ORDINARY_TRANSFER_REFUND_REPORT_INTERNAL_TESTING=True, ORDINARY_TRANSFER_REFUND_SETTLEMENT_INTERNAL_TESTING=True,
     ORIGINAL_ATTRIBUTION_ENABLED=True,
     SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
     PRESTART_SCOPE_SNAPSHOT_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=True,
     LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
     REQUIRE_ORDER_EVIDENCE_IMAGES=True, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-class OrdinaryTransferNegotiationPreviewTest(TestCase):
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+@skipUnless(connection.vendor == 'mysql', '组队抢单与转单退款须使用隔离 MySQL')
+class OrdinaryTransferNegotiationPreviewTest(TransactionTestCase):
+    @integration_gates.segment_transfer
     def test_real_transfer_uses_segment_income_for_scoped_refund(self):
         self.exercise_refund(1000)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_real_transfer_refund_recovers_wallet_and_deposit_before_settlement(self):
         self.exercise_refund(8000)
 
@@ -41,6 +43,7 @@ class OrdinaryTransferNegotiationPreviewTest(TestCase):
         from console import test_payroll_late_activity as salary_fixture
         salary = salary_fixture.LateActivityPayrollTest(
             methodName='test_confirmed_month_late_exam_and_aftersale_paid_once_using_original_terms')
+        self.addCleanup(salary.doCleanups)
         salary.setUp()
         flow = fixture.SegmentStandardTeamTransferTest(
             methodName='test_fixed_team_transfer_preserves_other_seat_and_full_order_denominator')
@@ -48,8 +51,16 @@ class OrdinaryTransferNegotiationPreviewTest(TestCase):
         flow.client = APIClient()
         self.addCleanup(flow.doCleanups)
         role = flow.staff.admin_membership.roles.first()
-        role.permissions = list(set(role.permissions + ['support:edit', 'order:refund', 'escort:deposit_topup']))
+        role.permissions = list(set(role.permissions + ['wallet:recharge', 'support:edit', 'order:refund', 'escort:deposit_topup']))
         role.save(update_fields=['permissions'])
+        from orders.tests.factories import make_wallet
+        make_wallet(flow.boss, balance=0)
+        flow.auth(flow.staff)
+        recharge = flow.client.post('/api/admin/wallets/recharge/', {
+            'account_id': flow.accounts[flow.boss.pk].pk, 'amount': 20000, 'gift_amount': 0,
+            'trade_no': 'transfer-buyer', 'proof_image': screenshot(), 'client_request_id': 'transfer-buyer',
+        }, format='multipart')
+        self.assertEqual(recharge.data['code'], 0, recharge.data)
         if refund_units == 8000:
             flow.auth(flow.staff)
             for index in (0, 2):
@@ -62,8 +73,31 @@ class OrdinaryTransferNegotiationPreviewTest(TestCase):
                 self.assertEqual(topup.data['code'], 0, topup.data)
         flow.service.price = 5000
         flow.service.save(update_fields=['price'])
-        order = flow.create()
-        self.assertEqual(flow.assign(order).data['code'], 0)
+        from orders.tests import test_grab_team_flow as grab
+        team = grab.GrabTeamFlowTest()
+        team.client = APIClient()
+        team.providers, team.service = flow.providers, flow.service
+        team.accounts = [flow.accounts[p.pk] for p in flow.providers]
+        self.addCleanup(team.doCleanups)
+        for player in team.providers:
+            player.escort_profile.service_items.add(flow.service)
+        team.prepare(checkout=False)
+        flow.auth(flow.staff)
+        created = flow.client.post('/api/admin/orders/dispatch/', {
+            'customer_id': flow.accounts[flow.boss.pk].pk, 'service_id': flow.service.pk,
+            'escort_mode': 'DOUBLE', 'client_request_id': 'transfer-preview',
+            'boss_confirmation_method': '站内咨询', 'boss_confirmation': '测试订单使用本金支付',
+        }, format='json')
+        self.assertEqual(created.data['code'], 0, created.data)
+        team.order = order = Order.objects.get(pk=created.data['data']['id'])
+        team_id = team.invite()
+        team.auth(team.accounts[1])
+        confirmed = team.client.post(f'/api/orders/grab-team/invitations/{team_id}/confirm/',
+            {'client_request_id': 'staff-team-confirm'}, format='json')
+        self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        time.sleep(1.05)
+        self.assertEqual(grab.resolve(order.pk), 'ASSIGNED')
+        order.refresh_from_db()
         salary.worker = flow.accounts[flow.staff.pk]
         salary.plan.base_fen = 10000
         salary.plan.performance_fen = salary.plan.target_fen = 100000
@@ -174,9 +208,8 @@ class OrdinaryTransferNegotiationPreviewTest(TestCase):
             reviewed = flow.client.post(f'/api/admin/orders/{order.pk}/segments/{part.pk}/report-review/',
                 {'action': 'approve', 'version': 1}, format='json')
             self.assertEqual(reviewed.data['code'], 0, reviewed.data)
-        from orders.models import Order, OrderSegmentPersonSettlement
         from orders.services import settle_order
-        with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):
+        with settlement_time(timezone.now() + timedelta(hours=73)):
             with transaction.atomic():
                 locked = Order.objects.select_for_update().get(pk=order.pk)
                 settle_order(locked)

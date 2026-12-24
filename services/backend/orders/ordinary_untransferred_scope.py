@@ -1,7 +1,8 @@
 """Original-seat facts for ordinary orders with no handoff or transfer."""
 from .models import (OrderOriginalShareTransfer, OrderPrestartHandoff, OrderProvider,
                      OrderSegmentFinancialSnapshot, OrderStatusLog)
-from .settlement import compute_provider_income, split_settlement_bases
+from .settlement import compute_provider_income, ordinary_income_matches, split_settlement_bases
+from .referral import provider_basis
 
 
 def supports(order, *, boundary=None):
@@ -26,7 +27,7 @@ def supports(order, *, boundary=None):
     if {row.segment.provider_account_id for row in snapshots} != set(by_account):
         return False
     from .delta_personal_commission import verify_segment_evidence
-    bases = split_settlement_bases(order.amount, count)
+    bases = split_settlement_bases(provider_basis(order, order.amount), count)
     for snapshot in snapshots:
         segment, assignment = snapshot.segment, by_account[snapshot.segment.provider_account_id]
         basis = bases[segment.slot - 1]
@@ -75,4 +76,4 @@ def supports(order, *, boundary=None):
                     return False
             except ValidationError:
                 return False
-    return sum(row.provider_income for row in assignments) == order.provider_income
+    return ordinary_income_matches(order, assignments)

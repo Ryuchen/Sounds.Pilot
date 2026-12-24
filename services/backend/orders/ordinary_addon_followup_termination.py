@@ -4,7 +4,8 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
-from .points_checkout_test import require_isolated_checkout
+from .financial_lock import lock_payroll_if_enabled
+from .points_checkout import require_isolated_checkout
 
 
 def zero_enabled():
@@ -18,7 +19,7 @@ def endpoint_enabled(order):
     from .ordinary_addon_followup_preview import applies
     from .ordinary_followup_capability import production_enabled
     if production_enabled():
-        from .points_checkout_test import ordinary_settlement_enabled
+        from .points_checkout import ordinary_settlement_enabled
         return bool(applies(order) and ordinary_settlement_enabled()
                     and getattr(settings, 'REFUND_DEPOSIT_DEFICIT_ENABLED', False)
                     and getattr(settings, 'REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED', False))
@@ -36,7 +37,7 @@ def endpoint_enabled(order):
         require_isolated_checkout()
     except ValidationError:
         return False
-    from .points_checkout_test import ordinary_settlement_enabled
+    from .points_checkout import ordinary_settlement_enabled
     return ordinary_settlement_enabled()
 
 
@@ -60,9 +61,7 @@ def execute_and_close(case_id, proposal_id, *, operator, legacy_operator, reques
     require_access()
     if not stage_enabled('ORDINARY_ADDON_FOLLOWUP_TERMINATION_INTERNAL_TESTING'):
         raise ValidationError('带加购的追加售后结案尚未开放')
-    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-        from console.payroll_event_barrier import lock_payment_refund_events
-        lock_payment_refund_events()
+    lock_payroll_if_enabled()
     from .negotiation_proposals import _lock_case
     from .financial_lock import lock_order_money
     from .ordinary_addon_followup_posting import post_locked, verify_posting_locked

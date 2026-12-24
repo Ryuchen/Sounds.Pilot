@@ -1,7 +1,5 @@
 """Real paid-order audition linkage with private audio in isolated storage."""
-import os
 from datetime import timedelta
-from unittest import skipUnless
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -10,6 +8,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from orders.models import Order, OrderApplication
 from orders.tests import test_release_flow as release_flow
@@ -92,8 +91,7 @@ class AuditionRecordingTests(APITransactionTestCase):
         self.login(stranger)
         self.assertNotEqual(self.client.get(f"/api/orders/orders/{order['id']}/").data['code'], 0)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪试音抢单池入池与逐人录音确认属正式契约深水区（18-盘点 试音/抢单池待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_double_team_each_member_confirms_own_recording(self):
         self.prepare(self.provider)
         partner = make_provider(deposit_paid=40000, wechat_avatar_legacy_exempt=True)
@@ -432,6 +430,36 @@ class AuditionRecordingTests(APITransactionTestCase):
         with self.subTest(change='original order cancelled'):
             verify_denial()
 
+    def test_boss_loses_signed_url_when_application_withdraws_after_reading(self):
+        from users.voice_availability import recording_matches
+
+        self.prepare(self.provider)
+        recording = self.upload(self.provider, '签发核对后撤回')
+        order = self.order()
+        self.login(self.provider)
+        path = f"/api/orders/orders/{order['id']}/"
+        self.ok(self.client.post(path + 'grab/', {'recording_id': recording['id']}, format='json'))
+        application = OrderApplication.objects.get(order_id=order['id'])
+
+        def verify_then_withdraw(recording, handle, *, verify_content):
+            readable = recording_matches(recording, handle, verify_content=verify_content)
+            if verify_content and readable:
+                OrderApplication.objects.filter(pk=application.pk).update(status=OrderApplication.Status.WITHDRAWN)
+            return readable
+
+        self.login(self.boss)
+        current = self.ok(self.client.get(path))
+        signed = urlsplit(current['applications'][0]['members'][0]['recording']['audio_url']).path
+        ticket = signed.rstrip('/').rsplit('/', 1)[-1]
+        self.assertEqual(self.client.get(signed, HTTP_RANGE='bytes=0-3').status_code, 206)
+        with patch('users.voice_availability.recording_matches', side_effect=verify_then_withdraw):
+            detail = self.ok(self.client.get(path))
+        application.refresh_from_db()
+        self.assertEqual(application.status, OrderApplication.Status.WITHDRAWN)
+        self.assertFalse(any(member.get('recording') for item in detail['applications'] for member in item['members']))
+        self.assertEqual(self.client.get(signed, HTTP_RANGE='bytes=0-3').status_code, 404)
+        self.assertEqual(self.client.post('/api/media/renew/', {'ticket': ticket}, format='json').status_code, 404)
+
     def test_audio_signing_renewal_and_range_recheck_staff_after_verifying_bytes(self):
         from types import SimpleNamespace
 
@@ -476,8 +504,7 @@ class AuditionRecordingTests(APITransactionTestCase):
             type(role).objects.filter(pk=role.pk).update(permissions=allowed)
         self.ok(self.client.post('/api/media/renew/', {'ticket': ticket}, format='json'))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪试音抢单池入池与逐人录音确认属正式契约深水区（18-盘点 试音/抢单池待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_existing_confirmed_team_can_supplement_each_own_recording(self):
         applicant_account = self.prepare(self.provider)
         partner = make_provider(deposit_paid=40000, wechat_avatar_legacy_exempt=True)

@@ -5,9 +5,9 @@ import {
   apiErrorMessage, formatRmbFen, getSession, getStoreSlug, isWechatBrowser, readFundMarker,
   requestId, TRIAL_WALLET_PATHS, updateFundMarker, useSession,
 } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
+import { Input } from "@pilot/shared/ui/input"
 import { api, notifyChange, Panel, useLoad } from "./ui"
 import {
   acceptRecharge, armCashier, decodeRechargeMarker, encodeRechargeMarker, rechargeFen, reserveCashier,

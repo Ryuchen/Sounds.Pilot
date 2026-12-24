@@ -112,9 +112,9 @@ class ReservationRefundDeficitMySQLTest(TransactionTestCase):
         observer = connections[store.database_alias]
         waiting_sessions = Queue()
 
-        def observe_account_lock(execute, sql, params, many, context):
-            if ('`club_accounts_clubaccount`' in sql.lower() and 'FOR UPDATE' in sql.upper()
-                    and self.account.pk in (params or ())):
+        def observe_profile_lock(execute, sql, params, many, context):
+            if ('`users_escortprofile`' in sql.lower() and 'FOR UPDATE' in sql.upper()
+                    and (self.account.pk in (params or ()) or self.profile.pk in (params or ()))):
                 waiting_sessions.put(context['connection'].connection.thread_id())
             return execute(sql, params, many, context)
 
@@ -122,7 +122,7 @@ class ReservationRefundDeficitMySQLTest(TransactionTestCase):
             close_old_connections()
             try:
                 connection_for_payment = connections[store.database_alias]
-                with store_context(store), connection_for_payment.execute_wrapper(observe_account_lock):
+                with store_context(store), connection_for_payment.execute_wrapper(observe_profile_lock):
                     client = APIClient(HTTP_HOST=host, HTTP_AUTHORIZATION='Bearer ' + token)
                     return client.post(convert_path, payload, format='json').data
             finally:
@@ -131,7 +131,7 @@ class ReservationRefundDeficitMySQLTest(TransactionTestCase):
         with ThreadPoolExecutor(max_workers=1) as pool:
             with transaction.atomic():
                 EscortProfile.objects.select_for_update().get(pk=self.profile.pk)
-                # InnoDB also retains the account's foreign-key lock after recording the gap.
+                # Payment takes FOR UPDATE on the target provider profile row; hold that row first.
                 gap = RefundDepositDeficitTest.deficit(self, 200)
                 self.assertGreater(gap.created_at, confirmed_at)
                 future = pool.submit(pay)
@@ -141,18 +141,18 @@ class ReservationRefundDeficitMySQLTest(TransactionTestCase):
                         payment_session = waiting_sessions.get()
                         break
                     if future.done():
-                        self.fail(f'付款未到达陪玩账号锁: {future.result()}')
+                        self.fail(f'付款未到达陪玩档案锁: {future.result()}')
                     sleep(0.05)
                 else:
-                    self.fail('付款未请求目标陪玩账号锁')
+                    self.fail('付款未请求目标陪玩档案锁')
                 while monotonic() < deadline:
-                    if mysql_locking_statements(observer, 'club_accounts_clubaccount', session_id=payment_session):
+                    if mysql_locking_statements(observer, 'users_escortprofile', session_id=payment_session):
                         break
                     if future.done():
-                        self.fail(f'付款未等待陪玩账号锁: {future.result()}')
+                        self.fail(f'付款未等待陪玩档案锁: {future.result()}')
                     sleep(0.05)
                 else:
-                    self.fail('未观察到付款连接等待目标账号锁')
+                    self.fail('未观察到付款连接等待目标档案锁')
                 self.assertFalse(future.done())
                 buyer_wallet.refresh_from_db()
                 principal.refresh_from_db()

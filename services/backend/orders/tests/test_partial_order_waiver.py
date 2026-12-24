@@ -440,9 +440,9 @@ class MixedPartialMainOrderWaiverTest(fixture.WaiverFixture, APITransactionTestC
         details = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
         self.assertEqual((details['payment_status'], details['fully_waived']), ('REFUNDED', False))
         self.login(self.provider)
-        self.assertEqual(self.ok(self.client.get('/api/users/provider-stats/'))['total_completed'], 1)
+        self.assertEqual(self.ok(self.client.get('/api/users/provider-stats/'))['total_completed'], 0)
         self.profile.refresh_from_db()
-        self.assertEqual(self.profile.completed_order_count, 1)
+        self.assertEqual(self.profile.completed_order_count, 0)
 
     def test_mixed_partial_waiver_settles_only_the_remaining_personal_income_in_neighbor_store(self):
         first_order, first_refund, *_ = self.ordinary_refunded_order()

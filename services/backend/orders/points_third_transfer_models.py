@@ -1,5 +1,7 @@
 from django.db import models
 
+from .fund_ledger import FundingReleaseSource
+
 
 class PointsThirdTransferRevision(models.Model):
     """Funding and unpaid add-on liability frozen by an actual transfer."""
@@ -16,7 +18,7 @@ class PointsThirdTransferRevision(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class PointsThirdTransferRelease(models.Model):
+class PointsThirdTransferRelease(FundingReleaseSource):
     revision = models.ForeignKey(PointsThirdTransferRevision, on_delete=models.PROTECT, related_name='releases')
     allocation = models.ForeignKey('orders.OrderPointsFundingAllocation', on_delete=models.PROTECT, related_name='+')
     amount = models.PositiveBigIntegerField()

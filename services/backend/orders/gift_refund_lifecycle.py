@@ -5,6 +5,7 @@ from django.conf import settings
 
 from stores.db import transaction
 from wallet import book_write_gate
+from .financial_lock import lock_payroll_if_enabled
 from .models import Order, OrderRefund
 from common.api_envelope import error_from_status
 
@@ -97,9 +98,7 @@ def protect_gift_refund(kind, *, protect_book=False):
                     return method(self, request, *args, **kwargs)
                 try:
                     lock(accounts)
-                    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                        from console.payroll_event_barrier import lock_payment_refund_events
-                        lock_payment_refund_events()
+                    lock_payroll_if_enabled()
                     locked = Order.objects.select_for_update().get(pk=order_id)
                     if historical_winners:
                         if original_exists():

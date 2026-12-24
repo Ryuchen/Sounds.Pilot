@@ -151,7 +151,7 @@ def license_allows_recorded_points(order, expected_points):
     return decision.outcome == 'ALLOW'
 
 
-def award_order_points(order, *, service_confirmed=False, operation=None):
+def award_order_points(order, *, service_confirmed=False, operation=None, funding=None):
     if not order.customer_account_id or order.amount <= 0:
         return
     if not order.is_gift_snapshot and not service_confirmed:
@@ -161,6 +161,11 @@ def award_order_points(order, *, service_confirmed=False, operation=None):
     operation = operation if operation is not None else config()
     if not operation.points_enabled:
         return
+    if not order.is_gift_snapshot or order.funding_terms is not None:
+        from .default_principal_evidence import ConfirmationFunding
+        funding = funding or ConfirmationFunding(order)
+        if funding.order is not order:
+            raise ValidationError('积分付款凭证与订单不一致')
     if order.funding_terms is not None:
         # The new service flow must wait for actual consumption confirmation;
         # a provider share settling earlier is not a points-award event.
@@ -174,10 +179,8 @@ def award_order_points(order, *, service_confirmed=False, operation=None):
         key = f'order:{order.pk}:points'
         if PointLedger.objects.filter(event_key=key).exists():
             return
-        from .models import OrderFundingAllocation
-        principal = OrderFundingAllocation.objects.filter(order=order, kind='PREPAID').aggregate(
-            amount=Sum('amount'), refunded=Sum('refunded_amount'))
-        net = (principal['amount'] or 0) - (principal['refunded'] or 0)
+        principal, refunded = funding.principal
+        net = principal - refunded
         terms = order.funding_terms
         from .selected_funding_precision import uses_precise_funding
         from orders.points_service_payment import uses_native_payment
@@ -197,14 +200,11 @@ def award_order_points(order, *, service_confirmed=False, operation=None):
     key = f'order:{order.pk}:points'
     if PointLedger.objects.filter(event_key=key).exists():
         return
-    snapshot = getattr(order, 'default_points_snapshot', None) if not order.is_gift_snapshot else None
+    snapshot = funding.snapshot if not order.is_gift_snapshot else None
     if snapshot is not None:
         if not snapshot.vip_enabled or not operation.vip_enabled:
             return
-        from .default_funding_refunds import verified_sources
-        sources = verified_sources(order, snapshot)
-        principal = sum(row.amount for row in sources if row.kind == 'PREPAID')
-        refunded = sum(row.refunded_amount for row in sources if row.kind == 'PREPAID')
+        principal, refunded = funding.principal
         points = ((principal - refunded) * snapshot.points_rate * snapshot.birthday_multiplier
                   // (10 * snapshot.coin_units_per_coin))
         if not snapshot.points_enabled:
@@ -484,7 +484,7 @@ def allocate_order_points(order, wallet, balance_before, *, principal_only=False
 
 def release_order_allocations(order, *, refund=None, wallet_units=None):
     if refund is not None:
-        from orders.refunds import refunded_amount,proportional_targets
+        from orders.refund_math import proportional_targets
         rows = list(order.point_allocations.select_for_update().order_by('lot_id'))
         if not rows:
             return
@@ -492,7 +492,7 @@ def release_order_allocations(order, *, refund=None, wallet_units=None):
         if order.is_gift_snapshot:
             from orders.gift_wallet_evidence import gift_wallet_units
             source_units = gift_wallet_units(order)
-        cumulative = convert_coin_units(refunded_amount(order), LEGACY_COIN_UNITS, source_units)
+        cumulative = convert_coin_units(order.refunded_amount(), LEGACY_COIN_UNITS, source_units)
         targets = proportional_targets({row.pk:row.amount for row in rows}, cumulative)
         for allocation in rows:
             delta = targets[allocation.pk]-allocation.refunded_amount
@@ -529,7 +529,6 @@ def reverse_order_points(order,*,refund=None):
     if original:
         profile = locked_profile(order.customer_account)
         if refund is not None:
-            from orders.refunds import refunded_amount
             if order.funding_terms is not None:
                 from .models import OrderFundingAllocation
                 principal = OrderFundingAllocation.objects.filter(order=order, kind='PREPAID').aggregate(
@@ -560,9 +559,9 @@ def reverse_order_points(order,*,refund=None):
                 terms = order.gift_points_snapshot
                 factor = terms['points_rate'] * terms['birthday_multiplier']
                 target = min(original.amount, order.amount * factor // 100
-                             - (order.amount - refunded_amount(order)) * factor // 100)
+                             - (order.amount - order.refunded_amount()) * factor // 100)
             else:
-                target = original.amount*refunded_amount(order)//order.amount
+                target = original.amount*order.refunded_amount()//order.amount
             # Add-on refunds use their own CONSUMPTION/REFUND ledger entries
             # on the same order. They must not count as points already
             # reversed from the main service payment.
@@ -1476,9 +1475,9 @@ def record_recharge(record, *, points_rate=None):
 def completed_consumption(account):
     """VIP growth: confirmed net services and immediately confirmed gifts."""
     from .models import ConsumptionConfirmation
+    from orders.models import Order, OrderAddonConsumption
     total = ConsumptionConfirmation.objects.filter(account=account, business_cycle=account.business_cycle,
-        order__payment_status__in=['PAID','PARTIALLY_REFUNDED'], reversed_at__isnull=True).aggregate(value=Sum(F('amount')-F('refunded_amount')))['value'] or 0
-    from orders.models import OrderAddonConsumption
+        order__payment_status__in=Order.PAID_STATES, reversed_at__isnull=True).aggregate(value=Sum(F('amount')-F('refunded_amount')))['value'] or 0
     addons = OrderAddonConsumption.objects.filter(account=account, business_cycle=account.business_cycle).filter(
         Q(vip_eligible=True) | Q(license_review__vip_applied=True)
     ).aggregate(value=Sum(F('paid_units') - F('refunded_units')))['value'] or 0
@@ -1763,10 +1762,10 @@ def award_gift_benefits(order):
     for rule in rules:
         total = order.amount
         if rule.cumulative:
-            from orders.refunds import with_net_amount
+            from orders.analytics import with_net_amount
             history = with_net_amount(Order.objects.filter(customer_account_id=order.customer_account_id,
                 business_cycle=order.business_cycle, is_gift_snapshot=True,
-                status='COMPLETED', payment_status__in=['PAID','PARTIALLY_REFUNDED'], created_at__lte=now))
+                status='COMPLETED', payment_status__in=Order.PAID_STATES, created_at__lte=now))
             if rule.category_id: history=history.filter(gift_category_id_snapshot=rule.category_id)
             if rule.starts_at: history=history.filter(created_at__gte=rule.starts_at)
             total=history.aggregate(value=Sum('_net_paid_amount'))['value'] or 0

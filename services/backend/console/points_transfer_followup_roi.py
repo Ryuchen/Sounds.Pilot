@@ -121,9 +121,12 @@ def costs(order_id, start, end):
                     if sum(row.refunded_amount for row in sources if row.kind == kind.upper()) != sum(
                             getattr(post.points_refund, f'{kind}_units') for post in (first, second)):
                         return None
-                rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-                if type(rate) is not int or not 0 <= rate <= 100:
-                    return None
+                from orders.referral import history as referral_history
+                income = sum(item.income for item in plan.segments)
+                burdens = [sum(post.shares.values_list('burden', flat=True)) for post in (first, second)]
+                commissions = referral_history(order, sources, income, (
+                    (post.points_refund.refund.amount, post.points_refund.prepaid_units, burden)
+                    for post, burden in zip((first, second), burdens)))
                 credits = paid_referral_credits(order, list(order.transactions.filter(status='SUCCESS',
                     tx_type__in=['INCOME', 'GIFT'], amount__gt=0, reversal_of__isnull=True).select_related('wallet')))
                 if (len(credits) > 1 or any(tx.reversals.exists()
@@ -133,19 +136,15 @@ def costs(order_id, start, end):
                 if (credit and (manifest.inviter_transaction_id != credit.pk or credit.amount != plan.inviter_income)
                         or (not credit and (manifest.inviter_transaction_id or (order.settled_at and plan.inviter_income)))):
                     return None
-                running = order.amount
                 from .roi_period import points_refund_event_time
-                referral = running * rate // 100 if start <= payment.created_at < end else 0
-                provider = sum(item.income for item in plan.segments) if start <= payment.created_at < end else 0
+                referral = commissions[0] if start <= payment.created_at < end else 0
+                provider = income if start <= payment.created_at < end else 0
                 gift = sum(row.amount for row in sources if row.kind in ('GIFT', 'COMPENSATION')) if start <= payment.created_at < end else 0
-                for posting, refund in zip((first, second), refunds):
+                for i, posting in enumerate((first, second)):
                     refund_at = points_refund_event_time(posting.points_refund)
-                    if refund.amount > running:
-                        return None
-                    delta = running * rate // 100 - (running - refund.amount) * rate // 100
-                    running -= refund.amount
+                    delta = commissions[i] - commissions[i + 1]
                     if start <= refund_at < end:
-                        provider -= sum(posting.shares.values_list('burden', flat=True))
+                        provider -= burdens[i]
                         if not credit or credit.created_at > refund_at:
                             referral -= delta
                         gift -= posting.points_refund.gift_units + posting.points_refund.compensation_units
@@ -153,10 +152,10 @@ def costs(order_id, start, end):
                 # payment time; later refunds never recover it.
                 if credit:
                     refund_times = [points_refund_event_time(post.points_refund) for post in (first, second)]
-                    basis = order.amount - sum(row.amount for row, at in zip(refunds, refund_times) if at < credit.created_at)
+                    rounds = sum(at < credit.created_at for at in refund_times)
                     if (credit.created_at < payment.created_at
                             or any(at == credit.created_at for at in refund_times)
-                            or credit.amount != basis * rate // 100):
+                            or credit.amount != commissions[rounds]):
                         return None
                 result = {'provider': provider + addon_costs['provider'], 'referral': referral,
                           'gift_compensation': gift + addon_costs['gift_compensation']}

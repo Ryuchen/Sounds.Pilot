@@ -340,6 +340,8 @@ class Order(models.Model):
         STAFF = 'STAFF', '客服派单'
 
     # 终态：进入后不可再转换
+    PAID_STATES = (PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED)
+    PAYMENT_HISTORY_STATES = (*PAID_STATES, PaymentStatus.REFUNDED)
     TERMINAL_STATUSES = {Status.COMPLETED, Status.CANCELLED}
 
     # 单个陪玩同时进行中订单（已接单 + 服务中）的数量上限
@@ -625,6 +627,75 @@ class Order(models.Model):
         return fulfillment_text(self)
 
     @property
+    def requires_team_evidence(self):
+        return self.escort_mode == self.EscortMode.DOUBLE and self.requires_boss_selection
+
+    def staff_fulfillment_error(self, *, completing):
+        if self.payment_status != self.PaymentStatus.PAID:
+            return '订单未支付或已退款，不能完成服务' if completing else '订单未支付或已退款，不能开始服务'
+        if not self.provider_id:
+            return '订单没有履约陪玩，请先核对派单' if completing else '请先指派陪玩'
+        return self.completion_block_reason() if completing else ''
+
+    def is_partially_settled_transfer(self):
+        if not (self.payment_status == 'PAID' and self.amount > 0
+                and self.settlement_mode == 'COMPLETION' and not self.settled_at):
+            return False
+        shares = list(self.providers.all())
+        return (any(row.settled_at and row.provider_income for row in shares)
+                and any(not row.settled_at for row in shares))
+
+    def completion_block_reason(self):
+        cases = [case for case in self.aftersales.all() if case.status == 'OPEN']
+        if not cases:
+            return ''
+        if self.is_partially_settled_transfer() or self._current_transfer_under_review(cases):
+            return '售后处理中，暂不能结单，请等待客服处理'
+        return ''
+
+    def _current_transfer_under_review(self, cases):
+        # 分段报单在整单完成前不入账，按本次接替的履约段核对售后范围。
+        from .aftersale_scope import applies_to
+        from .team_rules import required_team_size
+        if (self.status != self.Status.IN_SERVICE or required_team_size(self) != 1
+                or not self.provider_account_id):
+            return False
+        segments = OrderParticipationSegment.objects.filter(
+            attribution__order=self, provider_account_id=self.provider_account_id,
+            released_at__isnull=True, original_transfer_in__isnull=False)
+        for case in cases:
+            if case.addon_payment_id or not applies_to(case, self.provider_account_id):
+                continue
+            selected = case.affected_segment_ids
+            if (segments.filter(pk__in=selected) if selected else segments).exists():
+                return True
+        return False
+
+    def service_transfer_error(self):
+        if self.status != self.Status.IN_SERVICE:
+            return '仅服务中的订单可转单'
+        if getattr(self, 'direct_payment', None):
+            return '微信支付订单转单及结算尚未开放'
+        if self.completion_block_reason():
+            return '售后处理中，请先处理售后再转单'
+        return self.transfer_block_reason()
+
+    @property
+    def has_wallet_split(self):
+        from .referral import PREFIX
+        return self.wallet_split_snapshot is not None and not self.wallet_split_snapshot.startswith(PREFIX)
+
+    def transfer_block_reason(self):
+        if self.has_wallet_split:
+            return '该订单已按原陪玩冻结分账，暂不支持改派或转单'
+        return ''
+
+    def refunded_amount(self):
+        if 'refund_records' in getattr(self, '_prefetched_objects_cache', {}):
+            return sum(row.amount for row in self.refund_records.all())
+        return OrderRefund.objects.filter(order=self).aggregate(total=models.Sum('amount'))['total'] or 0
+
+    @property
     def is_terminal(self) -> bool:
         return self.status in self.TERMINAL_STATUSES
 
@@ -728,22 +799,16 @@ class WecomDispatchRecord(models.Model):
 
 
 class OrderProvider(models.Model):
-    """订单打手明细：一笔订单可关联一个（单陪）或两个（双陪）打手。
+    """逐席保存已核定的分账和业务周期，履约转出与实际入账分别记录。"""
 
-    **结算基数口径（资金守恒的关键）**：订单实付金额先在所有打手之间
-    **均分**得到各自的 ``settlement_base``（余数给靠前打手），再由每个打手
-    按**自己的**抽成规则从各自基数中算出实得：
-
-        - 百分比抽成：provider_income = settlement_base * (100 - commission_rate) / 100
-        - 固定金额抽成：provider_income = max(settlement_base - commission_fixed, 0)
-
-    因此恒有 ``sum(settlement_base) == order.amount``，两个打手可以有
-    完全不同的抽成比例，互不影响。严禁让每个打手都以订单全额为基数
-    ——那会导致双陪订单总流出超过实付，平台净亏一份钱。
-
-    计算逻辑统一收敛在 ``orders.settlement.build_provider_shares``，
-    落库前请勿手写公式。订单完成时逐条给打手钱包入账并记 settled_at。
-    """
+    @classmethod
+    def create_from_share(cls, order, provider, account, share, *, name, snapshots, index):
+        return cls.objects.create(
+            order=order, provider=provider, provider_account=account, provider_business_cycle=account.business_cycle,
+            provider_name_snapshot=name, settlement_base=share.settlement_base, commission_type=share.commission_type,
+            commission_rate=share.commission_rate, commission_fixed=share.commission_fixed,
+            provider_income=share.provider_income,
+            game_commission_snapshot=snapshots[index] if snapshots is not None else order.game_commission_snapshot)
 
     class CommissionType(models.TextChoices):
         PERCENT = 'PERCENT', '百分比抽成'
@@ -889,12 +954,16 @@ class OrderProviderCompletionFact(models.Model):
     provider_account = models.ForeignKey('club_accounts.ClubAccount', on_delete=models.PROTECT, related_name='+')
     segment = models.OneToOneField(OrderParticipationSegment, on_delete=models.PROTECT,
                                    null=True, blank=True, related_name='completion_fact')
+    # 未分段按订单和陪玩去重，分段记录返回 NULL，仍由 segment 单独保证唯一。
+    unsegmented_account_id = models.GeneratedField(
+        expression=models.Case(models.When(segment__isnull=True, then=models.F('provider_account_id'))),
+        output_field=models.BigIntegerField(), db_persist=False, null=True)
     evidence = models.CharField(max_length=500)
     completed_at = models.DateTimeField()
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['order', 'provider_account'],
-            condition=models.Q(segment__isnull=True), name='unique_unsegmented_team_completion')]
+        constraints = [models.UniqueConstraint(
+            fields=['order', 'unsegmented_account_id'], name='uniq_order_unsegmented_account')]
 
 
 class OrderOriginalShareTransfer(models.Model):
@@ -1259,6 +1328,10 @@ class Evaluation(models.Model):
                 name='evaluation_communication_valid',
             ),
         ]
+
+    @property
+    def is_low_rating(self) -> bool:
+        return min(self.score, self.skill_score, self.attitude_score, self.communication_score) <= 2
 
     @property
     def avg_score(self) -> float:
@@ -1734,6 +1807,12 @@ class AfterSaleWithdrawalHold(models.Model):
 
 
 class AfterSaleIncomeAdjustment(models.Model):
+    compensation_customer = models.ForeignKey('club_accounts.ClubAccount', null=True, editable=False,
+                                               on_delete=models.PROTECT, related_name='+')
+    compensation_credit = models.OneToOneField('wallet.Transaction', null=True, editable=False,
+                                                on_delete=models.PROTECT, related_name='+')
+    compensation_lot = models.OneToOneField('engagement.PointFundingLot', null=True, editable=False,
+                                             on_delete=models.PROTECT, related_name='compensation_award')
     shop_reversal = models.OneToOneField('wallet.Transaction', null=True, editable=False,
                                          on_delete=models.PROTECT, related_name='+')
     refund_amount_hundredths = models.PositiveBigIntegerField(null=True, editable=False)
@@ -1768,6 +1847,13 @@ class AfterSaleIncomeAdjustment(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(condition=(
+                models.Q(compensation_customer__isnull=True, compensation_credit__isnull=True, compensation_lot__isnull=True)
+                | (models.Q(compensation_customer__isnull=False, refund_request_id__isnull=True,
+                            refund_amount_hundredths__isnull=True, shop_reversal__isnull=True)
+                   & (models.Q(status='APPROVED', compensation_credit__isnull=False, compensation_lot__isnull=False)
+                      | models.Q(status__in=['PENDING', 'REJECTED'], compensation_credit__isnull=True,
+                                 compensation_lot__isnull=True)))), name='aftersale_compensation_pair'),
             models.UniqueConstraint(fields=['case', 'client_request_id'], name='aftersale_adjust_request_once'),
             models.UniqueConstraint(fields=['platform_reviewer_id', 'decision_request_id'], name='aftersale_adjust_review_once'),
             models.CheckConstraint(condition=models.Q(amount_hundredths__gt=0), name='aftersale_adjust_amount_positive'),
@@ -1903,3 +1989,5 @@ from .early_completion_models import (  # noqa: E402,F401
 )
 from .platform_service_fee_models import PlatformServiceFeeAccrual, PlatformServiceFeeReversal  # noqa: E402,F401
 from .precise_settlement_models import OrderPreciseFundingRelease, OrderPreciseSettlement, OrderPreciseSettlementShare  # noqa: E402,F401
+
+from .fund_ledger import OrderFundEntry  # noqa: E402,F401

@@ -36,7 +36,9 @@ class ReservationRedisAsgiNetworkTest(TransactionTestCase):
         if os.environ.get('PILOT_ASGI_REDIS_NETWORK') != '1' or not node or not database or connection.settings_dict['NAME'] != database:
             self.skipTest('requires explicitly isolated ASGI database and Redis network opt-in')
 
-        boss, provider, unrelated = make_user(), make_provider(), make_user()
+        from console.reservation_deadlines import save_deadlines
+        save_deadlines(1, 1, 0, lambda *args: None)
+        boss, provider, unrelated = make_user(), make_provider(deposit_paid=40000), make_user()
         staff = make_console_user(['order:view'])
         accounts = []
         for user in (boss, provider, staff, unrelated):

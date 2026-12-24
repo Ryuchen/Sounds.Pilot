@@ -3,12 +3,13 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
+from orders.compensation import promotion_sources
+
+from orders import addon_handover_evidence as handover_facts
 
 
 def _verify_first_team_handover(order, payment, handover, *, before):
     """Prove the pre-refund team handover from its immutable business records."""
-    from console.models import AdminAuditLog
-    from orders.addon_handover import _income
     from orders.addon_intents import _commission
     from orders.addon_offers import AddonSelectionError
     from orders.models import OrderProvider, OrderProviderCompletionFact
@@ -16,7 +17,7 @@ def _verify_first_team_handover(order, payment, handover, *, before):
     source, target = handover.source_segment, handover.target_segment
     accounts = {source.provider_account_id, target.provider_account_id}
     accepted = handover.accepted_at
-    if (handover.payment_id != payment.pk or handover.status != 'ACCEPTED'
+    if (payment.intent.order_id != order.pk or handover.payment_id != payment.pk or handover.status != 'ACCEPTED'
             or handover.previous_id or handover.version != 1 or not handover.created_at or not accepted
             or not handover.created_at <= accepted < before
             or payment.buyer_transaction.created_at >= handover.created_at
@@ -30,7 +31,7 @@ def _verify_first_team_handover(order, payment, handover, *, before):
             or (order.completed_at and accepted >= order.completed_at)
             or payment.refund_records.filter(created_at__lte=accepted).exists()
             or payment.refund_earning_deductions.filter(refund__created_at__lte=accepted).exists()
-            or payment.provider_income != _income(payment.intent.amount, payment.intent.commission_snapshot)
+            or payment.provider_income != handover_facts.income(payment.intent.amount, payment.intent.commission_snapshot)
             or handover.source_basis_before != payment.intent.amount
             or handover.retained_basis + handover.transferred_basis != handover.source_basis_before
             or not handover.transferred_basis or not handover.remaining_work
@@ -42,37 +43,18 @@ def _verify_first_team_handover(order, payment, handover, *, before):
             or OrderProviderCompletionFact.objects.filter(order=order, provider_account_id__in=accounts,
                                                           completed_at__lte=accepted).exists()):
         raise ValidationError('同单接替人员或既有收益待核对')
-    decisions = list(handover.decisions.values_list('account_id', 'role', 'accepted', 'decided_at'))
-    expected = {(payment.intent.buyer_id, 'BOSS', True),
-                (source.provider_account_id, 'PROVIDER', True),
-                (target.provider_account_id, 'PROVIDER', True)}
-    if (len(expected) != 3 or len(decisions) != 3
-            or {(account, role, yes) for account, role, yes, _ in decisions} != expected
-            or any(not at or at < handover.created_at for _, _, _, at in decisions)
-            or max(at for _, _, _, at in decisions) != accepted):
+    if not handover_facts.approvals(payment, handover):
         raise ValidationError('同单接替三方确认待核对')
     try:
         target_terms = _commission(target, lock=False, allow_refund_review=True)
     except AddonSelectionError as exc:
         raise ValidationError('同单接替抽成快照待核对') from exc
-    expected_rows = []
-    if handover.retained_basis:
-        expected_rows.append((source.pk, handover.retained_basis,
-                              _income(handover.retained_basis, payment.intent.commission_snapshot),
-                              payment.intent.commission_snapshot, False))
-    expected_rows.append((target.pk, handover.transferred_basis, _income(handover.transferred_basis, target_terms),
-                          target_terms, True))
+    initial = handover_facts.initial_share(payment, payment.intent.amount, payment.provider_income)
+    expected = handover_facts.split(handover, initial, target_terms)
     shares = list(handover.shares.order_by('position'))
-    if ([(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in shares]
-            != expected_rows or [row.position for row in shares] != list(range(len(shares)))):
+    if not handover_facts.matches(shares, expected):
         raise ValidationError('同单接替逐段收益待核对')
-    path = f'/api/admin/orders/{order.pk}/addons/payments/{payment.pk}/handovers/'
-    audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(handover.pk),
-                                               path=path, method='POST', status_code=200))
-    body = {'order_id': order.pk, 'payment_id': payment.pk, 'source_provider': source.provider_account_id,
-            'target_provider': target.provider_account_id, 'retained_basis': handover.retained_basis,
-            'completed_work': handover.completed_work, 'remaining_work': handover.remaining_work}
-    if len(audits) != 1 or audits[0].operator_account_id != handover.created_by_id or audits[0].request_body != body:
+    if not handover_facts.matches_audit(payment, handover):
         raise ValidationError('同单接替客服审计待核对')
     return sum(row.income for row in shares)
 
@@ -276,7 +258,8 @@ def costs(order_id, start, end):
             payments = list(order.transactions.filter(tx_type='PAY', status='SUCCESS', amount__lt=0,
                                                        reversal_of__isnull=True).select_related('wallet'))
             sources = list(OrderFundingAllocation.objects.filter(order=order).select_related('lot').order_by('pk'))
-            if (not _valid_assignments(order, list(order.providers.all()))
+            assignments = list(order.providers.all())
+            if (not _valid_assignments(order, assignments)
                     or len(payments) != 1 or payments[0].amount != -order.amount
                     or payments[0].wallet.account_id != order.customer_account_id
                     or payments[0].wallet.user_id != order.customer_id or payments[0].reversals.exists()
@@ -289,8 +272,23 @@ def costs(order_id, start, end):
                 return None
             from .roi_period import ordinary_refund_event_time
             validate_order_funding_sources(order, sources)
-            rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-            if type(rate) is not int or not 0 <= rate <= 100 or order.inviter_commission != order.amount * rate // 100:
+            from orders.referral import history as referral_history
+            returned = {row.pk: 0 for row in sources}
+            promo = promotion_sources(sources, payment.wallet_id)
+            returned_cost = []
+            rounds = []
+            for refund, share in events:
+                split = plan_refund([RefundablePart(row.pk, row.kind, row.amount, returned[row.pk])
+                                     for row in sources], refund.amount)
+                returned_cost.append(sum(split[pk] for pk in promo))
+                rounds.append((refund.amount, sum(split[row.pk] for row in sources if row.kind == 'PREPAID'), share.burden))
+                for row in sources:
+                    returned[row.pk] += split[row.pk]
+            if any(row.refunded_amount != returned[row.pk] for row in sources):
+                return None
+            income = sum(row.provider_income for row in assignments)
+            commissions = referral_history(order, sources, income, rounds)
+            if order.inviter_commission != commissions[0]:
                 return None
             credits = paid_referral_credits(order, list(order.transactions.filter(
                 status='SUCCESS', tx_type__in=['INCOME', 'GIFT'], amount__gt=0,
@@ -303,34 +301,22 @@ def costs(order_id, start, end):
                 if (credit.created_at < payment.created_at
                         or any(credit.created_at == ordinary_refund_event_time(refund) for refund, _ in events)):
                     return None
-                refunded_before_credit = sum(refund.amount for refund, _ in events
-                                             if ordinary_refund_event_time(refund) < credit.created_at)
-                if credit.amount != (order.amount - refunded_before_credit) * rate // 100:
+                prior = sum(ordinary_refund_event_time(refund) < credit.created_at for refund, _ in events)
+                if credit.amount != commissions[prior]:
                     return None
-            elif order.settled_at and (order.amount - sum(refund.amount for refund, _ in events)) * rate // 100:
+            elif order.settled_at and commissions[-1]:
                 return None
             paid = start <= payment.created_at < end
-            provider = order.provider_income if paid else 0
+            provider = income if paid else 0
             referral = order.inviter_commission if paid else 0
-            gift = sum(row.amount for row in sources if row.kind in ('GIFT', 'COMPENSATION')) if paid else 0
-            returned = {row.pk: 0 for row in sources}
-            running_paid = order.amount
-            for refund, share in events:
+            gift = sum(row.amount for row in sources if row.pk in promo) if paid else 0
+            for i, (refund, share) in enumerate(events):
                 refund_at = ordinary_refund_event_time(refund)
-                split = plan_refund([RefundablePart(row.pk, row.kind, row.amount, returned[row.pk])
-                                     for row in sources], refund.amount)
-                if refund.amount > running_paid:
-                    return None
                 if start <= refund_at < end:
                     provider -= share.burden
-                    gift -= sum(split[row.pk] for row in sources if row.kind in ('GIFT', 'COMPENSATION'))
+                    gift -= returned_cost[i]
                     if not credit or refund_at < credit.created_at:
-                        referral -= (running_paid * rate // 100 - (running_paid - refund.amount) * rate // 100)
-                running_paid -= refund.amount
-                for row in sources:
-                    returned[row.pk] += split[row.pk]
-            if any(row.refunded_amount != returned[row.pk] for row in sources):
-                return None
+                        referral -= commissions[i] - commissions[i + 1]
             result = {'provider': provider + addon_cost['provider'], 'referral': referral,
                       'gift_compensation': gift + addon_cost['gift_compensation']}
             if partial_evidence is not None:

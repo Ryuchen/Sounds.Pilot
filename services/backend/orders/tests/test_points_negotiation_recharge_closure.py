@@ -6,7 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.conf import settings
-from django.test import TestCase, override_settings
+from django.test import override_settings
 from rest_framework.test import APIClient
 from rest_framework.exceptions import ValidationError
 
@@ -18,7 +18,6 @@ from orders.models import (AfterSale, Order, OrderPointsFundingRelease, OrderPoi
                            OrderPointsRefundSettlement, OrderProvider)
 from orders.points_funding_evidence import verify_order_funding
 from orders.tests import test_points_recharge_closure as base
-from orders.tests import test_points_redemption_preview as quote_fixture
 from orders.tests.factories import make_console_user
 from orders.tests.test_release_flow import screenshot
 from stores.context import store_context
@@ -44,19 +43,11 @@ from wallet.models import ProviderReport, Transaction
     LEGACY_FORCE_AUTH_COMPAT=False, REQUIRE_RECHARGE_PROOF=False,
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
-class PointsNegotiatedRechargeClosureTest(TestCase):
-    databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
-    admin_host = base.PointsRealRechargeClosureTest.admin_host
-    create_paid_order = base.PointsRealRechargeClosureTest.create_paid_order
-    quoted_payload = base.PointsRealRechargeClosureTest.quoted_payload
-    payload = quote_fixture.PointsServiceQuoteTest.payload
-    fund = base.PointsRealRechargeClosureTest.fund
-    verify = base.PointsRealRechargeClosureTest.verify
-
+class PointsNegotiatedRechargeClosureTest(base.PointsRechargeFixture):
     def setUp(self):
-        # A principal-only refund reduces both cash and liability by the same amount.
-        # Return 3500 principal + 40 gift to exercise an actual 40-unit funding release.
-        base.PointsRealRechargeClosureTest.setUp(self, recharge_gift=500, commission_rate=35)
+        # 原价 10000 按 61% 抽成，陪玩应得 3900。退 3500 本金和 40 赠送，释放 40 补资。
+        super().setUp(recharge_gift=500, commission_rate=61)
+        self.assertEqual(self.order.original_amount, 10000)
 
     def test_consent_refund_releases_excess_and_settles_once(self):
         self.assertEqual(self.verify().status_code, 200)

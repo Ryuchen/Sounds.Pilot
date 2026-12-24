@@ -1,5 +1,7 @@
 from django.db import models
 
+from .fund_ledger import FundingReleaseSource
+
 
 class PointsPostRefundTransferRevision(models.Model):
     """Immutable points-funding version for one transfer after agreed refunds."""
@@ -11,7 +13,7 @@ class PointsPostRefundTransferRevision(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class PointsPostRefundTransferRelease(models.Model):
+class PointsPostRefundTransferRelease(FundingReleaseSource):
     revision = models.ForeignKey(PointsPostRefundTransferRevision, on_delete=models.PROTECT, related_name='releases')
     allocation = models.ForeignKey('orders.OrderPointsFundingAllocation', on_delete=models.PROTECT, related_name='+')
     amount = models.PositiveBigIntegerField()
@@ -50,7 +52,7 @@ class PointsFollowupTransferRevision(models.Model):
 
 
 
-class PointsFollowupTransferRelease(models.Model):
+class PointsFollowupTransferRelease(FundingReleaseSource):
     revision = models.ForeignKey(PointsFollowupTransferRevision, on_delete=models.PROTECT, related_name='releases')
     allocation = models.ForeignKey('orders.OrderPointsFundingAllocation', on_delete=models.PROTECT, related_name='+')
     amount = models.PositiveBigIntegerField()

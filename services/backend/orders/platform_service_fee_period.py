@@ -17,6 +17,7 @@ from wallet.models import RefundDepositDeficit, SettlementClockEvidence, Transac
 
 from .models import (Order, OrderAddonPayment, OrderAddonRefund, OrderAddonSettlement, OrderRefund,
                      PlatformServiceFeeAccrual, PlatformServiceFeeReversal)
+from .order_funds import OrderFunds
 from .platform_service_fee import COIN_HUNDREDTHS, _addon_fee_scope, _team_addon_fee_scope, whole_coins
 from .platform_service_fee_cancellation import CANCELLATION_MARKER
 from .platform_service_fee_evidence import accrued_amount
@@ -25,13 +26,13 @@ from .precise_settlement_models import OrderPreciseSettlementShare
 from .settlement import SettlementError
 
 
-def _charge_for_order(order, fees, start, end):
+def _charge_for_order(funds, fees, start, end):
     from .precise_addon import team_addons_supported
 
-    payments = set(order.transactions.filter(tx_type=Transaction.TxType.PAY, status=Transaction.Status.SUCCESS,
-        reversal_of__isnull=True, amount__lt=0).values_list('pk', flat=True))
+    order = funds.order
     addons = list(OrderAddonPayment.objects.filter(intent__order=order).select_related('intent', 'buyer_transaction__wallet'))
     if any(fee.card_payment_id for fee in fees):
+        payments = funds.charge_ids
         if payments or addons or len(fees) != 1 or not start <= fees[0].settled_at < end:
             return None
         return accrued_amount(fees[0])
@@ -40,15 +41,20 @@ def _charge_for_order(order, fees, start, end):
         period_fees = [fee for fee in fees if start <= fee.settled_at < end]
         if not _team_addon_fee_scope(order, plan, period_fees, start=start, end=end):
             return None
-        amounts = [accrued_amount(fee, team_period_end=end) for fee in period_fees]
+        from .fund_ledger import wallet_transactions
+
+        # 只读按期核对：截止前流水与分类账仍双向见证，仅排除确属截止后的后续主单收入。
+        wallet_transactions(order, exclude_income_after=end)
+        amounts = [accrued_amount(fee, team_period_end=end, funds=funds) for fee in period_fees]
         return sum(amounts) if all(amount is not None for amount in amounts) else None
+    payments = funds.charge_ids
     expected = payments | {addon.buyer_transaction_id for addon in addons}
     if (len(payments) != 1 or expected != {fee.payment_id for fee in fees}
             or any(not start <= fee.settled_at < end for fee in fees)
             or (addons and not _addon_fee_scope(order, addons, fees,
                                                 mixed_refund_cutoff=end - timedelta(microseconds=1)))):
         return None
-    amounts = [accrued_amount(fee) for fee in fees]
+    amounts = [accrued_amount(fee, funds=funds) for fee in fees]
     return sum(amounts) if all(amount is not None for amount in amounts) else None
 
 
@@ -154,14 +160,14 @@ def _period_candidates(complete_months, start, end):
         team_seats, late, adjustments, unlinked, team_wallet_debits, team_deposit_debits)
 
 
-def _reversed_in_period(order, fees, start, end):
-    main_credits = order.transactions.filter(tx_type=Transaction.TxType.REFUND, status=Transaction.Status.SUCCESS,
-        amount__gt=0, created_at__gte=start, created_at__lt=end, created_at__gt=order.settled_at)
+def _reversed_in_period(funds, fees, start, end):
+    order = funds.order
+    expected_ids = {tx.pk for tx in funds.refund_credits if order.settled_at and tx.created_at > order.settled_at
+                    and start <= tx.created_at < end}
     addon_credits = order.addon_refunds.filter(
         buyer_transaction__created_at__gte=start, buyer_transaction__created_at__lt=end,
         buyer_transaction__created_at__gt=order.settled_at)
-    expected_ids = (set(main_credits.values_list('pk', flat=True))
-                    | set(addon_credits.values_list('buyer_transaction_id', flat=True)))
+    expected_ids.update(addon_credits.values_list('buyer_transaction_id', flat=True))
     amounts = []
     verified_ids = set()
     for fee in fees:
@@ -169,9 +175,9 @@ def _reversed_in_period(order, fees, start, end):
             return None
         if not fee.addon_settlement_id and fee.payment.order_id is None:
             continue  # There is no settled add-on charge to adjust.
-        if accrued_amount(fee) is None:
+        if accrued_amount(fee, funds=funds) is None:
             return None
-        facts, complete = _verified_history(fee, cutoff=end)
+        facts, complete = _verified_history(fee, cutoff=end, funds=funds)
         if not complete:
             return None
         for event in facts.values():
@@ -190,10 +196,11 @@ def _fee_totals(start, end, complete_months):
     accrued = reversed_amount = 0
     pending_charges, pending_returns = [], list(refund_review_orders)
     for order in orders:
+        funds = OrderFunds(order)
         entries = list(order.platform_service_fees.all())
         if order.pk in charge_orders:
             try:
-                amount = _charge_for_order(order, entries, start, end)
+                amount = _charge_for_order(funds, entries, start, end)
             except (SettlementError, ValidationError, ValueError):
                 amount = None
             if amount is None:
@@ -202,7 +209,7 @@ def _fee_totals(start, end, complete_months):
                 accrued += amount
         if order.pk in returned_orders and order.pk not in refund_review_orders:
             try:
-                amount = _reversed_in_period(order, entries, start, end)
+                amount = _reversed_in_period(funds, entries, start, end)
             except (SettlementError, ValidationError, ValueError):
                 amount = None
             if amount is None:

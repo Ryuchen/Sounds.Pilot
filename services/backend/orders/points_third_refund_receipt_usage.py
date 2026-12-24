@@ -8,15 +8,32 @@ from dataclasses import asdict
 from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
-from django.db.models import Q, Sum
+from django.db.models import Q
+
+
+def verify_predecessor(order, third, receipt_id):
+    """有释放就核对真实流水。零释放才借用同单已锁的到账作见证。"""
+    from .models import OrderPointsFundingAllocation
+
+    allocation = OrderPointsFundingAllocation.objects.select_related('redemption').filter(
+        Q(redemption__order=order) | Q(service_order=order), receipt_id=receipt_id).order_by('pk').first()
+    if not allocation or third.order_id != order.pk:
+        raise ValidationError('第三轮退款到账见证不属于本单')
+    release = third.posting.funding_releases.select_related('allocation__redemption').order_by('pk').first()
+    facts(release or SimpleNamespace(posting=third.posting, allocation=allocation, pk=0, amount=0),
+          read_receipt_id=receipt_id)
 
 
 def facts(row, *, read_receipt_id=None):
+    from .points_addon_receipt_usage import release_facts_once
+    return release_facts_once(_facts, row, row.posting, witness=read_receipt_id, read_receipt_id=read_receipt_id)
+
+
+def _facts(row, *, read_receipt_id=None):
+    from .points_receipt_usage import verify_returns, payment_sources, addon_payments_at, posting_shares, segment_amounts
     from users.receipt_usage_ledger import _locked_receipt
     from users.receipt_usage_sources import _digest, _require_current_unlocked_reads
-    from .models import (PointsRefundRoundEvidence, OrderPointsFundingAllocation, OrderPointsFundingRelease,
-        OrderPointsTransferFundingRelease, PointsPostRefundTransferRelease, PointsFollowupTransferRelease,
-        OrderAddonFundingRelease, OrderAddonPayment)
+    from .models import PointsRefundRoundEvidence, OrderPointsFundingAllocation
     from .points_refund_round_evidence import _digest as version_digest
     from .points_followup_transfer_receipt_usage import facts as transfer_facts
     from .points_funding_allocation import plan_release, PointsFundingAllocationError
@@ -31,10 +48,19 @@ def facts(row, *, read_receipt_id=None):
     receipt_id = read_receipt_id or allocation.receipt_id
     _locked_receipt(receipt_id)
     _require_current_unlocked_reads()
+    second = 'transfer_revision__second_posting__'
+    first = second + 'transfer_followup_funding_revision__first_posting__'
+    assets = ('proposal__case__order', 'proposal__points_terms', 'points_refund__refund',
+              'points_refund__coin_transaction', 'points_refund__points_ledger')
     version = PointsRefundRoundEvidence.objects.select_related(
-        'transfer_revision__order', 'transfer_revision__transfer__next_segment',
-        'transfer_revision__first_posting__points_refund',
-        'transfer_revision__second_posting__points_refund').filter(posting=posting).first()
+        'order', 'transfer_revision__order', 'transfer_revision__transfer__next_segment',
+        'transfer_revision__transfer__previous_segment__attribution',
+        'transfer_revision__followup_revision', 'transfer_revision__first_posting__proposal',
+        'transfer_revision__first_posting__points_refund', second + 'points_refund__redemption__order',
+        first + 'funding_release_evidence', first + 'points_refund__redemption__ledger',
+        first + 'points_refund__redemption__payment__wallet',
+        *(prefix + field for prefix in (first, second) for field in assets),
+    ).filter(posting=posting).first()
     if not version or not isinstance(version.snapshot, dict) or version.evidence_hash != version_digest(version.snapshot):
         raise ValidationError('第三轮退款资金版本缺失')
     transfer, order = version.transfer_revision, version.order
@@ -45,19 +71,18 @@ def facts(row, *, read_receipt_id=None):
             or not isinstance(rounds, list) or len(rounds) != 3 or rounds[-1].get('posting_id') != posting.pk
             or [item.get('posting_id') for item in rounds[:2]] != [transfer.first_posting_id, transfer.second_posting_id]):
         raise ValidationError('第三轮退款与本单转单历史不一致')
-    transfer_row = transfer.releases.select_related('allocation').order_by('pk').first()
+    transfer_row = transfer.releases.select_related('allocation__redemption').order_by('pk').first()
     if transfer_row is None:
         # Later receipts witness a current read; they are not transfer history.
         transfer_allocations = transfer.snapshot.get('allocations', [])
-        historical = (OrderPointsFundingAllocation.objects.filter(pk=transfer_allocations[0][0]).first()
+        historical = (OrderPointsFundingAllocation.objects.select_related('redemption').filter(pk=transfer_allocations[0][0]).first()
                       if transfer_allocations else None)
         transfer_row = SimpleNamespace(revision=transfer, allocation=historical or allocation, pk=0, amount=0)
     transfer_row.read_receipt_id = receipt_id
     previous_source = transfer_facts(transfer_row)
     addon_terms = posting.proposal.points_terms.addon_pending_plan
-    addons = list(OrderAddonPayment.objects.filter(intent__order=order,
-        buyer_transaction__created_at__lt=posting.created_at).select_related('intent').order_by('pk'))
-    if OrderAddonPayment.objects.filter(intent__order=order, buyer_transaction__created_at=posting.created_at).exists():
+    addons, simultaneous = addon_payments_at(order, posting.created_at)
+    if simultaneous:
         raise ValidationError('加购付款与第三轮退款时间无法区分')
     if bool(addons) != (addon_terms is not None):
         raise ValidationError('第三轮加购付款与确认方案不一致')
@@ -85,23 +110,15 @@ def facts(row, *, read_receipt_id=None):
     allocations = current['allocations']
     if not isinstance(allocations, list):
         raise ValidationError('第三轮分配快照异常')
-    owner = Q(redemption__order=order) | Q(service_order=order)
-    persisted = list(OrderPointsFundingAllocation.objects.filter(owner, created_at__lte=posting.created_at).order_by('pk'))
-    actual_before = []
-    for item in persisted:
-        prior = sum(value or 0 for value in (
-            OrderPointsFundingRelease.objects.filter(allocation=item, created_at__lt=posting.created_at).aggregate(v=Sum('amount'))['v'],
-            OrderPointsTransferFundingRelease.objects.filter(allocation=item, created_at__lt=posting.created_at).aggregate(v=Sum('amount'))['v'],
-            PointsPostRefundTransferRelease.objects.filter(allocation=item, revision__created_at__lt=posting.created_at).aggregate(v=Sum('amount'))['v'],
-            PointsFollowupTransferRelease.objects.filter(allocation=item, revision__created_at__lt=posting.created_at).aggregate(v=Sum('amount'))['v'],
-            OrderAddonFundingRelease.objects.filter(allocation=item, run__created_at__lt=posting.created_at).aggregate(v=Sum('amount'))['v']))
-        actual_before.append([item.pk, item.amount, prior])
+    from .points_funding_evidence import allocation_balances, order_allocations
+    persisted = [item for item in order_allocations(order) if item.created_at <= posting.created_at]
+    actual_before = allocation_balances(persisted, before=posting.created_at)
     later_witness = (row.pk == 0 and row.amount == 0 and allocation.created_at > posting.created_at)
     if allocations != actual_before or (not any(item.pk == allocation.pk for item in persisted) and not later_witness):
         raise ValidationError('第三轮到账分配或历史释放不一致')
     proof, proposal = posting.points_refund, posting.proposal
     prior_proofs = [transfer.first_posting.points_refund, transfer.second_posting.points_refund]
-    paid = list(order.funding_allocations.select_related('lot').order_by('pk'))
+    paid = payment_sources(order)
     from rest_framework.exceptions import ValidationError as RestValidationError
     try:
         validate_order_funding_sources(order, paid)
@@ -130,18 +147,8 @@ def facts(row, *, read_receipt_id=None):
                 proof.compensation_units) != (expected.coin_units, expected.point_hundredths, expected.is_final,
                 expected_sources.prepaid_units, expected_sources.gift_units, expected_sources.compensation_units)):
         raise ValidationError('第三轮原路退款不一致')
-    coin, points, payment = proof.coin_transaction, proof.points_ledger, proof.redemption.payment
-    if (bool(coin) != bool(proof.coin_units) or bool(points) != bool(proof.points_hundredths)
-            or (coin and (coin.order_id != order.pk or coin.wallet_id != payment.wallet_id or coin.tx_type != 'REFUND'
-                or coin.status != 'SUCCESS' or coin.amount != proof.coin_units or coin.reversal_of_id or coin.reversals.exists()
-                or coin.operator_id != proof.refund.operator_id or coin.operator_account_id != posting.operator_id
-                or coin.balance_after != coin.balance_before + coin.amount))
-            or (points and (points.order_id != order.pk or points.account_id != order.customer_account_id
-                or points.kind != 'ORDER_POINTS_RETURN' or points.amount != proof.points_hundredths
-                or points.operator_id != posting.operator_id
-                or points.event_key != f'order:{order.pk}:points-return:{proof.refund_id}'))):
-        raise ValidationError('第三轮原路退款流水异常')
-    shares = list(posting.shares.select_related('assignment').order_by('pk'))
+    verify_returns(order, posting, 3)
+    shares = posting_shares(order, posting)
     target = transfer.transfer.next_segment
     incomes = transfer.snapshot.get('segment_income')
     if (not isinstance(incomes, list) or any(not isinstance(item, list) or len(item) != 2 for item in incomes)
@@ -169,7 +176,7 @@ def facts(row, *, read_receipt_id=None):
             or (target.released_at is not None and target.released_at != posting.accepted_at)
             or shares[0].assignment.order_id != order.pk or shares[0].assignment.provider_account_id != shares[0].account_id
             or proposal.affected_segment_ids != [target.pk] or proposal.affected_accounts != [target.provider_account_id]
-            or list(shares[0].segment_deductions.values_list('segment_id', 'amount')) != (
+            or segment_amounts(shares[0]) != (
                 [(target.pk, min(shares[0].pending_deduction, income))] if min(shares[0].pending_deduction, income) else [])):
         raise ValidationError('第三轮本人逐段承担异常')
     from .points_third_refund_debit_facts import verify as verify_debits
@@ -206,13 +213,14 @@ def facts(row, *, read_receipt_id=None):
                                                          'equivalent_units': proposal.refund_units})):
         raise ValidationError('第三轮方案或双方确认异常')
     old = old_funding
-    calculated = funding_after_refund(principal_units=old['net_principal_units'], gift_units=old['net_gift_units'],
-        compensation_units=old['net_compensation_units'], returned_prepaid_units=proof.prepaid_units,
+    calculated = funding_after_refund(through=proof, principal_units=old['net_principal_units'], gift_units=old['net_gift_units'],
+        compensation_units=old['net_compensation_units'], prior_collected=old.get('collected_units', 0),
+        returned_prepaid_units=proof.prepaid_units,
         returned_gift_units=proof.gift_units, returned_compensation_units=proof.compensation_units,
         provider_income_units=old['provider_income_units'], pending_deduction_units=shares[0].pending_deduction,
         provider_external_units=(old['planned_provider_external_units']
                                  + shares[0].wallet_deduction + shares[0].deposit_deduction),
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+        order=order,
         allocated_units=sum(amount - released for _, amount, released in allocations),
         rounding_reserved_units=old['rounding_reserved_units'] + posting.rounding_to_store_units)
     try:

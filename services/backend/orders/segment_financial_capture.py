@@ -111,7 +111,27 @@ def covered_transfers(order_id, account_id=None):
     return events
 
 
-def transfer_income_pending(order, account_id=None):
+def prepare_transfer_display(orders):
+    from django.db.models import Q
+    from .models import OrderOriginalShareTransfer
+    events = OrderOriginalShareTransfer.objects.filter(
+        previous_segment__attribution__order_id__in=[order.pk for order in orders]).annotate(
+            covered=Q(previous_segment__attribution__financial_coverage__isnull=False),
+            native=Q(native_wallet_proof__isnull=False))
+    involved, native_ids = {}, set()
+    for pk, previous, following, covered, native in events.values_list(
+            'previous_segment__attribution__order_id', 'previous_segment__provider_account_id',
+            'next_segment__provider_account_id', 'covered', 'native'):
+        if covered:
+            involved.setdefault(pk, set()).update((previous, following))
+        if native:
+            native_ids.add(pk)
+    for order in orders:
+        order._display_transfer_accounts = involved.get(order.pk, set())
+        order._display_native_transfer = order.pk in native_ids
+
+
+def transfer_income_pending(order, account_id=None, *, display_only=False):
     """Read-only presentation check; already settled historical shares remain visible."""
     if not order or not order.pk:
         return False
@@ -125,6 +145,9 @@ def transfer_income_pending(order, account_id=None):
             return True  # Old person/order amounts cannot represent segmented credits.
     covered = (order._provider_has_covered_transfer
                if account_id and account_id == getattr(order, '_provider_display_account_id', None) else None)
+    if display_only and covered is None and hasattr(order, '_display_transfer_accounts'):
+        accounts = order._display_transfer_accounts
+        covered = bool(accounts) if account_id is None else account_id in accounts
     if order.settled_at or covered is False:
         return False
     if account_id is not None:
@@ -183,17 +206,32 @@ def _points_shares(order, coverage, assignments, segments):
 
 def verified_points_shares(order, assignments, segments, receipt):
     """Recompute the original shares from verified payment and frozen assignment inputs."""
-    from .commission import fixed_specs
-    from .delta_personal_commission import verify_assignment_evidence
     from .points_funding_plan import plan_points_funding
     from .points_service_payment import uses_native_payment
-    from .settlement import build_provider_shares
+    from .referral import provider_basis
 
+    native = uses_native_payment(order)
+    basis = order.original_amount if native else provider_basis(order, receipt.deal_units, payment=receipt.payment)
     by_account = {row.provider_account_id: row for row in assignments}
     ordered = [by_account[segment.provider_account_id] for segment in segments]
-    if (any(row.settled_at for row in ordered) or sum(row.settlement_base for row in ordered) != receipt.paid_units
+    shares = _funded_shares(order, ordered, basis)
+    if native:
+        from .points_service_payment import verify_native_split
+        if len(shares) != 1:
+            raise ValueError('百分位积分付款的原价份额或抽成待核对')
+        verify_native_split(order, receipt, ordered[0], shares[0].provider_income)
+    plan_points_funding(deal_units=receipt.deal_units, point_discount_units=receipt.discount_units,
+                        shares=shares, order=order, provider_basis_units=basis if native else None)
+    return dict(zip((row.provider_account_id for row in ordered), shares))
+
+
+def _funded_shares(order, ordered, basis):
+    from .commission import fixed_specs
+    from .delta_personal_commission import verify_assignment_evidence
+    from .settlement import build_provider_shares
+    if (any(row.settled_at for row in ordered) or sum(row.settlement_base for row in ordered) != order.amount
             or sum(row.provider_income for row in ordered) != order.provider_income
-            or order.shop_income != max(receipt.paid_units - order.provider_income - order.inviter_commission, 0)
+            or order.shop_income != max(order.amount - order.provider_income - order.inviter_commission, 0)
             or any(not _matches(row) or not verify_assignment_evidence(order, row) for row in ordered)):
         raise ValueError('派单份额或抽成快照不完整')
     modes = {row.commission_type for row in ordered}
@@ -202,25 +240,14 @@ def verified_points_shares(order, assignments, segments, receipt):
                 or [row.commission_fixed for row in ordered] !=
                     [item['commission_fixed'] for item in fixed_specs(order.amount, len(ordered), order.commission_fixed)]):
             raise ValueError('固定抽成快照不完整')
-        specs = fixed_specs(receipt.deal_units, len(ordered), order.commission_fixed)
+        specs = fixed_specs(basis, len(ordered), order.commission_fixed)
     elif (modes == {'PERCENT'} and order.commission_type == 'PERCENT'
           and all(not row.commission_fixed for row in ordered)
           and (not order.commission_override or all(row.commission_rate == order.commission_rate for row in ordered))):
         specs = [{'commission_type': 'PERCENT', 'commission_rate': row.commission_rate} for row in ordered]
     else:
         raise ValueError('抽成规则无法核对')
-    native = uses_native_payment(order)
-    basis = order.original_amount if native else receipt.deal_units
-    shares = build_provider_shares(basis, specs)
-    if native:
-        from .points_service_payment import verify_native_split
-        if len(shares) != 1:
-            raise ValueError('百分位积分付款的原价份额或抽成待核对')
-        verify_native_split(order, receipt, ordered[0], shares[0].provider_income)
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    plan_points_funding(deal_units=receipt.deal_units, point_discount_units=receipt.discount_units,
-                        shares=shares, inviter_rate=rate, provider_basis_units=basis if native else None)
-    return dict(zip((row.provider_account_id for row in ordered), shares))
+    return build_provider_shares(basis, specs)
 
 
 def assigned(attribution, order):
@@ -257,8 +284,6 @@ def assigned(attribution, order):
                  commission_source=order.commission_source)
         coverage.status = 'ACTIVE'; coverage.save(update_fields=['status'])
         return
-    # Current wallet checkout has no points-redemption integration. Subsidized
-    # zero-pay orders use a distinct funding protocol and cannot be inferred.
     if OrderPlatformSubsidy.objects.filter(order=order).exists() or order.amount <= 0:
         _review(coverage, '零支付或补贴订单的成交基数尚待核对'); return
     assignments = list(order.providers.filter(released_at__isnull=True).order_by('pk'))
@@ -272,17 +297,37 @@ def assigned(attribution, order):
                    (order.commission_type != 'FIXED' or item.commission_fixed > order.commission_fixed)
                    for item in assignments)):
         _review(coverage, '初始人员、成交基数或抽成快照不完整'); return
-    points_shares = None
+    shares = None
     if coverage.source == 'WALLET_POINTS':
         try:
-            points_shares = _points_shares(order, coverage, assignments, segments)
+            shares = _points_shares(order, coverage, assignments, segments)
         except (ValueError, TypeError, RestValidationError):
             _review(coverage, '积分订单付款或抽成快照不完整'); return
+    elif coverage.source == 'WALLET_NO_POINTS':
+        from .referral import provider_basis
+        basis = provider_basis(order, coverage.deal_amount)
+        if basis != order.amount:
+            ordered = [by_account[segment.provider_account_id] for segment in segments]
+            projected = _funded_shares(order, ordered, basis)
+            # 普通报单和售后读席位。订单汇总受实付上限约束，超额以补资和逐席凭证为准。
+            for row, share in zip(ordered, projected):
+                row.settlement_base = share.settlement_base
+                row.provider_income = share.provider_income
+                row.commission_fixed = share.commission_fixed
+                row.save(update_fields=['settlement_base', 'provider_income', 'commission_fixed'])
+            shares = by_account
+            order.provider_income = min(order.amount, sum(row.provider_income for row in ordered))
+    if shares:
+        from .referral import original, terms
+        if terms(order):
+            order.inviter_commission = original(order, income=sum(s.provider_income for s in shares.values()))
+            order.shop_income = max(order.amount - order.provider_income - order.inviter_commission, 0)
+            order.save(update_fields=['provider_income', 'inviter_commission', 'shop_income'])
     for segment in segments:
         assignment = by_account[segment.provider_account_id]
         _capture(segment, assignment, fixed_rule_total=(order.commission_fixed if assignment.commission_type == 'FIXED' else None),
                  commission_source=order.commission_source,
-                 share=points_shares.get(segment.provider_account_id) if points_shares else None)
+                 share=shares.get(segment.provider_account_id) if shares else None)
     coverage.status = 'ACTIVE'; coverage.save(update_fields=['status'])
 
 
@@ -325,6 +370,7 @@ def prestart_reassigned(attribution, previous, incoming, order, plan):
         from .commission import fixed_specs
         from .models import OrderPrestartHandoff
         from .settlement import split_settlement_bases
+        from .referral import provider_basis
         from .state_machine import IllegalTransitionError
         from .team_rules import required_team_size
         prior = OrderSegmentFinancialSnapshot.objects.select_for_update().filter(segment=previous).first()
@@ -336,10 +382,11 @@ def prestart_reassigned(attribution, previous, incoming, order, plan):
         from .points_business_access import permits
         prestart_enabled = (permits(order, phase='assignment', kind='service')
                             or getattr(settings, 'SERVICE_POINTS_PRESTART_TESTING', False))
+        basis = provider_basis(order, coverage.deal_amount)
         if (not prestart_enabled or not prior
                 or prior.retained_basis is not None or not replacement or not handoff or not _matches(replacement)
                 or count not in (1, 2) or not 0 <= slot < count or previous.slot != incoming.slot
-                or prior.incoming_basis != split_settlement_bases(coverage.deal_amount, count)[slot]
+                or prior.incoming_basis != split_settlement_bases(basis, count)[slot]
                 or replacement.settlement_base != split_settlement_bases(order.amount, count)[slot]
                 or mode != replacement.commission_type or rate != replacement.commission_rate
                 or replacement.game_commission_snapshot != plan.get('game_commission_snapshot', {})
@@ -349,7 +396,7 @@ def prestart_reassigned(attribution, previous, incoming, order, plan):
             if type(total) is not int or total < 0:
                 raise IllegalTransitionError('积分订单改派固定抽成待核对')
             expected_paid = fixed_specs(order.amount, count, total)[slot]['commission_fixed']
-            fixed = fixed_specs(coverage.deal_amount, count, total)[slot]['commission_fixed']
+            fixed = fixed_specs(basis, count, total)[slot]['commission_fixed']
             if replacement.commission_fixed != expected_paid:
                 raise IllegalTransitionError('积分订单改派固定抽成与付款份额不一致')
         elif mode == 'PERCENT' and type(rate) is int and 0 <= rate <= 100 and not replacement.commission_fixed:
@@ -377,7 +424,7 @@ def prestart_reassigned(attribution, previous, incoming, order, plan):
              commission_source=plan.get('commission_source', ''))
 
 
-def _basis_before_transfer(attribution, current_event, expected_total, *, terminated_segment=None):
+def _basis_before_transfer(attribution, current_event, expected_total, *, terminated_segment=None, points=False):
     """Reconcile every previous segment; never invent a missed transfer."""
     segments = list(attribution.segments.exclude(pk=current_event.next_segment_id).order_by('pk'))
     snapshots = {item.segment_id: item for item in OrderSegmentFinancialSnapshot.objects.select_for_update()
@@ -395,7 +442,7 @@ def _basis_before_transfer(attribution, current_event, expected_total, *, termin
         if initial is None:
             raise ValueError('缺少此前履约段的成交基数')
         if terminated_segment and segment.pk == terminated_segment.pk:
-            if (not snap or snap.retained_basis is not None or entered or left
+            if (not snap or snap.retained_basis is not None or (entered and not points) or left
                     or terminated_segment.attribution_id != attribution.pk
                     or segment.provider_account_id != terminated_segment.provider_account_id
                     or segment.slot == current_event.previous_segment.slot
@@ -484,8 +531,10 @@ def service_transferred(attribution, order, event, *, game_plan=None, commission
         raise IllegalTransitionError('订单转入抽成快照尚未接通')
     from .transfer_economics import allocate_transfer_basis
     try:
-        before, snapshot = _basis_before_transfer(attribution, event, coverage.deal_amount,
-            terminated_segment=terminated_segment if ordinary_after_refund else None)
+        from .referral import provider_basis
+        denominator = provider_basis(order, coverage.deal_amount)
+        before, snapshot = _basis_before_transfer(attribution, event, denominator,
+            terminated_segment=terminated_segment if ordinary_after_refund or points_valid else None, points=points_valid)
         plan = allocate_transfer_basis(before, event.original_share_before,
                                        event.retained_share, event.transferred_share)
     except ValueError as exc:
@@ -502,10 +551,10 @@ def service_transferred(attribution, order, event, *, game_plan=None, commission
     if (commission_plan is not None and commission_plan['commission_type'] == 'FIXED'
             and snapshot.commission_type == 'FIXED'
             and commission_plan.get('same_fixed_rule', snapshot.fixed_rule_total == commission_plan.get('commission_fixed_total'))
-            and coverage.deal_amount > 0):
+            and denominator > 0):
         from .transfer_economics import allocate_same_rule_fixed_seat
         try:
-            _, same_rule_fixed, fixed_fee_store_shortfall = allocate_same_rule_fixed_seat(coverage.deal_amount, snapshot.fixed_rule_total,
+            _, same_rule_fixed, fixed_fee_store_shortfall = allocate_same_rule_fixed_seat(denominator, snapshot.fixed_rule_total,
                 snapshot.commission_fixed, plan.retained, plan.transferred)
         except ValueError as exc:
             from .state_machine import IllegalTransitionError
@@ -528,13 +577,13 @@ def service_transferred(attribution, order, event, *, game_plan=None, commission
         rate = commission_plan['commission_rate']
         fixed_total = commission_plan.get('commission_fixed_total')
         if mode == 'FIXED':
-            if type(fixed_total) is not int or fixed_total < 0 or coverage.deal_amount <= 0:
+            if type(fixed_total) is not int or fixed_total < 0 or denominator <= 0:
                 from .state_machine import IllegalTransitionError
                 raise IllegalTransitionError('接替陪玩固定抽成快照无效')
             # An unchanged rule preserves the original seat's recorded fee;
             # a changed rule uses the new fee proportion, rounded upward.
             fixed = (same_rule_fixed if same_rule_fixed is not None else
-                (fixed_total * plan.transferred + coverage.deal_amount - 1) // coverage.deal_amount)
+                (fixed_total * plan.transferred + denominator - 1) // denominator)
         else:
             fixed = 0
             fixed_total = None

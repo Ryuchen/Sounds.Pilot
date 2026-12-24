@@ -2,7 +2,7 @@ import { loadProviderApplications } from "@pilot/shared"
 import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import {
   DetailGrid,
   LoadState,

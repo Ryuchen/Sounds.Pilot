@@ -52,7 +52,7 @@ def permits_unmodified_order(order, *, allow_open_case=False, allow_paid_addons=
     try:
         plan_verified_ordinary_order(order.pk)
         from .models import OrderProvider, OrderSegmentFinancialSnapshot
-        from .points_settlement_test import _ordinary_snapshots_verified
+        from .points_settlement import _ordinary_snapshots_verified
         if not OrderOriginalAttribution.objects.filter(order=order, status='ACTIVE').exists():
             return False
         snapshots = list(OrderSegmentFinancialSnapshot.objects.select_for_update()
@@ -96,7 +96,7 @@ def finalized_read_scope(order):
     """Read a simple ordinary order's existing settlement under its original locks."""
     from rest_framework.exceptions import ValidationError
     from .models import OrderPointsSettlement
-    from .points_checkout_test import matches_simple_ordinary_funding_order
+    from .points_checkout import matches_simple_ordinary_funding_order
     connection = transaction.get_connection()
     store = current_store()
     if (not order or not order.pk or not order.settled_at or not store or not connection.in_atomic_block
@@ -142,7 +142,7 @@ def verified_refunded_continuation(order, *, read_only=False, allow_open_case=Fa
     (lock_existing_order_money if read_only else lock_order_money)()
     token = _active.set((connection.alias, store.slug, order.pk, 'refunded'))
     try:
-        from .points_checkout_test import ordinary_refund_production_order
+        from .points_checkout import ordinary_refund_production_order
         from .ordinary_refunded_addon_funding import plan_locked
         from .points_funding_plan import PointsFundingPlanError
         from .ordinary_addon_production import eligible as ordinary_addon_eligible

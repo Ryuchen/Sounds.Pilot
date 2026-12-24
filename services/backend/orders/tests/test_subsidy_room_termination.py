@@ -19,11 +19,7 @@ from orders.tests.test_subsidy_agreement import SubsidyAgreementFixture
 from wallet.models import Transaction
 
 
-@override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_NEGOTIATION_ENABLED=True,
-                   NEGOTIATION_PROPOSAL_ENABLED=True, ROOM_COMPLETION_REVIEW_ENABLED=True,
-                   ROOM_BOSS_CONFIRMATION_ENABLED=True, ORIGINAL_ATTRIBUTION_ENABLED=False,
-                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-class SubsidyRoomTerminationTest(SubsidyAgreementFixture, TestCase):
+class RoomFixture(SubsidyAgreementFixture):
     def setUp(self):
         super().setUp()
         Order.objects.filter(pk=self.order.pk).update(room_required_snapshot=True)
@@ -59,6 +55,12 @@ class SubsidyRoomTerminationTest(SubsidyAgreementFixture, TestCase):
         return execute(self.case.pk, proposal.pk, operator=self.operator_account,
                        legacy_operator=self.operator, request_id='subsidy-room')
 
+
+@override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_NEGOTIATION_ENABLED=True,
+                   NEGOTIATION_PROPOSAL_ENABLED=True, ROOM_COMPLETION_REVIEW_ENABLED=True,
+                   ROOM_BOSS_CONFIRMATION_ENABLED=True, ORIGINAL_ATTRIBUTION_ENABLED=False,
+                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+class SubsidyRoomTerminationTest(RoomFixture, TestCase):
     def test_both_confirmed_termination_closes_objection_and_settles_after_clocks(self):
         from console.models import AdminAuditLog
         objection, wait = self.objection()
@@ -110,20 +112,18 @@ class SubsidyRoomTerminationTest(SubsidyAgreementFixture, TestCase):
         from orders.settlement import SettlementError
         objection, _ = self.objection()
         self.execute(self.accepted())
-        AdminAuditLog.objects.filter(resource='room-objection', object_id=str(objection.pk)).delete()
-        with self.assertRaisesMessage(SettlementError, '协商凭证待核对'):
-            self.settle(self.completed+timedelta(hours=83))
-        self.assertFalse(Transaction.objects.filter(order=self.order, tx_type='SUBSIDY_EXPENSE').exists())
-
-    def test_removing_objection_confirmation_link_blocks_settlement(self):
-        from orders.settlement import SettlementError
-        objection, _ = self.objection()
-        self.execute(self.accepted())
-        OrderRoomObjection.objects.filter(pk=objection.pk).update(
-            confirmation=None, remaining_microseconds=None, confirmation_ready=None)
-        with self.assertRaisesMessage(SettlementError, '协商凭证待核对'):
-            self.settle(self.completed+timedelta(hours=83))
-        self.assertFalse(Transaction.objects.filter(order=self.order, tx_type='SUBSIDY_EXPENSE').exists())
+        from stores.db import transaction
+        for missing in ('audit', 'confirmation'):
+            with self.subTest(missing=missing), transaction.atomic():
+                if missing == 'audit':
+                    AdminAuditLog.objects.filter(resource='room-objection', object_id=str(objection.pk)).delete()
+                else:
+                    OrderRoomObjection.objects.filter(pk=objection.pk).update(
+                        confirmation=None, remaining_microseconds=None, confirmation_ready=None)
+                with self.assertRaisesMessage(SettlementError, '协商凭证待核对'):
+                    self.settle(self.completed+timedelta(hours=83))
+                self.assertFalse(Transaction.objects.filter(order=self.order, tx_type='SUBSIDY_EXPENSE').exists())
+                transaction.set_rollback(True)
 
     def test_room_cannot_complete_using_unknown_subsidy_receipt(self):
         from orders.state_machine import IllegalTransitionError, transition
@@ -165,21 +165,7 @@ class SubsidyRoomTerminationTest(SubsidyAgreementFixture, TestCase):
                    ROOM_BOSS_CONFIRMATION_ENABLED=True, ORIGINAL_ATTRIBUTION_ENABLED=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 @skipUnlessDBFeature('has_select_for_update')
-class SubsidyRoomTerminationRaceTest(SubsidyAgreementFixture, TransactionTestCase):
-    accepted = SubsidyRoomTerminationTest.accepted
-    objection = SubsidyRoomTerminationTest.objection
-    execute = SubsidyRoomTerminationTest.execute
-
-    def setUp(self):
-        super().setUp()
-        Order.objects.filter(pk=self.order.pk).update(room_required_snapshot=True)
-        self.order.refresh_from_db()
-        self.room = OrderRoom.objects.create(order=self.order)
-        self.operator = make_console_user(['order:refund', 'order:view', 'support:edit'])
-        self.operator_account = get_or_create_account_for_legacy_user(self.operator)
-        self.operator.admin_membership.account = self.operator_account
-        self.operator.admin_membership.save(update_fields=['account'])
-
+class SubsidyRoomTerminationRaceTest(RoomFixture, TransactionTestCase):
     def test_concurrent_retry_closes_one_objection_once(self):
         from console.models import AdminAuditLog
         from orders.models import SubsidyAgreementExecution
@@ -208,7 +194,7 @@ class SubsidyRoomTerminationRaceTest(SubsidyAgreementFixture, TransactionTestCas
                    NEGOTIATION_PROPOSAL_ENABLED=True, ROOM_COMPLETION_REVIEW_ENABLED=True,
                    ROOM_BOSS_CONFIRMATION_ENABLED=True, ORIGINAL_ATTRIBUTION_ENABLED=False,
                    LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-class SubsidyRoomTerminationStoresTest(SubsidyAgreementFixture, TestCase):
+class SubsidyRoomTerminationStoresTest(RoomFixture, TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
     def setUp(self):
@@ -222,19 +208,12 @@ class SubsidyRoomTerminationStoresTest(SubsidyAgreementFixture, TestCase):
         entries = []
         for store in (resolve_store(), xinan_store()):
             with store_context(store):
-                SubsidyAgreementFixture.setUp(self)
-                Order.objects.filter(pk=self.order.pk).update(room_required_snapshot=True)
-                room = OrderRoom.objects.create(order=self.order)
-                objection = OrderRoomObjection.objects.create(room=room, customer=self.customer,
+                super().setUp()
+                objection = OrderRoomObjection.objects.create(room=self.room, customer=self.customer,
                     request_id='store-dispute', reason='结果有异议')
-                operator = make_console_user(['order:view', 'order:refund', 'support:edit'])
-                account = get_or_create_account_for_legacy_user(operator)
-                operator.admin_membership.account = account; operator.admin_membership.save(update_fields=['account'])
-                proposal = self.propose()
-                decide(self.case.pk, actor=self.customer, proposal_id=proposal.pk, accepted=True)
-                decide(self.case.pk, actor=self.accounts[1], proposal_id=proposal.pk, accepted=True)
+                proposal = self.accepted()
                 entries.append((store, self.order.pk, self.case.pk, proposal.pk, objection.pk,
-                                issue_account_tokens(account)[0]))
+                                issue_account_tokens(self.operator_account)[0]))
         first, second = entries
         self.assertEqual(first[1:5], second[1:5])
         client = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer '+first[5])

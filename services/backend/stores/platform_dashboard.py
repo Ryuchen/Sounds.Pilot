@@ -90,7 +90,7 @@ def _read_store(store):
     with store_context(store), transaction.atomic():
         paid_summary = _paid_withdrawal_summary()
         return {
-            'orders': Order.objects.count(),
+            'orders': Order.objects.filter(direct_payment__isnull=True).count(),
             'bosses': ClubAccount.objects.filter(account_type=ClubAccount.AccountType.BOSS).count(),
             'providers': ClubAccount.objects.filter(account_type=ClubAccount.AccountType.PROVIDER).count(),
             'paid_withdrawals': paid_summary,

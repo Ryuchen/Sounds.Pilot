@@ -1,11 +1,10 @@
-import os
-from unittest import skipUnless
 from unittest.mock import patch
 
 from django.db import DatabaseError
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
+from common import integration_gates
 from engagement.models import MemberBenefitGrant, RewardClaim, VipDeferredRecalculation, VipTier, VipUpgradeReview
 from engagement.services import config
 from engagement import test_vip_threshold_change as threshold_fixture
@@ -75,8 +74,7 @@ class VipDeferredTest(APITestCase):
     def resume(self, token):
         return self.client.put('/api/admin/club-config/', {'vip_enabled': True, 'vip_resume_token': token}, format='json')
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 升级权益配额发放属 VIP 权益正式契约深水区（18-盘点 VIP 等级停用和门槛调整待联调）；最终联调启用')
+    @integration_gates.vip_benefit
     def test_known_baseline_resume_recalculates_and_awards_only_new_tiers(self):
         self.disable()
         self.assertEqual(self.change(400, self.token(400)).status_code, 200)
@@ -189,8 +187,7 @@ class VipDeferredTest(APITestCase):
         self.assertFalse(RewardClaim.objects.filter(account=self.account, reward=self.reward).exists())
         self.assertFalse(UserCoupon.objects.filter(account=self.account, coupon__grant_key__startswith='vip-safe:').exists())
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 升级权益配额发放属 VIP 权益正式契约深水区（18-盘点 VIP 等级停用和门槛调整待联调）；最终联调启用')
+    @integration_gates.vip_benefit
     def test_manual_issue_is_idempotent_and_audited(self):
         from console.models import AdminAuditLog
         review = self.unknown_resume()

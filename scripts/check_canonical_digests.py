@@ -80,7 +80,7 @@ class Hit:
 def is_test_file(path: Path) -> bool:
     if path.name == 'conftest.py':
         return True
-    if path.name.startswith('test_') or path.name.endswith('_test.py'):
+    if path.name.startswith('test_'):
         return True
     return 'tests' in path.parts
 

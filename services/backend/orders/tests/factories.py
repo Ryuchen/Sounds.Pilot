@@ -5,6 +5,7 @@
 """
 
 import itertools
+from contextlib import contextmanager
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
@@ -85,6 +86,17 @@ def make_service(name='上分陪玩', price=10000, **kwargs):
     kwargs.setdefault('allows_discount_coupons', True)
     return ServiceItem.objects.create(name=name, price=price, **kwargs)
 
+
+def configure_delta_grab(service):
+    from orders.models import GameCategory, GameCommissionProfile
+
+    game = GameCategory.objects.create(name='隔离三角洲积分抢单')
+    service.game_category, service.provider_kind, service.platform = game, 'GUARD', 'PC'
+    service.security_level, service.provider_grade = 'TOP_SECRET', 'MASTER'
+    service.save(update_fields=['game_category', 'provider_kind', 'platform', 'security_level', 'provider_grade'])
+    GameCommissionProfile.objects.create(game_category=game, game='DELTA', version=1,
+        rules={'scopes': [{'provider_kind': 'GUARD', 'platform': 'PC', 'security_level': 'TOP_SECRET',
+                          'grade': 'MASTER', 'gameplay_id': None, 'rate': 22}]})
 
 def make_service_category(name=None, is_gift=False, **kwargs):
     """创建分类字典条目。"""
@@ -289,3 +301,43 @@ __all__ = [
     'make_escort_level',
     'make_promotion',
 ]
+
+
+def legacy_referral_order(order_id):
+    """旧版补资回放。先验证真实新单，再构造仅分账条款不同的未履约旧单，不改付款或流水。"""
+    from orders.models import Order
+    from orders.payment_calculation import historical_referral
+    from orders.referral import MARKER, original, terms
+
+    order = Order.objects.get(pk=order_id)
+    rule = terms(order)
+    assert rule and order.inviter_account_id and not order.in_service_at and not order.settled_at
+    assert not order.transactions.filter(tx_type='INCOME').exists()
+    margin = order.amount - rule['gift'] - rule['compensation'] - order.provider_income
+    assert order.inviter_commission == original(order)
+    assert 0 <= order.inviter_commission <= max(margin, 0)
+    assert order.shop_income + order.inviter_commission + order.provider_income == order.amount
+    order.inviter_commission = historical_referral(order.amount, order.inviter_commission_rate_snapshot)
+    order.shop_income = max(order.amount - order.provider_income - order.inviter_commission, 0)
+    order.wallet_split_snapshot = None
+    order.funding_terms.pop(MARKER)
+    order.save(update_fields=['funding_terms', 'wallet_split_snapshot', 'inviter_commission', 'shop_income'])
+
+
+@contextmanager
+def fail_receipt_event(case, *, kind='RELEASE', receipt_id=None):
+    from unittest.mock import patch
+    from users.models import PassReceiptUsageEvent
+
+    attempts = []
+    save = PassReceiptUsageEvent.save
+
+    def fail_insert(event, *args, **kwargs):
+        if event._state.adding and event.kind == kind:
+            attempts.append(event.state.receipt_id)
+            if receipt_id is None or attempts[-1] == receipt_id:
+                raise RuntimeError('隔离测试到账事件写入失败')
+        return save(event, *args, **kwargs)
+
+    with patch.object(PassReceiptUsageEvent, 'save', fail_insert), case.assertRaisesMessage(RuntimeError, '隔离测试到账事件写入失败'):
+        yield attempts

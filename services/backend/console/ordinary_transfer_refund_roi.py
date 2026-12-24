@@ -128,14 +128,12 @@ def costs(order_id, start, end):
                     returned[row.pk] += split[row.pk]
             if any(row.refunded_amount != returned[row.pk] for row in sources):
                 return None
-            rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-            if type(rate) is not int or not 0 <= rate <= 100:
-                return None
-            original_referral = order.amount * rate // 100
-            remaining = order.amount - sum(row.amount for row in refunds)
-            if remaining < 0:
-                return None
-            net_referral = remaining * rate // 100
+            from orders.referral import history as referral_history
+            income = sum(row['income'] for row in lines)
+            commissions = referral_history(order, sources, income, (
+                (row.amount, row.amount - gift_refunds[row.pk], sum(share.burden for share in shares))
+                for row, shares in events))
+            original_referral, net_referral = commissions[0], commissions[-1]
             from .roi_period import ordinary_refund_event_time
             credits = paid_referral_credits(order, list(order.transactions.filter(status='SUCCESS',
                 tx_type__in=['INCOME', 'GIFT'], amount__gt=0, reversal_of__isnull=True).select_related('wallet')))
@@ -169,13 +167,11 @@ def costs(order_id, start, end):
                 return None
             # The payment-period value is the original segment liability;
             # each verified refund changes it only in that refund's period.
-            provider_cost = sum(row['income'] for row in lines) if paid else 0
+            provider_cost = income if paid else 0
             referral_cost = original_referral if paid else 0
             gift_cost = sum(row.amount for row in sources if row.kind in ('GIFT', 'COMPENSATION')) if paid else 0
-            running_paid = order.amount
-            for current_refund, current_shares in events:
-                delta = running_paid * rate // 100 - (running_paid - current_refund.amount) * rate // 100
-                running_paid -= current_refund.amount
+            for i, (current_refund, current_shares) in enumerate(events):
+                delta = commissions[i] - commissions[i + 1]
                 if start <= ordinary_refund_event_time(current_refund) < end:
                     provider_cost -= sum(row.burden for row in current_shares)
                     referral_cost -= delta

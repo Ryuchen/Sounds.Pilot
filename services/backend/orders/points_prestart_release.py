@@ -30,12 +30,14 @@ def capture(order, handoff):
     if not events or events[-1].pk != handoff.pk:
         raise ValidationError('改派补资变更记录缺失')
     paid_bases = split_settlement_bases(receipt.paid_units, count)
-    deal_bases = split_settlement_bases(receipt.deal_units, count)
+    from .referral import provider_basis
+    basis = provider_basis(order, receipt.deal_units)
+    provider_bases = split_settlement_bases(basis, count)
 
     def share(segment, data=None):
         snap = snapshots.get(segment.pk)
         slot = segment.slot - 1
-        if not snap or snap.incoming_basis != deal_bases[slot]:
+        if not snap or snap.incoming_basis != provider_bases[slot]:
             raise ValidationError('改派补资收益快照缺失')
         if snap.commission_type == 'PERCENT':
             if snap.commission_fixed or snap.fixed_rule_total is not None:
@@ -44,7 +46,7 @@ def capture(order, handoff):
         elif snap.commission_type == 'FIXED':
             if type(snap.fixed_rule_total) is not int or snap.fixed_rule_total < 0 or snap.commission_rate:
                 raise ValidationError('改派固定抽成快照异常')
-            if snap.commission_fixed != fixed_specs(receipt.deal_units, count, snap.fixed_rule_total)[slot]['commission_fixed']:
+            if snap.commission_fixed != fixed_specs(basis, count, snap.fixed_rule_total)[slot]['commission_fixed']:
                 raise ValidationError('改派固定抽成成交份额异常')
             paid_fee = fixed_specs(receipt.paid_units, count, snap.fixed_rule_total)[slot]['commission_fixed']
         else:
@@ -88,7 +90,7 @@ def capture(order, handoff):
     sources = {row['kind']: row['total'] for row in order.funding_allocations.values('kind').annotate(total=Sum('amount'))}
     try:
         plan = plan_points_funding(deal_units=receipt.deal_units, point_discount_units=receipt.discount_units,
-            shares=shares, inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+            shares=shares, order=order,
             principal_units=sources.get('PREPAID', 0), gift_units=sources.get('GIFT', 0),
             compensation_units=sources.get('COMPENSATION', 0))
     except PointsFundingPlanError as exc:

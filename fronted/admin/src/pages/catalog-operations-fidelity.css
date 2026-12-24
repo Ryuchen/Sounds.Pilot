@@ -6,19 +6,14 @@
   margin-inline: auto;
   min-width: 0;
 }
-.admin-source-header h1 {
-  font-size: 24px;
-  line-height: 32px;
-  font-weight: 600;
-}
 .admin-source-directory {
   font-size: 14px;
   line-height: 20px;
 }
 .admin-source-directory [data-slot="card-title"] {
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 500;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
 }
 .admin-source-directory
   :is([data-slot="table-head"], [data-slot="table-cell"]) {
@@ -37,7 +32,7 @@
 }
 .admin-source-directory-footer .admin-pagination {
   padding: 0;
-  min-height: 36px;
+  min-height: 40px;
 }
 .admin-source-editor {
   min-width: 0;

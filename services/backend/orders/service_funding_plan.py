@@ -8,7 +8,7 @@ from wallet.models import Transaction
 from wallet.money import LEGACY_COIN_UNITS
 from .models import Order, OrderProvider, OrderStatusLog
 from .points_funding_plan import PointsFundingPlanError, plan_service_funding
-from .settlement import ProviderShare
+from .settlement import ProviderShare, ordinary_income_matches
 from django.conf import settings
 
 
@@ -50,6 +50,9 @@ def plan_verified_ordinary_order(order_id, *, allow_finalized=False, _allow_ordi
         raise PointsFundingPlanError('老板账号归属待核对')
     payments = list(Transaction.objects.select_for_update().filter(order=order, tx_type=Transaction.TxType.PAY,
                                                                    status=Transaction.Status.SUCCESS).select_related('wallet'))
+    from .referral import terms
+    if len(payments) == 1:
+        terms(order, payment=payments[0])
     if (len(payments) != 1 or payments[0].wallet.account_id != order.customer_account_id
             or payments[0].wallet.user_id != order.customer_id or payments[0].amount != -order.amount
             or (transferred and payments[0].coin_units_per_coin != LEGACY_COIN_UNITS)
@@ -57,6 +60,8 @@ def plan_verified_ordinary_order(order_id, *, allow_finalized=False, _allow_ordi
             or payments[0].balance_after != payments[0].balance_before + payments[0].amount):
         raise PointsFundingPlanError('服务订单付款流水待核对')
     if transferred:
+        from .referral import provider_basis
+        provider_basis(order, order.amount, payment=payments[0])
         from .models import OrderSegmentFinancialSnapshot
         from .segment_settlement_plan import build_segment_settlement_plan
         from .settlement import SettlementError
@@ -93,7 +98,7 @@ def plan_verified_ordinary_order(order_id, *, allow_finalized=False, _allow_ordi
             raise PointsFundingPlanError('陪玩账号归属待核对')
         shares = [ProviderShare(row.settlement_base, row.commission_type, row.commission_rate,
                                 row.commission_fixed, row.provider_income) for row in assignments]
-        if sum(row.provider_income for row in assignments) != order.provider_income:
+        if not ordinary_income_matches(order, assignments, payment=payments[0]):
             raise PointsFundingPlanError('订单和陪玩收益快照不一致')
 
     sources = list(OrderFundingAllocation.objects.select_for_update().select_related('lot').filter(order=order))
@@ -113,8 +118,7 @@ def plan_verified_ordinary_order(order_id, *, allow_finalized=False, _allow_ordi
         compensation = sum(row.amount for row in sources if row.kind == 'COMPENSATION')
     else:
         raise PointsFundingPlanError('订单缺少完整付款来源，请先核对')
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    plan = plan_service_funding(deal_units=order.amount, point_discount_units=0, shares=shares, inviter_rate=rate,
+    plan = plan_service_funding(deal_units=order.amount, point_discount_units=0, shares=shares, order=order,
                                 principal_units=principal, gift_units=gift, compensation_units=compensation)
     if not transferred and (plan.inviter_income_units != order.inviter_commission
             or order.shop_income != max(order.amount - order.provider_income - order.inviter_commission, 0)):

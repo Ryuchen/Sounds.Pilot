@@ -5,7 +5,7 @@ from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
 from .models import Order, OrderOriginalShareTransfer, OrderRefund, PointsNegotiationPosting
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_funding_plan import PointsFundingPlanError
 
 
@@ -83,7 +83,7 @@ def verified_waiver_funding(refund, assets, proof):
         provider_income = legacy_income_projection(proof['pending_before'])
     else:
         provider_income = convert_coin_units(proof['pending_before'], units, LEGACY_COIN_UNITS)
-    return funding_after_refund(
+    return funding_after_refund(through=assets,
         principal_units=assets.redemption.paid_units, gift_units=0, compensation_units=0,
         returned_prepaid_units=assets.prepaid_units, returned_gift_units=0, returned_compensation_units=0,
         provider_income_units=provider_income,
@@ -95,6 +95,13 @@ def verified_waiver_funding(refund, assets, proof):
 
 def plan_refunded_order(order_id, *, allow_finalized=False):
     """Return verified post-refund cash needs, not an allocation or payout."""
+    waiver = partial_waiver_funding(order_id)
+    if waiver is not None:
+        return waiver
+    return first_refund_funding_basis(order_id, allow_finalized=allow_finalized)[0]
+
+
+def partial_waiver_funding(order_id):
     from .points_main_order_waiver import PARTIAL_EQUIVALENT, POINTS_PROOF
 
     waivers = OrderRefund.objects.filter(**{f'benefit_effects__{POINTS_PROOF}__has_key': PARTIAL_EQUIVALENT})
@@ -112,8 +119,7 @@ def plan_refunded_order(order_id, *, allow_finalized=False):
             return verified_waiver_funding(refund, refund.points_refund, data)
         except (ValidationError, ValueError, OrderRefund.DoesNotExist, OrderRefund.MultipleObjectsReturned) as exc:
             raise PointsFundingPlanError('积分部分免单的原审批或剩余资金待核对') from exc
-    plan, _, _ = first_refund_funding_basis(order_id, allow_finalized=allow_finalized)
-    return plan
+    return None
 
 
 def first_refund_funding_basis(order_id, *, allow_finalized=False, _verified_rows=None):
@@ -160,6 +166,6 @@ def first_refund_funding_basis(order_id, *, allow_finalized=False, _verified_row
         if not runs:
             return original, evidence, runs
         from .points_negotiation_preview import RefundedFunding
-        return RefundedFunding(**runs[-1].refunded_main_snapshot['funding']), evidence, runs
+        return RefundedFunding.from_snapshot(runs[-1].refunded_main_snapshot['funding']), evidence, runs
     except ValidationError as exc:
         raise PointsFundingPlanError('退款后资金与协商凭证待核对') from exc

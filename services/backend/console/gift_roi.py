@@ -34,7 +34,7 @@ def costs(order_id, start, end):
     from orders.financial_lock import lock_order_money
     from orders.referral_evidence import paid_referral_credits, ReferralEvidenceError
     from orders.referral_refund_funding import prelock, verify_referral_history
-    from orders.refunds import proportional_targets, RefundError
+    from orders.refund_math import proportional_targets, RefundError
     try:
         with transaction.atomic():
             if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):

@@ -1,7 +1,9 @@
 """Read the same commission snapshots used when approving a provider report."""
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING
 
+from stores.db import transaction
 from users.models import EscortProfile
 from django.conf import settings
 
@@ -22,7 +24,7 @@ class FormalPointsReportFields:
 def formal_points_report_fields(report, *, check_approval=False):
     """Verify report fields under the tenant order lock, when formally supported."""
     from orders.points_business_access import formal_service_read_candidate, formal_service_read_scope_locked
-    from orders.points_checkout_test import report_enabled
+    from orders.points_checkout import report_enabled
     if (not report.order_id or report_enabled()
             or not formal_service_read_candidate(report.order, phase='report')):
         return None
@@ -34,7 +36,6 @@ def formal_points_report_fields(report, *, check_approval=False):
     from orders.points_funding_plan import PointsFundingPlanError
     from orders.services import report_approval_evidence_error
     from orders.settlement import SettlementError
-    from stores.db import transaction
     review = FormalPointsReportFields(None, approval_block_reason='积分订单报单或收益快照待核对')
     try:
         with transaction.atomic():
@@ -70,43 +71,49 @@ def formal_points_report_fields(report, *, check_approval=False):
 
 
 def points_report_snapshot(report, *, allow_finalized=True):
+    return _points_report_fields(report, allow_finalized=allow_finalized)[0]
+
+
+def _points_report_fields(report, *, allow_finalized=True):
     """Return the report share proven by the current capability."""
     if not report.order_id:
-        return None
-    from orders.points_checkout_test import report_enabled
+        return None, None
+    from orders.points_checkout import report_enabled
     if not report_enabled():
-        return None
-    from orders.points_funding_plan import PointsFundingPlanError
-    from orders.points_report_test import verified_report_snapshot
-    try:
-        snapshot = verified_report_snapshot(report.order, report.provider_account_id, report.provider_id,
-                                            allow_finalized=allow_finalized)
-    except PointsFundingPlanError:
-        return None
-    expected_payout = snapshot.income_at_entry
-    from orders.points_main_order_waiver import maturing_waiver_candidates
-    if (report.status == ProviderReport.Status.APPROVED and report.order.refund_records.exists()
-            and not maturing_waiver_candidates(report.order).exists()):
-        from rest_framework.exceptions import ValidationError
-        from orders.models import PointsNegotiationPosting
-        from orders.negotiation_settlement import report_income
-        negotiated, expected_payout = report_income(report, display_only=True)
-        if not negotiated or expected_payout is None:
-            return None
-        if report.order.refund_records.count() == 2:
-            posting = PointsNegotiationPosting.objects.filter(points_refund__redemption__order=report.order,
-                proposal__points_terms__prior_refund__isnull=False).first()
-            share = posting.shares.filter(account_id=report.provider_account_id).first() if posting else None
-            if share:
-                from orders.points_followup_settlement import expected_report_payout
-                try:
-                    expected_payout = expected_report_payout(report, posting, share)
-                except ValidationError:
-                    return None
-    if (report.amount != snapshot.incoming_basis or report.commission_rate != snapshot.commission_rate
-            or (report.status == ProviderReport.Status.APPROVED and report.payout_amount != expected_payout)):
-        return None
-    return snapshot
+        return None, None
+    from orders.settlement import SettlementError
+    from orders.points_report import verified_report_terms
+    negotiated_income = None
+    with transaction.atomic():
+        try:
+            terms = verified_report_terms(report.order, report, allow_finalized=allow_finalized)
+            snapshot = terms.snapshot
+        except SettlementError:
+            return None, None
+        expected_payout = snapshot.income_at_entry
+        from orders.points_main_order_waiver import maturing_waiver_candidates
+        if (report.status == ProviderReport.Status.APPROVED and report.order.refund_records.exists()
+                and not maturing_waiver_candidates(report.order).exists()):
+            from rest_framework.exceptions import ValidationError
+            from orders.models import PointsNegotiationPosting
+            from orders.negotiation_settlement import _report_income
+            negotiated_income = _report_income(report, display_only=True, terms=terms)
+            negotiated, expected_payout = negotiated_income
+            if not negotiated or expected_payout is None:
+                return None, None
+            if report.order.refund_records.count() == 2:
+                posting = PointsNegotiationPosting.objects.filter(points_refund__redemption__order=report.order,
+                    proposal__points_terms__prior_refund__isnull=False).first()
+                share = posting.shares.filter(account_id=report.provider_account_id).first() if posting else None
+                if share:
+                    from orders.points_followup_settlement import expected_report_payout
+                    try:
+                        expected_payout = expected_report_payout(report, posting, share)
+                    except ValidationError:
+                        return None, None
+        if report.status == ProviderReport.Status.APPROVED and report.payout_amount != expected_payout:
+            return None, None
+        return snapshot, negotiated_income
 
 
 def subsidy_agreement_evidence_valid(order):
@@ -115,7 +122,6 @@ def subsidy_agreement_evidence_valid(order):
     if OrderSegmentSettlementManifest.objects.filter(order=order, order__platform_subsidy__isnull=False).exists():
         from django.core.exceptions import ObjectDoesNotExist
         from django.db import DatabaseError
-        from stores.db import transaction
         from orders.models import Order
         from orders.settlement import SettlementError
         from orders.subsidy_segment_settlement import verify_locked
@@ -136,7 +142,6 @@ def subsidy_agreement_evidence_valid(order):
     from django.core.exceptions import ObjectDoesNotExist
     from django.db import DatabaseError
     from rest_framework.exceptions import ValidationError
-    from stores.db import transaction
     from orders.models import Order
     try:
         with transaction.atomic():
@@ -212,12 +217,12 @@ def report_platform_funding_insufficient(report, context):
     """Identify a ready subsidy report waiting specifically for platform funds."""
     if report.order_id:
         from orders.points_service_payment import display_has_points
-        from orders.points_checkout_test import ordinary_settlement_order
+        from orders.points_checkout import ordinary_settlement_order
         from orders.precise_discount_funding import recorded
         from orders.staff_grab_funding import needs_shortfall_evidence
         precise_funded = recorded(report.order) or needs_shortfall_evidence(report.order)
         if display_has_points(report.order) or ordinary_settlement_order(report.order) or precise_funded:
-            from orders.points_checkout_test import ordinary_settlement_enabled, settlement_enabled
+            from orders.points_checkout import ordinary_settlement_enabled, settlement_enabled
             if not (settlement_enabled() or ((ordinary_settlement_order(report.order) or precise_funded)
                                               and ordinary_settlement_enabled())):
                 return None
@@ -237,7 +242,6 @@ def report_platform_funding_insufficient(report, context):
                 if link and is_followup(link):
                     if not getattr(settings, 'ORDINARY_ADDON_FOLLOWUP_SETTLEMENT_INTERNAL_TESTING', False):
                         return None
-                    from stores.db import transaction
                     from orders.models import Order
                     from orders.ordinary_addon_followup_settlement import funding_status_locked
                     with transaction.atomic():
@@ -459,17 +463,88 @@ def legacy_report_commission(report):
     return get_commission_rate(), '全局默认'
 
 
-def report_financial_snapshot(report, *, formal_fields=None):
+@dataclass
+class ReportRead:
+    """只在序列化一条报单期间复用，包括暂时无法核实的结果。"""
+    report: ProviderReport
+    formal_fields: FormalPointsReportFields | None = None
+
+    @cached_property
+    def edit_error(self):
+        from orders.services import report_edit_error
+        return report_edit_error(self.report, points_evidence=self.has_points)
+
+    @cached_property
+    def has_points(self):
+        from orders.points_service_payment import display_has_points
+        return bool(self.report.order_id and display_has_points(self.report.order))
+
+    @cached_property
+    def points_fields(self):
+        return _points_report_fields(self.report)
+
+    @property
+    def points(self):
+        return self.formal_fields.snapshot if self.formal_fields is not None else self.points_fields[0]
+
+    @cached_property
+    def transfer_pending(self):
+        from orders.segment_financial_capture import transfer_income_pending
+        return self.report.order_id and transfer_income_pending(self.report.order, self.report.provider_account_id, display_only=True)
+
+    @property
+    def terms_visible(self):
+        return bool(self.points) if self.has_points else not self.transfer_pending
+
+    @cached_property
+    def negotiated(self):
+        if self.has_points and self.formal_fields is None and self.points_fields[1] is not None:
+            return self.points_fields[1]
+        from orders.negotiation_settlement import report_income
+        return report_income(self.report, display_only=True)
+
+    @cached_property
+    def subsidy(self):
+        return report_subsidy_snapshot(self.report)
+
+    @cached_property
+    def precise(self):
+        from .settlement_display import precise_report_income
+        return precise_report_income(self.report)
+
+    @cached_property
+    def person_settlement(self):
+        from orders.points_checkout import ordinary_settlement_order
+        return self.has_points or ordinary_settlement_order(self.report.order)
+
+    @cached_property
+    def settlement(self):
+        if self.person_settlement:
+            from orders.points_settlement import verified_person_settlement_display
+            return verified_person_settlement_display(self.report)
+        from orders.negotiation_settlement import report_settlement_snapshot
+        return report_settlement_snapshot(self.report)
+
+    @cached_property
+    def status(self):
+        from .settlement_display import _report_settlement_status
+        return _report_settlement_status(self)
+
+    @cached_property
+    def financial(self):
+        return _financial_snapshot(self)
+
+
+def _financial_snapshot(read):
+    report, formal_fields = read.report, read.formal_fields
     approved = report.status == ProviderReport.Status.APPROVED
     if report.order_id:
-        from orders.points_service_payment import display_has_points
-        if display_has_points(report.order):
-            snapshot = formal_fields.snapshot if formal_fields is not None else points_report_snapshot(report)
+        if read.has_points:
+            snapshot = read.points
             if snapshot:
                 income = snapshot.income_at_entry
                 if formal_fields is None and report.order.refund_records.exists():
-                    from orders.negotiation_settlement import report_income
-                    negotiated, retained = report_income(report, display_only=True)
+                    negotiated, retained = read.negotiated
                     if negotiated:
                         income = retained
                 return {'commission_type': snapshot.commission_type, 'commission_fixed': snapshot.commission_fixed,
@@ -478,8 +553,7 @@ def report_financial_snapshot(report, *, formal_fields=None):
             return {'commission_type': None, 'commission_fixed': None, 'suggested_commission_rate': None,
                     'commission_source_label': '积分订单收益待核对' if formal_fields is not None else '积分订单收益待接通',
                     'expected_income': None, 'platform_subsidy_income': None}
-        from orders.segment_financial_capture import transfer_income_pending
-        if transfer_income_pending(report.order, report.provider_account_id):
+        if read.transfer_pending:
             return {'commission_type': None, 'commission_fixed': None,
                     'suggested_commission_rate': None, 'commission_source_label': '转单收益待核对',
                     'expected_income': None, 'platform_subsidy_income': None}
@@ -489,8 +563,7 @@ def report_financial_snapshot(report, *, formal_fields=None):
                     'expected_income': None, 'platform_subsidy_income': None}
         share = report_order_share(report)
         source = share or report.order
-        from orders.negotiation_settlement import report_income
-        negotiated, negotiated_income = report_income(report, display_only=True)
+        negotiated, negotiated_income = read.negotiated
         return {
             'commission_type': share.commission_type if share else 'PERCENT',
             'commission_fixed': share.commission_fixed if share else 0,

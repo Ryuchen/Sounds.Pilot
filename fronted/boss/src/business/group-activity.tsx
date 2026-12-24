@@ -1,7 +1,7 @@
 import { getStoreSlug, useSession } from "@pilot/shared"
 import { useState } from "react"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import { api, date, State, useLoad } from "./ui"
 
 type GroupActivityPage = {

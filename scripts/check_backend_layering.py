@@ -51,7 +51,7 @@ def is_test_file(path: Path) -> bool:
     """测试文件不参与统计。"""
     if path.name in ('conftest.py',):
         return True
-    # orders/*_test.py 被下单、预约和报单入口导入，属于受检查模块。
+    # 仅凭 _test.py 后缀不能排除被业务导入的模块。
     if path.name.startswith('test_'):
         return True
     return 'tests' in path.parts

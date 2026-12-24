@@ -7,7 +7,7 @@ disposable test databases until the rest of that workflow is complete.
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 
 
 def enabled():
@@ -46,21 +46,24 @@ def locked_deal(order, coverage=None, *, allow_existing_allocations=False, allow
         if coverage and coverage.deal_amount != receipt.deal_units:
             raise ValidationError('积分订单转单的原成交基数待核对')
         return receipt.deal_units
+    refund_count = order.refund_records.count()
+    from .points_transfer_revision_scope import active
+    refunded_transfer = ((refund_count == 2 or (refund_count > 2 and active(order))) and permits(order, phase='transfer')
+                         and order.payment_status == order.PaymentStatus.PARTIALLY_REFUNDED)
     receipt = OrderPointsRedemption.objects.select_for_update().filter(order=order).first()
     if (not receipt or not isinstance(order.funding_terms, dict)
             or order.funding_terms.get(MARKER) != {'receipt_id': receipt.pk}
             or receipt.deal_units != order.original_amount - order.boss_discount - order.promo_discount - order.coupon_discount
-            or receipt.paid_units != order.amount or order.payment_status != order.PaymentStatus.PAID
-            or order.refund_records.exists() or (order.settled_at and not allow_segment_records)
+            or receipt.paid_units != order.amount
+            or (not refunded_transfer and (order.payment_status != order.PaymentStatus.PAID or refund_count))
+            or (order.settled_at and not allow_segment_records)
             or (order.providers.filter(settled_at__isnull=False).exists()
                 and not (allow_segment_records and permits(order, phase='settlement')))
             or OrderPointsSettlement.objects.filter(order=order).exists()
             or (not allow_segment_records and OrderSegmentSettlementManifest.objects.filter(order=order).exists())
             or OrderPlatformSubsidy.objects.filter(order=order).exists()
             or DirectPaymentIntent.objects.filter(order=order).exists()
-            # Allocation release/reallocation on transfer is not integrated
-            # yet. Do not strand existing earmarked money in the meantime.
-            or (not allow_existing_allocations and (
+            or (not (allow_existing_allocations or refunded_transfer) and (
                 OrderPointsFundingAllocation.objects.filter(redemption__order=order).exists()
                 or OrderPointsFundingAllocation.objects.filter(service_order=order).exists()))
             or order.transactions.filter(status=Transaction.Status.SUCCESS, tx_type=Transaction.TxType.GIFT).exists()
@@ -68,5 +71,8 @@ def locked_deal(order, coverage=None, *, allow_existing_allocations=False, allow
                 tx_type__in=[Transaction.TxType.INCOME, Transaction.TxType.SHOP_INCOME]).exists())
             or (coverage and (coverage.source != 'WALLET_POINTS' or coverage.deal_amount != receipt.deal_units))):
         raise ValidationError('积分转单付款或现有收益凭证待核对')
-    _plan(order, None, receipt.deal_units)
+    if refunded_transfer:
+        _plan(order, None, None, history_only=True)
+    else:
+        _plan(order, None, receipt.deal_units)
     return receipt.deal_units

@@ -23,8 +23,8 @@ import {
   Send,
   ShieldCheck,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
 import {
   Dialog,
   DialogClose,
@@ -35,7 +35,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Skeleton } from "@pilot/shared/ui"
-import { Textarea } from "@/components/ui/textarea"
+import { Textarea } from "@pilot/shared/ui/textarea"
 import {
   Panel,
   PageHeader,

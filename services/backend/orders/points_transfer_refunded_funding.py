@@ -63,7 +63,8 @@ def _plan_refunded_transfer(order_id, *, allow_finalized=False, include_basis=Fa
     if (not transaction.get_connection().in_atomic_block or type(order_id) is not int or order_id <= 0
             or (not permits(phase='refund') and not getattr(settings, 'SERVICE_POINTS_TRANSFER_REFUND_FUNDING_TESTING', False))):
         raise PointsFundingPlanError('转单退款后补资尚未开放')
-    order = Order.objects.select_for_update().filter(pk=order_id).first()
+    from .points_receipt_usage import locked_order
+    order = locked_order(order_id)
     if permits(phase='refund') and not permits(order, phase='refund'):
         raise PointsFundingPlanError('积分转单资金上下文与订单不一致')
     if (not order or order.status not in (Order.Status.IN_SERVICE, Order.Status.COMPLETED)
@@ -130,7 +131,7 @@ def _plan_refunded_transfer(order_id, *, allow_finalized=False, include_basis=Fa
                    or row.refunded_main_snapshot.get('transfer_revision_id') != latest.pk for row in after):
                 raise ValidationError('转单后的加购资金版本待核对')
             snapshot = after[-1].refunded_main_snapshot if after else latest.snapshot
-            funding = RefundedFunding(**snapshot['funding'])
+            funding = RefundedFunding.from_snapshot(snapshot['funding'])
         else:
             posting, _, initial = verify_locked(order, include_release=True)
             later = later_runs(order, posting)
@@ -139,7 +140,7 @@ def _plan_refunded_transfer(order_id, *, allow_finalized=False, include_basis=Fa
                    or row.refunded_main_snapshot.get('transfer_revision_id')
                    or row.created_at <= posting.created_at for row in later):
                 raise ValidationError('主单退款后的加购资金来源待核对')
-            funding = RefundedFunding(**later[-1].refunded_main_snapshot['funding']) if later else initial
+            funding = RefundedFunding.from_snapshot(later[-1].refunded_main_snapshot['funding']) if later else initial
         return VerifiedTransferRefundBasis(funding, posting, latest, tuple(later)) if include_basis else funding
     except ValidationError as exc:
         raise PointsFundingPlanError('转单退款后的协商或补资凭证待核对') from exc

@@ -4,7 +4,6 @@ from uuid import UUID
 
 from django.conf import settings
 from django.core import signing
-from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -12,6 +11,7 @@ from stores.context import current_store, default_store_slug
 from wallet.models import Transaction
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from .models import PlatformServiceFeeAccrual
+from .order_funds import OrderFunds
 from .platform_service_fee import POLICY_VERSION, RATE_BPS, SUPPORTED_POLICY_VERSIONS, _original_order_basis, fee_hundredths
 from .platform_service_fee_refunds import main_refund_credit_link, primary_cash_basis
 
@@ -78,16 +78,16 @@ def accrued_license_matches(fee):
         return False
 
 
-def _legacy_credit_matches(fee, amount, *, kind, remark, user_id=None, account_id=None, allow_conversion=False):
-    rows = list(fee.order.transactions.filter(tx_type=kind, remark=remark, status=Transaction.Status.SUCCESS,
-                                              amount__gt=0, reversal_of__isnull=True)
-                .select_related('wallet__user')[:2])
+def _legacy_credit_matches(fee, funds, amount, *, kind, remark, user_id=None, account_id=None, allow_conversion=False):
+    rows = [tx for tx in funds.successful if tx.tx_type == kind and tx.remark == remark
+            and tx.amount > 0 and tx.reversal_of_id is None]
     if not amount:
         return not rows
     if len(rows) != 1:
         return False
     tx = rows[0]
-    if (tx.reversals.filter(created_at__lte=fee.settled_at).exists()
+    reversed_at = funds.first_reversals.get(tx.pk)
+    if ((reversed_at is not None and reversed_at <= fee.settled_at)
             or tx.created_at < fee.payment.created_at or (fee.recorded_at and tx.created_at > fee.recorded_at)
             or (tx.coin_units_per_coin != LEGACY_COIN_UNITS and not allow_conversion)
             or tx.balance_before + tx.amount != tx.balance_after
@@ -100,11 +100,17 @@ def _legacy_credit_matches(fee, amount, *, kind, remark, user_id=None, account_i
     return (tx.wallet.user_id == user_id and (account_id is None or tx.wallet.account_id == account_id))
 
 
-def _legacy_settlement_matches(fee):
+def _legacy_settlement_matches(fee, funds):
     from .precise_settlement import legacy_wallet_conversion_supported
 
     order = fee.order
-    assignments = list(order.providers.all()[:2])
+    settlement = getattr(order, 'points_settlement', None)
+    if settlement and not settlement.redemption_id:
+        if hasattr(settlement, 'ordinary_refund_addon_evidence'):
+            return True  # primary_cash_basis already verified the zero-refund settlement.
+        from .platform_service_fee import verify_funded_settlement
+        return verify_funded_settlement(order, fee.payment, settlement, [])
+    assignments = funds.providers
     if assignments:
         if len(assignments) != 1:
             return False
@@ -119,17 +125,17 @@ def _legacy_settlement_matches(fee):
     number = order.order_no
     allow_conversion = legacy_wallet_conversion_supported(order, assignments)
     return (
-        _legacy_credit_matches(fee, order.provider_income, kind=Transaction.TxType.INCOME, remark=f'订单收入：{number}',
+        _legacy_credit_matches(fee, funds, order.provider_income, kind=Transaction.TxType.INCOME, remark=f'订单收入：{number}',
                                user_id=order.provider_id, account_id=order.provider_account_id,
                                allow_conversion=allow_conversion)
-        and _legacy_credit_matches(fee, order.shop_income, kind=Transaction.TxType.SHOP_INCOME,
+        and _legacy_credit_matches(fee, funds, order.shop_income, kind=Transaction.TxType.SHOP_INCOME,
                                    remark=f'平台收入：{number}', allow_conversion=allow_conversion)
-        and _legacy_credit_matches(fee, order.inviter_commission, kind=Transaction.TxType.INCOME, remark=f'推荐分佣：{number}',
+        and _legacy_credit_matches(fee, funds, order.inviter_commission, kind=Transaction.TxType.INCOME, remark=f'推荐分佣：{number}',
                                   user_id=order.inviter_id, account_id=order.inviter_account_id)
     )
 
 
-def accrued_amount(fee, *, team_period_end=None):
+def accrued_amount(fee, *, team_period_end=None, funds=None):
     from .platform_service_fee_points import fee_for_settled_points
 
     if fee.card_payment_id:
@@ -164,20 +170,20 @@ def accrued_amount(fee, *, team_period_end=None):
     elif hasattr(order, 'points_redemption'):
         return fee_for_settled_points(fee)[0]
     else:
-        charges = set(order.transactions.filter(tx_type=Transaction.TxType.PAY, status=Transaction.Status.SUCCESS,
-            amount__lt=0, reversal_of__isnull=True).values_list('pk', flat=True))
+        funds = funds or OrderFunds(order)
+        if funds.order is not order:
+            raise ValueError('计提凭证与本单不符')
         original = _original_order_basis(order)
-        if charges != {payment.pk} or original is None or original != fee.original_coin_hundredths:
+        if funds.charge_ids != {payment.pk} or original is None or original != fee.original_coin_hundredths:
             return None
-        before = list(order.refund_records.filter(
-            Q(created_at__lte=fee.settled_at) | Q(customer_transaction__created_at__lte=fee.settled_at)))
-        credits = set(order.transactions.filter(tx_type=Transaction.TxType.REFUND, status=Transaction.Status.SUCCESS,
-            amount__gt=0, created_at__lte=fee.settled_at).values_list('pk', flat=True))
+        before = [r for r in funds.refunds if r.created_at <= fee.settled_at
+                  or (r.customer_transaction_id and r.customer_transaction.created_at <= fee.settled_at)]
+        credits = {tx.pk for tx in funds.refund_credits if tx.created_at <= fee.settled_at}
         links = [main_refund_credit_link(refund) for refund in before]
         if any(credit is None for credit in links) or credits != {credit.pk for credit in links}:
             return None
         basis = primary_cash_basis(payment, fee.settled_at, original, before, team_period_end=team_period_end,
-                                   recorded_at=fee.recorded_at or fee.settled_at)
+                                   recorded_at=fee.recorded_at or fee.settled_at, funds=funds)
         if not before and not order.addon_intents.filter(payment__isnull=False).exists():
             if payment.coin_units_per_coin == COIN_HUNDREDTHS:
                 from .precise_settlement import verify_plan
@@ -186,8 +192,8 @@ def accrued_amount(fee, *, team_period_end=None):
                 if not plan or plan.finalized_at != fee.settled_at or plan.payment_id != payment.pk:
                     return None
                 if order.required_provider_count != 2 and plan.vip_discount_terms is None and plan.discount_terms is None:
-                    verify_plan(order, plan, list(order.providers.order_by('pk')))
-            elif not _legacy_settlement_matches(fee):
+                    verify_plan(order, plan, funds.providers)
+            elif not _legacy_settlement_matches(fee, funds):
                 return None
     if basis is None or basis != recorded:
         return None

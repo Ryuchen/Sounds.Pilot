@@ -1,4 +1,3 @@
-import os
 from unittest import skipUnless
 from datetime import timedelta
 from django.conf import settings
@@ -6,6 +5,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from engagement.models import PointFundingLot
@@ -23,8 +23,7 @@ from wallet.services import get_wallet
 class ServiceFundingStoreTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '资金来源多店结算开放/付款来源快照/抢单窗口/补贴三方结算/VIP折扣重定价/店币消息属正式契约深水区（18-盘点 资金来源/结算/补贴/VIP待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_real_orders_use_only_the_current_store_sources_and_rate(self):
         first, second = resolve_store(), xinan_store()
         for store, host, rate in ((first, 'sl.esports.club', 125), (second, 'xa.esports.club', 175)):
@@ -50,8 +49,7 @@ class ServiceFundingStoreTest(TestCase):
                                  {'PREPAID': 800, 'GIFT': 200})
                 wallet.refresh_from_db(); self.assertEqual(wallet.balance, 200)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '资金来源多店结算开放/付款来源快照/抢单窗口/补贴三方结算/VIP折扣重定价/店币消息属正式契约深水区（18-盘点 资金来源/结算/补贴/VIP待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_reservation_conversion_uses_each_store_wallet_and_rate(self):
         first, second = resolve_store(), xinan_store()
         for store, host, rate in ((first, 'sl.esports.club', 125), (second, 'xa.esports.club', 175)):

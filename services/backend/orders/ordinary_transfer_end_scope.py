@@ -1,5 +1,5 @@
 """Resolve the negotiation ending each service segment, not merely its account."""
-from .models import OrderTransferNegotiationEvidence, OrdinaryTransferFollowupRound
+from .models import OrderTransferNegotiationEvidence, OrdinaryTransferFollowupRound, OrdinaryPostRefundTransferRevision
 
 
 def endings(order, receipts):
@@ -33,3 +33,42 @@ def endings(order, receipts):
             for segment_id in row.facts.get('segments', {}).get(str(account), []):
                 result[segment_id] = by_id[row.execution_id]
     return result
+
+
+def has_transfer_refund(order):
+    from django.db.models import Q
+    from .negotiation_zero import marked_execution_id
+
+    zero_id = marked_execution_id(order)
+    before = Q(snapshot__positive_pretransfer_execution_id__isnull=False)
+    if zero_id:
+        before |= Q(snapshot__zero_pretransfer_execution_id=zero_id)
+    revisions = OrdinaryPostRefundTransferRevision.objects.filter(before, order=order).order_by().values_list('pk', flat=True)
+    zeros = OrderTransferNegotiationEvidence.objects.filter(order=order, execution__zero_order=order,
+        execution__termination_processed_at__isnull=False).order_by().values_list('pk', flat=True)
+    return revisions.union(zeros, all=True).exists() or any(
+        isinstance(effects, dict) and effects.get('ordinary_transfer_negotiation_version') == 1
+        for effects in order.refund_records.values_list('benefit_effects', flat=True))
+
+
+def after_last_refund(revision, baseline, last_round):
+    return bool(revision and baseline and revision.created_at > baseline
+                and (not last_round or (last_round.execution.termination_processed_at
+                                         and revision.created_at > last_round.execution.termination_processed_at)))
+
+
+def post_refund_transfer_version(order):
+    revision = OrdinaryPostRefundTransferRevision.objects.filter(order=order).order_by('-pk').first()
+    if not revision:
+        return False
+    last_refund = order.refund_records.order_by('-created_at', '-pk').first()
+    first = OrderTransferNegotiationEvidence.objects.filter(order=order).select_related('execution').first()
+    if not first and (revision.snapshot.get('zero_pretransfer_execution_id')
+                      or revision.snapshot.get('positive_pretransfer_execution_id')):
+        last_round = OrdinaryTransferFollowupRound.objects.filter(order=order,
+            execution__termination_processed_at__isnull=False).select_related('execution').order_by('-sequence').first()
+        return not last_round or revision.created_at > last_round.execution.termination_processed_at
+    baseline = last_refund.created_at if last_refund else (first.execution.termination_processed_at if first else None)
+    last_round = (OrdinaryTransferFollowupRound.objects.filter(order=order, execution__isnull=False)
+                  .select_related('execution').order_by('-sequence').first())
+    return after_last_refund(revision, baseline, last_round)

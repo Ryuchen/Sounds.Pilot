@@ -5,10 +5,8 @@ from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
-from common.canonical_json import digest
-from .models import OrderAddonFundingRelease, OrderAddonFundingReleaseRun
-from .points_checkout_test import require_isolated_checkout
-from .points_funding_allocation import PointsFundingAllocationError, plan_release
+from .models import OrderAddonFundingReleaseRun
+from .points_checkout import require_isolated_checkout
 from .points_funding_plan import PointsFundingPlanError
 
 
@@ -38,9 +36,7 @@ def _facts(run, allocated):
 
 
 def _digest(run, facts):
-    payload = [run.refund_id, run.created_at.isoformat(), run.allocation_snapshot,
-               run.required_amount, run.allocated_before, run.released_amount, facts]
-    return digest(payload)
+    return run.ordinary_digest(run.refund_id, facts)
 
 
 def verify_run(run):
@@ -82,8 +78,8 @@ def record_locked(order, refund):
                 or set(refund.proposal.participants.values_list('account_id', flat=True)) != {account_id}):
             raise ValidationError('零退款后加购退款责任范围待核对')
     from .points_funding_evidence import verified_order_allocations_locked
-    from .addon_funding_release import addon_release_totals, verify_run as verify_release
-    from .ordinary_refunded_addon_funding import plan_locked
+    from .addon_funding_release import verify_run as verify_release
+    from .ordinary_refunded_addon_release import record_combined_release
     existing = OrderAddonFundingReleaseRun.objects.filter(refund=refund).first()
     if existing:
         # The event is immutable. A repeated execution must reconcile the
@@ -94,34 +90,7 @@ def record_locked(order, refund):
         allocations = _verified_allocations_for_locked_order(order)
     else:
         allocations = verified_order_allocations_locked(order)
-    previous = addon_release_totals(allocations)
-    snapshot = [[row.pk, row.amount, previous[row.pk], []] for row in allocations]
-    normalized = [[row[0], row[1], row[2]] for row in snapshot]
-    before = sum(row[1] - row[2] for row in normalized)
-    try:
-        from .ordinary_refunded_addon_paid_revision import posting_refund_active
-        plan = plan_locked(order.pk, _allow_unconfirmed_addons=True,
-                           _allow_settled=posting_refund_active(refund))
-        if plan.allocated != before:
-            raise ValidationError('加购退款补资分配已变化')
-        parts = plan_release(allocations=normalized, amount=plan.releasable)
-    except (PointsFundingPlanError, PointsFundingAllocationError) as exc:
-        raise ValidationError('加购退款后的补资计算待核对') from exc
-    # Preserve the actual funding version even when this event releases no
-    # money.  A later refund must be able to distinguish it from no event.
-    run = OrderAddonFundingReleaseRun.objects.create(refund=refund, required_amount=plan.required,
-        allocated_before=before, released_amount=plan.releasable, allocation_snapshot=snapshot)
-    try:
-        facts = _facts(run, before)
-    except PointsFundingPlanError as exc:
-        raise ValidationError('加购退款后的补资依据待核对') from exc
-    if facts['combined']['required_units'] != plan.required:
-        raise ValidationError('加购退款后的补资计算已变化')
-    run.ordinary_refund_snapshot = facts
-    run.ordinary_refund_hash = _digest(run, facts)
-    run.save(update_fields=['ordinary_refund_snapshot', 'ordinary_refund_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
+    run = record_combined_release(order, allocations, refund=refund)
     verified = verify_release(run)
     if zero and not allocations:
         from .ordinary_after_main_addon_receipt import verified_release as verify_empty

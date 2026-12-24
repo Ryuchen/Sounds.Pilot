@@ -41,10 +41,6 @@ class WalletAddressingError(Exception):
     """钱包寻址异常：脏数据或入参不足，必须由调用方显式处理。"""
 
 
-class DuplicateRequestError(Exception):
-    """重复请求：幂等键已被占用，业务不得重复执行。"""
-
-
 def normalize_request_id(raw):
     """把客户端传入的幂等键归一化为可入库的字符串。
 
@@ -102,17 +98,6 @@ def claim_idempotency_key(*, account, request_id, scope=''):
         # 内部的兜底 get() 也扑空并重新抛出。这种情况同样是重复请求。
         return False
     return created
-
-
-def require_idempotency_key(*, account, request_id, scope=''):
-    """``claim_idempotency_key`` 的严格版：重复请求直接抛 ``DuplicateRequestError``。
-
-    适合视图里 ``try/except`` 统一转 400 的写法，省掉每处的 if 判断。
-    """
-    if not claim_idempotency_key(
-        account=account, request_id=request_id, scope=scope
-    ):
-        raise DuplicateRequestError('请求重复提交，请勿重复操作')
 
 
 def peek_fund_write(*, account, request_id):
@@ -257,6 +242,9 @@ def get_wallet(
         return qs.select_for_update() if for_update else qs
 
     by_account = _qs().filter(account_id=account_id).first() if account_id else None
+    # 两列分别有唯一约束。锁定的账号钱包已匹配用户时，同一用户不可能另有钱包。
+    if by_account is not None and by_account.user_id == user_id:
+        return by_account
     by_user = _qs().filter(user_id=user_id).first() if user_id else None
 
     # 脏数据护栏：同一主体在两个维度上挂了不同的钱包行，资金分散在两处。

@@ -84,7 +84,36 @@ class Wallet(models.Model):
         return f"{owner.username} - 余额: {self.balance // self.coin_units_per_coin}{current_currency_name()}"
 
 
+class TransactionQuerySet(models.QuerySet):
+    def bulk_create(self, objs, *args, **kwargs):
+        rows = list(objs)
+        if any(row.order_id for row in rows):
+            raise ValueError('订单流水批量入账须通过发号和分类记账流程')
+        return super().bulk_create(rows, *args, **kwargs)
+
+
 class Transaction(models.Model):
+    objects = TransactionQuerySet.as_manager()
+
+    @classmethod
+    def stamp_posting(cls, at, *rows):
+        """仅用于同一事务内尚未提交的新流水。"""
+        from django.db import router, transaction
+        alias = router.db_for_write(cls, instance=rows[0])
+        ids = {row.pk for row in rows}
+        order_id = rows[0].order_id
+        if (not transaction.get_connection(alias).in_atomic_block
+                or any(row.order_id != order_id or row._state.db != alias for row in rows)):
+            raise ValueError('校时须在本单入账事务内')
+        with transaction.atomic(using=alias, savepoint=False):
+            if cls.objects.using(alias).filter(pk__in=ids, order_id=order_id).update(created_at=at) != len(rows):
+                raise ValueError('待校时的流水缺失')
+            if order_id and rows[0].order.fund_entries.using(alias).filter(
+                    wallet_tx_id__in=ids).update(occurred_at=at) != len(rows):
+                raise ValueError('待校时的订单分类账缺失')
+            for row in rows:
+                row.created_at = at
+
     class TxType(models.TextChoices):
         TOPUP = 'TOPUP', '充值'
         PAY = 'PAY', '支付'
@@ -207,12 +236,20 @@ class Transaction(models.Model):
             ),
         ]
 
-    def save(self, *args, **kwargs):
+    def prepare_posting(self):
         if not self.tx_no:
             self.tx_no = f"TX{uuid.uuid4().hex[:22].upper()}"
         if self.balance_after == 0 and self.balance_before:
             self.balance_after = self.balance_before + self.amount
-        super().save(*args, **kwargs)
+
+    def save(self, *args, **kwargs):
+        self.prepare_posting()
+        if not self._state.adding or not self.order_id:
+            return super().save(*args, **kwargs)
+        from django.db import router, transaction
+        using = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using, savepoint=False):
+            super().save(*args, **kwargs)
 
 
 class IncomeHold(models.Model):
@@ -670,24 +707,6 @@ def get_commission_rate():
     return rate
 
 
-def get_min_withdraw_amount():
-    """返回当前最低提现浪花对应的内部账务值（非负整数）。
-
-    优先读取 SystemConfig，未配置或非法时回落 settings.MIN_WITHDRAW_AMOUNT。
-    """
-    from .withdraw_rules import withdraw_rule_snapshot
-    return withdraw_rule_snapshot()['min_amount']
-
-
-def get_withdraw_tax_rate():
-    """返回当前提现税率（百分比，0-100 的整数）。
-
-    优先读取 SystemConfig，未配置或非法时回落 settings.WITHDRAW_TAX_RATE（默认 2）。
-    """
-    from .withdraw_rules import withdraw_rule_snapshot
-    return withdraw_rule_snapshot()['tax_rate']
-
-
 def compute_withdraw_tax(amount, tax_rate):
     """按税率计算提现税额（内部账务单位，四舍五入取整）。
 
@@ -749,14 +768,6 @@ def get_pass_daily_price(tier, *, lock=False):
     )
 
 
-def get_pass_daily_prices():
-    """返回全部可售通行证档位的日价映射 ``{tier: price}``。"""
-    return {
-        tier: get_pass_daily_price(tier)
-        for tier in DEFAULT_PASS_DAILY_PRICES
-    }
-
-
 def get_pass_delay_seconds(tier):
     """返回指定通行证档位在公共单池中的可见延迟（秒）。
 
@@ -811,6 +822,10 @@ class ProviderReport(models.Model):
         PENDING = 'PENDING', '待审核'
         APPROVED = 'APPROVED', '已通过'
         REJECTED = 'REJECTED', '已驳回'
+
+    @property
+    def can_withdraw(self):
+        return self.status == self.Status.PENDING
 
     provider = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='provider_reports'

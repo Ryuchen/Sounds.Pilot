@@ -591,15 +591,13 @@ class CheckinTest(APITestCase):
 
     def setUp(self):
         self.user = make_user(role='CUSTOMER')
-        # ¥188 按 1:10 换算为 1880 浪花（内部账务值 18800）。
-        # 现行签到按实际店币扣款流水统计消费，须有当日真实 PAY 流水。
         self.wallet = make_wallet(self.user, balance=0)
-        self._spend(18800)
 
+    # ¥188 按 1:10 换算为 1880 浪花（内部账务值 18800）。
+    # 现行签到按实际店币扣款流水统计消费，须有当日真实 PAY 流水；各用例按需一次性建立本用例所需流水，
+    # 不再预先建单后重复删除，避免触碰受 OrderFundEntry 保护的付款订单。
     def _spend(self, amount):
         from wallet.models import Transaction
-        Order.objects.filter(customer=self.user).delete()
-        Transaction.objects.filter(wallet=self.wallet, tx_type='PAY').delete()
         order = make_order(self.user, amount=amount, status='COMPLETED', payment_status='PAID')
         Transaction.objects.create(wallet=self.wallet, order=order, tx_type='PAY', amount=-amount,
             balance_before=amount, balance_after=0)
@@ -634,8 +632,7 @@ class CheckinTest(APITestCase):
         progress = CheckinMonthProgress.objects.create(
             user=self.user, year=today.year, month=today.month, makeup_cards=3,
         )
-        Order.objects.filter(customer=self.user).delete()
-        make_order(self.user, amount=38800)
+        self._spend(38800)
         self.client.force_authenticate(self.user)
         res = self.client.get(self.URL)
         progress.refresh_from_db()
@@ -698,6 +695,7 @@ class CheckinTest(APITestCase):
         self.assertEqual(data['next_reward'], MONTHLY_CHECKIN_REWARDS[0])
 
     def test_first_checkin_grants_first_tier_reward(self):
+        self._spend(18800)
         make_wallet(self.user, balance=0)
         self.client.force_authenticate(self.user)
         res = self.client.post(self.URL)
@@ -708,6 +706,7 @@ class CheckinTest(APITestCase):
         self.assertEqual(data['balance'], MONTHLY_CHECKIN_REWARDS[0])
 
     def test_checkin_creates_reward_transaction(self):
+        self._spend(18800)
         make_wallet(self.user, balance=1000)
         self.client.force_authenticate(self.user)
         self.client.post(self.URL)
@@ -775,6 +774,7 @@ class CheckinTest(APITestCase):
         self.assertEqual((unclear.status_code, unclear.data.get('errorCode')), (503, 'CHECKIN_SPEND_REVIEW'))
 
     def test_duplicate_checkin_today_rejected(self):
+        self._spend(18800)
         make_wallet(self.user, balance=0)
         self.client.force_authenticate(self.user)
         self.client.post(self.URL)
@@ -786,6 +786,7 @@ class CheckinTest(APITestCase):
 
     def test_seq_increments_with_prior_month_records(self):
         """本月已有 2 条历史签到记录时，今日签到为第 3 次，取第三档。"""
+        self._spend(18800)
         make_wallet(self.user, balance=0)
         today = timezone.localdate()
         # 预置本月两条早于今天的记录（避免与今天冲突）

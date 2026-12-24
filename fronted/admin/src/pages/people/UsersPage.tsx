@@ -44,7 +44,7 @@ export function UsersPage() {
       retry={list.reload}
       skeleton="users"
     >
-      <div className="space-y-4">
+      <div className="admin-users-page space-y-4">
         <PageHeader
           title="老板资料"
           description="维护老板资料与推荐关系。账户停用和登录封禁通过专用流程记录原因。"
@@ -95,7 +95,7 @@ export function UsersPage() {
                     />
                   </>
                 }
-                actions={<Button size="sm">查询</Button>}
+                actions={<Button>查询</Button>}
               >
                 <Field
                   field={{ key: "phone", label: "手机号" }}
@@ -107,7 +107,7 @@ export function UsersPage() {
           }
           title="老板列表"
           description={`本页 ${list.rows.length} 人`}
-          minWidth={1120}
+          minWidth={1080}
           rows={list.rows}
           error={list.error}
           retry={list.reload}

@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
+from .settlement import ordinary_income_matches
 from .models import (NegotiationExecution, Order, OrderAddonHandover, OrderAddonPayment,
                      OrderOriginalShareTransfer, OrderPlatformSubsidy, OrderPrestartHandoff)
 from .points_funding_plan import PointsFundingPlanError
@@ -75,7 +76,7 @@ def plan_locked(order_id, *, _allocated_at_boundary=None, _boundary=None, _allow
         from .ordinary_refunded_team_handover import permits as team_handover_permits
         if team_handover_permits(order):
             handovers = handovers.filter(status='PENDING')
-    from .points_checkout_test import ordinary_refund_production_order
+    from .points_checkout import ordinary_refund_production_order
     from .ordinary_addon_production import eligible as ordinary_addon_eligible
     from .ordinary_funding_continuation import refunded_continuation_active
     scoped_continuation = refunded_continuation_active(order)
@@ -170,8 +171,7 @@ def plan_locked(order_id, *, _allocated_at_boundary=None, _boundary=None, _allow
                                      and (_boundary is None or row.settled_at <= _boundary))
                                     or not row.provider_account_id for row in assignments)
                 or len({row.provider_account_id for row in assignments}) != len(assignments)
-                or sum(row.settlement_base for row in assignments) != order.amount
-                or sum(row.provider_income for row in assignments) != order.provider_income
+                or not ordinary_income_matches(order, assignments)
                 or any(row.commission_type not in ('PERCENT', 'FIXED')
                        or row.provider_income != compute_provider_income(row.settlement_base, row.commission_type,
                        row.commission_rate, row.commission_fixed) for row in assignments)):
@@ -216,15 +216,15 @@ def plan_locked(order_id, *, _allocated_at_boundary=None, _boundary=None, _allow
             witness = funding_allocations[0].receipt_id if _allocated_at_boundary is None and funding_allocations else None
             verify_addon_refunds_before(order, execution, _boundary or timezone.now(), witness_receipt_id=witness)
         from .points_negotiation_preview import funding_after_refund
-        rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-        if order.inviter_commission != order.amount * rate // 100:
+        from .referral import original as original_commission
+        if order.inviter_commission != original_commission(order):
             raise PointsFundingPlanError('主单推荐佣金快照待核对')
         main = funding_after_refund(principal_units=sources['PREPAID'], gift_units=sources['GIFT'],
             compensation_units=sources['COMPENSATION'], returned_prepaid_units=returned['PREPAID'],
             returned_gift_units=returned['GIFT'], returned_compensation_units=returned['COMPENSATION'],
-            provider_income_units=order.provider_income, pending_deduction_units=sum(pending.values()),
+            provider_income_units=sum(row.provider_income for row in assignments), pending_deduction_units=sum(pending.values()),
             provider_external_units=0 if is_zero else refunds[0].recovered_amount,
-            inviter_rate=rate, allocated_units=allocated)
+            order=order, allocated_units=allocated)
         from .addon_funding_history import combined_at
         segment_shares = [(row.pk, row.provider_account_id, 0, 0, pre_addon_income[row.provider_account_id])
                           for row in assignments]

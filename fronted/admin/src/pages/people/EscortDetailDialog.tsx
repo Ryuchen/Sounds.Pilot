@@ -62,7 +62,7 @@ export function EscortDetail({
           <DialogDescription>核对接单资格、资料与资金快照。</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
-          <section className="admin-provider-detail-hero rounded-xl border border-[#10285b] bg-[#10285b] p-6 text-white">
+          <section className="admin-provider-detail-hero">
             <DataRegion
               label="陪玩档案摘要"
               loading={result.loading}
@@ -71,23 +71,23 @@ export function EscortDetail({
               retry={result.reload}
             >
               {row && (
-                <div className="grid items-center gap-5 xl:grid-cols-[minmax(0,1fr)_auto]">
-                  <div className="flex min-w-0 items-center gap-4">
+                <div className="admin-provider-hero-layout">
+                  <div className="admin-provider-hero-identity">
                     {row.avatar_url ? (
                       <img
                         src={row.avatar_url}
                         alt=""
-                        width={80}
-                        height={80}
-                        className="size-20 shrink-0 rounded-2xl object-cover"
+                        width={56}
+                        height={56}
+                        className="admin-provider-hero-avatar"
                       />
                     ) : (
-                      <span className="grid size-20 shrink-0 place-items-center rounded-2xl border border-white/15 bg-white/10 text-2xl font-semibold">
+                      <span className="admin-provider-hero-avatar">
                         {String(row.display_name || row.username).slice(0, 1)}
                       </span>
                     )}
-                    <div className="min-w-0">
-                      <h2 className="flex flex-wrap items-center gap-2 text-2xl font-semibold tracking-tight">
+                    <div className="admin-provider-hero-copy">
+                      <h2>
                         {row.display_name || row.username}
                         <Status
                           value={row.status}
@@ -95,15 +95,15 @@ export function EscortDetail({
                         />
                         <ProviderVerification value={row.is_verified} />
                       </h2>
-                      <p className="mt-2 text-sm text-blue-100">
+                      <p className="admin-provider-hero-meta">
                         {row.escort_no} · {row.username}
                       </p>
-                      <p className="mt-2 max-w-2xl text-sm leading-6 text-blue-100/80">
+                      <p className="admin-provider-hero-bio">
                         {row.bio || "未填写个人介绍"}
                       </p>
                     </div>
                   </div>
-                  <dl className="grid grid-cols-3 gap-5">
+                  <dl className="admin-provider-hero-metrics">
                     {[
                       [row.rating_avg ?? "—", "综合评分"],
                       [row.completed_order_count ?? "—", "完成订单"],
@@ -117,11 +117,9 @@ export function EscortDetail({
                         coinText("参考时价 · 浪花"),
                       ],
                     ].map(([value, label]) => (
-                      <div key={label} className="border-l border-white/15 pl-4">
-                        <dt className="text-xs text-blue-100">{label}</dt>
-                        <dd className="mt-2 text-2xl font-semibold tabular-nums">
-                          {value}
-                        </dd>
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
                       </div>
                     ))}
                   </dl>

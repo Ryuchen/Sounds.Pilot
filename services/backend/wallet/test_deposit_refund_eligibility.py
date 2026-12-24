@@ -1,11 +1,10 @@
 """Refund eligibility follows real store orders, cases and income holds."""
-import os
 from datetime import timedelta
-from unittest import skipUnless
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from orders.models import AfterSale, Order, OrderProvider, Reservation
 from orders.tests.factories import make_order, make_provider, make_superuser, make_user, make_wallet
@@ -80,8 +79,7 @@ class DepositRefundEligibilityTest(APITestCase):
             settlement_base=0, provider_income=0, released_at=timezone.now())
         self.assert_blocked('active_order_count')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '释放收入后退款等待态须清算证据可核对（needs_review=False 依赖正式结算凭证，18-盘点订单售后资金组合）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_unreleased_income_blocks_but_nonincome_withdraw_freeze_does_not(self):
         self.wallet.frozen_amount = 700; self.wallet.save(update_fields=['frozen_amount'])
         tx = Transaction.objects.create(wallet=self.wallet, tx_type='INCOME', amount=200,

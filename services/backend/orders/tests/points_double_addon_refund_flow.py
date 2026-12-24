@@ -20,8 +20,9 @@ def exercise(test, *, order, service, buyer, account, boss, accounts, players, a
              main_first=False, preallocate=False, partially_settled=False, gift=False, split=False,
              two_addons=False, late_purchase=False, keep_addons=False, late_gift=False, only_late=False):
     from uuid import uuid4
-    price = 300 if small else 10000
-    addon_income, addon_main_deduction = price * 70 // 100, price * 30 // 100 * (2 if two_addons else 1)
+    # 乙按原价分成 56%，小额加购的 200 本金可抵 88 缺口。
+    price = 200 if small else 10000
+    addon_income, addon_main_deduction = price * 56 // 100, price * 44 // 100 * (2 if two_addons else 1)
     b_income = 5250 if keep_addons else 5250 - addon_main_deduction
     game = GameCategory.objects.create(name='双陪加购与主单退款')
     service.game_category = game
@@ -87,7 +88,7 @@ def exercise(test, *, order, service, buyer, account, boss, accounts, players, a
             from wallet.services import get_wallet
             run = OrderAddonFundingReleaseRun.objects.get(payment_id=payment_ids[-1])
             test.assertEqual((run.allocated_before, run.required_amount, run.released_amount),
-                             (110, 20, 90) if only_late else (20, 230, 0) if late_gift else (20, 0, 20))
+                             (110, 22, 88) if only_late else (22, 134, 0) if late_gift else (22, 0, 22))
             wallet = get_wallet(account=account, user=buyer)
             balance = wallet.balance
             replay = boss.post(pay_url, {}, format='json')
@@ -106,7 +107,7 @@ def exercise(test, *, order, service, buyer, account, boss, accounts, players, a
     if preallocate:
         test.assertEqual(test.verify().status_code, 200)
         allocation = test.fund({'request_id': str(uuid4()), 'order_id': order.pk,
-                                'amount': 250 if only_late else 460 if gift else 70 if two_addons and not late_purchase else 160})
+                                'amount': 250 if only_late else 362 if gift else 74 if two_addons and not late_purchase else 162})
         test.assertEqual(allocation.status_code, 200, allocation.data)
     def refund_addon(existing_case_id=None):
         if existing_case_id is None:
@@ -117,7 +118,7 @@ def exercise(test, *, order, service, buyer, account, boss, accounts, players, a
             case_id = case.data['data']['id']
         else:
             case_id = existing_case_id
-        amounts = [price, price] if two_addons else [price // 3, price - price // 3] if split and small else [3000, 7000] if split else [price]
+        amounts = [price, price] if two_addons else [100, 100] if split and small else [3000, 7000] if split else [price]
         remaining_addon = addon_income * len(payment_ids)
         for index, amount in enumerate(amounts):
             refund_payment_id = payment_ids[index] if two_addons else payment_id
@@ -164,8 +165,8 @@ def exercise(test, *, order, service, buyer, account, boss, accounts, players, a
                 from orders.models import OrderAddonRefundEarningDeduction
                 rows = OrderAddonRefundEarningDeduction.objects.filter(
                     refund__proposal_id=proposal_id).order_by('payment_id').values_list('payment_id', 'amount')
-                expected_deductions = ([(payment_ids[0], 210), (payment_ids[1], 90)] if index == 0
-                                       else [(payment_ids[1], 120)])
+                expected_deductions = ([(payment_ids[0], 112), (payment_ids[1], 88)] if index == 0
+                                       else [(payment_ids[1], 24)])
                 test.assertEqual(list(rows), expected_deductions)
         resolved = admin.post(f'/api/admin/aftersales/{case_id}/resolve/', {'resolution': '乙加购退款完成'}, format='json')
         test.assertEqual(resolved.status_code, 200, resolved.data)
@@ -275,14 +276,14 @@ def exercise(test, *, order, service, buyer, account, boss, accounts, players, a
             transaction.set_rollback(True)
         if preallocate:
             run.refresh_from_db()
-            expected = ((220, 20, 200) if gift and split else (320, 20, 300) if gift else
-                        (0, 0, 0) if two_addons else (20, 20, 0))
+            expected = ((122, 22, 100) if gift and split else (222, 22, 200) if gift else
+                        (0, 0, 0) if two_addons else (22, 22, 0))
             test.assertEqual((run.allocated_before, run.required_amount, run.released_amount), expected)
             if gift and split:
                 test.assertEqual((runs[0].allocated_before, runs[0].required_amount, runs[0].released_amount),
-                                 (320, 220, 100))
+                                 (222, 122, 100))
             test.assertEqual(sum(item[1] for item in run.allocation_snapshot[0][4]),
-                             70 if two_addons and not late_purchase else 140)
+                             74 if two_addons and not late_purchase else 140)
     if not preapproved and not partially_settled:
         continued = players[1].post(f'/api/orders/orders/{order.pk}/complete/',
             {'completion_image': screenshot()}, format='multipart')
@@ -298,7 +299,7 @@ def exercise(test, *, order, service, buyer, account, boss, accounts, players, a
         with patch('django.utils.timezone.now', return_value=max(row.submitted_at for row in reports) + timedelta(hours=73)):
             test.assertFalse(process_order(order.pk))
         test.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
-        allocation = test.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': required - 20})
+        allocation = test.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': required - 22})
         test.assertEqual(allocation.status_code, 200, allocation.data)
     if small and not preallocate:
         test.assertGreater(required, 0)

@@ -4,7 +4,7 @@ from stores.db import connection
 
 
 def production_enabled():
-    from .points_checkout_test import ordinary_production_enabled
+    from .points_checkout import ordinary_production_enabled
     return bool(connection.vendor == 'mysql'
                 and getattr(settings, 'ORDINARY_FOLLOWUP_MYSQL_ENABLED', False)
                 and getattr(settings, 'NEGOTIATION_FOLLOWUP_ENABLED', False)
@@ -20,7 +20,7 @@ def stage_enabled(test_flag):
 def require_access():
     if production_enabled():
         return
-    from .points_checkout_test import require_isolated_checkout
+    from .points_checkout import require_isolated_checkout
     require_isolated_checkout()
 
 

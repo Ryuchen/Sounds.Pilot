@@ -4,19 +4,20 @@ import { operationPages, resolveOperationLocation } from "../src/lib/operation-n
 import { buildNavigation, navigationDomains, searchNavigation } from "../src/lib/navigation.ts"
 import { adminRealtimeTypes } from "../src/lib/realtime.ts"
 
-const routes = operationPages.map(page => ({ path: page.path, meta: { perm: page.permission } }))
+const menuFor = (permission: string) =>
+  buildNavigation(path => operationPages.some(page => page.path === path && page.permission === permission))
 const only = (permission: string) => (value: string | string[] | undefined) =>
   !!value && (Array.isArray(value) ? value : [value]).includes(permission)
 
 test("fulfillment staff find their queue under service without gaining configuration access", () => {
-  const menu = buildNavigation(routes, only("engagement:fulfill"))
+  const menu = menuFor("engagement:fulfill")
   assert.deepEqual(menu.map(domain => domain.id), ["support"])
   assert.deepEqual(searchNavigation(menu, "权益").map(page => page.path), ["club-claims"])
   assert.equal(resolveOperationLocation("?tab=settings", only("engagement:fulfill")), null)
 })
 
 test("external point operators can register points without seeing VIP or integration settings", () => {
-  const menu = buildNavigation(routes, only("engagement:points"))
+  const menu = menuFor("engagement:points")
   assert.deepEqual(menu.map(domain => domain.id), ["customers"])
   assert.deepEqual(searchNavigation(menu, "").map(page => page.path), ["external-points"])
   assert.equal(resolveOperationLocation("?tab=kook", only("engagement:points")), null)
@@ -24,11 +25,11 @@ test("external point operators can register points without seeing VIP or integra
 })
 
 test("the store follower list uses its dedicated permission under membership", () => {
-  const menu = buildNavigation(routes, only("store_follow:view"))
+  const menu = menuFor("store_follow:view")
   assert.deepEqual(menu.map(domain => domain.id), ["customers"])
   assert.deepEqual(menu[0].centers.map(center => center.id), ["customers-vip"])
   assert.deepEqual(searchNavigation(menu, "").map(page => page.path), ["store-followers"])
-  assert.deepEqual(searchNavigation(buildNavigation(routes, only("engagement:view")), "关注名单"), [])
+  assert.deepEqual(searchNavigation(menuFor("engagement:view"), "关注名单"), [])
 })
 
 test("queue links keep status, search and other task filters after entering the independent page", () => {

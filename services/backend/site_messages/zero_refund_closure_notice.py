@@ -1,7 +1,7 @@
 """Project actual zero-refund agreement closure to its confirmed parties."""
 from django.conf import settings
 
-from .delivery import DeliveryDecision, account_matches_cycle, deliver_intent, record_intent
+from .delivery import DeliveryDecision, account_matches_cycle, deliver_order_event, record_intent
 
 
 def enabled():
@@ -65,21 +65,11 @@ def record_all(order, case, source):
 
 
 def deliver(intent_id):
-    from club_accounts.models import ClubAccount
-    from orders.models import (AfterSale, Order, NegotiationExecution, PointsZeroFollowupTermination,
+    from orders.models import (NegotiationExecution, PointsZeroFollowupTermination,
                                SubsidyAgreementExecution, NegotiationProposal)
     from .aftersale_closure_notice import _fingerprint
     from .models import ZeroRefundClosureNotice
     from .order_cycle import recipient_cycle
-
-    def lock_targets(initial):
-        account = ClubAccount.objects.select_for_update().filter(pk=initial['account_id']).first()
-        order_id = AfterSale.objects.filter(pk=initial['case_id']).values_list('order_id', flat=True).first()
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        case = AfterSale.objects.select_for_update().filter(pk=initial['case_id'], order=order).first() if order else None
-        intent = ZeroRefundClosureNotice.objects.select_for_update().filter(
-            pk=intent_id, account_id=initial['account_id'], case_id=initial['case_id']).first()
-        return intent, (account, order, case)
 
     def evaluate(intent, ctx):
         account, order, case = ctx
@@ -121,19 +111,6 @@ def deliver(intent_id):
         )
         if not valid:
             return DeliveryDecision.skip('协商结案来源不可核验或收件账号周期已变化')
-        return DeliveryDecision.send(
-            account=account,
-            business_cycle=cycle,
-            msg_type='ORDER',
-            title=intent.title,
-            preview=intent.preview,
-            related_order_id=order.pk,
-        )
+        return DeliveryDecision.order_notice(intent, account, order)
 
-    deliver_intent(
-        intent_id,
-        model=ZeroRefundClosureNotice,
-        initial_fields=('account_id', 'case_id'),
-        lock_targets=lock_targets,
-        evaluate=evaluate,
-    )
+    deliver_order_event(intent_id, ZeroRefundClosureNotice, 'case', evaluate)

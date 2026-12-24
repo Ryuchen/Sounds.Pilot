@@ -1,8 +1,6 @@
 """Committed wallet changes invalidate only the owner and authorized reviewers."""
 from datetime import timedelta
-import os
 from tempfile import TemporaryDirectory
-from unittest import skipUnless
 from unittest.mock import patch
 
 from asgiref.sync import async_to_sync
@@ -14,6 +12,7 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
+from common import integration_gates
 from club_accounts.models import ClubAccount, LegacyAccountMap
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
@@ -247,8 +246,7 @@ class WalletMutationRealtimeTest(WalletFixtures, APITestCase):
                 self.assertEqual(self.wallet.balance, before + (0 if hours else 2000))
                 self.assertEqual(bool(hold), bool(hours))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '收入释放精确边界受售后保护窗与逐段结算保护逻辑约束（18-盘点订单售后资金组合）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_release_exact_boundary_and_retry_notify_once(self):
         with self.captureOnCommitCallbacks(execute=True):
             with transaction.atomic():

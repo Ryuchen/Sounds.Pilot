@@ -5,10 +5,11 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
-from .financial_lock import lock_order_money
+from .points_receipt_usage import funding_savepoint, verified_shares
+from .financial_lock import lock_order_money, lock_payroll_if_enabled
 from .models import Order, OrderPointsTransferFollowupFundingRevision, PointsNegotiationPosting
 from .negotiation_proposals import _lock_case
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 
 
 def _guard():
@@ -51,16 +52,9 @@ def endpoint_enabled():
             OrderSegmentSettlementRevision._meta.db_table}.issubset(tables)
 
 
-def available_for_case(case):
-    if not endpoint_enabled() or case.status != 'OPEN' or not case.client_request_id:
-        return False
-    from .points_transfer_followup_preview import preview_locked
-    try:
-        with transaction.atomic():
-            preview_locked(case.pk, refund_equivalent_units=10)
-        return True
-    except (ValidationError, Order.DoesNotExist):
-        return False
+def open_case(case):
+    """只判断入口和售后状态。金额、责任席位和补资在锁内按本次申请额核对。"""
+    return bool(endpoint_enabled() and case.status == 'OPEN' and case.client_request_id)
 
 
 def verify_locked(posting):
@@ -121,7 +115,7 @@ def _verify_closure_from_verified_posting(posting):
         raise ValidationError('转单追加退款结案记录不一致')
     if in_service:
         from .points_negotiation_termination import _verify_transfer_termination_segments
-        _verify_transfer_termination_segments(order, posting, list(posting.shares.select_related('assignment')))
+        _verify_transfer_termination_segments(order, posting, verified_shares(posting))
         from .models import OrderStatusLog
         reason = ('双方确认转单追加协商终止' if posting.completed_by_negotiation
                   else '转单追加协商退款，受影响陪玩终止履约')
@@ -186,11 +180,14 @@ def verify_closed_or_settled_locked(posting):
     from .segment_settlement import _validate_records, verify_finalized
     from .settlement import SettlementError
     try:
-        plan, expected, prior = prepare_locked(order.pk, allow_recorded=True, allow_finalized=bool(order.settled_at))
-        verify_manifest_locked(order, manifest, expected, prior)
         if order.settled_at:
+            # 最终核验已重建本轮方案并核对版本链、补资及逐人实付。
             verify_finalized(order, manifest)
+            if (order.refund_records.count() != 2 or 'third_posting_id' in terms or 'round_posting_ids' in terms):
+                raise SettlementError('追加退款的结算版本不一致')
         else:
+            plan, expected, prior = prepare_locked(order.pk, allow_recorded=True)
+            verify_manifest_locked(order, manifest, expected, prior)
             if manifest.finalized_at:
                 raise SettlementError('追加退款的结算完成状态不一致')
             _validate_records(order, manifest, plan)
@@ -199,13 +196,11 @@ def verify_closed_or_settled_locked(posting):
     return _verify_followup_closure_facts_locked(posting)
 
 
-@transaction.atomic
+@funding_savepoint()
 def execute_locked(case_id, proposal_id, *, operator, legacy_operator, request_id):
     """Post assets, funding releases and case closure in one savepoint."""
     _guard()
-    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-        from console.payroll_event_barrier import lock_payment_refund_events
-        lock_payment_refund_events()
+    lock_payroll_if_enabled()
     from .points_transfer_followup_execution import post_locked
     order, case = _lock_case(case_id)
     lock_order_money()
@@ -224,7 +219,7 @@ def execute_locked(case_id, proposal_id, *, operator, legacy_operator, request_i
                 order=order, kind='CONSUMPTION', event_key=f'order:{order.pk}:points').exists()):
         raise ValidationError('转单追加退款的订单或会员状态待核对')
     posting = post_locked(case_id, proposal_id, operator=operator, legacy_operator=legacy_operator, request_id=request_id)
-    proposal, proof = posting.proposal, posting.points_refund
+    proposal = posting.proposal
     if (not proposal.accepted_at or proposal.accepted_at < proposal.case_opened_at
             or (order.completed_at and proposal.accepted_at < order.completed_at)
             or proposal.accepted_at > timezone.now()):
@@ -248,8 +243,8 @@ def execute_locked(case_id, proposal_id, *, operator, legacy_operator, request_i
             if current:
                 if len(current) != 1 or share.assignment.settled_at or share.assignment not in active:
                     raise ValidationError('追加退款受影响履约席位已变化')
-                current[0].released_at = posting.accepted_at
-                current[0].save(update_fields=['released_at'])
+                from .work_stints import terminate_segment_locked
+                terminate_segment_locked(order, current[0], posting.accepted_at)
                 share.assignment.released_at = posting.accepted_at
                 share.assignment.save(update_fields=['released_at'])
                 affected.append(share.assignment)
@@ -286,40 +281,12 @@ def execute_locked(case_id, proposal_id, *, operator, legacy_operator, request_i
         if affected:
             refresh_escort_status(provider_ids=[row.provider_id for row in affected],
                 account_ids=[row.provider_account_id for row in affected], exclude_order_ids=[order.pk])
-    order.payment_status = order.PaymentStatus.REFUNDED if proof.is_final else order.PaymentStatus.PARTIALLY_REFUNDED
-    order.refunded_at = timezone.now()
-    order.save(update_fields=['payment_status', 'refunded_at', 'updated_at'])
-    refund = proof.refund
-    refund.benefit_effects = {'points_transfer_followup_termination_version': 1}
-    if proof.is_final:
-        from coupons.benefits import restore_order_coupons
-        from coupons.models import UserCoupon
-        coupons = list(UserCoupon.objects.select_for_update().filter(
-            order=order, status=UserCoupon.Status.USED).select_related('coupon').order_by('pk'))
-        refund.benefit_effects['restored_coupon_count'] = restore_order_coupons(order)
-        if coupons:
-            refund.benefit_effects['order_coupon_results'] = [
-                {'name': row.coupon.name, 'outcome': 'RETURNED' if row.restore_on_refund else 'NOT_RETURNED'}
-                for row in coupons]
-    refund.save(update_fields=['benefit_effects'])
-    from .aftersale import append_history, notify_aftersale_reports, schedule_aftersale_notices
-    case.status = 'REFUNDED' if proof.is_final else 'PARTIALLY_REFUNDED'
-    case.operator, case.resolution, case.resolved_at = operator, proposal.explanation, timezone.now()
-    append_history(case)
-    from wallet.income_priority_evidence import attach_closure
-    attach_closure(case)
-    case.save(update_fields=['status', 'operator', 'resolution', 'resolved_at', 'history'])
-    posting.termination_processed_at = timezone.now()
-    posting.termination_in_service = termination_in_service
-    posting.completed_by_negotiation = completed_by_negotiation
-    posting.save(update_fields=['termination_processed_at', 'termination_in_service', 'completed_by_negotiation'])
-    from console.models import AdminAuditLog
-    AdminAuditLog.objects.create(operator=legacy_operator, operator_account=operator,
-        operator_name=(operator.nickname or operator.username)[:150], method='POST',
-        path=f'/api/admin/aftersales/{case.pk}/negotiation-execution/', resource='aftersales', object_id=str(case.pk),
-        request_body={'proposal_id': proposal.pk, 'refund_id': refund.pk, 'refund_units': refund.amount,
-            'refund_equivalent_units': proof.equivalent_units, 'points_hundredths': proof.points_hundredths,
-            'client_request_id': request_id}, status_code=200)
+    from .points_negotiation_termination import record_termination_locked
+    effects = {'points_transfer_followup_termination_version': 1}
+    record_termination_locked(order, case, proposal, posting, effects=effects,
+        termination_in_service=termination_in_service, completed_by_negotiation=completed_by_negotiation,
+        operator=operator, legacy_operator=legacy_operator, request_id=request_id)
+    from .aftersale import notify_aftersale_reports, schedule_aftersale_notices
     verify_locked(posting)
     from .notifier import notify_order_update
     transaction.on_commit(lambda: notify_order_update(order))

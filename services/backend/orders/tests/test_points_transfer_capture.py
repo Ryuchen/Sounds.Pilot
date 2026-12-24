@@ -35,7 +35,11 @@ from wallet.models import Transaction
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
 class PointsTransferCaptureTwoStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
-    setUp = fixture.PointsFundingPlatformRecoveryTests.setUp
+    receipt_amount = 4000
+
+    def setUp(self):
+        fixture.PointsFundingPlatformRecoveryTests.setUp(self, commission_rate=None)
+
     payload = fixture.PointsFundingPlatformRecoveryTests.payload
     quoted_payload = fixture.PointsFundingPlatformRecoveryTests.quoted_payload
     create_assigned_points_order = fixture.PointsFundingPlatformRecoveryTests.create_assigned_points_order
@@ -86,14 +90,14 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
                     first = plan_historic_points_transfer(order.pk, through_transfer_id=events[0].pk)
                     second = plan_historic_points_transfer(order.pk, through_transfer_id=events[1].pk)
                     self.assertEqual([(row[2], row[3], row[4]) for row in first.segment_shares],
-                                     [(2400, 480, 1920), (3600, 3000, 600)])
+                                     [(4000, 800, 3200), (6000, 3000, 3000)])
                     self.assertEqual([(row[2], row[3], row[4]) for row in second.segment_shares],
-                                     [(2400, 480, 1920), (1200, 1000, 200), (2400, 600, 1800)])
-                    self.assertEqual((first.funding.additional_store_funding_units, first.funding.store_income_units), (0, 1480))
-                    self.assertEqual((second.funding.additional_store_funding_units, second.funding.store_income_units), (0, 80))
+                                     [(4000, 800, 3200), (2000, 1000, 1000), (4000, 1000, 3000)])
+                    self.assertEqual((first.funding.additional_store_funding_units, first.funding.store_income_units), (2200, 0))
+                    self.assertEqual((second.funding.additional_store_funding_units, second.funding.store_income_units), (3200, 0))
                 self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
 
-    def test_real_transfer_uses_deal_before_points_and_recalculates_funding(self):
+    def test_real_transfer_uses_original_and_recalculates_funding(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory(prefix='pilot-points-transfer-') as media, override_settings(MEDIA_ROOT=media):
             with store_context(self.second):
@@ -166,11 +170,11 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
                                  ('WALLET_POINTS', 6000, 'REVIEW'))
                 allocation = OrderSegmentTransferBasis.objects.get(transfer__previous_segment__attribution__order=order)
                 self.assertEqual((allocation.basis_before, allocation.retained_basis, allocation.transferred_basis),
-                                 (6000, 2400, 3600))
+                                 (10000, 4000, 6000))
                 snapshots = list(OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order=order)
                                  .order_by('segment_id'))
                 self.assertEqual([(row.incoming_basis, row.retained_basis, row.commission_rate, row.income_at_entry)
-                                  for row in snapshots], [(6000, 2400, 20, 4800), (3600, None, 30, 2520)])
+                                  for row in snapshots], [(10000, 4000, 20, 8000), (6000, None, 30, 4200)])
                 incoming = OrderParticipationSegment.objects.get(attribution__order=order,
                     provider_account=replacement_account, released_at__isnull=True)
                 with transaction.atomic():
@@ -183,7 +187,7 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
                         self.assertTrue(provisional.preview_only)
                         self.assertEqual(provisional.segments.persons, ())
                         self.assertEqual((provisional.funding.provider_income_units,
-                                          provisional.funding.additional_store_funding_units), (4440, 440))
+                                          provisional.funding.additional_store_funding_units), (7400, 3400))
                     self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
                 replacement_client = APIClient(HTTP_HOST='xa.esports.club',
                     HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(replacement_account)[0])
@@ -193,10 +197,10 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
                 with transaction.atomic():
                     result = plan_points_transfer(order.pk)
                     self.assertEqual([(row.basis, row.income) for row in result.segments.segments],
-                                     [(2400, 1920), (3600, 2520)])
+                                     [(4000, 3200), (6000, 4200)])
                     self.assertEqual((result.funding.deal_units, result.funding.customer_coin_units,
                         result.funding.provider_income_units, result.funding.additional_store_funding_units),
-                        (6000, 4000, 4440, 440))
+                        (6000, 4000, 7400, 3400))
                     self.assertEqual((result.funding.inviter_income_units, result.funding.store_income_units), (0, 0))
                 with transaction.atomic():
                     allocation.remainder_numerator += 1
@@ -227,9 +231,9 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
                 with transaction.atomic():
                     again = plan_points_transfer(order.pk)
                     self.assertEqual([(row.basis, row.income) for row in again.segments.segments],
-                                     [(2400, 1920), (1200, 840), (2400, 1800)])
+                                     [(4000, 3200), (2000, 1400), (4000, 3000)])
                     self.assertEqual((again.funding.provider_income_units, again.funding.additional_store_funding_units),
-                                     (4560, 560))
+                                     (7600, 3600))
                     own = next(row for row in again.segments.persons if row.account_id == old.pk)
                     self.assertEqual(len(own.segment_ids), 2)
                     from orders.points_transfer_history import plan_historic_points_transfer
@@ -242,9 +246,9 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
                         first = plan_historic_points_transfer(order.pk, through_transfer_id=events[0].pk)
                         second = plan_historic_points_transfer(order.pk, through_transfer_id=events[1].pk)
                         self.assertEqual([(item.funding.provider_income_units, item.funding.additional_store_funding_units)
-                                          for item in (initial, first, second)], [(4800, 800), (4440, 440), (4560, 560)])
-                        self.assertEqual([row[2] for row in first.segment_shares], [2400, 3600])
-                        self.assertEqual([row[2] for row in second.segment_shares], [2400, 1200, 2400])
+                                          for item in (initial, first, second)], [(8000, 4000), (7400, 3400), (7600, 3600)])
+                        self.assertEqual([row[2] for row in first.segment_shares], [4000, 6000])
+                        self.assertEqual([row[2] for row in second.segment_shares], [4000, 2000, 4000])
                         with self.assertRaises(PointsFundingPlanError):
                             plan_historic_points_transfer(order.pk, through_transfer_id=events[-1].pk + 1)
                 with transaction.atomic(), override_settings(SERVICE_POINTS_TRANSFER_FUNDING_REVISION_TESTING=True):
@@ -274,14 +278,14 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
                 from orders.points_transfer_funding import preview_points_transfer_rebalance
                 verified = verify_order_funding(order.pk)
                 self.assertEqual((verified.required, verified.allocated, verified.remaining, verified.fully_funded),
-                                 (560, 500, 60, False))
+                                 (3600, 500, 3100, False))
                 with self.assertRaises(PointsFundingPlanError):
                     preview_points_transfer_rebalance(order.pk)
                 with override_settings(SERVICE_POINTS_TRANSFER_FUNDING_REVISION_TESTING=True):
                     proposal = preview_points_transfer_rebalance(order.pk)
                     self.assertEqual((proposal.allocation.allocated_before, proposal.allocation.required,
                                       proposal.allocation.remaining, proposal.allocation.release_parts),
-                                     (500, 560, 60, ()))
+                                     (500, 3600, 3100, ()))
                     self.assertTrue(proposal.funding.preview_only)
                 denied = admin.post(url, body, format='json')
                 self.assertNotEqual(denied.data.get('code', 400), 0, denied.data)
@@ -361,13 +365,13 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
                 self.assertEqual(settle(), [])
                 self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
             self.assertEqual(self.verify().status_code, 200)
-            self.assertEqual(self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 440}).status_code, 200)
+            self.assertEqual(self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 3400}).status_code, 200)
             with store_context(self.second):
                 from engagement.confirmation import process_order
                 from engagement.models import ConsumptionConfirmation, PointLedger
                 self.assertEqual(settle(), [order.providers.get(provider_account=old).provider_id])
                 manifest = OrderSegmentSettlementManifest.objects.get(order=order)
-                self.assertEqual(manifest.plan['points_funding']['calculation']['additional_store_funding_units'], 440)
+                self.assertEqual(manifest.plan['points_funding']['calculation']['additional_store_funding_units'], 3400)
                 self.assertFalse(manifest.finalized_at)
                 self.assertEqual(OrderSegmentPersonSettlement.objects.filter(manifest=manifest).count(), 1)
                 self.assertEqual(settle(), [])
@@ -392,8 +396,8 @@ class PointsTransferCaptureTwoStoreTests(TestCase):
                 self.assertEqual(settle(), [replacement.pk])
                 order.refresh_from_db(); manifest.refresh_from_db()
                 self.assertIsNotNone(order.settled_at)
-                self.assertEqual((order.provider_income, order.inviter_commission, order.shop_income), (4440, 0, 0))
-                self.assertEqual(order.settlement_store_funding, 440)
+                self.assertEqual((order.provider_income, order.inviter_commission, order.shop_income), (7400, 0, 0))
+                self.assertEqual(order.settlement_store_funding, 3400)
                 from django.db import IntegrityError
                 with self.assertRaises(IntegrityError), transaction.atomic():
                     Order.objects.filter(pk=order.pk).update(funding_terms=None)

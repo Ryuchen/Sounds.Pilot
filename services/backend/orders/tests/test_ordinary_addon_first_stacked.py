@@ -4,28 +4,12 @@ from uuid import uuid4
 
 from django.test import override_settings
 from django.utils import timezone
-from rest_framework.test import APITestCase
 
 from orders.tests import test_release_flow as flow
 from orders.tests import test_ordinary_refund_without_addon_funding as prior
 
 
-@override_settings(**prior.OrdinaryRefundWithoutAddonFundingTest._overridden_settings)
-@override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-    SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-    ADDON_PAYMENT_INTERNAL_TESTING=False, ADDON_ORDER_FUNDING_INTERNAL_TESTING=False,
-    ADDON_SETTLEMENT_INTERNAL_TESTING=False, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=False,
-    ADDON_HANDOVER_INTERNAL_TESTING=False, ADDON_COMPLETION_INTERNAL_TESTING=False,
-    ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-    ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-    ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_COMPLETION_INTERNAL_TESTING=False)
-class SingleAddonFirstStackedTest(APITestCase):
-    databases = {'default', 'store_b'}
-    setUp = flow.ReleaseFlowTest.setUp
-    login = flow.ReleaseFlowTest.login
-    ok = flow.ReleaseFlowTest.ok
-    recharge = flow.ReleaseFlowTest.recharge
-
+class SingleAddonFirstStackedTest(prior.StackedRefundFixture):
     def scenario(self, *, allocated, late_funding=False, wallet_case=False, addon_amount=1000, mixed_source=False, double=False, different=False):
         from club_accounts.services import get_or_create_account_for_legacy_user
         from engagement.confirmation import process_order
@@ -88,7 +72,8 @@ class SingleAddonFirstStackedTest(APITestCase):
             self.ok(self.client.post('/api/orders/gifts/send/', {'gift_service_id': gift.pk, 'quantity': 1,
                 'provider_id': owner.pk, 'expected_amount': 800, 'client_request_id': 'prior-wallet-gift'}, format='json'))
             from wallet.income import release_due_income
-            release_due_income(now=timezone.now() + timedelta(days=10))
+            with flow.settlement_time(timezone.now() + timedelta(days=10)):
+                release_due_income()
             self.assertEqual(get_wallet(user=self.provider, account=owner).balance, 800)
         if late_funding:
             self.ok(self.recharge(trade_no='late-extra', request_id='late-extra'))
@@ -96,6 +81,9 @@ class SingleAddonFirstStackedTest(APITestCase):
         order_id = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk,
             **({'provider_ids': [owner.pk, second_account.pk]} if double else {'provider_id': owner.pk}), 'support_contact_id': self.card.pk,
             'gift_balance_amount': 1000 if late_funding else 0, 'client_request_id': 'addon-first'}, format='json'))['id']
+        if allocated or late_funding:
+            from orders.tests.factories import legacy_referral_order
+            legacy_referral_order(order_id)
         self.login(self.provider)
         self.ok(self.client.post(f'/api/orders/orders/{order_id}/start/', {'entry_image': flow.screenshot()}, format='multipart'))
         if double:
@@ -270,7 +258,7 @@ class SingleAddonFirstStackedTest(APITestCase):
                     verify_run(run)  # The historical requirement itself must catch this self-consistent alteration.
                 self.assertNotEqual(self.client.post(execute, payload, format='json').status_code, 200)
                 transaction.set_rollback(True)
-            with patch('orders.ordinary_refunded_addon_release.OrderAddonFundingRelease.objects.bulk_create',
+            with patch('orders.addon_funding_models.OrderAddonFundingRelease.objects.bulk_create',
                        side_effect=RuntimeError('main release failed')):
                 with self.assertRaisesMessage(RuntimeError, 'main release failed'):
                     response = self.client.post(execute, payload, format='json')
@@ -357,7 +345,7 @@ class SingleAddonFirstStackedTest(APITestCase):
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
         report.refresh_from_db()
-        with store_context(tenant), patch('django.utils.timezone.now', return_value=report.submitted_at + timedelta(hours=73)):
+        with store_context(tenant), flow.settlement_time(report.submitted_at + timedelta(hours=73)):
             from orders.settlement import SettlementError
             from orders.points_funding_plan import PointsFundingPlanError
             from rest_framework.exceptions import ValidationError
@@ -379,26 +367,14 @@ class SingleAddonFirstStackedTest(APITestCase):
                              order.providers.get(provider_account=continuing_account).provider_income
                              - (max(0, addon_amount - 800) if different else 0))
 
-    def test_double_different_people(self):
-        self.scenario(allocated=True, double=True, different=True)
-
     def test_double_different_people_in_xinan(self):
-        self.exercise_xinan(addon_amount=1000, double=True, different=True)
-
-    def test_double_partial_remaining_addon_income(self):
-        self.scenario(allocated=True, addon_amount=500, double=True)
+        self.exercise_xinan(self.scenario, allocated=True, addon_amount=1000, double=True, different=True)
 
     def test_double_partial_remaining_addon_income_in_xinan(self):
-        self.exercise_xinan(addon_amount=500, double=True)
-
-    def test_double_partial_allocated_same_person(self):
-        self.scenario(allocated=True, addon_amount=900, double=True)
+        self.exercise_xinan(self.scenario, allocated=True, addon_amount=500, double=True)
 
     def test_double_partial_allocated_in_xinan(self):
-        self.exercise_xinan(addon_amount=900, double=True)
-
-    def test_double_allocated_same_person(self):
-        self.scenario(allocated=True, double=True)
+        self.exercise_xinan(self.scenario, allocated=True, addon_amount=900, double=True)
 
     def test_no_allocation_no_main_income_deduction(self):
         self.scenario(allocated=False)
@@ -424,27 +400,10 @@ class SingleAddonFirstStackedTest(APITestCase):
         self.scenario(allocated=False, wallet_case=True, addon_amount=500)
 
     def test_double_allocated_in_xinan(self):
-        self.exercise_xinan(addon_amount=1000, double=True)
+        self.exercise_xinan(self.scenario, allocated=True, addon_amount=1000, double=True)
 
     def test_allocated_in_xinan(self):
-        self.exercise_xinan(addon_amount=1000)
+        self.exercise_xinan(self.scenario, allocated=True, addon_amount=1000)
 
     def test_partial_allocated_in_xinan(self):
-        self.exercise_xinan(addon_amount=500)
-
-    def exercise_xinan(self, *, addon_amount, double=False, different=False):
-        from stores.context import store_context
-        from stores.tests_hosts import xinan_store
-        from orders.models import Order
-        from wallet.models import Transaction
-        before = (Order.objects.using('default').count(), Transaction.objects.using('default').count())
-        with store_context(xinan_store()):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-            self.login = bound_login
-            self.scenario(allocated=True, addon_amount=addon_amount, double=double, different=different)
-        self.assertEqual((Order.objects.using('default').count(), Transaction.objects.using('default').count()), before)
-
+        self.exercise_xinan(self.scenario, allocated=True, addon_amount=500)

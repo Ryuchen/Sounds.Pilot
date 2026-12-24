@@ -169,6 +169,46 @@ def hold_gift_income(income_tx, *, paid_at, aftersale_hours, freeze_hours, now=N
     return hold
 
 
+def deposit_rate(deposit_percent):
+    from .club_rules import deposit_income_percent
+    percent = deposit_income_percent() if deposit_percent is None else deposit_percent
+    if type(percent) is not int or not 0 <= percent <= 100:
+        raise ValueError('订单押金抵扣比例快照无效')
+    return percent
+
+
+def earnings_deduction(available, percent, target, paid_before):
+    return min(available * percent // 100, max(target - paid_before, 0))
+
+
+def plan_deposit(income_tx, profile, wallet, platform, cycle, percent, deposit, target, paid_before):
+    units = income_tx.coin_units_per_coin
+    if platform.coin_units_per_coin != units:
+        raise ValueError('陪玩押金和门店钱包记账单位待核对')
+    if wallet.balance < deposit or platform.balance + deposit > coin_amount_limit(units):
+        raise ValueError('收益抵扣押金的余额待核对')
+    before = wallet.balance
+    wallet.balance -= deposit
+    paid_after = paid_before + deposit
+    profile.deposit_paid, profile.deposit_paid_tail_hundredths = divmod(
+        convert_coin_units(paid_after, units, COIN_HUNDREDTHS), COIN_HUNDREDTHS_PER_LEGACY_UNIT)
+    required_yuan, required_fen = divmod(convert_coin_units(target, units, LEGACY_COIN_UNITS), 100)
+    initial_debit = Transaction(wallet=wallet, order=income_tx.order, amount=-deposit,
+                               coin_units_per_coin=units, deposit_owner_id=profile.account_id, deposit_business_cycle=cycle,
+                               tx_type=Transaction.TxType.DEPOSIT,
+                               balance_before=before, balance_after=wallet.balance,
+                               remark=f'订单净收益抵扣押金（{percent}%，应缴{required_yuan}.{required_fen:02d}元）')
+    before_platform = platform.balance
+    platform.balance += deposit
+    initial_credit = Transaction(wallet=platform, order=income_tx.order, amount=deposit,
+                               coin_units_per_coin=units, deposit_pair=initial_debit,
+                               deposit_owner_id=profile.account_id, deposit_business_cycle=cycle,
+                               tx_type=Transaction.TxType.DEPOSIT_INCOME,
+                               balance_before=before_platform, balance_after=platform.balance,
+                               remark='订单净收益抵扣押金')
+    return initial_debit, initial_credit
+
+
 def hold_provider_income(income_tx, *, profile, hold_hours, deposit_percent=None, apply_without_hold=False,
                          now=None, allow_precise_earnings_deposit=False, allow_precise_refund_deposit=False):
     if not transaction.get_connection().in_atomic_block:
@@ -234,10 +274,7 @@ def hold_provider_income(income_tx, *, profile, hold_hours, deposit_percent=None
         raise ValueError('收益来源和钱包记账单位不一致')
     if hold_hours > 0 or priority_wait:
         clock = require_clock(clock or now)
-    from .club_rules import deposit_income_percent
-    percent = deposit_income_percent() if deposit_percent is None else deposit_percent
-    if type(percent) is not int or not 0 <= percent <= 100:
-        raise ValueError('订单押金抵扣比例快照无效')
+    percent = deposit_rate(deposit_percent)
     deposit = 0
     initial_debit = initial_credit = None
     if profile and profile.deposit_mode == 'EARNINGS' and not (has_deficit and (priority_wait or hold_hours > 0)):
@@ -247,39 +284,21 @@ def hold_provider_income(income_tx, *, profile, hold_hours, deposit_percent=None
         if remaining and percent and units == COIN_HUNDREDTHS and (
                 not allow_precise_earnings_deposit or hold_hours or priority_wait or has_deficit or deficit_repayment):
             raise ValueError('收益抵扣押金的记账单位待核对')
-        deposit = min((income_tx.amount - deficit_repayment) * percent // 100, remaining)
+        deposit = earnings_deduction(income_tx.amount - deficit_repayment, percent, target, paid_before)
     if deposit:
         platform = get_platform_wallet(for_update=True)
-        if platform.coin_units_per_coin != units:
-            raise ValueError('陪玩押金和门店钱包记账单位待核对')
-        if wallet.balance < deposit or platform.balance + deposit > coin_amount_limit(units):
-            raise ValueError('收益抵扣押金的余额待核对')
         if units == COIN_HUNDREDTHS:
             from .precise_earnings_deposit import verify_earnings_deposit_balance
             verify_earnings_deposit_balance(profile, wallet, platform)
         from .deposit_cycle import deposit_cycle
         cycle = deposit_cycle(profile, increase=True)
-        before = wallet.balance
-        wallet.balance -= deposit
+        initial_debit, initial_credit = plan_deposit(
+            income_tx, profile, wallet, platform, cycle, percent, deposit, target, paid_before)
         paid_after = paid_before + deposit
-        profile.deposit_paid, profile.deposit_paid_tail_hundredths = divmod(
-            convert_coin_units(paid_after, units, COIN_HUNDREDTHS), COIN_HUNDREDTHS_PER_LEGACY_UNIT)
         profile.save(update_fields=['deposit_paid', 'deposit_paid_tail_hundredths', 'deposit_business_cycle'])
-        required_yuan, required_fen = divmod(convert_coin_units(target, units, LEGACY_COIN_UNITS), 100)
-        initial_debit = Transaction.objects.create(wallet=wallet, order=income_tx.order, amount=-deposit,
-                                   coin_units_per_coin=units, deposit_owner_id=profile.account_id, deposit_business_cycle=cycle,
-                                   tx_type=Transaction.TxType.DEPOSIT,
-                                   balance_before=before, balance_after=wallet.balance,
-                                   remark=f'订单净收益抵扣押金（{percent}%，应缴{required_yuan}.{required_fen:02d}元）')
-        before_platform = platform.balance
-        platform.balance += deposit
+        initial_debit.save(force_insert=True)
         platform.save(update_fields=['balance'])
-        initial_credit = Transaction.objects.create(wallet=platform, order=income_tx.order, amount=deposit,
-                                   coin_units_per_coin=units, deposit_pair=initial_debit,
-                                   deposit_owner_id=profile.account_id, deposit_business_cycle=cycle,
-                                   tx_type=Transaction.TxType.DEPOSIT_INCOME,
-                                   balance_before=before_platform, balance_after=platform.balance,
-                                   remark='订单净收益抵扣押金')
+        initial_credit.save(force_insert=True)
         if units == COIN_HUNDREDTHS:
             from .models import PreciseEarningsDeposit
             PreciseEarningsDeposit.objects.create(income_transaction=income_tx, provider_transaction=initial_debit,
@@ -783,8 +802,7 @@ def release_due_income(*, now=None, limit=500):
                     and profile and profile.deposit_mode == 'EARNINGS') or (original_units == COIN_HUNDREDTHS and order_id
                     and order.is_gift_snapshot and order.payment_status == order.PaymentStatus.PARTIALLY_REFUNDED):
                 # Save the trusted store observation before committing this new ledger row.
-                Transaction.objects.filter(pk=released_tx.pk).update(created_at=now)
-                released_tx.created_at = now
+                Transaction.stamp_posting(now, released_tx)
             deficit_repayment = 0
             if deficit_enabled() and profile and profile.account_id and order_id and remaining:
                 from .refund_deposit import apply_released_income

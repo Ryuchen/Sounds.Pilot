@@ -1,6 +1,8 @@
 """A real ordinary add-on refund invalidates its pending responsibility split."""
 from django.core.exceptions import ValidationError
 
+from . import addon_handover_evidence as handover_facts
+
 
 def permits(order, payment, handover):
     from .ordinary_team_pre_main_handover import permits as ordinary_permits
@@ -15,10 +17,9 @@ def permits(order, payment, handover):
 
 
 def capture(handover, refund):
-    from .addon_handover import current_responsibilities, _income
+    from .addon_handover import current_responsibilities
     from .addon_intents import _commission
     from .addon_offers import AddonSelectionError
-    from console.models import AdminAuditLog
     payment, order = handover.payment, handover.payment.intent.order
     if (handover.status != 'SUPERSEDED' or handover.accepted_at
             or refund.order_id != order.pk
@@ -130,13 +131,8 @@ def capture(handover, refund):
         if not consumed or any(amount > available[key] for key, amount in consumed.items()):
             raise ValidationError('另一笔退款没有真实改变待确认接替收益')
     rows = list(handover.shares.order_by('position'))
-    original = _income(source['basis'], source['commission_snapshot'])
-    retained = (_income(handover.retained_basis, source['commission_snapshot'])
-                if source['income'] == original else source['income'] * handover.retained_basis // source['basis'])
-    expected = [(row['segment_id'], row['basis'], row['income'], row['commission_snapshot'], False)
-                for row in parts if not row['is_current']]
-    if handover.retained_basis:
-        expected.append((handover.source_segment_id, handover.retained_basis, retained, source['commission_snapshot'], False))
+    if not handover.retained_basis:
+        handover_facts.income(source['basis'], source['commission_snapshot'])
     target = next((row for row in rows if row.is_current), None)
     if not target:
         raise ValidationError('待确认接替目标份额缺失')
@@ -146,27 +142,18 @@ def capture(handover, refund):
         raise ValidationError('待确认接替目标抽成异常') from exc
     if target.commission_snapshot != target_commission:
         raise ValidationError('待确认接替目标抽成快照异常')
-    expected.append((handover.target_segment_id, handover.transferred_basis,
-                     _income(handover.transferred_basis, target.commission_snapshot), target.commission_snapshot, True))
+    expected = handover_facts.split(handover, source, target.commission_snapshot, parts)
     decisions = list(handover.decisions.order_by('account_id').values_list('account_id', 'role', 'accepted', 'decided_at'))
     parties = {(payment.intent.buyer_id, 'BOSS'), (handover.source_segment.provider_account_id, 'PROVIDER'),
                (handover.target_segment.provider_account_id, 'PROVIDER')}
     if (handover.source_basis_before != source['basis'] or not handover.transferred_basis
             or handover.retained_basis + handover.transferred_basis != source['basis']
-            or [(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in rows] != expected
-            or [row.position for row in rows] != list(range(len(rows)))
+            or not handover_facts.matches(rows, expected)
             or len(decisions) != len(parties) or {(a, role) for a, role, _, _ in decisions} != parties
             or any(answer is False or ((answer is None) != (at is None)) or (at and at > refund.created_at)
                    for _, _, answer, at in decisions) or all(answer is True for _, _, answer, _ in decisions)):
         raise ValidationError('退款前待确认接替份额或决定异常')
-    audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(handover.pk),
-        path=f'/api/admin/orders/{order.pk}/addons/payments/{payment.pk}/handovers/', method='POST', status_code=200))
-    body = {'order_id': order.pk, 'payment_id': payment.pk,
-            'source_provider': handover.source_segment.provider_account_id,
-            'target_provider': handover.target_segment.provider_account_id,
-            'retained_basis': handover.retained_basis, 'completed_work': handover.completed_work,
-            'remaining_work': handover.remaining_work}
-    if len(audits) != 1 or audits[0].operator_account_id != handover.created_by_id or audits[0].request_body != body:
+    if not handover_facts.matches_audit(payment, handover):
         raise ValidationError('待确认接替客服审计异常')
     return {'kind': 'ORDINARY_PENDING_REFUND_V1', 'order_id': order.pk, 'payment_id': payment.pk,
             'handover_id': handover.pk, 'refund_id': refund.pk, 'basis': source['basis'], 'income': source['income'],

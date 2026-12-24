@@ -70,6 +70,7 @@ class CurrentStoreView(APIView):
             **public_store(store, request), 'can_manage_stores': allowed,
             'is_platform_admin': allowed, 'boss_h5': boss_h5,
         }
+        data.setdefault('capabilities', []).append('SAAS_MODULES_V1')
         try:
             branding = published_branding(store)
         except (DatabaseError, InterfaceError):

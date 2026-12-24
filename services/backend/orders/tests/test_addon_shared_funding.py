@@ -1,4 +1,3 @@
-import os
 from django.test import TestCase, override_settings
 from django.conf import settings
 from django.utils import timezone
@@ -6,6 +5,7 @@ from unittest import skipUnless
 from uuid import uuid4
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.tokens import issue_account_tokens
 from engagement.models import PointFundingLot
 from orders.models import AfterSale, GameCategory, Order, ServiceAddonConfiguration, ServiceAddonPriceOption
@@ -15,6 +15,25 @@ from orders.tests.factories import make_service
 from stores import test_platform_pass_repayment as platform_fixture
 from stores.context import current_store, resolve_store, store_context
 from stores.db import transaction
+
+
+SHARED_ADDON_FUNDING_SETTINGS = dict(
+    NEGOTIATION_PROPOSAL_ENABLED=True,
+    NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+    REFUND_DEPOSIT_DEFICIT_ENABLED=True,
+    SERVICE_ORDINARY_FUNDING_TESTING=True,
+    ADDON_SETTLEMENT_INTERNAL_TESTING=True,
+    SERVICE_POINTS_ASSIGN_TESTING=True,
+    SERVICE_POINTS_REPORT_TESTING=True,
+    SERVICE_POINTS_SETTLEMENT_TESTING=True,
+    ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
+    ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True,
+)
+
+SHARED_ADDON_REFUND_SETTINGS = dict(
+    **SHARED_ADDON_FUNDING_SETTINGS,
+    ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=True,
+)
 
 
 @override_settings(ALLOWED_HOSTS=['*'], BOSS_FUNDING_SELECTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
@@ -34,72 +53,28 @@ class AddonSharedFundingTests(TestCase):
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_FUNDING_SETTINGS)
+    @integration_gates.ordinary_settlement
     def test_addon_refund_then_main_negotiation_reports_actual_costs(self):
         self._addon_then_main_negotiation(addon_refund=100)
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_FUNDING_SETTINGS)
+    @integration_gates.ordinary_settlement
     def test_addon_refund_using_main_income_reduces_later_negotiated_share(self):
         self._addon_then_main_negotiation(addon_refund=500)
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_FUNDING_SETTINGS)
+    @integration_gates.ordinary_settlement
     def test_refunded_main_with_addon_identifies_store_funding_shortfall(self):
         self._addon_then_main_negotiation(addon_refund=100, gift=400)
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
-    def test_matured_refund_and_addon_income_is_posted_once(self):
-        self._addon_then_main_negotiation(addon_refund=100, post=True)
-
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_REFUND_SETTINGS)
+    @integration_gates.ordinary_settlement
     def test_matured_main_income_reflects_prior_addon_burden(self):
         self._addon_then_main_negotiation(addon_refund=500, post=True)
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_REFUND_SETTINGS)
+    @integration_gates.ordinary_settlement
     def test_addon_income_failure_rolls_back_main_income_before_retry(self):
         self._addon_then_main_negotiation(addon_refund=100, post=True, fail_post=True)
 
@@ -172,9 +147,12 @@ class AddonSharedFundingTests(TestCase):
         self.assertEqual(case.data['code'], 0, case.data)
         case_id = case.data['data']['id']
         main_refund = (700 if addon_refund == 500 else 800) if zero_recovery else 200
+        # With no commission on a loss, only the portion returning gift units frees reserved cash.
+        if before_refund:
+            main_refund = 620
         main_income = 800 - max(addon_refund - 400, 0) - main_refund
         total_income = main_income + max(400 - addon_refund, 0)
-        referral = (1000 - main_refund) // 10
+        referral = 0 if gift else 20
         net = 1500 - addon_refund - main_refund
         proposal = self.admin.post(f'/api/admin/aftersales/{case_id}/negotiation-proposal/', {
             'request_id': 'mixed-main-proposal', 'expected_version': 0, 'refund_units': main_refund,
@@ -191,25 +169,25 @@ class AddonSharedFundingTests(TestCase):
         self.assertEqual(response.data['code'], 0, response.data)
 
         from datetime import timedelta
-        from console.roi_period import ordinary_negotiation_cost
+        from console.roi_period import ordinary_negotiation_cost, ordinary_refund_event_time
         from orders.models import OrderAddonRefund
         from wallet.models import Transaction
         payment_time = Transaction.objects.get(order=order, tx_type='PAY', amount__lt=0).created_at
-        addon_time = OrderAddonRefund.objects.get(payment_id=payment_id).created_at
-        main_time = order.refund_records.get().created_at
+        addon_time = OrderAddonRefund.objects.get(payment_id=payment_id).buyer_transaction.created_at
+        main_time = ordinary_refund_event_time(order.refund_records.get())
         self.assertEqual(ordinary_negotiation_cost(order, payment_time, addon_time),
-                         {'provider': 1200, 'referral': 100, 'gift_compensation': gift})
+                         {'provider': 1200, 'referral': referral, 'gift_compensation': gift})
         self.assertEqual(ordinary_negotiation_cost(order, addon_time, main_time),
                          {'provider': -addon_refund, 'referral': 0, 'gift_compensation': 0})
         self.assertEqual(ordinary_negotiation_cost(order, main_time, timezone.now() + timedelta(seconds=1)),
-                         {'provider': -main_refund, 'referral': -(main_refund // 10), 'gift_compensation': 0})
+                         {'provider': -main_refund, 'referral': 0, 'gift_compensation': -20 if before_refund else 0})
 
         from orders.ordinary_refunded_addon_funding import plan_locked
         with store_context(current_store() or resolve_store()), transaction.atomic():
             funding = plan_locked(order.pk)
             from orders.points_funding_evidence import verify_order_funding
             verified = verify_order_funding(order.pk)
-        required = 180 if gift else 0
+        required = 80 if before_refund else 100 if gift else 0
         assigned = required if before_refund else 0
         self.assertEqual((funding.required, funding.allocated, funding.remaining, funding.releasable),
                          (required, assigned, required - assigned, 0))
@@ -218,7 +196,7 @@ class AddonSharedFundingTests(TestCase):
         self.assertEqual((funding.combined.net_coin_units, funding.combined.net_principal_units,
                           funding.combined.provider_income_units, funding.combined.inviter_income_units,
                           funding.combined.store_income_units),
-                         (1200, 800, 900, 80, 0) if gift else
+                         (780, 400, 480, 0, 0) if before_refund else (1200, 800, 900, 0, 0) if gift else
                          (net, net, total_income, referral, net - total_income - referral))
         from orders.points_funding_plan import PointsFundingPlanError
         with store_context(current_store() or resolve_store()), transaction.atomic():
@@ -236,7 +214,7 @@ class AddonSharedFundingTests(TestCase):
         operating = roi.data['data']['operating']
         self.assertEqual((operating['net_consumption_fen'], operating['provider_cost_fen'],
                           operating['referral_cost_fen'], operating['gift_compensation_cost_fen']),
-                         (1200, 900, 80, 400) if gift else
+                         (780, 480, 0, 380) if before_refund else (1200, 900, 0, 400) if gift else
                          (net, total_income, referral, 0), roi.data)
 
         from unittest.mock import patch
@@ -274,8 +252,6 @@ class AddonSharedFundingTests(TestCase):
             deficit = RefundDepositDeficitTest.deficit(source, 200)
             permit = RefundDepositRecoveryPermit.objects.create(profile=self.provider_user.escort_profile,
                                                                   account=self.provider, order=order)
-        # Combined ordinary-refund/add-on settlement is not yet connected.
-        # A mature report must not post either party's money prematurely.
         with store_context(current_store() or resolve_store()), override_settings(
                 ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=post), patch(
                 'django.utils.timezone.now', return_value=report.submitted_at + timedelta(hours=73)):
@@ -364,7 +340,7 @@ class AddonSharedFundingTests(TestCase):
             self.assertIsNotNone(reservation)
             self.assertEqual((reservation.paid_units, reservation.principal_units, reservation.funding_units,
                               reservation.provider_units, reservation.inviter_units, reservation.store_units),
-                             (1200, 800, 180, 900, 80, 0) if gift else
+                             (780, 400, 80, 480, 0, 0) if before_refund else (1200, 800, 100, 900, 0, 0) if gift else
                              (net, net, 0, total_income, referral, net - total_income - referral))
             self.assertEqual(reservation.persons.count(), 1 if post else 0)
             evidence = reservation.ordinary_refund_addon_evidence
@@ -383,47 +359,26 @@ class AddonSharedFundingTests(TestCase):
             self.assertIsNone(reservation)
         return order.pk
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_REFUND_SETTINGS, ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=True)
+    @integration_gates.ordinary_settlement
     def test_refunded_main_and_addon_finalize_referral_and_consumption(self):
         self._addon_then_main_negotiation(addon_refund=100, post=True, finalize=True, fail_final=True)
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       SERVICE_ORDINARY_FUNDING_TESTING=True, ADDON_SETTLEMENT_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_ASSIGN_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
-                       SERVICE_POINTS_SETTLEMENT_TESTING=True, ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_REFUND_SETTINGS, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
+         ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=True)
+    @integration_gates.ordinary_settlement
     def test_zero_income_releases_recovery_permit(self):
         self._addon_then_main_negotiation(addon_refund=500, post=True, finalize=True, zero_recovery=True)
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       SERVICE_ORDINARY_FUNDING_TESTING=True, ADDON_SETTLEMENT_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_ASSIGN_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
-                       SERVICE_POINTS_SETTLEMENT_TESTING=True, ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_REFUND_SETTINGS, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
+         ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=True)
+    @integration_gates.ordinary_settlement
     def test_zero_main_income_closes_recovery_with_actual_addon_income(self):
         self._addon_then_main_negotiation(addon_refund=100, post=True, finalize=True, zero_recovery=True)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @integration_gates.ordinary_settlement
+    @override_settings(SERVICE_POINTS_ASSIGN_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
+                       SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_ORDINARY_FUNDING_TESTING=True)
     def test_real_main_and_addon_payment_share_one_funding_requirement(self):
         from django.core.exceptions import ValidationError
         from club_accounts.services import get_or_create_account_for_legacy_user
@@ -465,7 +420,7 @@ class AddonSharedFundingTests(TestCase):
         from datetime import timedelta
         now = timezone.now()
         costs = service_payment_cost(order, now - timedelta(days=1), now + timedelta(days=1))
-        self.assertEqual(costs, {'provider': 1200, 'referral': 100, 'gift_compensation': 400})
+        self.assertEqual(costs, {'provider': 1200, 'referral': 20, 'gift_compensation': 400})
         from console.models import AdminMembership
         from console.test_operating_workflow import seed_payroll_fixture
         seed_payroll_fixture()
@@ -478,7 +433,7 @@ class AddonSharedFundingTests(TestCase):
         operating = response.data['data']['operating']
         self.assertEqual((operating['net_consumption_fen'], operating['provider_cost_fen'],
                           operating['referral_cost_fen'], operating['gift_compensation_cost_fen']),
-                         (1500, 1200, 100, 400), response.data)
+                         (1500, 1200, 20, 400), response.data)
         gift_lot = PointFundingLot.objects.get(account=self.account, kind='GIFT')
         gift_lot.kind = 'PREPAID'
         gift_lot.save(update_fields=['kind'])
@@ -492,17 +447,17 @@ class AddonSharedFundingTests(TestCase):
             main = plan_verified_ordinary_order(order.pk)
             combined = include_paid_addons(order, main)
             self.assertEqual((main.inviter_income_units, main.store_income_units,
-                              main.additional_store_funding_units), (100, 100, 0))
+                              main.additional_store_funding_units), (20, 180, 0))
             self.assertEqual((combined.addon_principal_units, combined.addon_provider_income_units,
                               combined.addon_inviter_income_units, combined.store_income_units,
-                              combined.additional_store_funding_units), (100, 400, 0, 0, 200))
+                              combined.additional_store_funding_units), (100, 400, 0, 0, 120))
             receipt = register_receipt(actor='finance-1', request_key='shared-receipt',
                 external_reference='shared-bank-reference', amount=300, received_at=timezone.now(), evidence='线下到账')
             verify_receipt(actor='finance-2', receipt_id=receipt.pk)
             allocation = allocate(actor='finance-2', request_key='addon-order-funding', receipt_id=receipt.pk,
-                                  order_id=order.pk, amount=200)
+                                  order_id=order.pk, amount=120)
             self.assertEqual(allocation.service_order_id, order.pk)
-            self.assertEqual(allocation.amount, 200)
+            self.assertEqual(allocation.amount, 120)
             with self.assertRaises(ValidationError):
                 allocate(actor='finance-2', request_key='addon-order-too-much', receipt_id=receipt.pk,
                          order_id=order.pk, amount=1)
@@ -511,7 +466,7 @@ class AddonSharedFundingTests(TestCase):
             order.settled_at = timezone.now()
             order.save(update_fields=['settled_at'])
             retried = allocate(actor='finance-2', request_key='addon-order-funding', receipt_id=receipt.pk,
-                               order_id=order.pk, amount=200)
+                               order_id=order.pk, amount=120)
             self.assertEqual(retried.pk, allocation.pk)
             self.assertEqual(receipt.points_funding_allocations.count(), 1)
             with self.assertRaises(ValidationError):
@@ -519,13 +474,13 @@ class AddonSharedFundingTests(TestCase):
                          order_id=order.pk, amount=100)
             with self.assertRaises(ValidationError):
                 allocate(actor='finance-3', request_key='addon-order-funding', receipt_id=receipt.pk,
-                         order_id=order.pk, amount=200)
+                         order_id=order.pk, amount=120)
             receipt.verified_at = None
             receipt.verified_by = ''
             receipt.save(update_fields=['verified_at', 'verified_by'])
             with self.assertRaises(ValidationError):
                 allocate(actor='finance-2', request_key='addon-order-funding', receipt_id=receipt.pk,
-                         order_id=order.pk, amount=200)
+                         order_id=order.pk, amount=120)
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated store databases')
@@ -544,36 +499,39 @@ class AddonPlatformFundingTests(TestCase):
     action = platform_fixture.PlatformPassRepaymentTests.action
     reconciliation = platform_fixture.PlatformPassRepaymentTests.reconciliation
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True)
-    def test_funding_release_failure_rolls_back_main_refund(self):
-        from unittest.mock import patch
-        from wallet.services import get_wallet
+    def verified_allocation_url(self):
         registered = self.post_receipt('xinan')
         self.assertEqual(registered.status_code, 200, registered.data)
         claim = registered.data['data']['claim_id']
         self.assertEqual(self.action(claim, 'verify', {'request_id': str(uuid4())}).status_code, 200)
-        url = f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation'
+        return f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation'
+
+    def addon_fixture(self):
+        fixture = AddonSharedFundingTests(methodName='test_refunded_main_with_addon_identifies_store_funding_shortfall')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.boss.defaults['HTTP_HOST'] = 'xa.esports.club'
+        fixture.admin.defaults['HTTP_HOST'] = 'admin.esports.club'
+        return fixture
+
+    def refund_prefunded_order(self, fixture, url):
         def allocate_before_refund(order_id):
-            response = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 200},
+            response = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 100},
                                         format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
             self.assertEqual(response.status_code, 200, response.data)
+        return fixture._addon_then_main_negotiation(addon_refund=100, gift=400, before_refund=allocate_before_refund)
+
+    @override_settings(**SHARED_ADDON_FUNDING_SETTINGS, ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=True)
+    def test_funding_release_failure_rolls_back_main_refund(self):
+        from unittest.mock import patch
+        from wallet.services import get_wallet
+        url = self.verified_allocation_url()
         with store_context(self.second):
-            fixture = AddonSharedFundingTests(methodName='test_refunded_main_with_addon_identifies_store_funding_shortfall')
-            fixture.setUp()
-            self.addCleanup(fixture.doCleanups)
-            fixture.boss.defaults['HTTP_HOST'] = 'xa.esports.club'
-            fixture.admin.defaults['HTTP_HOST'] = 'admin.esports.club'
+            fixture = self.addon_fixture()
             with patch('orders.ordinary_refunded_addon_release._facts',
                        side_effect=RuntimeError('release write failed')):
                 with self.assertRaisesMessage(RuntimeError, 'release write failed'):
-                    fixture._addon_then_main_negotiation(addon_refund=100, gift=400,
-                                                        before_refund=allocate_before_refund)
+                    self.refund_prefunded_order(fixture, url)
             order = Order.objects.get(customer_account=fixture.account)
             self.assertEqual(order.payment_status, 'PAID')
             self.assertFalse(order.refund_records.exists())
@@ -584,44 +542,24 @@ class AddonPlatformFundingTests(TestCase):
             from users.models import PassRefundRepaymentReceipt
             with transaction.atomic():
                 receipt = PassRefundRepaymentReceipt.objects.select_for_update().get()
-                self.assertEqual(receipt_points_used_locked(receipt), 200)
+                self.assertEqual(receipt_points_used_locked(receipt), 100)
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_FUNDING_SETTINGS, ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=True)
+    @integration_gates.ordinary_settlement
     def test_ordinary_refund_releases_excess_funding_to_same_store_receipt(self):
-        registered = self.post_receipt('xinan')
-        self.assertEqual(registered.status_code, 200, registered.data)
-        claim = registered.data['data']['claim_id']
-        self.assertEqual(self.action(claim, 'verify', {'request_id': str(uuid4())}).status_code, 200)
-        url = f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation'
-        def allocate_before_refund(order_id):
-            response = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 200},
-                                        format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
-            self.assertEqual(response.status_code, 200, response.data)
+        url = self.verified_allocation_url()
         with store_context(self.second):
-            fixture = AddonSharedFundingTests(methodName='test_refunded_main_with_addon_identifies_store_funding_shortfall')
-            fixture.setUp()
-            self.addCleanup(fixture.doCleanups)
-            fixture.boss.defaults['HTTP_HOST'] = 'xa.esports.club'
-            fixture.admin.defaults['HTTP_HOST'] = 'admin.esports.club'
-            order_id = fixture._addon_then_main_negotiation(addon_refund=100, gift=400,
-                                                             before_refund=allocate_before_refund)
+            fixture = self.addon_fixture()
+            order_id = self.refund_prefunded_order(fixture, url)
             from orders.models import OrderAddonFundingReleaseRun
             run = OrderAddonFundingReleaseRun.objects.get(negotiation__refund__order_id=order_id)
-            self.assertEqual((run.allocated_before, run.required_amount, run.released_amount), (200, 180, 20))
+            self.assertEqual((run.allocated_before, run.required_amount, run.released_amount), (100, 80, 20))
             self.assertEqual(sum(run.releases.values_list('amount', flat=True)), 20)
             from orders.points_funding_release import receipt_points_used_locked
             from users.models import PassRefundRepaymentReceipt
             with transaction.atomic():
                 receipt = PassRefundRepaymentReceipt.objects.select_for_update().get(pk=run.releases.first().allocation.receipt_id)
-                self.assertEqual(receipt_points_used_locked(receipt), 180)
+                self.assertEqual(receipt_points_used_locked(receipt), 80)
             from orders.models import NegotiationExecution
             execution = NegotiationExecution.objects.get(pk=run.negotiation_id)
             replay = fixture.admin.post(f'/api/admin/aftersales/{execution.proposal.case_id}/negotiation-execution/',
@@ -644,47 +582,30 @@ class AddonPlatformFundingTests(TestCase):
             self.assertEqual(allocated.status_code, 200, allocated.data)
             with transaction.atomic():
                 receipt = PassRefundRepaymentReceipt.objects.select_for_update().get(pk=receipt.pk)
-                self.assertEqual(receipt_points_used_locked(receipt), 200)
+                self.assertEqual(receipt_points_used_locked(receipt), 100)
 
-    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                       SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=True,
-                       ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购共享资金/退款负担/协商结算正式资金链属深水区（18-盘点 加购组合资金待联调，provider 收益加购退款负担口径待核）；最终联调启用')
+    @override_settings(**SHARED_ADDON_REFUND_SETTINGS, ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=True)
+    @integration_gates.ordinary_settlement
     def test_platform_finance_funds_ordinary_main_refund_with_addon(self):
         from orders.points_funding_evidence import verify_order_funding
         with store_context(self.second):
-            fixture = AddonSharedFundingTests(methodName='test_refunded_main_with_addon_identifies_store_funding_shortfall')
-            fixture.setUp()
-            self.addCleanup(fixture.doCleanups)
-            fixture.boss.defaults['HTTP_HOST'] = 'xa.esports.club'
-            fixture.admin.defaults['HTTP_HOST'] = 'admin.esports.club'
+            fixture = self.addon_fixture()
             order_id = fixture._addon_then_main_negotiation(addon_refund=100, gift=400)
-        recorded = self.post_receipt('xinan')
-        self.assertEqual(recorded.status_code, 200, recorded.data)
-        claim = recorded.data['data']['claim_id']
-        verified = self.action(claim, 'verify', {'request_id': str(uuid4())})
-        self.assertEqual(verified.status_code, 200, verified.data)
-        url = f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation'
-        payload = {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 100}
+        url = self.verified_allocation_url()
+        payload = {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 20}
         response = self.client.post(url, payload, format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(self.client.post(url, payload, format='json', HTTP_AUTHORIZATION='Bearer ' + self.token).data,
                          response.data)
         with store_context(self.second):
             proof = verify_order_funding(order_id)
-            self.assertEqual((proof.required, proof.allocated, proof.remaining, proof.fully_funded), (180, 100, 80, False))
+            self.assertEqual((proof.required, proof.allocated, proof.remaining, proof.fully_funded), (100, 20, 80, False))
         response = self.client.post(url, {**payload, 'request_id': str(uuid4()), 'amount': 80},
                                     format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
         self.assertEqual(response.status_code, 200, response.data)
         with store_context(self.second):
             proof = verify_order_funding(order_id)
-            self.assertEqual((proof.required, proof.allocated, proof.remaining, proof.fully_funded), (180, 180, 0, True))
+            self.assertEqual((proof.required, proof.allocated, proof.remaining, proof.fully_funded), (100, 100, 0, True))
             from datetime import timedelta
             from unittest.mock import patch
             from engagement.confirmation import process_order
@@ -696,8 +617,8 @@ class AddonPlatformFundingTests(TestCase):
                 self.assertFalse(process_order(order_id))
             reservation = OrderPointsSettlement.objects.get(order_id=order_id)
             self.assertEqual((reservation.funding_units, reservation.provider_units,
-                              reservation.inviter_units, reservation.store_units), (180, 900, 80, 0))
-            self.assertEqual(sum(reservation.funding_uses.values_list('amount', flat=True)), 180)
+                              reservation.inviter_units, reservation.store_units), (100, 900, 0, 0))
+            self.assertEqual(sum(reservation.funding_uses.values_list('amount', flat=True)), 100)
             self.assertEqual(reservation.persons.count(), 1)
             from wallet.services import get_wallet
             self.assertEqual(get_wallet(account=fixture.provider).balance, 900)

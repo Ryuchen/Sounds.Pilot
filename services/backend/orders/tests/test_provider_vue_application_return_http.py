@@ -8,12 +8,14 @@ from pathlib import Path
 from django.conf import settings
 from django.test import override_settings
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.models import Evaluation, Order, OrderApplication
 from orders.tests import test_release_flow as flow
 from orders.tests.factories import make_console_user, make_provider, make_service
+from orders.tests import test_audition_recording
 from orders.tests.test_provider_vue_team_progress_http import isolated_realtime
 from wallet.models import IncomeHold, ProviderReport, SystemConfig, Transaction, Wallet
 
@@ -26,13 +28,14 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
     ok = flow.ReleaseFlowTest.ok
     recharge = flow.ReleaseFlowTest.recharge
 
-    @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
+    @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', PLATFORM_IDENTITY_ENABLED=True)
     def test_boss_staff_and_team_see_live_application_progress(self):
         provider_root = fronted_root('provider')
         admin_root = fronted_root('admin')
         if not provider_root or not admin_root:
             self.skipTest('requires current React sources for both roles')
         SystemConfig.objects.update_or_create(key='club_income_rules_enabled', defaults={'value':'1'})
+        SystemConfig.objects.update_or_create(key='min_withdraw_amount', defaults={'value':'1000'})
         SystemConfig.objects.update_or_create(key='withdraw_tax_rate', defaults={'value':'2'})
         role = self.admin.admin_membership.roles.first()
         role.permissions = [*role.permissions, 'evaluation:view', 'dashboard:view', 'withdraw:view']
@@ -44,9 +47,17 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
             profile.account = self.accounts[user.pk]
             profile.pass_tier = 'BLACK'
             profile.pass_expires_at = timezone.now() + timedelta(days=1)
+            # 初始资料：两人均从 0 押金起，无既有押金周期，打单抵扣
+            profile.deposit_paid = 0
+            profile.deposit_paid_tail_hundredths = 0
+            profile.deposit_business_cycle = None
             profile.deposit_mode = 'EARNINGS'
-            profile.save(update_fields=['account', 'pass_tier', 'pass_expires_at', 'deposit_mode'])
-        self.service = make_service(name='双陪实时进度测试', price=20000, billing_provider_count=2)
+            profile.save(update_fields=['account', 'pass_tier', 'pass_expires_at',
+                                        'deposit_paid', 'deposit_paid_tail_hundredths',
+                                        'deposit_business_cycle', 'deposit_mode'])
+        self.service = make_service(name='双陪实时进度测试', price=20000, billing_provider_count=2, fulfillment_provider_count=2)
+        first_recording_id = test_audition_recording.AuditionRecordingTests.upload(self, self.provider, '我的试音')['id']
+        partner_recording_id = test_audition_recording.AuditionRecordingTests.upload(self, partner, '我的试音')['id']
         self.login(self.admin)
         self.ok(self.client.post('/api/admin/wallets/recharge/', {'account_id':self.accounts[self.boss.pk].pk,
             'amount':50000, 'gift_amount':0, 'trade_no':'team-maturity-receipt', 'proof_image':flow.screenshot(),
@@ -62,8 +73,8 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
                     'image':str(repo / 'scripts/fixtures/chat.png'),
                     'bossToken':issue_account_tokens(self.accounts[self.boss.pk])[0],
                     'staffToken':issue_account_tokens(self.accounts[self.admin.pk])[0],
-                    'first':{'id':self.accounts[self.provider.pk].pk,'token':issue_account_tokens(self.accounts[self.provider.pk])[0]},
-                    'partner':{'id':self.accounts[partner.pk].pk,'token':issue_account_tokens(self.accounts[partner.pk])[0]}}),
+                    'first':{'id':self.accounts[self.provider.pk].pk,'token':issue_account_tokens(self.accounts[self.provider.pk])[0],'recordingId':first_recording_id},
+                    'partner':{'id':self.accounts[partner.pk].pk,'token':issue_account_tokens(self.accounts[partner.pk])[0],'recordingId':partner_recording_id}}),
                 text=True, encoding='utf-8', capture_output=True, timeout=100, cwd=repo)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         order_row = Order.objects.get(pk=order['id'])
@@ -114,19 +125,24 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
         self.assertIsNone(order_row.settled_at)
         self.assertIsNotNone(order_row.consumption_ready_at)
         self.assertFalse(Transaction.objects.filter(order=order_row, tx_type='INCOME').exists())
-        # Date only the isolated, API-created order and reports as a coherent
-        # historical journey; execute the actual due task against the real clock.
+        # Keep the real API-created evidence intact; briefly advance the
+        # isolated clock via flow.settlement_time at each due check.
         from engagement.models import ConsumptionConfirmation
         from engagement.tasks import confirm_due_consumption
-        completed = timezone.now() - timedelta(hours=74)
-        submitted = completed + timedelta(minutes=10)
-        Order.objects.filter(pk=order_row.pk).update(completed_at=completed, report_ready_at=submitted,
-                                                     consumption_ready_at=submitted + timedelta(hours=72))
-        ProviderReport.objects.filter(pk__in=report_ids).update(submitted_at=submitted)
-        self.assertEqual(confirm_due_consumption(), 0)
+        due = order_row.consumption_ready_at + timedelta(minutes=1)
+        with flow.settlement_time(due):
+            self.assertEqual(confirm_due_consumption(), 0)
         order_row.refresh_from_db()
         self.assertIsNone(order_row.settled_at)
         self.assertIsNone(order_row.consumption_confirmed_at)
+        # post_save 只在建号时开钱包，account 外键由 get_wallet 首次绑定。
+        # 绑定前比照 signals 按 user 维度读取且不改动；account_id 只能为 None 或本人账号。
+        early_wallet_ids = {}
+        for user in (self.provider, partner):
+            early_wallet = Wallet.objects.get(user=user)
+            self.assertIn(early_wallet.account_id, (None, self.accounts[user.pk].pk))
+            self.assertEqual((early_wallet.balance, early_wallet.frozen_amount), (0, 0))
+            early_wallet_ids[user.pk] = (early_wallet.pk, early_wallet.user_id)
         self.assertFalse(Transaction.objects.filter(order=order_row, tx_type='INCOME').exists())
         for user in (self.boss, self.provider, partner, self.admin):
             self.login(user)
@@ -160,8 +176,9 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
             notices = [item for item in self.ok(self.client.get('/api/messages/'))['messages']
                        if item['related_order_id'] == order_row.pk and item['title'] == title]
             self.assertEqual(len(notices), 1)
-        self.assertEqual(confirm_due_consumption(), 1)
-        self.assertEqual(confirm_due_consumption(), 0)
+        with flow.settlement_time(due):
+            self.assertEqual(confirm_due_consumption(), 1)
+            self.assertEqual(confirm_due_consumption(), 0)
         order_row.refresh_from_db()
         self.assertIsNotNone(order_row.settled_at)
         self.assertIsNotNone(order_row.consumption_confirmed_at)
@@ -169,12 +186,15 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
         for user in (self.provider, partner):
             user.escort_profile.refresh_from_db()
             wallet = Wallet.objects.get(account=self.accounts[user.pk])
-            self.assertEqual((user.escort_profile.deposit_paid, wallet.balance, wallet.frozen_amount), (9600, 0, 6400))
+            # 扣押金后按账号读到的必须是结算前同一钱包，未新建。
+            self.assertEqual((wallet.pk, wallet.user_id), early_wallet_ids[user.pk])
+            # 售后和收益冻结期并行计算，二者均到期时，抵押金后的收益可用。
+            self.assertEqual((user.escort_profile.deposit_paid, wallet.balance, wallet.frozen_amount), (9600, 6400, 0))
             self.assertEqual(Transaction.objects.filter(order=order_row, wallet=wallet, tx_type='INCOME', amount=16000).count(), 1)
             self.login(user)
             self.assertEqual(self.ok(self.client.get(f'/api/orders/orders/{order_row.pk}/'))['settlement_status'], 'SETTLED')
             withdrawal = self.ok(self.client.get('/api/wallet/withdraw/'))
-            self.assertEqual((withdrawal['balance'], withdrawal['frozen_amount'], withdrawal['can_withdraw']), (0, 6400, False))
+            self.assertEqual((withdrawal['balance'], withdrawal['frozen_amount'], withdrawal['can_withdraw']), (6400, 0, True))
         for user in (self.boss, self.admin):
             self.login(user)
             prefix = '/api/admin/orders/' if user == self.admin else '/api/orders/orders/'
@@ -182,10 +202,8 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
             self.assertEqual(detail['settlement_status'], 'SETTLED')
             self.assertIsNotNone(detail['consumption_confirmed_at'])
         from wallet.income import release_due_income
-        holds = IncomeHold.objects.filter(income_transaction__order=order_row)
-        self.assertEqual(holds.count(), 2)
-        holds.update(release_at=timezone.now() - timedelta(seconds=1))
-        self.assertEqual(release_due_income(), 2)
+        self.assertFalse(IncomeHold.objects.filter(income_transaction__order=order_row).exists())
+        self.assertEqual(release_due_income(), 0)
         self.assertEqual(release_due_income(), 0)
         for user in (self.provider, partner):
             wallet = Wallet.objects.get(account=self.accounts[user.pk])
@@ -228,13 +246,44 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
         claim = self.ok(self.client.post(f'/api/admin/withdrawals/{request_id}/claim/'))
         snapshot = self.ok(self.client.get('/api/admin/dashboard/stats'))
         self.assertEqual((snapshot['pending_withdraw_total'], snapshot['pending_withdraw_unclaimed'], snapshot['pending_withdraw_mine']), (1, 0, 1))
-        self.ok(self.client.post(f'/api/admin/withdrawals/{request_id}/approve/', {
-            'payout_reference':'ISOLATED-TEAM-OFFLINE-PAYOUT', 'expected_claimed_at':claim['claimed_at']}, format='json'))
+        store_approved = self.ok(self.client.post(f'/api/admin/withdrawals/{request_id}/approve/', {
+            'expected_claimed_at':claim['claimed_at']}, format='json'))
+        self.assertEqual(store_approved['status'], 'STORE_APPROVED')
+        wallet = Wallet.objects.get(account=self.accounts[self.provider.pk])
+        self.assertEqual((wallet.balance, wallet.frozen_amount), (400, 6000))
+        from stores.models import PlatformAccount, PlatformRoleGrant
+        from stores.platform_auth import issue_tokens
+        finance = PlatformAccount(
+            username='team-maturity-finance', phone='13800009997', is_phone_verified=True)
+        finance.set_password('test-only-finance-password')
+        finance.save()
+        PlatformRoleGrant.objects.create(account=finance, role='FINANCE', scope_slug='shenglang')
+        finance_token = issue_tokens(finance, 'SMS', finance.phone)[0]
+        finance_client = APIClient(
+            HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + finance_token)
+        platform_path = f'/api/admin/platform/withdrawals/shenglang/{request_id}'
+        platform_approved = finance_client.post(
+            platform_path + '/approve', {'client_request_id':'team-maturity-platform-approve'}, format='json')
+        self.assertEqual(platform_approved.data['code'], 0, platform_approved.data)
+        self.assertEqual(platform_approved.data['data']['status'], 'PLATFORM_APPROVED')
+        wallet.refresh_from_db()
+        self.assertEqual((wallet.balance, wallet.frozen_amount), (400, 6000))
+        payout_reference = 'ISOLATED-TEAM-OFFLINE-PAYOUT'
+        paid_payload = {'client_request_id':'team-maturity-platform-paid',
+                        'payout_reference':payout_reference, 'paid_amount_fen':5880,
+                        'paid_at':timezone.now().isoformat()}
+        paid = finance_client.post(platform_path + '/paid', paid_payload, format='json')
+        self.assertEqual(paid.data['code'], 0, paid.data)
+        self.assertEqual(paid.data['data']['status'], 'PAID')
+        replay = finance_client.post(platform_path + '/paid', paid_payload, format='json')
+        self.assertTrue(replay.data['data']['replayed'])
+        wallet.refresh_from_db()
+        self.assertEqual((wallet.balance, wallet.frozen_amount), (400, 0))
+        self.assertEqual(Transaction.objects.filter(tx_type='WITHDRAW_TAX', amount=120).count(), 1)
         self.assertEqual(self.ok(self.client.get('/api/admin/dashboard/stats'))['pending_withdraw_total'], 0)
         self.login(self.provider)
         receipt = next(row for row in self.ok(self.client.get('/api/wallet/withdraw/'))['requests'] if row['id'] == request_id)
-        self.assertEqual((receipt['status'], receipt['actual_amount'], receipt['payout_reference']), ('APPROVED', 5880, 'ISOLATED-TEAM-OFFLINE-PAYOUT'))
-        wallet = Wallet.objects.get(account=self.accounts[self.provider.pk])
+        self.assertEqual((receipt['status'], receipt['actual_amount'], receipt['payout_reference']), ('PAID', 5880, payout_reference))
         self.assertEqual((wallet.balance, wallet.frozen_amount), (400, 0))
         other_wallet = Wallet.objects.get(account=self.accounts[partner.pk])
         self.assertEqual((other_wallet.balance, other_wallet.frozen_amount), (6400, 0))
@@ -243,7 +292,7 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
         root = fronted_root('provider')
         if not root:
             self.skipTest('requires current React source')
-        other = make_provider(display_name='另一位陪玩')
+        other = make_provider(display_name='另一位陪玩', deposit_paid=40000, wechat_avatar_legacy_exempt=True)
         self.accounts[other.pk] = get_or_create_account_for_legacy_user(other)
         for user in (self.provider, other):
             profile = user.escort_profile
@@ -258,7 +307,7 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
         ids = []
         for user in (self.provider, other):
             self.login(user)
-            self.ok(self.client.post(f"/api/orders/orders/{order['id']}/grab/", {}, format='json'))
+            self.ok(self.client.post(f"/api/orders/orders/{order['id']}/grab/", {'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, user, '我的试音')['id']}, format='json'))
             ids.append(OrderApplication.objects.get(order_id=order['id'], applicant=self.accounts[user.pk]).pk)
         repo = Path(settings.BASE_DIR).parent.parent
         with current_http(self, isolated_realtime) as (base, ws_base):
@@ -275,7 +324,7 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
         root = fronted_root('provider')
         if not root:
             self.skipTest('requires current React source')
-        assigned = make_provider(display_name='隔离客服指派陪玩')
+        assigned = make_provider(display_name='隔离客服指派陪玩', deposit_paid=40000, wechat_avatar_legacy_exempt=True)
         self.accounts[assigned.pk] = get_or_create_account_for_legacy_user(assigned)
         for user in (self.provider, assigned):
             profile = user.escort_profile
@@ -289,11 +338,21 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
             'dispatch_mode':'BOSS_SELECT', 'support_contact_id':self.card.pk,
             'client_request_id':'application-history-return'}, format='json'))
         self.login(self.provider)
-        self.ok(self.client.post(f"/api/orders/orders/{order['id']}/grab/", {}, format='json'))
+        self.ok(self.client.post(f"/api/orders/orders/{order['id']}/grab/", {'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, self.provider, '我的试音')['id']}, format='json'))
         app = OrderApplication.objects.get(order_id=order['id'], applicant=self.accounts[self.provider.pk])
+        self.assertEqual(OrderApplication.objects.filter(order_id=order['id']).count(), 1)
         self.login(self.admin)
-        self.ok(self.client.post(f"/api/admin/orders/{order['id']}/assign/", {
-            'provider_id':self.accounts[assigned.pk].pk}, format='json'))
+        denied = self.client.post(f"/api/admin/orders/{order['id']}/assign/", {
+            'provider_id':self.accounts[assigned.pk].pk}, format='json')
+        self.assertEqual(denied.status_code, 409)
+        self.assertEqual(Order.objects.get(pk=order['id']).status, 'PENDING')
+        self.login(assigned)
+        self.ok(self.client.post(f"/api/orders/orders/{order['id']}/grab/", {'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, assigned, '我的试音')['id']}, format='json'))
+        second_app = OrderApplication.objects.get(order_id=order['id'], applicant=self.accounts[assigned.pk]).pk
+        self.login(self.boss)
+        self.ok(self.client.post(f"/api/orders/orders/{order['id']}/applications/{second_app}/select/", {}, format='json'))
+        app.refresh_from_db()
+        self.assertEqual(app.status, 'NOT_SELECTED')
         self.login(self.provider)
         messages = self.ok(self.client.get('/api/messages/'))['messages']
         notice = next(item for item in messages if item['title']=='报名结果已更新' and item['related_order_id']==order['id'])
@@ -305,7 +364,17 @@ class ProviderVueApplicationReturnTest(ReactLiveHTTPTestCase):
                     'orderNo':order['order_no'], 'applicationId':app.pk, 'token':issue_account_tokens(self.accounts[self.provider.pk])[0],
                     'id':self.accounts[self.provider.pk].pk, 'assignedToken':issue_account_tokens(self.accounts[assigned.pk])[0],
                     'bossToken':issue_account_tokens(self.accounts[self.boss.pk])[0],
+                    'staffToken':issue_account_tokens(self.accounts[self.admin.pk])[0],
                     'fixed':True}),
                 text=True, encoding='utf-8', capture_output=True, timeout=70, cwd=repo)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             print(result.stdout.strip())
+        row = Order.objects.get(pk=order['id'])
+        self.assertEqual(row.status, 'CANCELLED')
+        self.assertEqual(row.payment_status, 'REFUNDED')
+        txs = list(Transaction.objects.filter(order_id=order['id']))
+        kinds = [item.tx_type for item in txs]
+        self.assertEqual(kinds.count('PAY'), 1)
+        self.assertEqual(kinds.count('REFUND'), 1)
+        self.assertNotIn('INCOME', kinds)
+        self.assertEqual(sum(item.amount for item in txs), 0)

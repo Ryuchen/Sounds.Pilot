@@ -1,7 +1,7 @@
 """后台序列化器入口（第 13 轮按领域拆分后只做 re-export）。
 
 定义在 `console/serializers_*.py`；这里保留旧 import 路径 `from console.serializers import X`。
-新增序列化器请放进对应领域模块，不要加回本文件（见 TestConsoleSerializersSplit）。
+新增序列化器请放进对应领域模块，不要加回本文件（见 TestFacadeExports）。
 """
 from .serializers_orders import (  # noqa: F401
     AdminOrderDetailSerializer,

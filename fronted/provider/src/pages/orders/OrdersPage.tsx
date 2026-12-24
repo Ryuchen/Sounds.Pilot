@@ -8,11 +8,11 @@ import {
   useSession,
 } from "@pilot/shared"
 import { RefreshCw } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { SearchField } from "@/components/SearchField"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import {
   FilterBar,
   LoadState,
@@ -57,6 +57,8 @@ export function OrdersPage() {
   const [backgroundLoads, setBackgroundLoads] = useState(0)
   const [manualRefreshing, setManualRefreshing] = useState(false)
   const [detailId, setDetailId] = useState<number | null>(null)
+  const detailReturnFocusRef = useRef<HTMLElement | null>(null)
+  const pendingDetailFocusRef = useRef(false)
   const focus = params.get("order")
   const addonPaymentId = Number(params.get("addon_payment_id")) || null
   const addonProposalId = Number(params.get("addon_proposal_id")) || null
@@ -103,7 +105,6 @@ export function OrdersPage() {
 
   const {
     action,
-    setAction,
     file,
     setFile,
     recording,
@@ -116,8 +117,11 @@ export function OrdersPage() {
     teammateLoading,
     teammateError,
     busy,
+    recovery,
     open,
     submit,
+    reverify,
+    close,
   } = useProviderOrderActions({
     availabilityBusy,
     dataLoading: data.loading,
@@ -136,6 +140,33 @@ export function OrdersPage() {
     }, 250)
     return () => window.clearTimeout(timer)
   }, [search, activeTab, focus])
+
+  useEffect(() => {
+    if (detailId != null || !pendingDetailFocusRef.current) return
+    pendingDetailFocusRef.current = false
+    const target = detailReturnFocusRef.current
+    detailReturnFocusRef.current = null
+    if (!target) return
+    const timer = window.setTimeout(() => {
+      if (target.isConnected) target.focus()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [detailId])
+
+  function selectOrderDetail(orderId: number) {
+    if (detailId == null && typeof document !== "undefined") {
+      detailReturnFocusRef.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null
+    }
+    setDetailId(orderId)
+  }
+
+  function closeOrderDetail() {
+    pendingDetailFocusRef.current = true
+    setDetailId(null)
+  }
 
   const visibleOrders =
     activeTab === "pending" && !focus
@@ -378,7 +409,7 @@ export function OrdersPage() {
                     userId={session.user?.id}
                     statsData={stats.data}
                     busy={busy}
-                    onSelectDetail={setDetailId}
+                    onSelectDetail={selectOrderDetail}
                     onOpenAction={(kind, targetOrder, application) =>
                       void open(kind, targetOrder, application)
                     }
@@ -409,9 +440,9 @@ export function OrdersPage() {
         <ProviderOrderDetail
           key={`${detailId}:${addonPaymentId || ""}:${addonProposalId || ""}`}
           orderId={detailId}
-          onClose={() => setDetailId(null)}
+          onClose={closeOrderDetail}
           onComplete={(order) => void open("complete", order, undefined, true)}
-          onChanged={() => void data.reload().catch(() => {})}
+          onChanged={() => data.reload()}
           addonPaymentId={addonPaymentId}
           addonProposalId={addonProposalId}
         />
@@ -430,7 +461,9 @@ export function OrdersPage() {
         onRecordingBusyChange={setRecordingBusy}
         file={file}
         onFileChange={setFile}
-        onClose={() => setAction(null)}
+        recovery={recovery}
+        onRead={() => void reverify()}
+        onClose={close}
         onConfirm={() => void submit()}
       />
     </div>

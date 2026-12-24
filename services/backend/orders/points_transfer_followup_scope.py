@@ -13,6 +13,20 @@ def _fully_refunded_liability(version, payment, boundary, *, receipt_id=None):
     return liability == [payment.pk, version.transfer.previous_segment_id, 0]
 
 
+def prior_addon_release(order, first, run, history):
+    """同一条释放必须能追溯至开服前改派或本次追加退款前的加购。"""
+    if (run.prestart_handoff_id and run.prestart_handoff.order_id == order.pk
+            and run.created_at < first.created_at):
+        return True
+    if (not history or (run.created_at >= first.created_at and not run.refunded_main_snapshot)
+            or not any(run.payment_id == entry['payment_id']
+                       or (run.refund_id in entry['refund_ids'] and run.refund.payment_id == entry['payment_id'])
+                       or (run.handover_id and run.handover.payment_id == entry['payment_id'])
+                       for entry in history)):
+        raise ValidationError('转单追加退款加购释放范围异常')
+    return False
+
+
 def addon_chain_before(order, first, boundary, *, pending_snapshot=None):
     """Verify the frozen transfer and add-on funding events before a later refund."""
     if pending_snapshot is None:

@@ -1,6 +1,8 @@
 """Durable evidence for a points-order funding adjustment on transfer."""
 from django.db import models
 
+from .fund_ledger import FundingReleaseSource
+
 
 class OrderPointsTransferFundingRevision(models.Model):
     order = models.ForeignKey('orders.Order', on_delete=models.PROTECT, related_name='points_transfer_funding_revisions')
@@ -14,7 +16,7 @@ class OrderPointsTransferFundingRevision(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class OrderPointsTransferFundingRelease(models.Model):
+class OrderPointsTransferFundingRelease(FundingReleaseSource):
     revision = models.ForeignKey(OrderPointsTransferFundingRevision, on_delete=models.PROTECT, related_name='releases')
     allocation = models.ForeignKey('orders.OrderPointsFundingAllocation', on_delete=models.PROTECT,
                                     related_name='transfer_releases')

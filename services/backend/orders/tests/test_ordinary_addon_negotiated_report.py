@@ -1,10 +1,10 @@
 from django.test import override_settings
-from rest_framework.test import APITestCase, APITransactionTestCase
+from rest_framework.test import APITransactionTestCase
 
 from club_accounts.services import get_or_create_account_for_legacy_user
 from orders.models import GameCategory, OrderProvider, ServiceAddonConfiguration, ServiceAddonPriceOption
 from orders.tests.factories import make_provider, make_service
-from orders.tests import test_release_flow as flow
+from orders.tests import test_release_flow as flow, test_ordinary_refund_without_addon_funding as prior
 from wallet.models import ProviderReport
 
 
@@ -22,15 +22,54 @@ from wallet.models import ProviderReport
     LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
     REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=True,
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
-class OrdinaryAddonNegotiatedReportTest(APITestCase):
-    databases = {'default', 'store_b'}
-    setUp = flow.ReleaseFlowTest.setUp
-    login = flow.ReleaseFlowTest.login
-    ok = flow.ReleaseFlowTest.ok
-    recharge = flow.ReleaseFlowTest.recharge
+class OrdinaryAddonNegotiatedReportTest(prior.RefundFixture):
 
     def test_unaffected_teammate_report_excludes_own_addon_refund_from_main_income(self):
         self.exercise_addon_followup(with_funding=False)
+
+        from rest_framework.exceptions import ValidationError
+        from orders.models import OrderAddonFundingReleaseRun
+        from orders.ordinary_addon_prior_refund import verify_locked
+        from stores.context import resolve_store, store_context
+        from stores.db import transaction
+
+        with store_context(resolve_store()), transaction.atomic():
+            run = OrderAddonFundingReleaseRun.objects.get(refund__isnull=False)
+            order = run.refund.order
+            boundary = order.refund_records.earliest('created_at').created_at
+            self.assertEqual(run.allocation_snapshot, [])
+            self.assertEqual(verify_locked(order, boundary=boundary), run.refund)
+            OrderAddonFundingReleaseRun.objects.filter(pk=run.pk).update(ordinary_prestart_hash='0' * 64)
+            with self.assertRaises(ValidationError):
+                verify_locked(order, boundary=boundary)
+
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    def test_followup_checks_each_payment_fee_before_commission(self):
+        from datetime import timedelta
+        from orders.tests.test_platform_service_fee import PlatformServiceFeeTests
+        from stores.context import resolve_store
+
+        self.store = resolve_store()
+        PlatformServiceFeeTests.authorize_store(self, initial_duration=timedelta(days=65))
+        self.exercise_addon_followup(with_funding=False, with_remaining_addon=True, fee=True)
+
+    def assert_followup_fees(self, order):
+        from datetime import timedelta
+        from orders.platform_service_fee_evidence import accrued_amount
+        from orders.platform_service_fee_period import OrderFunds, _charge_for_order
+
+        order.refresh_from_db()
+        fees = list(order.platform_service_fees.select_related('payment').order_by('payment_id'))
+        self.assertEqual([(f.original_coin_hundredths, f.net_original_coin_hundredths, accrued_amount(f))
+                          for f in fees], [(200000, 180000, 1800), (10000, 0, 0), (10000, 10000, 100)])
+        self.assertEqual(_charge_for_order(OrderFunds(order), fees, order.created_at,
+                                           order.settled_at + timedelta(seconds=1)), 1900)
+        credit = order.refund_records.last().negotiation_execution.customer_transaction
+        credit.balance_after += 1
+        credit.save(update_fields=['balance_after'])
+        from orders.settlement import SettlementError
+        with self.assertRaisesMessage(SettlementError, '追加售后退款或门店补资凭证待核对'):
+            accrued_amount(fees[0])
 
     def test_followup_releases_real_platform_funding(self):
         self.exercise_addon_followup(with_funding=True)
@@ -57,49 +96,19 @@ class OrdinaryAddonNegotiatedReportTest(APITestCase):
         self.exercise_addon_followup(with_funding=True, prior_unpaid=True, underfunded=True, zero_initial=True)
 
     def test_followup_zero_and_refund_in_xinan(self):
-        from stores.tests_hosts import xinan_store
-        from stores.context import resolve_store, store_context
         from orders.models import Order
-        from wallet.models import Transaction
-        first = resolve_store()
-        with store_context(first):
-            before = (Order.objects.count(), Transaction.objects.count())
-        store = xinan_store()
-        with store_context(store):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-            self.login = bound_login
+        with prior.xinan_refund(self):
             self.exercise_addon_followup(with_funding=False)
             self.assertEqual(Order.objects.count(), 1)
-        with store_context(first):
-            self.assertEqual((Order.objects.count(), Transaction.objects.count()), before)
 
     def test_unfunded_followup_remains_isolated_in_xinan(self):
-        from stores.tests_hosts import xinan_store
-        from stores.context import resolve_store, store_context
-        from orders.models import Order
-        from wallet.models import Transaction
-        first = resolve_store()
-        with store_context(first):
-            before = (Order.objects.count(), Transaction.objects.count())
-        with store_context(xinan_store()):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-            self.login = bound_login
+        with prior.xinan_refund(self):
             self.exercise_addon_followup(with_funding=True, prior_unpaid=True, underfunded=True,
                                          zero_initial=True, simulate_funding_failure=True)
-        with store_context(first):
-            self.assertEqual((Order.objects.count(), Transaction.objects.count()), before)
 
     def exercise_addon_followup(self, *, with_funding, with_remaining_addon=False, concurrency=False,
                                 prior_unpaid=False, second_first=False, zero_followup=False, underfunded=False,
-                                zero_initial=False, simulate_funding_failure=False):
+                                zero_initial=False, simulate_funding_failure=False, fee=False):
         from orders.tests.factories import make_user
         inviter = get_or_create_account_for_legacy_user(make_user())
         boss_account = self.accounts[self.boss.pk]
@@ -131,6 +140,9 @@ class OrdinaryAddonNegotiatedReportTest(APITestCase):
             'provider_ids': [self.accounts[self.provider.pk].pk, second_account.pk],
             'gift_balance_amount': 1000 if with_funding else 0,
             'support_contact_id': self.card.pk, 'client_request_id': 'ordinary-report-double'}, format='json'))['id']
+        if with_funding:
+            from orders.tests.factories import legacy_referral_order
+            legacy_referral_order(order_id)
         for player in (self.provider, second):
             self.login(player)
             self.ok(self.client.post(f'/api/orders/orders/{order_id}/start/',
@@ -494,7 +506,7 @@ class OrdinaryAddonNegotiatedReportTest(APITestCase):
                 self.assertEqual(preview.returned_principal + preview.returned_gift +
                                  preview.returned_compensation, 1000)
                 self.assertEqual(preview.inviter_income,
-                                 (order.amount - 2000) * boss_account.inviter_commission_rate // 100)
+                                 382 if fee else 3600 if with_funding else 400)
                 followup_case.affected_provider_account_ids = [affected.pk]
                 followup_case.save(update_fields=['affected_provider_account_ids'])
                 with self.assertRaises(SettlementError):
@@ -607,7 +619,7 @@ class OrdinaryAddonNegotiatedReportTest(APITestCase):
                                     temporary = post_locked(followup_case.pk, agreement['id'],
                                         operator=self.accounts[self.admin.pk], legacy_operator=self.admin,
                                         request_id='isolated-followup-refund')
-                                    with patch('orders.ordinary_addon_followup_release.OrderAddonFundingRelease.objects.bulk_create',
+                                    with patch('orders.addon_funding_models.OrderAddonFundingRelease.objects.bulk_create',
                                                side_effect=RuntimeError('补资释放失败')):
                                         record_locked(temporary)
                             buyer.refresh_from_db()
@@ -682,7 +694,7 @@ class OrdinaryAddonNegotiatedReportTest(APITestCase):
                                 self.assertEqual(get_wallet(account=second_account).balance,
                                                  income_b - 1200 + (800 if with_remaining_addon else 0))
                                 self.assertEqual(get_wallet(account=inviter).balance,
-                                    (order.amount - 2000) * boss_account.inviter_commission_rate // 100)
+                                    382 if fee else 3600 if with_funding else 400)
                                 from engagement.models import ConsumptionConfirmation
                                 confirmation = ConsumptionConfirmation.objects.get(order_id=order_id)
                                 self.assertEqual((confirmation.amount, confirmation.refunded_amount), (order.amount, 2000))
@@ -690,6 +702,10 @@ class OrdinaryAddonNegotiatedReportTest(APITestCase):
                                     from orders.models import OrderAddonConsumption, OrderAddonSettlement
                                     self.assertEqual(OrderAddonSettlement.objects.get(payment_id=remaining_addon_id).amount, 800)
                                     self.assertTrue(OrderAddonConsumption.objects.filter(payment_id=remaining_addon_id).exists())
+                                if fee:
+                                    with transaction.atomic():
+                                        self.assert_followup_fees(order)
+                                        transaction.set_rollback(True)
                                 self.login(second)
                                 shown = next(row for row in self.ok(self.client.get('/api/wallet/reports/'))
                                              if row['id'] == report.pk)
@@ -891,6 +907,11 @@ class OrdinaryAddonNegotiatedReportTest(APITestCase):
                 return_value=report.submitted_at + timedelta(hours=73)):
             self.assertTrue(process_order(order_id))
             self.assertFalse(process_order(order_id))
+            if fee:
+                from orders.platform_service_fee_period import OrderFunds, _charge_for_order
+                order.refresh_from_db()
+                self.assertEqual(_charge_for_order(OrderFunds(order), list(order.platform_service_fees.all()),
+                    order.created_at, order.settled_at + timedelta(seconds=1)), 2000)
             self.assertEqual(get_wallet(account=affected).balance, income_a - 1000)
             self.assertEqual(get_wallet(account=second_account).balance,
                              income_b - 200 + (800 if with_remaining_addon else 0))
@@ -994,7 +1015,7 @@ class OrdinaryAddonFollowupMySQLRaceTest(APITransactionTestCase):
         from time import monotonic, sleep
         from django.db import connections
         from orders.models import Order, OrderRefund
-        from orders.points_checkout_test import require_isolated_checkout
+        from orders.points_checkout import require_isolated_checkout
         from console.payroll_event_barrier import lock_payroll_events
         from stores.context import current_store, resolve_store, store_context
         from stores.db import transaction
@@ -1061,14 +1082,6 @@ class OrdinaryAddonFollowupMySQLRaceTest(APITransactionTestCase):
         from django.db import connection
         if connection.vendor != 'mysql':
             self.skipTest('requires disposable MySQL with separate tenant database')
-        from stores.context import store_context
-        from stores.tests_hosts import xinan_store
-        with store_context(xinan_store()):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-            self.login = bound_login
+        with prior.xinan_refund(self):
             self.exercise_addon_followup(with_funding=True, prior_unpaid=True, underfunded=True,
                                          zero_initial=True, simulate_funding_failure=True)

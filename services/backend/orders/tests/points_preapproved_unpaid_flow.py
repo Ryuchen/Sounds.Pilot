@@ -15,7 +15,7 @@ from stores.db import transaction
 from wallet.models import ProviderReport
 
 
-def complete_and_preapprove(test, *, order, accounts, players):
+def complete_and_preapprove(test, clock, *, order, accounts, players):
     for player in players:
         result = player.post(f'/api/orders/orders/{order.pk}/complete/',
                              {'completion_image': screenshot()}, format='multipart')
@@ -33,7 +33,7 @@ def complete_and_preapprove(test, *, order, accounts, players):
     reviewer_user.admin_membership.save(update_fields=['account'])
     reviewer = APIClient(HTTP_HOST='admin.esports.club',
         HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(reviewer_account)[0])
-    test._exercise_preapproved_unpaid[0] += timedelta(seconds=1)
+    clock[0] += timedelta(seconds=1)
     for player, report in zip(players, reports):
         result = player.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json')
         test.assertEqual(result.data['code'], 0, result.data)
@@ -41,16 +41,16 @@ def complete_and_preapprove(test, *, order, accounts, players):
         test.assertEqual(result.data['code'], 0, result.data)
         report.refresh_from_db()
     test.assertEqual([report.payout_amount for report in reports], [6000, 5250])
-    test._exercise_preapproved_unpaid[0] += timedelta(seconds=1)
+    clock[0] += timedelta(seconds=1)
     return reports
 
 
-def finish_preapproved_unpaid(test, *, order, case_id, buyer, account, accounts, players, boss,
+def finish_preapproved_unpaid(test, clock, *, order, case_id, buyer, account, accounts, players, boss,
                               client, execution_url, reports):
     order.refresh_from_db()
     test.assertEqual((order.status, order.payment_status), ('COMPLETED', 'PARTIALLY_REFUNDED'))
     test.assertFalse(order.providers.filter(settled_at__isnull=False).exists())
-    test._exercise_preapproved_unpaid[0] += timedelta(seconds=1)
+    clock[0] += timedelta(seconds=1)
     # A's scope is closed. A low-star review of B opens B's independent case.
     low = boss.post('/api/orders/evaluate/', {'order_id': order.pk, 'provider_account_id': accounts[1].pk,
         'score': 1, 'skill_score': 5, 'attitude_score': 5, 'communication_score': 5}, format='json')
@@ -79,7 +79,7 @@ def finish_preapproved_unpaid(test, *, order, case_id, buyer, account, accounts,
             accepted = actor.post(f'/api/orders/orders/{order.pk}/negotiation-proposal/',
                                   {'proposal_id': proposal_id, 'accepted': True}, format='json')
             test.assertEqual(accepted.data['code'], 0, accepted.data)
-        test._exercise_preapproved_unpaid[0] += timedelta(seconds=1)
+        clock[0] += timedelta(seconds=1)
         result = client.post(execution_url, {'proposal_id': proposal_id,
             'client_request_id': 'preapproved-unpaid-refund'}, format='json')
         test.assertEqual(result.data['code'], 0, result.data)
@@ -107,3 +107,14 @@ def finish_preapproved_unpaid(test, *, order, case_id, buyer, account, accounts,
                                  (11000, 1090, 9910))
                 test.assertEqual(ConsumptionConfirmation.objects.get(order=order).refunded_amount, 1090)
                 test.assertFalse(process_order(order.pk))
+                from orders.points_funding_plan import PointsFundingPlanError
+                from wallet.models import Transaction
+                from wallet.money import COIN_HUNDREDTHS
+                test.assertTrue(verify_followup_funding(order.pk).fully_funded)
+                with transaction.atomic():
+                    income_id = settlement.persons.get(report=reports[0]).income_transaction_id
+                    Transaction.objects.filter(pk=income_id).update(coin_units_per_coin=COIN_HUNDREDTHS)
+                    with test.assertRaises(PointsFundingPlanError) as rejected:
+                        verify_followup_funding(order.pk)
+                    test.assertIn('后续退款陪玩收入流水不一致', str(rejected.exception.__cause__))
+                    transaction.set_rollback(True)

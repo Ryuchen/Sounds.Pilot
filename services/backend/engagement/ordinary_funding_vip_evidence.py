@@ -14,8 +14,8 @@ def verify_locked(order, decision):
     from .license_points_review import _verify_award_sources
     from orders.models import OrderPointsSettlement
     from orders.ordinary_funding_continuation import finalized_read_scope
-    from orders.points_checkout_test import ordinary_settlement_enabled
-    from orders.points_settlement_test import verified_order_settlement_display
+    from orders.points_checkout import ordinary_settlement_enabled
+    from orders.points_settlement import verified_order_settlement_display
 
     _verify_original_denial(order, decision)
     if (order.refund_records.exists() or decision.refunded_units

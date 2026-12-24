@@ -53,7 +53,7 @@ def available_tags(account):
 
 
 def member_data(account):
-    from orders.refunds import with_net_amount
+    from orders.analytics import with_net_amount
     from wallet.models import Wallet
     from wallet.money import LEGACY_COIN_UNITS, convert_coin_units
     from wallet.recharge_receipts import recharges_with_posted_principal
@@ -83,7 +83,7 @@ def member_data(account):
         'consumption_amount': consumption, 'consumption_currency_unit': 'CNY_FEN', 'upgrade_basis':'CONFIRMED_CONSUMPTION',
         'business_cycle': account.business_cycle,
         'pending_consumption_amount': with_net_amount(Order.objects.filter(customer_account=account,business_cycle=account.business_cycle,
-            status='COMPLETED',payment_status__in=['PAID','PARTIALLY_REFUNDED'],is_gift_snapshot=False,
+            status='COMPLETED',payment_status__in=Order.PAID_STATES,is_gift_snapshot=False,
             consumption_confirmed_at__isnull=True)).aggregate(value=Sum('_net_paid_amount'))['value'] or 0,
         'boss_type': {'id':boss_type.pk, 'name':boss_type.name, 'discount_rate':boss_type.discount_rate} if boss_type else None,
         'vip': TierSerializer(current).data if current else None,

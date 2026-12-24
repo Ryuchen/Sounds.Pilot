@@ -18,24 +18,24 @@ from wallet.services import get_wallet
 
 
 class PointsFundingPlanTests(SimpleTestCase):
-    def test_gift_and_compensation_need_store_funding_without_reducing_referral_base(self):
+    def test_gift_and_unverified_compensation_do_not_generate_commission(self):
         shares = build_provider_shares(2000, [{'commission_rate': 20}])
         plan = plan_points_funding(deal_units=2000, point_discount_units=300, shares=shares, inviter_rate=10,
                                    principal_units=1100, gift_units=400, compensation_units=200)
         self.assertEqual((plan.customer_coin_units, plan.principal_units, plan.gift_units, plan.compensation_units),
                          (1700, 1100, 400, 200))
         self.assertEqual((plan.provider_income_units, plan.inviter_base_units, plan.inviter_income_units,
-                          plan.additional_store_funding_units, plan.store_income_units), (1600, 1700, 170, 670, 0))
+                          plan.additional_store_funding_units, plan.store_income_units), (1600, 0, 0, 500, 0))
         self.assertEqual(plan.principal_units + plan.additional_store_funding_units,
                          plan.provider_income_units + plan.inviter_income_units + plan.store_income_units)
 
-    def test_inviter_commission_uses_paid_amount_and_store_funds_shortfall(self):
+    def test_inviter_commission_uses_positive_store_margin(self):
         shares = build_provider_shares(2000, [{'commission_rate': 20}])
         plan = plan_points_funding(deal_units=2000, point_discount_units=300, shares=shares, inviter_rate=10)
         self.assertEqual((plan.customer_coin_units, plan.provider_income_units, plan.gross_store_margin_units),
                          (1700, 1600, 400))
         self.assertEqual((plan.net_store_margin_units, plan.inviter_base_units, plan.inviter_income_units,
-                          plan.store_income_units, plan.additional_store_funding_units), (100, 1700, 170, 0, 70))
+                          plan.store_income_units, plan.additional_store_funding_units), (100, 100, 10, 90, 0))
 
     def test_discount_exceeds_margin_creating_funding_need_without_negative_commission(self):
         shares = build_provider_shares(2000, [{'commission_rate': 20}])
@@ -43,21 +43,21 @@ class PointsFundingPlanTests(SimpleTestCase):
         self.assertEqual((plan.customer_coin_units, plan.provider_income_units, plan.net_store_margin_units),
                          (1500, 1600, -100))
         self.assertEqual((plan.inviter_base_units, plan.inviter_income_units, plan.store_income_units,
-                          plan.additional_store_funding_units), (1500, 150, 0, 250))
+                          plan.additional_store_funding_units), (0, 0, 0, 100))
 
     def test_two_providers_keep_their_individual_deal_based_shares(self):
         shares = build_provider_shares(2530, [{'commission_rate': 20}, {'commission_rate': 30}])
         plan = plan_points_funding(deal_units=2530, point_discount_units=300, shares=shares, inviter_rate=10)
         self.assertEqual([share.provider_income for share in shares], [1012, 886])
         self.assertEqual((plan.customer_coin_units, plan.provider_income_units, plan.inviter_income_units,
-                          plan.store_income_units, plan.additional_store_funding_units), (2230, 1898, 223, 109, 0))
+                          plan.store_income_units, plan.additional_store_funding_units), (2230, 1898, 33, 299, 0))
 
     def test_fixed_fee_uses_preallocated_seat_snapshots_not_full_fee_per_person(self):
         shares = build_provider_shares(1000, fixed_specs(1000, 2, 200))
         self.assertEqual([share.commission_fixed for share in shares], [100, 100])
         plan = plan_points_funding(deal_units=1000, point_discount_units=300, shares=shares, inviter_rate=10)
         self.assertEqual((plan.provider_income_units, plan.customer_coin_units,
-                          plan.additional_store_funding_units, plan.inviter_income_units), (800, 700, 170, 70))
+                          plan.additional_store_funding_units, plan.inviter_income_units), (800, 700, 100, 0))
 
     def test_rejects_invalid_amounts_unverified_shares_and_mismatched_snapshots(self):
         shares = build_provider_shares(1000, [{'commission_rate': 20}])
@@ -118,7 +118,7 @@ class PointsFundingQuoteIntegrationTests(TestCase):
         plan = plan_points_funding(deal_units=values['amount'], point_discount_units=quote['discount_units'],
                                    shares=shares, inviter_rate=10)
         self.assertEqual((plan.deal_units, plan.customer_coin_units, plan.provider_income_units,
-                          plan.inviter_income_units, plan.store_income_units), (2000, 1700, 1600, 170, 0))
+                          plan.inviter_income_units, plan.store_income_units), (2000, 1700, 1600, 10, 90))
         wallet.refresh_from_db(); profile.refresh_from_db()
         self.assertEqual((wallet.balance, profile.points_balance, Order.objects.count(),
                           Transaction.objects.count(), PointLedger.objects.count()), before)

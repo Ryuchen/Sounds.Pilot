@@ -1270,14 +1270,25 @@ class ProviderReportViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 Q(provider_account__isnull=True) & Q(provider__escort_profile__escort_no__icontains=value)
             )
 
-        keyword = self.request.query_params.get("keyword")
-        if keyword:
+        keyword = (self.request.query_params.get("keyword") or "").strip()
+        report_id = None
+        if keyword.startswith('#'):
+            digits = keyword[1:]
+            if 1 <= len(digits) <= 19 and digits.isascii() and digits.isdigit():
+                candidate = int(digits)
+                if 1 <= candidate <= 9223372036854775807:
+                    report_id = candidate
+        if report_id is not None:
+            qs = qs.filter(pk=report_id)
+        elif keyword:
             qs = qs.filter(
                 Q(game_name__icontains=keyword)
                 | provider_match("username", keyword)
                 | provider_match("nickname", keyword)
                 | profile_name_match(keyword)
                 | profile_no_match(keyword)
+                | Q(order__order_no__icontains=keyword)
+                | Q(order_id__in=entity_ids_for_code(keyword, "orders.order"))
             )
         game_name = self.request.query_params.get("game_name")
         if game_name:

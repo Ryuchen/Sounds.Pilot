@@ -1,9 +1,9 @@
 import { useState } from "react"
 import { Link } from "react-router"
 import { Mic2, History } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Textarea } from "@pilot/shared/ui/textarea"
+import { Badge } from "@pilot/shared/ui/badge"
 import {
   Dialog,
   DialogClose,

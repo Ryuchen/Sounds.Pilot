@@ -43,7 +43,8 @@ class RoomBeatNetworkTest(TransactionTestCase):
                                payment_status='PAID', settlement_mode='REPORT_APPROVAL')
             def assign(current):
                 current.provider, current.provider_account = player, player_account
-                OrderProvider.objects.create(order=current, provider=player, provider_account=player_account)
+                OrderProvider.objects.create(order=current, provider=player, provider_account=player_account,
+                                             provider_business_cycle=player_account.business_cycle)
             transition(order.pk, Order.Status.GRABBED, side_effect=assign, update_fields=['provider', 'provider_account'])
             transition(order.pk, Order.Status.IN_SERVICE)
             request = OrderRoomCompletionRequest.objects.create(room=order.room, submitted_by=player_account,

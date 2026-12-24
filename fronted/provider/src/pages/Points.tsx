@@ -4,10 +4,10 @@ import { useRef, useState } from "react"
 import { useSearchParams } from "react-router"
 import { Coins, Gift, Package, RefreshCw, TicketCheck } from "lucide-react"
 import { useSession } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Input } from "@pilot/shared/ui/input"
+import { Textarea } from "@pilot/shared/ui/textarea"
+import { Badge } from "@pilot/shared/ui/badge"
 import {
   Panel,
   PageHeader,

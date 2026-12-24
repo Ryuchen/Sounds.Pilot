@@ -65,7 +65,7 @@ class TeamCancelBrowserNetworkTest(APITransactionTestCase):
                     self.assertFalse(any(item['id'] == application_id for item in detail['applications']))
                     return
                 confirmed = await database_sync_to_async(self.client.post)(
-                    self.action, {'action': 'CONFIRM_TEAM'}, format='json')
+                    self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json')
                 self.assertEqual(confirmed.data['code'], 0, confirmed.data)
                 for socket in sockets:
                     await wait_order_event(socket)

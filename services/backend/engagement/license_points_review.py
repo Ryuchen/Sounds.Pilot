@@ -77,9 +77,8 @@ def _principal(order, decision):
         baseline = _order_units(snapshot.awarded_refunded_principal, units)
         terms = {'points_rate': snapshot.points_rate, 'birthday_multiplier': snapshot.birthday_multiplier}
     elif order.is_gift_snapshot and isinstance(order.gift_points_snapshot, dict):
-        from orders.refunds import refunded_amount
         terms = order.gift_points_snapshot
-        paid, refunded, baseline = order.amount, refunded_amount(order), 0
+        paid, refunded, baseline = order.amount, order.refunded_amount(), 0
     else:
         raise ValidationError('订单本金和积分倍率快照不完整')
     rate, multiplier = terms.get('points_rate'), terms.get('birthday_multiplier')
@@ -96,7 +95,7 @@ def _verify_award_sources(order):
     from orders.segment_native_wallet import requires_transfer_proof
     from wallet.models import Transaction
     if (not order.settled_at or not order.completed_at or order.amount <= 0
-            or order.payment_status not in ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')):
+            or order.payment_status not in order.PAYMENT_HISTORY_STATES):
         raise ValidationError('订单付款或实销状态待核对')
     precise_refund = uses_precise_funding(order) and order.refund_records.exists()
     selected_transfer = uses_precise_funding(order) and requires_transfer_proof(order)
@@ -189,7 +188,7 @@ def _original_decision_baseline(order, decision):
         raise ValidationError('原积分授权未知依据待核对')
     if (not order.completed_at or not order.settled_at or order.amount <= 0
             or type(order.business_cycle) is not int or order.business_cycle < 1
-            or order.payment_status not in ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')
+            or order.payment_status not in order.PAYMENT_HISTORY_STATES
             or decision.decided_at < order.completed_at):
         raise ValidationError('原订单付款或实销时点待核对')
     tx_type = Transaction.TxType.GIFT if order.is_gift_snapshot else Transaction.TxType.PAY

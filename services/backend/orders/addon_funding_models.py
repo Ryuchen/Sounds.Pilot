@@ -1,5 +1,7 @@
 from django.db import models
 
+from .fund_ledger import FundingReleaseSource
+
 
 class OrderAddonFundingReleaseRun(models.Model):
     """Funding rebalance triggered atomically by a posted add-on refund."""
@@ -38,6 +40,22 @@ class OrderAddonFundingReleaseRun(models.Model):
     points_followup_hash = models.CharField(max_length=64, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
 
+    def ordinary_digest(self, source_id, facts):
+        from common.canonical_json import digest
+        return digest([source_id, self.created_at.isoformat(), self.allocation_snapshot,
+                       self.required_amount, self.allocated_before, self.released_amount, facts])
+
+    def record_ordinary_parts(self, source_id, facts, parts):
+        self.ordinary_refund_snapshot = facts
+        self.ordinary_refund_hash = self.ordinary_digest(source_id, facts)
+        self.save(update_fields=['ordinary_refund_snapshot', 'ordinary_refund_hash'])
+        self.record_parts(parts)
+
+    def record_parts(self, parts):
+        OrderAddonFundingRelease.objects.bulk_create([
+            OrderAddonFundingRelease(run=self, allocation_id=part.allocation_id, amount=part.amount)
+            for part in parts])
+
     class Meta:
         constraints = [models.CheckConstraint(condition=(
             models.Q(refund__isnull=False, handover__isnull=True, payment__isnull=True, prestart_handoff__isnull=True, negotiation__isnull=True, ordinary_transfer_revision__isnull=True) |
@@ -48,7 +66,7 @@ class OrderAddonFundingReleaseRun(models.Model):
             models.Q(refund__isnull=True, handover__isnull=True, payment__isnull=True, prestart_handoff__isnull=True, negotiation__isnull=True, ordinary_transfer_revision__isnull=False)), name='addon_release_single_cause')]
 
 
-class OrderAddonFundingRelease(models.Model):
+class OrderAddonFundingRelease(FundingReleaseSource):
     run = models.ForeignKey(OrderAddonFundingReleaseRun, on_delete=models.PROTECT, related_name='releases')
     allocation = models.ForeignKey('orders.OrderPointsFundingAllocation', on_delete=models.PROTECT,
                                    related_name='addon_releases')

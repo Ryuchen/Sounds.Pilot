@@ -1,4 +1,5 @@
 from common.api_envelope import error_response, error_from_status
+from .financial_lock import lock_payroll_if_enabled
 from .points_business_access import scoped_refund_case_action, scoped_transfer_open_action, scoped_customer_aftersale_action
 from .referral_refund_lifecycle import protect_execution as protect_referral_execution
 from .referral_refund_lifecycle import recheck_ordinary_receipt_staff
@@ -243,8 +244,7 @@ class AfterSaleView(APIView):
                     from wallet.store_card_payment import is_card_principal_order
                     if is_card_principal_order(order):
                         from wallet.money import LEGACY_COIN_UNITS
-                        from .refunds import refunded_amount
-                        data.update(refunded_amount=refunded_amount(order), coin_units_per_coin=LEGACY_COIN_UNITS)
+                        data.update(refunded_amount=order.refunded_amount(), coin_units_per_coin=LEGACY_COIN_UNITS)
         return Response({'code': 0, 'data': data})
 
     @protect_open()
@@ -383,7 +383,7 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                       'negotiation_proposal':'support:edit', 'negotiation_preview':'support:edit',
                       'negotiation_funding':'order:refund', 'negotiation_execution':'order:refund',
                       'subsidy_negotiation_execution':'order:refund', 'withdrawal_holds':'aftersale:withdraw_hold',
-                      'income_adjustments':'aftersale:income_adjustment', 'income_adjustment_sources':'aftersale:income_adjustment'}
+                      'compensations':'aftersale:income_adjustment', 'income_adjustments':'aftersale:income_adjustment', 'income_adjustment_sources':'aftersale:income_adjustment'}
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -486,14 +486,16 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             points_followup_agreement = (points_pending and not transferred and points_agreement_enabled()
                 and (formal_followup or (getattr(settings, 'SERVICE_POINTS_FOLLOWUP_PREVIEW_TESTING', False)
                 and getattr(settings, 'SERVICE_POINTS_FOLLOWUP_AGREEMENT_TESTING', False))))
-            if points_pending and transferred and followup:
-                if case.order.refund_records.count() >= 3:
-                    from .points_round_refund_preview import available_for_case
-                elif case.order.refund_records.count() == 2:
-                    from .points_third_refund_preview import available_for_case
+            serialized = proposals.serialize(latest, actor=request.account, staff=True) if latest else None
+            if points_pending and followup and latest and latest.refund_units == 0:
+                from .points_zero_followup import enabled as zero_enabled
+                points_followup_agreement = zero_enabled()
+            elif points_pending and transferred and followup:
+                from .points_transfer_followup_preview import available_for_case
+                if latest and getattr(getattr(latest, 'points_terms', None), 'prior_refund_id', None):
+                    points_followup_agreement = serialized.get('points_execution_available', False)
                 else:
-                    from .points_transfer_followup_termination import available_for_case
-                points_followup_agreement = available_for_case(case)
+                    points_followup_agreement = available_for_case(case)
             if points_followup_agreement and followup and not transferred:
                 from .models import OrderPointsRefundSettlementPerson
                 points_followup_agreement = (formal_followup or getattr(settings, 'SERVICE_POINTS_UNPAID_FOLLOWUP_AGREEMENT_TESTING', False)
@@ -507,21 +509,7 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             if followup and not points_pending and addon_followup(case.order):
                 from .ordinary_addon_followup_termination import endpoint_available as addon_endpoint_available
                 followup_only = not addon_endpoint_available(case)
-            points_followup_execution = False
-            if points_pending and latest and getattr(getattr(latest, 'points_terms', None), 'prior_refund_id', None):
-                if transferred:
-                    if case.order.refund_records.count() >= 3:
-                        from .points_round_refund_preview import available_for_case
-                        points_followup_execution = available_for_case(case, refund_units=latest.refund_units)
-                    elif case.order.refund_records.count() == 2:
-                        from .points_third_refund_preview import available_for_case
-                        points_followup_execution = available_for_case(case, refund_units=latest.refund_units)
-                    else:
-                        from .points_transfer_followup_termination import available_for_case
-                        points_followup_execution = available_for_case(case)
-                else:
-                    from .points_followup_termination import endpoint_available
-                    points_followup_execution = endpoint_available(latest.points_terms.prior_refund_id)
+            points_followup_execution = points_pending and followup and serialized and serialized.get('points_execution_available')
             from .precise_negotiation import applies as precise_applies
             from .legacy_negotiation_wallet import uses_current_proposal_api
             from .points_native_transfer_refund import applies as native_transfer_refund
@@ -529,13 +517,14 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             native = native_transfer_refund(case.order)
             first_points_execution = (points_pending and not followup
                 and (not native or (latest and latest.status == 'ACCEPTED'))
-                and points_termination_available(case.order, refund_units=latest.refund_units if native and latest else None))
+                and (serialized.get('points_execution_available') if latest and latest.refund_units > 0
+                     else points_termination_available(case.order, refund_units=latest.refund_units if native and latest else None)))
             first_transfer_funding = self._first_points_transfer_funding(case, transferred)
             return Response({'code':0, 'data':{'version':version,
                 **({'coin_units_per_coin': COIN_HUNDREDTHS} if precise_applies(case.order)
                     or uses_current_proposal_api(case.order) or native else {}),
                 **first_transfer_funding,
-                'proposal':proposals.serialize(latest, actor=request.account, staff=True) if latest else None,
+                'proposal':serialized,
                 'followup_preview_only':followup_only,
                 'execution_available':bool(not followup_only and authorized_refund(request.account) and
                     (points_followup_execution or first_points_execution
@@ -623,28 +612,20 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         from .points_service_payment import needs_integrated_processing
         if needs_integrated_processing(order):
             if requested == 0:
-                from .points_zero_followup import prepare_locked
-                from .refunds import authorized_refund
+                from .points_zero_followup import enabled, execution_enabled, prepare_locked
                 _, _, _, snapshot, term = prepare_locked(order, case)
                 return Response({'code': 0, 'data': {'refund_units': 0, 'refund_coin_units': 0,
                     'refund_points_hundredths': 0, 'provider_terms': [term], 'rounding_to_store_units': 0,
-                    'conditional_funding': snapshot['funding'], 'read_only': False,
-                    'agreement_available': True, 'execution_available': bool(authorized_refund(request.account))},
+                    'conditional_funding': snapshot['funding'], 'read_only': not enabled(),
+                    'agreement_available': enabled(), 'execution_available': execution_enabled(request.account)},
                     'msg': '等待老板与受影响陪玩确认后由授权客服结案'})
             from .models import OrderOriginalShareTransfer
             if OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists():
-                if order.refund_records.exists():
-                    if order.refund_records.count() >= 3:
-                        from .points_round_refund_preview import preview_locked, available_for_case
-                    elif order.refund_records.count() == 2:
-                        from .points_third_refund_preview import preview_locked, available_for_case
-                    else:
-                        from .points_transfer_followup_preview import preview_locked
-                        from .points_transfer_followup_termination import available_for_case
+                if prior_count := order.refund_records.count():
+                    from .points_transfer_followup_preview import executable, next_preview_locked
                     from .refunds import authorized_refund
-                    calculated = preview_locked(case.pk, refund_equivalent_units=requested)
-                    can_agree = (available_for_case(case, refund_units=requested)
-                                 if order.refund_records.count() == 2 else available_for_case(case))
+                    calculated = next_preview_locked(case, prior_count, requested)
+                    can_agree = executable(case, prior_count, calculated)
                     can_execute = can_agree and authorized_refund(request.account)
                     return Response({'code': 0, 'data': {'refund_units': requested,
                         'refund_coin_units': calculated['coin_units'],
@@ -663,7 +644,8 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     units = serializers.IntegerField().run_validation(request.query_params.get('coin_units_per_coin'))
                     requested = precise_negotiation.request_amount(order, requested, units, api_units=COIN_HUNDREDTHS)
                 calculated = preview_locked(case.pk, refund_equivalent_units=requested)
-                can_execute = authorized_refund(request.account) and available_for_order(order, refund_units=requested)
+                can_execute = authorized_refund(request.account) and available_for_order(
+                    order, refund_units=requested, preview=calculated)
                 can_agree = agreement_available_for_order(order) and (not native or native_executable(calculated))
                 result = {'refund_units': requested,
                     'refund_coin_units': calculated['coin_units'], 'refund_points_hundredths': calculated['points_hundredths'],
@@ -829,28 +811,37 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         integrated = needs_integrated_processing(order)
         transferred = integrated and OrderOriginalShareTransfer.objects.filter(
             previous_segment__attribution__order=order).exists()
-        followup = transferred and order.refund_records.exists()
-        if units != LEGACY_COIN_UNITS and (units != COIN_HUNDREDTHS or not transferred or followup):
+        prior_count = order.refund_records.count() if transferred else 0
+        if units != LEGACY_COIN_UNITS and (units != COIN_HUNDREDTHS or not transferred or prior_count):
             raise serializers.ValidationError('协商金额单位待核对')
         if integrated:
+            if requested == 0:
+                from .points_zero_followup import execution_enabled, prepare_locked
+                *_, term = prepare_locked(order, case)
+                if proposal and proposal.status == 'ACCEPTED':
+                    proposals._verified(case, proposal)
+                    if proposal.refund_units != 0 or proposal.provider_terms != [term]:
+                        raise serializers.ValidationError('零退款确认方案已变化，请重新核对')
+                can_execute = execution_enabled(request.account)
+                return Response({'code': 0, 'data': {'refund_units': 0, 'refund_coin_units': 0,
+                    'refund_points_hundredths': 0, 'calculated_at': timezone.now(),
+                    'providers': [{'account_id': term['account_id'], 'pending_income_units': 0,
+                        'wallet_units': 0, 'deposit_units': 0, 'shortfall_units': 0}],
+                    'book_amounts_sufficient': True, 'executable': can_execute, 'read_only_points': not can_execute}})
             if transferred:
-                if followup:
-                    if order.refund_records.count() == 2:
-                        from .points_third_refund_preview import preview_locked, available_for_case
-                    else:
-                        from .points_transfer_followup_preview import preview_locked
-                        from .points_transfer_followup_termination import available_for_case
+                if prior_count:
+                    from .points_transfer_followup_preview import executable, next_preview_locked
                     from .refunds import authorized_refund
-                    calculated = preview_locked(case.pk, refund_equivalent_units=requested)
-                    item = calculated['provider_recovery_preview']
-                    can_execute = ((available_for_case(case, refund_units=requested)
-                                   if order.refund_records.count() >= 2 else available_for_case(case))
-                                   and authorized_refund(request.account)
+                    calculated = next_preview_locked(case, prior_count, requested)
+                    recoveries = calculated.get('provider_recoveries')
+                    if recoveries is None:
+                        recoveries = [dict(calculated['provider_recovery_preview'], account_id=calculated['account_id'])]
+                    can_execute = (executable(case, prior_count, calculated) and authorized_refund(request.account)
                                    and calculated['estimated_sufficient'])
                     return Response({'code': 0, 'data': {'providers': [{
-                        'account_id': calculated['account_id'], 'pending_income_units': item['pending_units'],
+                        'account_id': item['account_id'], 'pending_income_units': item['pending_units'],
                         'wallet_units': item['wallet_units'], 'deposit_units': item['deposit_units'],
-                        'shortfall_units': item['shortfall_units']}],
+                        'shortfall_units': item['shortfall_units']} for item in recoveries],
                         'book_amounts_sufficient': calculated['estimated_sufficient'], 'calculated_at': timezone.now(),
                         'executable': can_execute, 'read_only_points': not can_execute, 'refund_units': requested,
                         'refund_coin_units': calculated['coin_units'],
@@ -875,7 +866,8 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 providers = [{'account_id': item['account_id'], 'pending_income_units': item['pending_units'] // factor,
                               'wallet_units': item['wallet_units'] // factor, 'deposit_units': item['deposit_units'] // factor,
                               'shortfall_units': item['shortfall_units'] // factor} for item in recovery]
-                check_required, path_enabled = main_refund_preview_capability(order, case, refund_units=equivalent)
+                check_required, path_enabled = main_refund_preview_capability(
+                    order, case, refund_units=equivalent, preview=calculated)
                 available = path_enabled and authorized_refund(request.account)
                 sufficient = calculated['estimated_sufficient']
                 needs_deposit = any(row['deposit_units'] for row in recovery)
@@ -1081,29 +1073,16 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             followup = (case.order.payment_status in (Order.PaymentStatus.PARTIALLY_REFUNDED,
                                                        Order.PaymentStatus.REFUNDED)
                         or marked_execution_id(case.order) is not None)
-            points_execute = points_termination_available(case.order, refund_units=latest.refund_units if latest else None)
-            if points_pending and latest and getattr(getattr(latest, 'points_terms', None), 'prior_refund_id', None):
-                if transferred:
-                    if case.order.refund_records.count() >= 3:
-                        from .points_round_refund_preview import available_for_case
-                        points_execute = available_for_case(case, refund_units=latest.refund_units)
-                    elif case.order.refund_records.count() == 2:
-                        from .points_third_refund_preview import available_for_case
-                        points_execute = available_for_case(case, refund_units=latest.refund_units)
-                    else:
-                        from .points_transfer_followup_termination import available_for_case
-                        points_execute = available_for_case(case)
-                else:
-                    from .points_followup_termination import endpoint_available
-                    points_execute = endpoint_available(latest.points_terms.prior_refund_id)
+            serialized = proposals.serialize(latest, actor=request.account, staff=True) if latest else None
+            points_execute = bool(points_pending and (serialized.get('points_execution_available') if serialized
+                                                      else points_termination_available(case.order)))
             from .ordinary_addon_followup_preview import applies as addon_followup
             from .ordinary_addon_followup_termination import endpoint_enabled as addon_endpoint_enabled
             from .ordinary_addon_followup_termination import endpoint_available as addon_endpoint_available
             addon_ready = (addon_endpoint_available(case) if case.status == 'OPEN' else addon_endpoint_enabled(case.order))
             ordinary_addon_waiting = (followup and not points_pending and addon_followup(case.order) and not addon_ready)
             from .points_native_transfer_refund import signed as native_points_signed
-            return Response({'code':0, 'data':{'proposal':proposals.serialize(latest, actor=request.account, staff=True)
-                                              if latest else None,
+            return Response({'code':0, 'data':{'proposal':serialized,
                                               **self._first_points_transfer_funding(case, transferred),
                                               **({'native_points_refund': True} if latest and native_points_signed(latest) else {}),
                                               'execution_enabled':(points_execute if points_pending else (addon_ready
@@ -1263,34 +1242,26 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 if is_points_followup:
                     from .models import OrderOriginalShareTransfer
                     if OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=initial.order).exists():
-                        from .points_transfer_followup_termination import endpoint_enabled, available_for_case, execute_locked
+                        from .points_transfer_followup_termination import endpoint_enabled, open_case, execute_locked
                         from .models import PointsRefundRoundEvidence, OrderPointsRefund
-                        round_context = PointsNegotiationTerms.objects.filter(proposal_id=proposal_id,
-                            proposal__case=initial).values_list('round_context', flat=True).first()
-                        third_done = PointsRefundRoundEvidence.objects.filter(order=initial.order,
-                            posting__proposal_id=proposal_id, posting__proposal__case=initial).exists()
-                        prior_id = PointsNegotiationTerms.objects.filter(proposal_id=proposal_id,
-                            proposal__case=initial).values_list('prior_refund_id', flat=True).first()
-                        third_pending = bool(initial.order.refund_records.count() == 2 and prior_id
-                            and OrderPointsRefund.objects.filter(redemption__order=initial.order,
-                                refund_id__lte=OrderPointsRefund.objects.filter(pk=prior_id)
-                                    .values('refund_id')[:1]).count() == 2)
-                        if round_context is not None:
+                        context, prior_id = (PointsNegotiationTerms.objects.filter(proposal_id=proposal_id,
+                            proposal__case=initial).values_list('round_context', 'prior_refund_id').first() or (None, None))
+                        later = context is not None
+                        if (later or PointsRefundRoundEvidence.objects.filter(order=initial.order,
+                                posting__proposal_id=proposal_id, posting__proposal__case=initial).exists()
+                                or (prior_id and initial.order.refund_records.count() == 2
+                                    and OrderPointsRefund.objects.filter(redemption__order=initial.order,
+                                        refund_id__lte=OrderPointsRefund.objects.filter(pk=prior_id)
+                                            .values('refund_id')[:1]).count() == 2)):
                             from .points_round_refund_termination import execute_locked as execute_round
                             if not endpoint_enabled():
-                                raise serializers.ValidationError('多轮积分退款尚未开放')
+                                raise serializers.ValidationError('多轮积分退款尚未开放' if later else '第三轮积分退款尚未开放')
                             receipt = execute_round(initial.pk, proposal_id, operator=request.account,
-                                                    legacy_operator=request.legacy_user, request_id=request_id)
-                        elif third_done or third_pending:
-                            from .points_third_refund_termination import execute_locked as execute_third
-                            if not endpoint_enabled():
-                                raise serializers.ValidationError('第三轮积分退款尚未开放')
-                            receipt = execute_third(initial.pk, proposal_id, operator=request.account,
-                                                    legacy_operator=request.legacy_user, request_id=request_id)
+                                legacy_operator=request.legacy_user, request_id=request_id, later=later)
                         else:
                             existing = PointsNegotiationPosting.objects.filter(proposal_id=proposal_id,
                                                                                 proposal__case=initial).exists()
-                            if not endpoint_enabled() or (not existing and not available_for_case(initial)):
+                            if not (endpoint_enabled() if existing else open_case(initial)):
                                 raise serializers.ValidationError('转单后的追加积分退款尚未开放')
                             receipt = execute_locked(initial.pk, proposal_id, operator=request.account,
                                                      legacy_operator=request.legacy_user, request_id=request_id)
@@ -1352,15 +1323,11 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     if is_points_followup:
                         if transferred_followup:
                             from .models import PointsRefundRoundEvidence
-                            if (getattr(getattr(receipt.proposal, 'points_terms', None), 'round_context', None)
-                                    is not None):
+                            later = getattr(getattr(receipt.proposal, 'points_terms', None), 'round_context', None) is not None
+                            if later or PointsRefundRoundEvidence.objects.filter(order=order, posting=receipt).exists():
                                 from .points_round_refund_termination import verify_completed_locked
                                 receipt = verify_completed_locked(order, case, receipt, operator=request.account,
-                                    legacy_operator=request.legacy_user, request_id=request_id)
-                            elif PointsRefundRoundEvidence.objects.filter(order=order, posting=receipt).exists():
-                                from .points_third_refund_termination import _verify_completed_locked
-                                receipt = _verify_completed_locked(order, case, receipt, operator=request.account,
-                                    legacy_operator=request.legacy_user, request_id=request_id)
+                                    legacy_operator=request.legacy_user, request_id=request_id, later=later)
                             else:
                                 from .points_transfer_followup_termination import verify_closed_or_settled_locked
                                 receipt = verify_closed_or_settled_locked(receipt)
@@ -1798,7 +1765,10 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         active = list(order.providers.filter(**({} if addon_only else {'released_at__isnull': True})).values_list('provider_id', 'provider_account_id'))
         if not active and order.provider_id and not order.providers.exists():
             active = [(order.provider_id, order.provider_account_id)]
-        if not active or any(not user_id or not account_id for user_id, account_id in active):
+        from .points_transfer_refund_access import permits as transfer_permits
+        historical_only = (completed_transfer_case and requested_segments and transfer_permits(order, phase='refund')
+                           and order.refund_records.count() >= 3)
+        if (not active and not historical_only) or any(not user_id or not account_id for user_id, account_id in active):
             raise serializers.ValidationError('当前陪玩身份待核对，请刷新订单')
         active_accounts = {account_id for _, account_id in active}
         historical_accounts = set(scope) - active_accounts
@@ -1957,14 +1927,22 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             request.query_params.get('case_request_id', case.client_request_id))
         return Response({'code': 0, 'data': original_service_sources(case, case_key)})
 
+    @action(detail=True, methods=['get', 'post'])
+    def compensations(self, request, pk=None):
+        return self._adjustments(request, compensation=True)
+
     @action(detail=True, methods=['get', 'post'], url_path='income-adjustments')
     def income_adjustments(self, request, pk=None):
+        return self._adjustments(request, compensation=False)
+
+    def _adjustments(self, request, *, compensation):
         from wallet.money import COIN_HUNDREDTHS, coin_amount_limit
         from .aftersale_income_adjustment import serialize, submit
 
         case = self.get_object()
         if request.method == 'GET':
-            rows = case.income_adjustments.select_related('adjustment', 'original_income').order_by('-pk')
+            rows = case.income_adjustments.filter(compensation_customer__isnull=not compensation).select_related(
+                'adjustment', 'original_income', 'compensation_credit', 'compensation_lot').order_by('-pk')
             return Response({'code': 0, 'data': [serialize(row) for row in rows]})
         if request.data.get('coin_units_per_coin') != COIN_HUNDREDTHS:
             raise serializers.ValidationError('请使用百分位提交调账金额')
@@ -1978,7 +1956,7 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         case_key = serializers.CharField(max_length=64, allow_blank=True).run_validation(request.data['case_request_id']) \
             if 'case_request_id' in request.data else None
         row = submit(case, actor=request.account, provider_id=account, income_id=income, amount=amount, reference=reference,
-                     reason=reason, key=key, case_key=case_key)
+                     reason=reason, key=key, case_key=case_key, compensation=compensation)
         return Response({'code': 0, 'data': serialize(row)})
 
     @action(detail=True, methods=['post'])
@@ -1986,15 +1964,13 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
     def resolve(self, request, pk=None):
         from .main_order_waiver import WaiverConflict, has_pending_waiver
 
-        if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-            from console.payroll_event_barrier import lock_payment_refund_events
-            lock_payment_refund_events()
+        lock_payroll_if_enabled()
         initial = self.get_object()
         order = Order.objects.select_for_update().get(pk=initial.order_id)
         row = AfterSale.objects.select_for_update().get(pk=initial.pk)
         if row.status != 'OPEN':
             raise serializers.ValidationError('该售后已处理')
-        if order.wallet_split_snapshot is not None:
+        if order.has_wallet_split:
             used = order.refund_records.exclude(approved_recovery=None).values_list('approved_recovery_id', flat=True)
             if row.income_adjustments.filter(status__in=['PENDING', 'APPROVED']).exclude(pk__in=used).exists():
                 raise serializers.ValidationError('原退款追缴仍待审批或核销，不能结案')
@@ -2057,9 +2033,7 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
     def refund(self, request, pk=None):
         from .state_machine import IllegalTransitionError
         from .settlement import SettlementError
-        if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-            from console.payroll_event_barrier import lock_payment_refund_events
-            lock_payment_refund_events()
+        lock_payroll_if_enabled()
         initial = self.get_object()
         order = Order.objects.select_for_update().get(pk=initial.order_id)
         row = AfterSale.objects.select_for_update().get(pk=initial.pk)

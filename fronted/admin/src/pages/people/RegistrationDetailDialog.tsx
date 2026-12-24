@@ -1,6 +1,7 @@
 import { coinUnit, formatRmb } from "@pilot/shared"
 import {
   Details,
+  Feedback,
   ReadOnlyNotice,
   RefreshButton,
   Status,
@@ -16,9 +17,22 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { formatDateTime } from "@/lib/format"
-import { RecordSection as FormSection } from "../OrderRecordVisual"
+import type { PendingReview } from "@/lib/reviews"
+import {
+  RecordNotice,
+  RecordSection as FormSection,
+} from "../OrderRecordVisual"
+import { RecruitmentAssessment } from "./RecruitmentAssessment"
 import { RegistrationReviewAside } from "./RegistrationReviewAside"
-import { depositCoins } from "./people-helpers"
+import {
+  depositCoins,
+  registrationHasRecruitment,
+  registrationPositionText,
+  registrationRecruitment,
+  type RecruitmentAssessmentContext,
+} from "./people-helpers"
+
+const noopAssessmentChange = (_id: number | null) => {}
 
 export function RegistrationDetailDialog({
   id,
@@ -27,6 +41,16 @@ export function RegistrationDetailDialog({
   error,
   reload,
   canAudit,
+  canAdmitRecruitment = false,
+  canViewRecruitment = true,
+  assessmentContext = null,
+  assessmentResultId = null,
+  onAssessmentChange = noopAssessmentChange,
+  reentryLoading = false,
+  reentryError = "",
+  reentryReload,
+  pendingAdmission,
+  onRecheck,
   review,
   setReview,
   onClose,
@@ -39,12 +63,47 @@ export function RegistrationDetailDialog({
   error: string
   reload: () => void | Promise<unknown>
   canAudit: boolean
+  canAdmitRecruitment?: boolean
+  canViewRecruitment?: boolean
+  assessmentContext?: RecruitmentAssessmentContext | null
+  assessmentResultId?: number | null
+  onAssessmentChange?: (id: number | null) => void
+  reentryLoading?: boolean
+  reentryError?: string
+  reentryReload?: () => void | Promise<unknown>
+  pendingAdmission?: PendingReview
+  onRecheck?: () => Promise<void>
   review: Row
   setReview: (update: Row | ((old: Row) => Row)) => void
   onClose: () => void
   onApprove: () => void
   onReject: () => void
 }) {
+  const hasRecruitment = registrationHasRecruitment(data)
+  const recruitment = registrationRecruitment(data)
+  const heroFields: Array<[string, string]> = data
+    ? [
+        [
+          "押金方式",
+          data.deposit_mode === "CASH" ? "现金押金" : "单抵押金",
+        ],
+        [
+          "当前应缴",
+          data.deposit_mode === "CASH"
+            ? `${formatRmb(data.deposit_required)} 元`
+            : `${depositCoins(data.deposit_required)} ${coinUnit()}`,
+        ],
+        ["提交时间", formatDateTime(data.submitted_at)],
+        ...(hasRecruitment
+          ? [
+              [
+                "招聘岗位",
+                registrationPositionText(data) || "岗位信息待核对",
+              ] as [string, string],
+            ]
+          : []),
+      ]
+    : []
   return (
     <Dialog
       open={!!id}
@@ -87,19 +146,7 @@ export function RegistrationDetailDialog({
                 </div>
               </div>
               <dl>
-                {[
-                  [
-                    "押金方式",
-                    data.deposit_mode === "CASH" ? "现金押金" : "单抵押金",
-                  ],
-                  [
-                    "当前应缴",
-                    data.deposit_mode === "CASH"
-                      ? `${formatRmb(data.deposit_required)} 元`
-                      : `${depositCoins(data.deposit_required)} ${coinUnit()}`,
-                  ],
-                  ["提交时间", formatDateTime(data.submitted_at)],
-                ].map(([label, value]) => (
+                {heroFields.map(([label, value]) => (
                   <div key={label}>
                     <dt>{label}</dt>
                     <dd>{value}</dd>
@@ -138,6 +185,105 @@ export function RegistrationDetailDialog({
                   />
                 </DataRegion>
               </FormSection>
+              {data && hasRecruitment && (
+                <FormSection
+                  title="招聘考核"
+                  note={
+                    assessmentContext
+                      ? `岗位 ${assessmentContext.positionCode} · 规则 v${assessmentContext.version}`
+                      : "按本期申请核对培训与考核实绩"
+                  }
+                >
+                  <DataRegion
+                    label="招聘考核"
+                    loading={loading}
+                    hasSnapshot={!!data}
+                  >
+                    {!canViewRecruitment ? (
+                      <RecordNotice title="缺少招聘查看权限">
+                        当前角色没有 recruitment:view
+                        权限，无法核对招聘考核与本期重入进度。
+                      </RecordNotice>
+                    ) : !recruitment ? (
+                      <Feedback message="招聘岗位信息待核对，暂不能登记考核或录取。" />
+                    ) : data.status === "APPROVED" && reentryLoading ? (
+                      <p
+                        role="status"
+                        className="flex items-center gap-2 text-sm text-muted-foreground"
+                      >
+                        <Status readState="loading" />
+                        正在核对本期重入申请…
+                      </p>
+                    ) : data.status === "APPROVED" && reentryError ? (
+                      <Feedback
+                        message={`本期重入进度：${reentryError}`}
+                        retry={
+                          reentryReload
+                            ? () => {
+                                void reentryReload()
+                              }
+                            : undefined
+                        }
+                      />
+                    ) : assessmentContext ? (
+                      <div className="space-y-3">
+                        {assessmentContext.mode === "reentry" && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                            <span>
+                              本期重入申请 #
+                              {assessmentContext.reentryApplicationId} ·
+                              资料版本 v{assessmentContext.revision}
+                            </span>
+                            <Status
+                              value={assessmentContext.status}
+                              label={
+                                assessmentContext.status === "PENDING"
+                                  ? "待录取"
+                                  : assessmentContext.status === "APPROVED"
+                                    ? "本期已录取"
+                                    : undefined
+                              }
+                            />
+                          </div>
+                        )}
+                        {assessmentContext.mode === "history" &&
+                          data.status === "APPROVED" && (
+                            <p className="text-xs text-muted-foreground">
+                              本期没有重入申请，以下保留原招聘申请的历史考核记录。
+                            </p>
+                          )}
+                        <RecruitmentAssessment
+                          key={assessmentContext.key}
+                          applicationId={assessmentContext.applicationId}
+                          revision={assessmentContext.revision}
+                          positionCode={assessmentContext.positionCode}
+                          version={assessmentContext.version}
+                          {...(assessmentContext.reentryApplicationId !==
+                          undefined
+                            ? {
+                                reentryApplicationId:
+                                  assessmentContext.reentryApplicationId,
+                              }
+                            : {})}
+                          onAssessmentChange={onAssessmentChange}
+                          readOnly={assessmentContext.readOnly}
+                        />
+                      </div>
+                    ) : (
+                      <Feedback
+                        message="招聘考核信息待核对，请刷新后重试。"
+                        retry={
+                          reload
+                            ? () => {
+                                void reload()
+                              }
+                            : undefined
+                        }
+                      />
+                    )}
+                  </DataRegion>
+                </FormSection>
+              )}
               <FormSection
                 title="核对材料"
                 note="证件与凭证为私密附件，须逐项读取核对"
@@ -235,6 +381,14 @@ export function RegistrationDetailDialog({
               loading={loading}
               error={error}
               canAudit={canAudit}
+              canAdmitRecruitment={canAdmitRecruitment}
+              canViewRecruitment={canViewRecruitment}
+              assessmentContext={assessmentContext}
+              assessmentResultId={assessmentResultId}
+              reentryLoading={reentryLoading}
+              reentryError={reentryError}
+              pendingAdmission={pendingAdmission}
+              onRecheck={onRecheck}
               review={review}
               setReview={setReview}
               onApprove={onApprove}

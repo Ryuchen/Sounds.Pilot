@@ -26,7 +26,7 @@ def _sample_service_opening(order):
 def register_low_rating(evaluation, order):
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError('低星售后须在订单事务内处理')
-    if min(evaluation.score, evaluation.skill_score, evaluation.attitude_score, evaluation.communication_score) > 2:
+    if not evaluation.is_low_rating:
         return
     deadline = aftersale_deadline(order)
     case = order.aftersales.select_for_update().first()

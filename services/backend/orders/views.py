@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
-from club_accounts.models import ClubAccount, LegacyAccountMap
+from club_accounts.models import ClubAccount
 from club_accounts.permissions import IsClubAccountAuthenticated, resolve_club_account
 from console.permissions import HasConsolePerm, get_account_permissions
 from users.models import EscortProfile
@@ -68,7 +68,6 @@ from .services import (
     sync_single_provider_share,
 )
 from .settlement import SettlementError, assert_order_conserved, compute_split
-from .payment_calculation import historical_referral
 from .wallet_split import capture_wallet_split
 from .amount_contract import order_amount_units
 from .serializers import (
@@ -122,7 +121,7 @@ from .evaluation_replies import reply_notice_preview
 from .evaluation_replies import valid_reply_version
 from .evaluation_replies import write_reply_if_current
 from .evaluation_targets import evaluation_targets
-from .financial_lock import lock_order_money
+from .financial_lock import lock_order_money, lock_payroll_if_enabled
 from .fixed_wallet_commission import entitlement as fixed_entitlement
 from .fixed_wallet_commission import lock_rule
 from .game_commission import lock_and_verify_payment_snapshot
@@ -140,53 +139,46 @@ from .gifts import gift_context
 from .gifts import naming_title
 from .gifts import positive_id
 from .gifts import recipient_data
-from .grab_clock_contract import production_enabled
+from .staff_dispatch_readiness import DIRECT_ASSIGNMENT_BLOCK
+from .grab_clock_contract import grab_window_available
+from .service_checkout import ServiceWalletPayment, prepare_paid_service, record_coupon_subsidy, zero_payment_pool_ready
 from .grab_customer_review import replay_cancellation
 from .grab_customer_review import request_cancellation
 from .grab_opening_intent import capture_isolated_payment
 from .grab_original_facts import original_amount_facts
-from .grab_pool_snapshot import initialize_entry
 from .grab_pool_visibility import order_visibility_time
 from .grab_single_flow import applies
 from .grab_single_flow import cancel
-from .grab_single_flow import enabled as single_grab_enabled
-from .grab_single_flow import enabled as single_window_enabled
 from .grab_single_flow import submit
 from .grab_team_flow import applies as team_applies
 from .grab_team_flow import cancel as team_cancel
-from .grab_team_flow import enabled as team_grab_enabled
-from .grab_team_flow import enabled as team_window_enabled
 from .main_order_waiver import verified_waiver_order_ids
 from .models import OrderGrabPoolOpeningIntent
 from .models import OrderGrabPoolSnapshot
 from .models import OrderGrabReviewCancellation
 from .models import OrderOriginalShareTransfer
-from .models import OrderPlatformSubsidy
+from .order_source import order_source_expression
 from .original_attribution import completion_evidence
-from .original_attribution import payment_created
 from .ownership import owns_order_party
 from .paid_service_scope import acceptance_error
 from .paid_service_scope import capture as capture_paid_scope
 from .paid_service_scope import enabled as paid_scope_enabled
-from .paid_service_scope import record as record_paid_scope
 from .paid_service_scope import verify as verify_paid_scope
-from .participation_entry import pending_transfer_segments
 from .platform_service_fee_cancellation import record_full_cancellation
 from .points_business_access import checkout
 from .points_business_access import checkout_shape_allowed
 from .points_business_access import permits
 from .points_business_access import permits as points_permits
 from .points_business_access import service_order
-from .points_checkout_test import assignment_enabled as points_assignment_enabled
-from .points_checkout_test import quote_for_checkout
-from .points_checkout_test import require_isolated_checkout
-from .points_checkout_test import verify_checkout_quote
+from .points_checkout import assignment_enabled as points_assignment_enabled
+from .points_checkout import quote_for_checkout
+from .points_checkout import require_isolated_checkout
+from .points_checkout import verify_checkout_quote
 from .points_funding_plan import PointsFundingPlanError
 from .points_redemption_preview import preview_service_points
-from .points_report_test import verified_report_snapshot
+from .points_report import verified_report_snapshot
 from .points_service_payment import native_provider_entitlement
 from .points_service_payment import needs_integrated_processing
-from .points_service_payment import record_locked
 from .points_service_payment import record_native_split
 from .points_service_payment import uses_native_payment
 from .points_service_timeout import refund_customer_cancel_locked
@@ -206,14 +198,11 @@ from .purchase_benefits import record_paid_benefits
 from .purchase_benefits import vip_safe_box_subsidy_basis
 from .referral_cycle import capture
 from .referral_cycle import lock
-from .referral_cycle import record
 from .referral_cycle import validate
 from .refunds import RefundError
 from .refunds import apply_admin_refund
-from .refunds import negotiated_aftersale_blocks_completion
 from .rooms import message_role
 from .segment_financial_capture import enforcement_enabled
-from .segment_financial_capture import register_subsidy
 from .segment_financial_capture import subsidy_capture_enabled
 from .segment_reports import enter_points_report_scope
 from .segment_settlement_plan import build_segment_settlement_plan
@@ -223,22 +212,19 @@ from .settlement import build_provider_shares
 from .staff_grab_funding import VERSION_KEY
 from .staff_grab_funding import marked
 from .subsidy_wallet import record_native_subsidy_entitlement
-from .team_fulfillment import submit_team_evidence
+from .team_fulfillment import provider_completion_error, submit_team_evidence
 from .team_rules import required_team_size
 from .timeout import current_timeout_config
 from .work_stints import personal_completion
 from club_accounts.provider_lifecycle import ProviderLifecycleError
 from club_accounts.provider_lifecycle import lock_active_provider_operations
 from club_accounts.provider_lifecycle import lock_provider_operation
-from console.payroll_event_barrier import lock_payment_refund_events
 from coupons.benefits import applies_to
 from coupons.pricing_terms import persist_checkout_coupon
 from dataclasses import asdict
 from dataclasses import replace
 from django.db import DatabaseError
-from engagement.funding_wallet import allocate_locked_order_funding
-from engagement.funding_wallet import funding_quote
-from engagement.funding_wallet import snapshot_service_funding_terms
+from engagement.funding_wallet import funding_quote, settlement_cash
 from engagement.models import ClubOperationConfig
 from engagement.models import ProviderFeedGift
 from engagement.provider_feed_favorites import _lock_visible_publication
@@ -252,7 +238,7 @@ from engagement.services import config as operation_config
 from engagement.services import confirm_gift_vip_consumption
 from engagement.services import grant_gift_naming
 from engagement.services import wallet_funding_parts
-from identifiers.services import entity_ids_for_code
+from identifiers.services import batch_entity_numbers, entity_ids_for_code
 from orders.purchase_benefits import usable_coupons
 from site_messages.aftersale_open_notice import enabled as low_rating_notice_enabled
 from site_messages.evaluation_notice import record as record_evaluation_notice
@@ -262,7 +248,6 @@ from site_messages.evaluation_reply_notice import record as record_reply_notice
 from site_messages.evaluation_reply_notice import schedule_immediate as schedule_reply_notice
 from site_messages.gift_receipt_notice import enabled as gift_notice_enabled
 from site_messages.gift_receipt_notice import record as record_gift_notice
-from site_messages.low_rating_notice import record as record_low_rating_notice
 from site_messages.order_assignment_notice import enabled as assignment_notice_enabled
 from site_messages.order_assignment_notice import record_all
 from site_messages.order_assignment_notice import schedule_immediate
@@ -326,19 +311,6 @@ ORDER_STATUS_FILTER_MAP = {
     "completed": Order.Status.COMPLETED,
     "cancelled": Order.Status.CANCELLED,
 }
-
-
-def _account_for_legacy_user(user):
-    if user is None:
-        return None
-    mapping = (
-        LegacyAccountMap.objects.select_related("account")
-        .filter(
-            legacy_user_id=user.id,
-        )
-        .first()
-    )
-    return mapping.account if mapping else None
 
 
 class ServiceListView(APIView):
@@ -781,6 +753,7 @@ class OrderListView(APIView):
             to_attr="application_list",
         )
         is_pool = context.get("_provider_pool_view", False)
+        orders = orders.annotate(order_source=order_source_expression())
         orders = (
             orders.select_related(
                 "customer",
@@ -862,6 +835,13 @@ class OrderDetailView(APIView):
 
     permission_classes = [IsClubAccountAuthenticated]
 
+    @staticmethod
+    def _detail(orders, order_id):
+        return (orders.annotate(order_source=order_source_expression()).select_related(
+            "customer", "customer__boss_type", "provider", "service", "source_order",
+            "service__service_category", "support_contact",
+        ).prefetch_related("evaluations").filter(pk=order_id).first())
+
     def get(self, request, order_id):
         account = request.account
         orders = Order.objects.all()
@@ -881,20 +861,7 @@ class OrderDetailView(APIView):
             orders = orders.none()
         elif "order:view" not in get_account_permissions(account):
             return error_from_status(403, "无订单查看权限")
-        order = (
-            orders.select_related(
-                "customer",
-                "customer__boss_type",
-                "provider",
-                "service",
-                "source_order",
-                "service__service_category",
-                "support_contact",
-            )
-            .prefetch_related("evaluations")
-            .filter(pk=order_id)
-            .first()
-        )
+        order = self._detail(orders, order_id)
         context = {"request": request, "validate_application_readiness": True, "verify_segment_report_detail": True}
         if account.account_type == ClubAccount.AccountType.STAFF:
             context["_staff_order_view"] = True
@@ -902,21 +869,8 @@ class OrderDetailView(APIView):
             # Deep links must show exactly the same public facts as the pool;
             # never turn knowledge of an ID into access to an invisible order.
             pool, read_state = visible_provider_pool(account, order_id=order_id)
-            order = (
-                pool.annotate(_pool_snapshot_exists=Q(grab_pool_snapshot__isnull=False))
-                .select_related(
-                    "customer",
-                    "customer__boss_type",
-                    "provider",
-                    "service",
-                    "source_order",
-                    "service__service_category",
-                    "support_contact",
-                )
-                .prefetch_related("evaluations")
-                .filter(pk=order_id)
-                .first()
-            )
+            pool = pool.annotate(_pool_snapshot_exists=Q(grab_pool_snapshot__isnull=False))
+            order = self._detail(pool, order_id)
             if order is not None and read_state is not None:
                 context.update(
                     _provider_pool_view=True,
@@ -1074,12 +1028,10 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                 raise StoreCardOrderConflict("本店订单通知或分账尚未接通店存卡付款")
         # Do not take payment for an order that must enter an automatic pool
         # when that pool cannot safely register and order requests.
-        if not data["provider_accounts"] and (
-            data["dispatch_mode"] == "AUTO_GRAB" or data["dispatch_route"] == Order.DispatchRoute.STAFF
-        ):
-            usable = team_window_enabled() if data["required_provider_count"] == 2 else single_window_enabled()
-            if not usable:
-                return error_response(503, "GRAB_WINDOW_UNAVAILABLE", "抢单暂不可用，请稍后下单或联系客服")
+        boss_select = data["dispatch_mode"] == "BOSS_SELECT" and data["dispatch_route"] == Order.DispatchRoute.PUBLIC
+        pool_requested = not data["provider_accounts"] and data["dispatch_mode"] == "AUTO_GRAB"
+        if pool_requested and not grab_window_available(data["required_provider_count"]):
+            return error_response(503, "GRAB_WINDOW_UNAVAILABLE", "抢单暂不可用，请稍后下单或联系客服")
 
         service = serializer.validated_data["service"]
         game_rounds = serializer.validated_data["game_rounds"]
@@ -1121,36 +1073,8 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                 )
             except rest_serializers.ValidationError as exc:
                 return error_from_status(400, _format_serializer_errors(exc.detail))
-            pool_requested = (
-                serializer.validated_data["dispatch_mode"] == "AUTO_GRAB"
-                or serializer.validated_data["dispatch_route"] == Order.DispatchRoute.STAFF
-            )
-            team_grab = (
-                pool_requested
-                and serializer.validated_data["required_provider_count"] == 2
-                and team_grab_enabled()
-                and points_assignment_enabled()
-            )
-            single_grab = (
-                pool_requested
-                and serializer.validated_data["required_provider_count"] == 1
-                and single_grab_enabled()
-                and points_assignment_enabled()
-            )
-            specified_points_assignment = (
-                provider is not None
-                and serializer.validated_data["dispatch_mode"] == "BOSS_SELECT"
-                and serializer.validated_data["dispatch_route"] == Order.DispatchRoute.PUBLIC
-                and points_assignment_enabled()
-            )
-            if (provider is not None and not specified_points_assignment) or (
-                provider is None
-                and not (team_grab or single_grab)
-                and (
-                    serializer.validated_data["dispatch_route"] != Order.DispatchRoute.PUBLIC
-                    or serializer.validated_data["dispatch_mode"] != "BOSS_SELECT"
-                )
-            ):
+            if not (boss_select and (provider is None or points_assignment_enabled())
+                    or pool_requested and points_assignment_enabled()):
                 raise rest_serializers.ValidationError("积分订单派单与收益尚未接通")
             amount = points_quote["calculation"]["payable_units"]
             if gift_balance_amount + compensation_balance_amount > amount:
@@ -1189,26 +1113,17 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                 amount == 0
                 and safe_box_subsidy_basis
                 and not providers
-                and serializer.validated_data["required_provider_count"] == 1
-                and (
-                    serializer.validated_data["dispatch_mode"] == "AUTO_GRAB"
-                    or serializer.validated_data["dispatch_route"] == Order.DispatchRoute.STAFF
-                )
+                and data["required_provider_count"] == 1
+                and pool_requested
             )
             if zero_pending:
-                zero_pending = bool(
-                    production_enabled()
-                    and single_window_enabled()
-                    and subsidy_capture_enabled()
-                    and paid_scope_enabled()
-                    and getattr(settings, "ORIGINAL_ATTRIBUTION_ENABLED", False)
-                )
+                zero_pending = zero_payment_pool_ready()
             if providers or (amount <= 0 and not zero_pending) or points_unavailable or mixed_unavailable:
                 raise rest_serializers.ValidationError("当前订单的派单或付款条件不满足，请重新选择或联系门店")
             split = SimpleNamespace(
                 commission_rate=None,
                 provider_income=None,
-                inviter_commission=historical_referral(amount, inviter_commission_rate),
+                inviter_commission=0,
                 shop_income=None,
             )
         else:
@@ -1240,12 +1155,11 @@ class CreateOrderView(TransactionResponseMixin, APIView):
             safe_box_subsidy_basis and provider_account and data.get("coin_units_per_coin") == COIN_HUNDREDTHS
         )
         ensure_provider_dispatch_locks(account.pk for account in provider_accounts)
-        with transaction.atomic():
+        with transaction.atomic(), batch_entity_numbers(transaction.get_connection()):
             if not book_admitted:
                 admit_wallet_write()
             referral_lifecycle = getattr(request, "_ordinary_referral_lifecycle", None)
-            if getattr(settings, "PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED", False):
-                lock_payment_refund_events()
+            lock_payroll_if_enabled()
             if provider_accounts and getattr(settings, "PROVIDER_LIFECYCLE_INTEGRATION_ENABLED", False):
                 try:
                     eligible = lock_active_provider_operations(provider_accounts)
@@ -1433,6 +1347,19 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                 amount=amount, funding_selection_enabled=getattr(settings, "BOSS_FUNDING_SELECTION_ENABLED", False)
             )
             units = wallet.coin_units_per_coin if wallet is not None else LEGACY_COIN_UNITS
+            commission_snapshot = data["commission_snapshot"]
+            if (units == LEGACY_COIN_UNITS and (points_quote or funding_allocated)
+                    and commission_snapshot["commission_type"] == "FIXED"
+                    and 0 < data["amount"] < original_amount):
+                # 付款分配可按实付封顶，整单固定抽成须保留原价下的完整规则。
+                try:
+                    rule = resolve(locked_service, original_amount, promotion=promotion)
+                except PricingError as exc:
+                    return error_from_status(409, str(exc))
+                if (rule["commission_type"] != "FIXED" or rule["commission_source"] != commission_snapshot["commission_source"]
+                        or min(rule["commission_fixed"], data["amount"]) != commission_snapshot["commission_fixed"]):
+                    return error_from_status(409, "陪玩原价抽成已变化，请重新确认")
+                commission_snapshot = snapshot(rule)
             expected_amount = data.get("expected_amount")
             expected_quote = data.get("expected_quote")
             submitted_units = data.get("coin_units_per_coin")
@@ -1511,9 +1438,7 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                         funding_allocated and not mixed_unavailable
                     ):
                         raise SettlementError("本单的赠送和赔付资金来源待核对")
-                    principal = convert_coin_units(
-                        amount - gift_balance_amount - compensation_balance_amount, LEGACY_COIN_UNITS, units
-                    )
+                    principal = settlement_cash(wallet, amount, gift_balance_amount, compensation_balance_amount)
                     if principal < entitlement:
                         missing = entitlement - principal
                         if not funding_allocated or not supported_at_checkout(missing):
@@ -1536,9 +1461,7 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                 if checkout_entitlement is not None:
                     if expected_amount is None or submitted_units != units:
                         return error_response(409, "WALLET_UNIT_CHANGED", "请按当前钱包记账单位确认订单金额")
-                    principal = convert_coin_units(
-                        amount - gift_balance_amount - compensation_balance_amount, LEGACY_COIN_UNITS, units
-                    )
+                    principal = settlement_cash(wallet, amount, gift_balance_amount, compensation_balance_amount)
                     if principal < checkout_entitlement:
                         return error_response(409, "WALLET_PAYMENT_UNAVAILABLE", "本单本金不足以覆盖陪玩收益")
             native_points_provider = None
@@ -1681,16 +1604,14 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                 pending_timeout_minutes=timeout_minutes,
                 # Keep the team-fulfilment contract used after selecting a
                 # two-person application: each member supplies their evidence.
-                requires_boss_selection=(provider is None or len(providers) == 2)
-                and serializer.validated_data["dispatch_mode"] == "BOSS_SELECT"
-                and serializer.validated_data["dispatch_route"] == Order.DispatchRoute.PUBLIC,
+                requires_boss_selection=boss_select and (provider is None or len(providers) == 2),
                 auto_cancel_at=(None if provider is not None else pending_timeout_deadline(minutes=timeout_minutes)),
                 original_amount=original_amount,
                 boss_discount=boss_discount,
                 promo_discount=promo_discount,
                 coupon_discount=coupon_discount,
                 promotion=promotion,
-                **serializer.validated_data["commission_snapshot"],
+                **commission_snapshot,
                 commission_allocation_pending=commission_pending,
                 commission_rate=split.commission_rate,
                 provider_income=split.provider_income,
@@ -1699,74 +1620,33 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                 inviter_commission=split.inviter_commission,
                 shop_income=split.shop_income,
             )
-            if referral_lifecycle is not None:
-                record(order, referral_lifecycle)
-            try:
-                grab_pool = initialize_entry(order)
-            except ValueError as exc:
-                raise rest_serializers.ValidationError(str(exc)) from exc
-            record_paid_scope(order, paid_scope)
-            # A points order cannot capture its deal basis until its payment
-            # and points evidence have been written in this transaction.
-            if not points_quote:
-                payment_created(order)
+            grab_pool = prepare_paid_service(
+                order, paid_scope, referral=referral_lifecycle, using_points=bool(points_quote), enter_pool=True
+            )
             if getattr(settings, "VIP_SAFE_BOX_SUBSIDY_ENABLED", False):
                 basis = vip_safe_box_subsidy_basis(
                     request.account, service, game_rounds, locked_coupon, serializer.validated_data["pricing"]
                 )
-                if basis:
-                    subsidy = OrderPlatformSubsidy.objects.create(
-                        order=order, coupon_id_snapshot=locked_coupon.pk, basis=basis
-                    )
-                    register_subsidy(order, subsidy)
+                record_coupon_subsidy(order, locked_coupon, basis)
             card_payment = payment = None
             if card_funding is not None:
                 card_payment = debit_locked_order_card(order, *card_funding, request.data.get("client_request_id"))
             else:
-                balance_before = wallet.balance
-                if funding_allocated:
-                    check_adjustment_principal = (
-                        precise_provider is not None
-                        and not points_quote
-                        and len(provider_accounts) == 1
-                        and amount == original_amount
-                    )
-                    allocate_locked_order_funding(
-                        order,
-                        wallet,
-                        gift=gift_balance_amount,
-                        compensation=compensation_balance_amount,
-                        points_checkout=bool(points_quote),
-                        precise_provider=precise_provider,
-                        precise_points_provider=native_points_provider,
-                        store_funding_required=store_funding_required,
-                        check_adjustment_principal=check_adjustment_principal,
-                    )
-                else:
-                    allocate_order_points(order, wallet, balance_before, units=units)
-                wallet.balance -= wallet_amount
-                wallet.save(update_fields=["balance"])
-                payment = Transaction.objects.create(
-                    wallet=wallet,
-                    order=order,
-                    amount=-wallet_amount,
-                    coin_units_per_coin=units,
-                    tx_type=Transaction.TxType.PAY,
-                    balance_before=balance_before,
-                    balance_after=wallet.balance,
-                    remark=f"订单支付：{order.order_no}",
+                charge = ServiceWalletPayment(
+                    order=order, wallet=wallet, amount=wallet_amount, balance_before=wallet.balance,
+                    funding_allocated=funding_allocated, precise_provider=precise_provider,
+                    points_token=points_receipt_token if points_quote else None,
+                    store_funding_required=store_funding_required,
                 )
-                if funding_allocated:
-                    snapshot_service_funding_terms(
-                        order,
-                        paid_at=payment.created_at,
-                        precise_payment=payment if precise_provider is not None else None,
-                        store_funding_required=store_funding_required,
-                    )
-                if points_quote:
-                    record_locked(order_id=order.pk, payment_id=payment.pk, token=points_receipt_token)
-                    order.refresh_from_db()
-                    payment_created(order)
+                charge.debit(
+                    gift=gift_balance_amount, compensation=compensation_balance_amount,
+                    precise_points_provider=native_points_provider,
+                    check_adjustment_principal=(
+                        precise_provider is not None and not points_quote
+                        and len(provider_accounts) == 1 and amount == original_amount
+                    ),
+                )
+                payment = charge.record(f"订单支付：{order.order_no}")
                 if amount == 0:
                     # Opening verifies the consumed benefits and zero-payment
                     # ledger in the same transaction.
@@ -1782,8 +1662,8 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                     tx_type=Transaction.TxType.PAY,
                     amount=-wallet_amount,
                     coin_units_per_coin=units,
-                    balance_before=balance_before,
-                    balance_after=wallet.balance,
+                    balance_before=payment.balance_before,
+                    balance_after=payment.balance_after,
                     trace_id=trace_id,
                 )
 
@@ -1819,24 +1699,10 @@ class CreateOrderView(TransactionResponseMixin, APIView):
                         for index, (selected, selected_account, share) in enumerate(
                             zip(providers, provider_accounts, selected_shares)
                         ):
-                            OrderProvider.objects.create(
-                                order=o,
-                                provider=selected,
-                                provider_account=selected_account,
-                                provider_business_cycle=selected_account.business_cycle,
-                                provider_name_snapshot=selected.escort_profile.display_name
-                                or selected.nickname
-                                or selected.username,
-                                settlement_base=share.settlement_base,
-                                commission_type=share.commission_type,
-                                commission_rate=share.commission_rate,
-                                game_commission_snapshot=(
-                                    personal_game_snapshots[index]
-                                    if personal_game_snapshots is not None
-                                    else o.game_commission_snapshot
-                                ),
-                                commission_fixed=share.commission_fixed,
-                                provider_income=share.provider_income,
+                            OrderProvider.create_from_share(
+                                o, selected, selected_account, share,
+                                name=selected.escort_profile.display_name or selected.nickname or selected.username,
+                                snapshots=personal_game_snapshots, index=index,
                             )
                     if recovery_grab_enabled():
                         try:
@@ -2053,6 +1919,7 @@ class ResolveOrderRequestView(TransactionResponseMixin, APIView):
 
     permission_classes = [IsClubAccountAuthenticated]
     throttle_scope = "order_write"
+    store_card = False
 
     def post(self, request):
 
@@ -2098,6 +1965,13 @@ class ResolveOrderRequestView(TransactionResponseMixin, APIView):
             return error_response(409, "FUND_RESULT_UNAVAILABLE", "无法确认历史交易结果，请联系客服核对")
         if receipt.scope == "order.create.sealed":
             return Response({"code": 0, "data": {"status": "SEALED"}})
+        if self.store_card:
+            try:
+                verify_card_order_replay(
+                    request.account, request_id, payload.get("card_id"), receipt.response
+                )
+            except ValueError:
+                return error_response(409, "FUND_RESULT_UNAVAILABLE", "原订单和店存卡扣款待核对，请保留原交易编号")
         return Response({"code": 0, "data": {"status": "COMMITTED", "fundResult": receipt.response}})
 
 
@@ -2221,9 +2095,7 @@ class OrderQuoteView(TransactionResponseMixin, APIView):
             ):
                 if checkout_shape_allowed(data):
                     if data.get("commission_allocation_pending"):
-                        grab_ready = (
-                            team_grab_enabled() if data["required_provider_count"] == 2 else single_grab_enabled()
-                        )
+                        grab_ready = grab_window_available(data["required_provider_count"])
                         if not grab_ready:
                             raise rest_serializers.ValidationError("抢单暂不可用，请稍后重新报价")
                     try:
@@ -2299,9 +2171,7 @@ class OrderQuoteView(TransactionResponseMixin, APIView):
                         and 0 < amount < data["original_amount"]
                         and precise_provider is not None
                     ):
-                        missing = precise_provider - convert_coin_units(
-                            amount - gift - compensation, LEGACY_COIN_UNITS, units
-                        )
+                        missing = precise_provider - settlement_cash(wallet, amount, gift, compensation)
                         if supported_at_checkout(missing):
                             store_funding_required = missing
                 check_adjustment_principal = (
@@ -2542,8 +2412,7 @@ class TipOrderView(APIView):
                     return error_from_status(503, "陪玩账号状态暂不可核验，请联系客服")
                 if not active:
                     return error_from_status(409, "收礼陪玩状态已变化，请重新选择")
-            if getattr(settings, "PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED", False):
-                lock_payment_refund_events()
+            lock_payroll_if_enabled()
             if feed_publication is not None:
                 lock_order_money()
             try:
@@ -3032,6 +2901,52 @@ class GrabOrderView(APIView):
         )
 
 
+def _check_single_fulfillment(order, request, *, completing):
+    # 预读路由后可能已切换为逐席提交，锁内须重新核验。
+    if order.requires_team_evidence:
+        kind = "结单" if completing else "入队"
+        raise IllegalTransitionError(f"双陪凭证流程已更新，请刷新后分别提交{kind}截图")
+    action = "完成订单" if completing else "开始服务"
+    if not owns_order_party(order, request, "provider"):
+        raise IllegalTransitionError(f"仅订单关联的大神可{action}")
+    if not report_order_cycle_matches(order, request.account):
+        raise IllegalTransitionError("订单陪玩所属周期待核对，请联系客服")
+    if completing and (block := provider_completion_error(order, request.account.pk)):
+        raise IllegalTransitionError(block)
+    if request.legacy_user is None:
+        raise IllegalTransitionError("陪玩账号缺少关联档案，请联系客服核对")
+    if order.payment_status != Order.PaymentStatus.PAID:
+        raise IllegalTransitionError(f"订单未支付，不能{action}")
+
+
+def _service_report(order, request):
+    snapshot = None
+    if needs_integrated_processing(order):
+        try:
+            snapshot = verified_report_snapshot(order, request.account.pk, request.legacy_user.pk)
+        except PointsFundingPlanError as exc:
+            raise IllegalTransitionError("积分订单报单或收益快照待核对") from exc
+    report, _ = ProviderReport.objects.get_or_create(
+        provider=request.legacy_user,
+        order=order,
+        defaults={
+            "provider_account": request.account,
+            "game_name": order.service_name_snapshot or (order.service.name if order.service_id else ""),
+            "description": order.remark,
+            "amount": snapshot.incoming_basis if snapshot else order.amount,
+            **({"commission_rate": snapshot.commission_rate} if snapshot else {}),
+            "status": ProviderReport.Status.DRAFT,
+        },
+    )
+    if snapshot and (
+        report.provider_account_id != request.account.pk
+        or report.amount != snapshot.incoming_basis
+        or report.commission_rate != snapshot.commission_rate
+    ):
+        raise IllegalTransitionError("积分订单报单归属或金额待核对")
+    return report
+
+
 class StartOrderServiceView(APIView):
     permission_classes = [IsClubAccountAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -3059,45 +2974,11 @@ class StartOrderServiceView(APIView):
         ensure_provider_dispatch_locks([request.account.pk])
 
         def pre_check(order):
-            # The team workflow may be enabled after the initial routing read
-            # but before transition() obtains this order's row lock.
-            if order.escort_mode == Order.EscortMode.DOUBLE and order.requires_boss_selection:
-                raise IllegalTransitionError("双陪凭证流程已更新，请刷新后分别提交入队截图")
-            if not owns_order_party(order, request, "provider"):
-                raise IllegalTransitionError("仅订单关联的大神可开始服务")
-            if not report_order_cycle_matches(order, request.account):
-                raise IllegalTransitionError("订单陪玩所属周期待核对，请联系客服")
-            if request.legacy_user is None:
-                raise IllegalTransitionError("陪玩账号缺少关联档案，请联系客服核对")
-            if order.payment_status != Order.PaymentStatus.PAID:
-                raise IllegalTransitionError("订单未支付，不能开始服务")
+            _check_single_fulfillment(order, request, completing=False)
 
         def side_effect(order):
             # 开始服务落库入队截图：为该订单+陪玩建立/更新报单草稿。
-            snapshot = None
-            if needs_integrated_processing(order):
-                try:
-                    snapshot = verified_report_snapshot(order, request.account.pk, request.legacy_user.pk)
-                except PointsFundingPlanError as exc:
-                    raise IllegalTransitionError("积分订单报单或收益快照待核对") from exc
-            report, _ = ProviderReport.objects.get_or_create(
-                provider=request.legacy_user,
-                order=order,
-                defaults={
-                    "provider_account": request.account,
-                    "game_name": order.service_name_snapshot or (order.service.name if order.service_id else ""),
-                    "description": order.remark,
-                    "amount": snapshot.incoming_basis if snapshot else order.amount,
-                    **({"commission_rate": snapshot.commission_rate} if snapshot else {}),
-                    "status": ProviderReport.Status.DRAFT,
-                },
-            )
-            if snapshot and (
-                report.provider_account_id != request.account.pk
-                or report.amount != snapshot.incoming_basis
-                or report.commission_rate != snapshot.commission_rate
-            ):
-                raise IllegalTransitionError("积分订单报单归属或金额待核对")
+            report = _service_report(order, request)
             if entry_image:
                 report.entry_image = entry_image
                 report.save(update_fields=["entry_image", "updated_at"])
@@ -3171,18 +3052,7 @@ class CompleteOrderView(APIView):
             return submit_team_evidence(request, order_id, "completion_image", completion_image)
 
         def pre_check(order):
-            if not owns_order_party(order, request, "provider"):
-                raise IllegalTransitionError("仅订单关联的大神可完成订单")
-            if not report_order_cycle_matches(order, request.account):
-                raise IllegalTransitionError("订单陪玩所属周期待核对，请联系客服")
-            if pending_transfer_segments(order, account_id=request.account.pk).exists():
-                raise IllegalTransitionError("请先确认本次转入并提交入队凭证")
-            if request.legacy_user is None:
-                raise IllegalTransitionError("陪玩账号缺少关联档案，请联系客服核对")
-            if order.payment_status != Order.PaymentStatus.PAID:
-                raise IllegalTransitionError("订单未支付，不能完成订单")
-            if negotiated_aftersale_blocks_completion(order):
-                raise IllegalTransitionError("售后处理中，暂不能结单，请等待客服处理")
+            _check_single_fulfillment(order, request, completing=True)
 
         def side_effect(order):
             # 顺序很关键：先把结单截图落库，再结算。
@@ -3202,30 +3072,7 @@ class CompleteOrderView(APIView):
                 if completion_image:
                     completion_evidence(order, request.account.pk, completion_image)
                 return
-            snapshot = None
-            if needs_integrated_processing(order):
-                try:
-                    snapshot = verified_report_snapshot(order, request.account.pk, request.legacy_user.pk)
-                except PointsFundingPlanError as exc:
-                    raise IllegalTransitionError("积分订单报单或收益快照待核对") from exc
-            report, _ = ProviderReport.objects.get_or_create(
-                provider=request.legacy_user,
-                order=order,
-                defaults={
-                    "provider_account": request.account,
-                    "game_name": order.service_name_snapshot or (order.service.name if order.service_id else ""),
-                    "description": order.remark,
-                    "amount": snapshot.incoming_basis if snapshot else order.amount,
-                    **({"commission_rate": snapshot.commission_rate} if snapshot else {}),
-                    "status": ProviderReport.Status.DRAFT,
-                },
-            )
-            if snapshot and (
-                report.provider_account_id != request.account.pk
-                or report.amount != snapshot.incoming_basis
-                or report.commission_rate != snapshot.commission_rate
-            ):
-                raise IllegalTransitionError("积分订单报单归属或金额待核对")
+            report = _service_report(order, request)
             if room_order and report.status not in (ProviderReport.Status.DRAFT, ProviderReport.Status.REJECTED):
                 raise IllegalTransitionError("当前报单不可修改结单凭证")
             if completion_image:
@@ -3417,8 +3264,7 @@ class CancelOrderView(APIView):
             with transaction.atomic(), ExitStack() as stack:
                 if book_enabled and not external:
                     admit_wallet_write()
-                if getattr(settings, "PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED", False):
-                    lock_payment_refund_events()
+                lock_payroll_if_enabled()
                 locked = Order.objects.select_for_update().get(pk=order_id)
                 pre_check(locked)
                 if marked(locked) and not key:
@@ -3650,21 +3496,14 @@ class EvaluateOrderView(APIView):
                     anonymous=evaluation.is_anonymous,
                     provider=current["name"],
                 )
-            if (
-                low_rating_notice_enabled()
-                and min(
-                    evaluation.score, evaluation.skill_score, evaluation.attitude_score, evaluation.communication_score
-                )
-                <= 2
+            low_rating = evaluation.is_low_rating
+            regular_notice = not low_rating and getattr(settings, "PROVIDER_LIFECYCLE_INTEGRATION_ENABLED", False)
+            if (low_rating and low_rating_notice_enabled()) or (
+                regular_notice and getattr(settings, "EVALUATION_NOTICE_RECOVERY_ENABLED", False)
             ):
-                record_low_rating_notice(evaluation, order)
-            elif min(
-                evaluation.score, evaluation.skill_score, evaluation.attitude_score, evaluation.communication_score
-            ) > 2 and getattr(settings, "PROVIDER_LIFECYCLE_INTEGRATION_ENABLED", False):
-                if getattr(settings, "EVALUATION_NOTICE_RECOVERY_ENABLED", False):
-                    record_evaluation_notice(evaluation, order)
-                else:
-                    schedule_evaluation_notice(evaluation, order)
+                record_evaluation_notice(evaluation, order)
+            elif regular_notice:
+                schedule_evaluation_notice(evaluation, order)
             else:
                 transaction.on_commit(
                     lambda: _push_message_safe(
@@ -3831,7 +3670,7 @@ class AssignOrderView(APIView):
     def post(self, request, order_id):
         if not Order.objects.filter(pk=order_id).exists():
             return error_from_status(404, "订单不存在")
-        return error_from_status(409, "客服安排的新单由抢单池自动分发，不能直接指定陪玩；已安排订单请使用改派或转单流程")
+        return error_from_status(409, DIRECT_ASSIGNMENT_BLOCK)
 
 
 class OrderStatsView(APIView):

@@ -79,9 +79,7 @@ jobs:
       - run: ruff check .
       # 模块依赖守卫：跨 app 依赖边只许减少，不许新增（基线见 scripts/backend-layering-baseline.json）。
       - name: Module layering guard
-        run: |
-          python3 -m unittest discover -s scripts -p test_check_backend_layering.py
-          python3 scripts/check_backend_layering.py
+        run: python3 scripts/check_backend_layering.py
         working-directory: .
       # 规范摘要守卫：结构化摘要只允许走 common/canonical_json.py，禁止再手写
       # sha256(json.dumps(...))，否则凭证指纹会在无人察觉时换值。
@@ -132,9 +130,9 @@ jobs:
           cache-dependency-path: fronted/package-lock.json
       - run: npm --prefix fronted ci
         working-directory: .
-      - name: Test baseline guard
+      - name: Test engineering checks
         working-directory: .
-        run: python -m unittest discover -s scripts -p test_check_test_baseline.py
+        run: python -m unittest discover -s scripts -p 'test_*.py'
       - name: Full SQLite suite and regression check
         run: |
           status=0

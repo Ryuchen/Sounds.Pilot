@@ -24,7 +24,7 @@ def _basis(order, scope, amount, *, posting=False, historical=False, lock=True):
             or order.settlement_mode != order.SettlementMode.REPORT_APPROVAL
             or not order.in_service_at or not order.completed_at or order.in_service_at > order.completed_at
             or order.required_provider_count != 1 or scope != [order.provider_account_id]
-            or not order.provider_account_id or not order.provider_id or order.amount != order.original_amount
+            or not order.provider_account_id or not order.provider_id or not 0 < order.amount <= order.original_amount
             or not 0 < amount < order.amount or amount % LEGACY_COIN_UNITS
             or order.commission_type != 'PERCENT' or order.commission_fixed or order.commission_rate is None
             or not 0 <= order.commission_rate <= 100
@@ -36,7 +36,7 @@ def _basis(order, scope, amount, *, posting=False, historical=False, lock=True):
             or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
             or OrderPlatformSubsidy.objects.filter(order=order).exists()
             or DirectPaymentIntent.objects.filter(order=order).exists()):
-        raise ValidationError('仅支持已完成的同店原价单陪原卡首笔部分退款')
+        raise ValidationError('仅支持已完成的同店单陪原卡首笔部分退款')
     if not historical and (order.payment_status != order.PaymentStatus.PAID or order.settled_at
             or order.consumption_confirmed_at or order.funding_benefits_resolved_at
             or order.refund_records.exists() or order.transactions.exists()):
@@ -52,7 +52,7 @@ def _basis(order, scope, amount, *, posting=False, historical=False, lock=True):
                 verify_card_balance(card, order.business_cycle)
         if not historical and card.status != BossCard.Status.ACTIVE:
             raise ValueError('原卡状态待核对')
-        split = compute_split(order.amount, order.commission_rate)
+        split = compute_split(order.original_amount, order.commission_rate)
         result = payment.request.response['data']
         original_provider = result.get('provider')
         if (not isinstance(original_provider, dict)
@@ -60,7 +60,8 @@ def _basis(order, scope, amount, *, posting=False, historical=False, lock=True):
                     order.provider_id, order.provider_account_id)
                 or (result.get('commission_type'), result.get('commission_rate'), result.get('expected_income')) != (
                     'PERCENT', order.commission_rate, order.provider_income)
-                or (order.provider_income, order.shop_income) != (split.provider_income, split.shop_income)):
+                or order.provider_income != split.provider_income
+                or order.shop_income < 0 or order.shop_income != order.amount - split.provider_income):
             raise ValueError('店存卡原分账待核对')
         assignments = order.providers.order_by('pk')
         provider_reports = order.provider_reports.order_by('pk')

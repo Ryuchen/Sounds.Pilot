@@ -157,9 +157,21 @@ def _verify_release_set(order, refund, credit):
     return required
 
 
-def post_locked(order, refund):
+def post_releases_locked(refund, amounts):
+    """先写齐本次释放行，逐笔核对签认清单后再登记到账用途。"""
     from users.receipt_usage_ledger import append_locked
 
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError('补资释放须在本店资金事务内执行')
+    releases = [OrderPreciseFundingRelease.objects.create(refund=refund, allocation_id=pk, amount=amount)
+                for pk, amount in amounts]
+    for release in releases:
+        kind, key, request, amount, digest = release_facts(release, posting=True)
+        append_locked(release.allocation.receipt_id, request_key=request, kind=kind,
+                      allocation_key=key, amount=amount, source_digest=digest)
+
+
+def post_locked(order, refund):
     refund.order = order
     credit = _returned_credit(order, refund)
     allocations = _original_allocations(order)
@@ -171,15 +183,10 @@ def post_locked(order, refund):
         refund.save(update_fields=['benefit_effects'])
     elif allocations:
         raise SettlementError('原付款缺少补资释放授权')
-    releases = [OrderPreciseFundingRelease.objects.create(refund=refund, allocation_id=pk, amount=amount)
-                for pk, _, amount in released]
-    for release in releases:
-        try:
-            kind, key, request, amount, digest = release_facts(release, posting=True)
-            append_locked(release.allocation.receipt_id, request_key=request, kind=kind,
-                          allocation_key=key, amount=amount, source_digest=digest)
-        except DjangoValidationError as exc:
-            raise SettlementError('原到账的精确补资释放待核对') from exc
+    try:
+        post_releases_locked(refund, [(pk, amount) for pk, _, amount in released])
+    except DjangoValidationError as exc:
+        raise SettlementError('原到账的精确补资释放待核对') from exc
     verify_complete_release(order, refund)
 
 
@@ -287,15 +294,17 @@ def _verify_retained_allocations(refund, credit):
             state = PassReceiptUsageState.objects.filter(receipt=receipt).first()
             if not state:
                 raise DjangoValidationError('仍需保留的到账额度缺少用途账本')
-            _validate_state(receipt, state, lock=False)
-            states[receipt.pk] = state
+            events = {}
+            _validate_state(receipt, state, lock=False, events_by_request=events)
+            states[receipt.pk] = events
         kind, key, request, amount, digest = order_facts(allocation)
-        events = states[receipt.pk].events.filter(allocation_key=key)
-        if not events.filter(kind=kind, request_key=request, amount=amount, source_digest=digest).exists():
+        events = states[receipt.pk]
+        if events.get(request) != (kind, key, amount, digest):
             raise DjangoValidationError('仍需保留的到账额度缺少原分配事件')
         expected = [_release_event(releases[allocation.pk], credit, negotiated=True)] if allocation.pk in releases else []
-        saved = list(events.filter(kind='RELEASE_100').values_list('kind', 'allocation_key', 'request_key',
-                                                                  'amount', 'source_digest'))
+        saved = [(event_kind, allocation_key, req, units, source)
+                 for req, (event_kind, allocation_key, units, source) in events.items()
+                 if allocation_key == key and event_kind == 'RELEASE_100']
         if saved != expected:
             raise DjangoValidationError('原补资分配的释放事件与实退凭证不符')
 

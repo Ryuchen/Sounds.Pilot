@@ -231,7 +231,8 @@ def advance_locked(order, revision):
         combined.net_coin_units, combined.net_principal_units, combined.planned_provider_external_units,
         combined.net_gift_units, combined.net_compensation_units, plan.required,
         combined.provider_income_units, combined.inviter_income_units, combined.store_income_units)
-    settlement.save(update_fields=['paid_units', 'principal_units', 'recovery_units', 'gift_units',
+    settlement.collected_units = combined.collected_units
+    settlement.save(update_fields=['paid_units', 'principal_units', 'recovery_units', 'gift_units', 'collected_units',
         'compensation_units', 'funding_units', 'provider_units', 'inviter_units', 'store_units'])
     settlement.funding_uses.all().delete()
     OrderPointsSettlementFunding.objects.bulk_create([

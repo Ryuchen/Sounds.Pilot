@@ -190,7 +190,7 @@ export function WithdrawalsPage() {
                       </>
                     }
                     actions={
-                      <Button type="submit" size="sm" variant="outline">
+                      <Button type="submit">
                         查询
                       </Button>
                     }

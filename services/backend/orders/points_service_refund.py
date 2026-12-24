@@ -6,7 +6,14 @@ its *coin* amount, then call this in the same tenant transaction. Failure
 must abort the whole transaction. The caller also owns status, coupons, VIP,
 earned-points reversal, provider recovery, notifications and idempotency.
 """
-from django.db.models import F, Q
+from dataclasses import dataclass
+from datetime import UTC
+
+from django.conf import settings
+
+from django.core import signing
+from django.db.models import Exists, F, OuterRef, Q, Value
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
@@ -15,6 +22,8 @@ from engagement.funding_wallet import refund_locked_order_funding, validate_orde
 from engagement.models import MemberProfile, OrderFundingAllocation, PointLedger
 from engagement.services import change_points
 from stores.db import transaction
+from stores.context import current_store, default_store_slug
+from common.canonical_json import digest
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, coin_amount_limit, convert_coin_units
 from wallet.models import Transaction, Wallet
 from .models import Order, OrderPointsRedemption, OrderPointsRefund, OrderRefund, OrderStatusLog
@@ -239,22 +248,94 @@ def _verify_cutover_refund(order, receipt, row, effects, *, only_refund):
 def _plan(order, current_refund_id, equivalent_units, *, history_only=False, lock=True):
     if history_only and (current_refund_id is not None or equivalent_units is not None):
         raise ValidationError('退款历史核对参数无效')
-    receipts = OrderPointsRedemption.objects.select_related('ledger', 'payment').filter(order=order)
+    history = _load_assets(order, current_refund_id, lock=lock)
+    if history_only:
+        return history.receipt, history.rows, None
+    plan, sources = history.plan(equivalent_units)
+    return history.receipt, plan, sources
+
+
+@dataclass(frozen=True)
+class RefundHistory:
+    order: Order
+    receipt: OrderPointsRedemption
+    rows: list[OrderPointsRefund]
+    paid: dict[str, int]
+    raw_paid: dict[str, int]
+    balances: tuple[tuple[int, ...], ...]
+    head: str
+
+    @property
+    def coin_units(self):
+        return self.balances[-1][1]
+
+    @property
+    def prepaid_units(self):
+        return self.balances[-1][3]
+
+    def verify(self):
+        """审计时从原付款独立复算每笔退款，不以签名替代金额复算。"""
+        if _verified_balances(self.order, self.receipt, self.paid, self.rows, audit=True) != (self.balances, self.head):
+            raise ValidationError('历史退款余额与快照不一致')
+
+    def plan(self, equivalent_units, *, before=None):
+        index = len(self.rows)
+        if before is not None:
+            index = sum(row.created_at < before for row in self.rows)
+            if any(row.created_at >= before for row in self.rows[:index]):
+                raise ValidationError('历史退款时间与记账顺序不一致')
+        return _next_refund(self.receipt, self.paid, equivalent_units, self.balances[index])
+
+    def require(self, refund_id):
+        for row in self.rows:
+            if row.refund_id == refund_id:
+                return row
+        raise ValidationError('积分退款缺少原支付构成凭证')
+
+
+def _load_assets(order, current_refund_id, *, lock):
+    from copy import deepcopy
+    from .points_addon_receipt_usage import locked_proofs
+
+    proofs = locked_proofs(order.pk) if (lock and current_refund_id is None
+        and order._state.db == transaction.get_connection().alias and not order.get_deferred_fields()) else None
+    if proofs is None:
+        return _read_assets(order, current_refund_id, lock=lock)
+    cached = proofs.get(_load_assets)
+    if cached and all(vars(order)[f.attname] == vars(cached.order)[f.attname] for f in order._meta.concrete_fields):
+        return deepcopy(cached)
+    history = _read_assets(order, current_refund_id, lock=True)
+    proofs[_load_assets] = deepcopy(history)
+    return history
+
+
+def _read_assets(order, current_refund_id, *, lock):
+    from .fund_ledger import wallet_entry_matches
+    receipts = OrderPointsRedemption.objects.select_related('order', 'ledger', 'payment__fund_entry').filter(order=order)
     receipt = (receipts.select_for_update() if lock else receipts).first()
     if not receipt:
         raise ValidationError('原积分付款凭据缺失，请先核对')
     from .points_service_payment import verify_original_payment, verify_payment_source_units
     units = verify_original_payment(order, receipt)
-    recorded = OrderPointsRefund.objects.filter(redemption=receipt).select_related(
-        'refund', 'coin_transaction__wallet', 'points_ledger').order_by('refund_id')
+    if receipt.payment_id and not wallet_entry_matches(receipt.payment, order):
+        raise ValidationError('订单分类账与原付款不一致')
+    recorded = OrderPointsRefund.objects.filter(redemption=receipt).annotate(
+        reversed_coin=Exists(Transaction.objects.filter(reversal_of_id=OuterRef('coin_transaction_id'))),
+    ).select_related(
+        'refund', 'coin_transaction__wallet', 'coin_transaction__fund_entry', 'points_ledger').order_by('refund_id')
     refunds = OrderRefund.objects.filter(order=order).exclude(pk=current_refund_id)
     previous = list(recorded.select_for_update() if lock else recorded)
+    for row in previous:
+        if row.coin_transaction_id and not wallet_entry_matches(row.coin_transaction, order):
+            raise ValidationError('订单分类账与退款流水不一致')
+        row.redemption = receipt
     other_refunds = set((refunds.select_for_update() if lock else refunds).values_list('pk', flat=True))
     if other_refunds != {row.refund_id for row in previous}:
         raise ValidationError('历史退款缺少原支付构成记录，请先核对')
     cutover_ids = points_cutover_refund_ids([row.refund for row in previous])
     from . import points_transfer_wallet_refund
     from .points_main_order_waiver import POINTS_PROOF, verify_asset_link
+    coin_tx_ids = {row.coin_transaction_id for row in previous if row.coin_transaction_id}
     for row in previous:
         if row.refund.order_id != order.pk or row.refund.amount != row.coin_units:
             raise ValidationError('历史退款记录不一致，请先核对')
@@ -283,7 +364,7 @@ def _plan(order, current_refund_id, equivalent_units, *, history_only=False, loc
                 or row.coin_transaction.reversal_of_id
                 or row.coin_transaction.operator_id != row.refund.operator_id
                 or row.coin_transaction.operator_account_id != row.refund.operator_account_id
-                or row.coin_transaction.reversals.exists()
+                or row.reversed_coin
                 or row.coin_transaction.balance_after != row.coin_transaction.balance_before + row.coin_transaction.amount):
             raise ValidationError('历史店币退款流水不一致，请先核对')
         if row.points_hundredths and (not row.points_ledger_id or row.points_ledger.order_id != order.pk
@@ -299,8 +380,8 @@ def _plan(order, current_refund_id, equivalent_units, *, history_only=False, loc
     verify_payment_source_units(order, receipt.payment, allocations)
     kinds = OrderFundingAllocation.Kind.values
     try:
-        paid = {kind: convert_coin_units(sum(row.amount for row in allocations if row.kind == kind),
-                    units, LEGACY_COIN_UNITS) for kind in kinds}
+        raw_paid = {kind: sum(row.amount for row in allocations if row.kind == kind) for kind in kinds}
+        paid = {kind: convert_coin_units(total, units, LEGACY_COIN_UNITS) for kind, total in raw_paid.items()}
         returned = {kind: convert_coin_units(sum(row.refunded_amount for row in allocations if row.kind == kind),
                         units, LEGACY_COIN_UNITS) for kind in kinds}
     except ValueError as exc:
@@ -310,47 +391,71 @@ def _plan(order, current_refund_id, equivalent_units, *, history_only=False, loc
     if (not allocations or sum(paid.values()) != receipt.paid_units or returned != recorded
             or any(row.lot.account_id != order.customer_account_id for row in allocations)):
         raise ValidationError('历史退款资金来源不一致，请先核对')
-    coin_tx_ids = {row.coin_transaction_id for row in previous if row.coin_transaction_id}
     point_ledger_ids = {row.points_ledger_id for row in previous if row.points_ledger_id}
-    if (set(Transaction.objects.filter(order=order, wallet_id=receipt.payment.wallet_id,
-                                       tx_type=Transaction.TxType.REFUND, status=Transaction.Status.SUCCESS)
-            .values_list('pk', flat=True)) != coin_tx_ids
-            or set(PointLedger.objects.filter(order=order, kind='ORDER_POINTS_RETURN')
-                   .values_list('pk', flat=True)) != point_ledger_ids):
+    coins = Transaction.objects.filter(order=order, wallet_id=receipt.payment.wallet_id,
+        tx_type=Transaction.TxType.REFUND, status=Transaction.Status.SUCCESS).order_by().values_list('pk', Value(0))
+    points = PointLedger.objects.filter(order=order, kind='ORDER_POINTS_RETURN').order_by().values_list('pk', Value(1))
+    if set(coins.union(points, all=True)) != ({(pk, 0) for pk in coin_tx_ids} | {(pk, 1) for pk in point_ledger_ids}):
         raise ValidationError('退款流水缺少对应凭据，请先核对')
+    balances, head = _verified_balances(order, receipt, paid, previous)
+    return RefundHistory(order, receipt, previous, paid, raw_paid, balances, head)
+
+
+def _next_refund(receipt, paid, equivalent_units, balance):
+    eq, coin, points, prepaid, gift, compensation = balance
     try:
-        # Verify each recorded operation, not just the aggregate: separately
-        # rounded partial refunds must never be silently rewritten as another
-        # mathematically plausible cumulative distribution.
-        eq = coin = points = prepaid = gift = compensation = 0
-        for row in previous:
-            item = payment_refund(paid_coin_units=receipt.paid_units, paid_point_hundredths=receipt.points_hundredths,
-                point_value_units=receipt.discount_units, refund_equivalent_units=row.equivalent_units,
-                previously_refunded_equivalent_units=eq, previously_refunded_coin_units=coin,
-                previously_refunded_point_hundredths=points)
-            source = wallet_source_refund(coin_units=item.coin_units,
-                paid_prepaid_units=paid['PREPAID'], paid_gift_units=paid['GIFT'],
-                paid_compensation_units=paid['COMPENSATION'], refunded_prepaid_units=prepaid,
-                refunded_gift_units=gift, refunded_compensation_units=compensation)
-            if ((row.coin_units, row.points_hundredths, row.is_final, row.prepaid_units, row.gift_units,
-                 row.compensation_units) != (item.coin_units, item.point_hundredths, item.is_final,
-                                              source.prepaid_units, source.gift_units, source.compensation_units)):
-                raise ValidationError('历史退款逐笔构成不一致，请先核对')
-            eq += row.equivalent_units; coin += row.coin_units; points += row.points_hundredths
-            prepaid += row.prepaid_units; gift += row.gift_units; compensation += row.compensation_units
-        if history_only:
-            return receipt, previous, None
         plan = payment_refund(paid_coin_units=receipt.paid_units, paid_point_hundredths=receipt.points_hundredths,
             point_value_units=receipt.discount_units, refund_equivalent_units=equivalent_units,
             previously_refunded_equivalent_units=eq, previously_refunded_coin_units=coin,
             previously_refunded_point_hundredths=points)
         sources = wallet_source_refund(coin_units=plan.coin_units,
             paid_prepaid_units=paid['PREPAID'], paid_gift_units=paid['GIFT'], paid_compensation_units=paid['COMPENSATION'],
-            refunded_prepaid_units=returned['PREPAID'], refunded_gift_units=returned['GIFT'],
-            refunded_compensation_units=returned['COMPENSATION'])
+            refunded_prepaid_units=prepaid, refunded_gift_units=gift, refunded_compensation_units=compensation)
     except RefundCalculationError as exc:
         raise ValidationError(str(exc)) from None
-    return receipt, plan, sources
+    return plan, sources
+
+
+def _advance(head, balance, row):
+    delta = (row.equivalent_units, row.coin_units, row.points_hundredths,
+             row.prepaid_units, row.gift_units, row.compensation_units)
+    total = tuple(a + b for a, b in zip(balance, delta, strict=True))
+    return digest([head, row.refund_id, row.created_at.astimezone(UTC).isoformat(), row.coin_transaction_id, row.points_ledger_id,
+                   row.is_final, delta, total]), total
+
+
+def _signer():
+    return signing.Signer(salt='orders.points-refund.v1', key=settings.FUNDING_SNAPSHOT_KEY or settings.SECRET_KEY,
+                          fallback_keys=[key for key in settings.FUNDING_SNAPSHOT_PREVIOUS_KEYS if key])
+
+
+def _verified_balances(order, receipt, paid, rows, *, audit=False):
+    # 逐笔校验实际流水和签名链。旧凭证没有签名，仍须逐笔核对当次舍入。
+    store = current_store()
+    head = digest([store.slug if store else default_store_slug(), order.pk, order.customer_account_id,
+                   order.business_cycle, receipt.pk, receipt.payment_id, receipt.ledger_id, receipt.config_version,
+                   receipt.deal_units, receipt.paid_units, receipt.points_hundredths, receipt.discount_units, paid])
+    balances = [(0, 0, 0, 0, 0, 0)]
+    for version, row in enumerate(rows, 1):
+        head, total = _advance(head, balances[-1], row)
+        snapshot = row.funding_snapshot
+        if snapshot is None or audit:
+            item, source = _next_refund(receipt, paid, row.equivalent_units, balances[-1])
+            if ((row.coin_units, row.points_hundredths, row.is_final, row.prepaid_units, row.gift_units,
+                 row.compensation_units) != (item.coin_units, item.point_hundredths, item.is_final,
+                                              source.prepaid_units, source.gift_units, source.compensation_units)):
+                raise ValidationError('历史退款逐笔构成不一致，请先核对')
+        if snapshot is not None:
+            try:
+                if (not isinstance(snapshot, dict) or set(snapshot) != {'version', 'totals', 'signature'}
+                        or not isinstance(snapshot['signature'], str)
+                        or _signer().unsign(snapshot['signature']) != head
+                        or digest([snapshot['version'], snapshot['totals']]) != digest([version, total])):
+                    raise ValidationError('退款资金快照与原付款或流水不一致')
+            except signing.BadSignature as exc:
+                raise ValidationError('退款资金快照签名无效') from exc
+        balances.append(total)
+    return tuple(balances), head
 
 
 def verify_refund_history_locked(refund_id):
@@ -362,7 +467,31 @@ def verify_refund_history_locked(refund_id):
     order_id = OrderRefund.objects.filter(pk=refund_id).values_list('order_id', flat=True).first()
     if not order_id:
         raise ValidationError('积分退款不存在')
-    order = Order.objects.select_for_update().get(pk=order_id)
+    return verified_history_locked(order_id).require(refund_id)
+
+
+def verified_refunds_locked(order_id):
+    return {row.refund_id: row for row in verified_history_locked(order_id).rows}
+
+
+def verified_history_locked(order_id):
+    if not transaction.get_connection().in_atomic_block:
+        raise ValidationError('积分退款凭证必须在门店事务内核对')
+    from .points_addon_receipt_usage import locked_proofs
+    proofs = locked_proofs(order_id)
+    if proofs is None:
+        return _refunds_for_order_locked(order_id)
+    from copy import deepcopy
+    if verified_history_locked not in proofs:
+        proofs[verified_history_locked] = _refunds_for_order_locked(order_id)
+    return deepcopy(proofs[verified_history_locked])
+
+
+def _refunds_for_order_locked(order_id):
+    from .points_receipt_usage import locked_order
+    order = locked_order(order_id)
+    if not order:
+        raise Order.DoesNotExist
     if not order.customer_account_id:
         raise ValidationError('积分退款缺少老板账号')
     account = ClubAccount.objects.select_for_update().get(pk=order.customer_account_id)
@@ -370,13 +499,10 @@ def verify_refund_history_locked(refund_id):
             account_id=account.pk, legacy_user_id=order.customer_id).exists())):
         raise ValidationError('积分退款账号或业务周期不一致')
     from .points_service_payment import MARKER
-    receipt, rows, _ = _plan(order, None, None, history_only=True)
-    if not isinstance(order.funding_terms, dict) or order.funding_terms.get(MARKER) != {'receipt_id': receipt.pk}:
+    history = _load_assets(order, None, lock=True)
+    if not isinstance(order.funding_terms, dict) or order.funding_terms.get(MARKER) != {'receipt_id': history.receipt.pk}:
         raise ValidationError('订单积分付款保护标记不一致')
-    found = next((row for row in rows if row.refund_id == refund_id), None)
-    if not found:
-        raise ValidationError('积分退款缺少原支付构成凭证')
-    return found
+    return history
 
 
 def refund_assets_locked(*, order_id, refund_id, equivalent_units, wallet_cutover_basis=None, grab_cancel_probe=None,
@@ -396,7 +522,9 @@ def refund_assets_locked(*, order_id, refund_id, equivalent_units, wallet_cutove
             LegacyAccountMap.objects.select_for_update().filter(account_id=account.pk,
                 legacy_user_id=order.customer_id).exists())):
         raise ValidationError('订单、钱包和历史账号归属不一致，请先核对')
-    receipt, plan, sources = _plan(order, refund.pk, equivalent_units)
+    history = _load_assets(order, refund.pk, lock=True)
+    receipt = history.receipt
+    plan, sources = history.plan(equivalent_units)
     from .points_service_payment import MARKER
     if order.funding_terms.get(MARKER) != {'receipt_id': receipt.pk}:
         raise ValidationError('订单积分付款保护标记不一致，请先核对')
@@ -457,12 +585,9 @@ def refund_assets_locked(*, order_id, refund_id, equivalent_units, wallet_cutove
                                                              or (native_transfer and plan.is_final)),
                                     legacy_signed_principal=cutover_transfer and not native_transfer,
                                     native_points_partial=(native_transfer or precise_waiver) and not plan.is_final)
-        before = wallet.balance
-        wallet.balance += credit_amount
-        wallet.save(update_fields=['balance'])
-        coin_tx = Transaction.objects.create(wallet=wallet, order=order, amount=credit_amount, coin_units_per_coin=credit_units,
-            tx_type=Transaction.TxType.REFUND, balance_before=before, balance_after=wallet.balance,
-            operator=refund.operator, operator_account=refund.operator_account, remark=refund.reason[:255])
+        from .refunds import post_refund_locked
+        coin_tx = post_refund_locked(wallet, credit_amount, credit_units, order=order, operator=refund.operator,
+            operator_account=refund.operator_account, remark=refund.reason[:255])
         if cutover_transfer:
             refund.customer_transaction = coin_tx
             refund.save(update_fields=['customer_transaction'])
@@ -473,15 +598,21 @@ def refund_assets_locked(*, order_id, refund_id, equivalent_units, wallet_cutove
             raise ValidationError('积分退款流水已存在，请先核对')
         ledger = change_points(profile, plan.point_hundredths, key, 'ORDER_POINTS_RETURN',
                                '服务订单退回抵扣积分', order=order, operator=refund.operator_account)
-    posted = OrderPointsRefund.objects.create(redemption=receipt, refund=refund, coin_transaction=coin_tx,
+    fields = dict(redemption=receipt, refund=refund, coin_transaction=coin_tx,
+        created_at=waiver_clock.at if waiver_clock is not None else timezone.now(),
         points_ledger=ledger, equivalent_units=equivalent_units, coin_units=plan.coin_units,
         points_hundredths=plan.point_hundredths, prepaid_units=sources.prepaid_units,
         gift_units=sources.gift_units, compensation_units=sources.compensation_units, is_final=plan.is_final)
+    head, total = _advance(history.head, history.balances[-1], OrderPointsRefund(**fields))
+    snapshot = {'version': len(history.rows) + 1, 'totals': list(total), 'signature': _signer().sign(head)}
+    posted = OrderPointsRefund.objects.create(funding_snapshot=snapshot, **fields)
     if waiver_clock is not None:
         # Both new credit records belong to the same attested store posting.
-        for row in (item for item in (coin_tx, ledger, posted) if item is not None):
-            type(row).objects.filter(pk=row.pk).update(created_at=waiver_clock.at)
-            row.created_at = waiver_clock.at
+        if coin_tx is not None:
+            Transaction.stamp_posting(waiver_clock.at, coin_tx)
+        if ledger is not None:
+            PointLedger.objects.filter(pk=ledger.pk).update(created_at=waiver_clock.at)
+            ledger.created_at = waiver_clock.at
     from engagement.license_points_review import reverse_reviewed_points
     reverse_reviewed_points(order, refund=refund)
     return posted

@@ -68,7 +68,7 @@ class SharedOfflineReceiptTests(TestCase):
 @override_settings(ALLOWED_HOSTS=['*'], PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
                    SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True)
 class SharedOfflineReceiptPlatformTests(TestCase):
-    databases = {'default', 'store_b'}
+    databases = platform_tests.PlatformPassRepaymentTests.databases
     post = platform_tests.PlatformPassRepaymentTests.post
     action = platform_tests.PlatformPassRepaymentTests.action
     reconciliation = platform_tests.PlatformPassRepaymentTests.reconciliation

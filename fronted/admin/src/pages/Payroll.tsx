@@ -32,6 +32,7 @@ import {
   PayrollSelect,
   PayrollWarnings,
 } from "@/components/PayrollFields"
+import PayrollSeparation from "@/components/PayrollSeparation"
 import { request } from "@/api/request"
 import { useAdminAuth } from "@/lib/auth"
 import { formatDateTime } from "@/lib/format"
@@ -1368,6 +1369,7 @@ export function PayrollPage() {
               },
             ]}
           />
+          <PayrollSeparation />
           {configuring && config.data && (
             <NightConfigEditor
               row={config.data}

@@ -4,11 +4,33 @@ import { AdminPageSkeleton } from "@/components/AdminPageSkeleton"
 import PrivateImage from "@/components/PrivateImage"
 import { Status, type Column, type Row } from "@/components/business"
 import { Button } from "@/components/ui/button"
+import { transactionTypeLabel } from "@/lib/dict"
 import { formatDateTime } from "@/lib/format"
 import { hasMoneyAmount, rmb as financialRmb } from "@/lib/payroll"
 import { displayCoin } from "./FinancialShared"
 
 export type RecordKind = "transactions" | "recharge-records" | "dispose-records"
+
+export function shouldHideSystemTransactionRemark({
+  txType,
+  remark,
+  orderNo,
+  isReversal,
+}: {
+  txType: unknown
+  remark: unknown
+  orderNo: unknown
+  isReversal: unknown
+}): boolean {
+  if (txType !== "SHOP_INCOME" || isReversal) return false
+  if (typeof remark !== "string" || typeof orderNo !== "string" || !orderNo) {
+    return false
+  }
+  return (
+    remark === `平台收入：${orderNo}` ||
+    remark === `礼物平台收入：${orderNo}`
+  )
+}
 
 export function buildRecordColumns({
   kind,
@@ -31,7 +53,9 @@ export function buildRecordColumns({
         render: (row) => (
           <div>
             <div className="flex items-center gap-2">
-              <strong>{row.tx_type_display || row.tx_type}</strong>
+              <strong>
+                {transactionTypeLabel(row.tx_type, row.tx_type_display)}
+              </strong>
               <Status value={row.status} label={row.status_display} />
             </div>
             <p className="mt-1 text-xs text-muted-foreground">{row.tx_no}</p>
@@ -100,9 +124,17 @@ export function buildRecordColumns({
                 查看原流水 #{row.reversal_of}
               </Button>
             )}
-            {row.remark && (
-              <p className="mt-2 text-xs leading-5 text-muted-foreground">{row.remark}</p>
-            )}
+            {row.remark &&
+              !shouldHideSystemTransactionRemark({
+                txType: row.tx_type,
+                remark: row.remark,
+                orderNo: row.order_no,
+                isReversal: row.is_reversal,
+              }) && (
+                <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                  {row.remark}
+                </p>
+              )}
           </div>
         ),
       },

@@ -27,8 +27,7 @@ def preflight_confirmation(order, room, row, wait):
             or order.settled_at is not None or participants != row.participants
             or room.objections.filter(status='OPEN').exists() or not _completion_evidence_ready(order, participants)):
         return None, '房间状态、参与人或结单凭证已变化，请联系客服核对'
-    from .refunds import negotiated_aftersale_blocks_completion
-    if negotiated_aftersale_blocks_completion(order):
+    if order.completion_block_reason():
         return None, '售后处理中，暂不能结单'
     if (order.settlement_mode != Order.SettlementMode.REPORT_APPROVAL or order.service_clock_version is None
             or order.service_aftersale_hours is None or order.service_freeze_hours is None

@@ -174,13 +174,16 @@ class SafeBoxTransferAgreementEvidenceRaceTest(TransactionTestCase):
 
     def test_concurrent_identical_bind_creates_one_snapshot(self):
         from orders.subsidy_transfer_agreement_evidence import bind_draft
+        from stores.context import resolve_store, store_context
         _, _, _, proposal = self.draft()
+        store = resolve_store()
         barrier = Barrier(2)
         def run(_):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
-                return bind_draft(proposal.pk).pk
+                with store_context(store):
+                    return bind_draft(proposal.pk).pk
             finally:
                 close_old_connections()
         with ThreadPoolExecutor(max_workers=2) as pool:

@@ -491,6 +491,8 @@ class ProviderFeedGiftMySQLTests(GiftAssertions, TransactionTestCase):
         from console.capacity_config import save_capacity
         from console.reservation_deadlines import save_deadlines
         with store_context(self.store):
+            from engagement.services import config as membership_config
+            membership_config()
             save_capacity(3, 0, lambda *_: None)
             save_deadlines(30, 60, 0, lambda *_: None)
             EscortProfile.objects.filter(pk=self.profile_id).update(deposit_mode='EARNINGS')

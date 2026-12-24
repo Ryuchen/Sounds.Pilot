@@ -17,6 +17,7 @@ import { refundPlanChanged } from "@/lib/reviews"
 import { request, requestId } from "@/api/request"
 import { amountToCoinNumber, amountToPilotCoin, pilotCoinToAmount } from "@/lib/format"
 import { giftWalletRefundQuote, pendingMixedRefund, reviewedMixedRefund } from "@/lib/mixed-refund-review"
+import { orderRefundRecoveryView } from "@/lib/order-refund-recovery"
 import { matchesSegmentRefundPreview, segmentRefundPreviewBody, segmentRefundPreviewUnits } from "@/lib/segment-refund-review"
 
 function parseAmount(value: string, positive = false) {
@@ -610,7 +611,7 @@ export default function RefundDialog({
                   `${({ PREPAID:"本金", GIFT:"赠送", COMPENSATION:"赔付" } as Row)[item.kind] || item.kind} ${amountToPilotCoin(item.amount, quote.coin_units_per_coin)} ${coinUnit()}`).join("、")}</p>}
                 {quote.payment_source_note && <p className="text-sm">{quote.payment_source_note}</p>}
                 <p className="text-sm">{quote.reason}。资金和押金可用性仍需执行前重新核对。</p>
-              </> : <RecoveryTable rows={quote.recoveries || []} units={quote.coin_units_per_coin} />}
+              </> : <RecoverySection quote={quote} />}
               {rounding !== null && <p className="text-sm">预计归门店的取整差额 {rounding}</p>}
               {!eligible && (
                 <Feedback
@@ -653,6 +654,18 @@ export default function RefundDialog({
         <Feedback message="提交结果未确认。请关闭后读取订单、钱包与退款记录核对；本次请求可能已完成，避免重复提交。" />
       )}
     </MutationDialog>
+  )
+}
+function RecoverySection({ quote }: { quote: Row }) {
+  const recovery = orderRefundRecoveryView(quote)
+  if (recovery.kind === "rows")
+    return <RecoveryTable rows={recovery.rows} units={quote.coin_units_per_coin} />
+  if (recovery.kind === "none")
+    return <p role="status" className="text-sm text-muted-foreground">{recovery.message}</p>
+  return (
+    <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm">
+      {recovery.message}
+    </p>
   )
 }
 function RecoveryTable({ rows, units }: { rows: Row[]; units?: CoinUnitsPerCoin }) {

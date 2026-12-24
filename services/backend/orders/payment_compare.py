@@ -33,7 +33,7 @@ class Checks:
                     differences=self.differences, unknown=self.unknown)
 
 
-def point_credit_value(order, row):
+def verified_returned_points(order, row):
     ledger = row.points_ledger
     if row.redemption.order_id != order.pk:
         raise ValueError('积分原付款不符')
@@ -42,10 +42,16 @@ def point_credit_value(order, row):
     if (not ledger or ledger.order_id != order.pk or ledger.account_id != order.customer_account_id
             or ledger.kind != 'ORDER_POINTS_RETURN' or ledger.amount != row.points_hundredths):
         raise ValueError('积分返还流水不符')
-    return returned_points_value(row.redemption, ledger.amount)
+    return ledger.amount
 
 
-def compare_payment(order, report, policy):
+def point_credit_value(order, row):
+    points = verified_returned_points(order, row)
+    return returned_points_value(row.redemption, points) if points else 0
+
+
+def compare_payment(funds, report, policy):
+    order = funds.order
     checks = Checks()
     if (order.is_gift_snapshot or order.required_provider_count != 1 or not order.provider_account_id
             or len(report['segments']) > 1 or report['addons'] or not report['original']
@@ -76,7 +82,7 @@ def compare_payment(order, report, policy):
     provider = order.provider_account_id
     redemption = getattr(order, 'points_redemption', None)
     refunds = []
-    records = list(order.refund_records.order_by('created_at', 'pk'))
+    records = sorted(funds.refunds, key=lambda row: (row.created_at, row.pk))
     for refund in records:
         if refund.negotiated_allocation:
             return {'status': 'UNKNOWN', 'unknown': ['refund.agreement']}
@@ -93,7 +99,7 @@ def compare_payment(order, report, policy):
         return {'status': 'UNKNOWN', 'unknown': ['refund.credits']}
     if any(t['amount'] is None for t in report['postings']):
         return {'status': 'UNKNOWN', 'unknown': ['payment.units']}
-    transactions = list(order.transactions.filter(reversal_of__isnull=True, tx_type='INCOME').select_related('wallet'))
+    transactions = [tx for tx in funds.transactions if tx.reversal_of_id is None and tx.tx_type == 'INCOME']
     try:
         referral = paid_referral_credits(order, transactions)
         if len(referral) > 1 or any(tx.created_at == r.created_at for tx in referral for r in records):

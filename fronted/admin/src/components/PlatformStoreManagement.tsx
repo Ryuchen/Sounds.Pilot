@@ -115,6 +115,6 @@ export function PlatformStoreManagement({ revision, profile, canSetup, canEditCl
       onClose={() => setGroupStore(null)}
     />}
     {guaranteeStore && <PlatformGuaranteeClosure store={guaranteeStore} profile={profile} revision={revision} onClose={() => setGuaranteeStore(null)} />}
-    {setup && <PlatformStoreSetup store={setup} canEditClocks={canEditClocks} canEditDeposit={canEditDeposit} canEditWithdraw={canEditWithdraw} onClose={() => setSetup(null)} />}
+    {setup && <PlatformStoreSetup key={setup.id} store={setup} canSetup={canSetup} canEditClocks={canEditClocks} canEditDeposit={canEditDeposit} canEditWithdraw={canEditWithdraw} onChanged={onChanged} onClose={() => setSetup(null)} />}
   </section>
 }

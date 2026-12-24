@@ -31,7 +31,7 @@ export default function PendingReviews() {
   if (!items.length) return null
   return (
     <section
-      className="mb-4 space-y-3 rounded-xl border border-warning/35 bg-warning/5 p-4"
+      className="mb-4 space-y-3 rounded-lg border border-warning/35 bg-warning/5 p-4"
       aria-label="操作结果核对"
     >
       <h2 className="text-sm font-semibold">处理中的操作与待核对结果</h2>

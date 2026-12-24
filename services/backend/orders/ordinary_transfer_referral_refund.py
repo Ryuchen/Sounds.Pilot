@@ -38,7 +38,21 @@ def required_for_refund(order, refund_amount):
     rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     if not 0 <= rate <= 100 or net < 0:
         raise ValidationError('推荐佣金比例或实付净额异常')
-    expected_paid = net * rate // 100
+    from .payment_calculation import historical_referral
+    from .referral import terms
+    if terms(order, payment=payments[0]):
+        # 已发只按原清单的实付佣金分摊门店承担额，不重算推荐人收入。
+        expected_paid = manifest.plan.get('inviter_income')
+        if type(expected_paid) is not int or not 0 <= expected_paid <= net or not net:
+            raise ValidationError('原佣金或净实付待核对')
+        net_at_settlement = net
+
+        def remaining_commission(balance):
+            return expected_paid * balance // net_at_settlement
+    else:
+        def remaining_commission(balance):
+            return historical_referral(balance, rate)
+        expected_paid = remaining_commission(net)
     tx = manifest.inviter_transaction
     credits = list(order.transactions.filter(status=Transaction.Status.SUCCESS, reversal_of__isnull=True,
                    tx_type=Transaction.TxType.INCOME, amount__gt=0).select_related('wallet'))
@@ -62,7 +76,7 @@ def required_for_refund(order, refund_amount):
             continue
         if refund.amount > net:
             raise ValidationError('历史退款超过主单实付净额')
-        required = net * rate // 100 - (net - refund.amount) * rate // 100
+        required = remaining_commission(net) - remaining_commission(net - refund.amount)
         net -= refund.amount
         if not required:
             if allocation:
@@ -83,4 +97,4 @@ def required_for_refund(order, refund_amount):
         raise ValidationError('存在无法归属的已发佣金补资')
     if refund_amount > net:
         raise ValidationError('退款超过主单实付净额')
-    return net * rate // 100 - (net - refund_amount) * rate // 100
+    return remaining_commission(net) - remaining_commission(net - refund_amount)

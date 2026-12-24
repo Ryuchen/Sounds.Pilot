@@ -12,7 +12,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
 from orders.models import AfterSale, Order, OrderPlatformSubsidyShare, OrderStatusLog
-from orders.refunds import PAID_STATES, with_net_amount
+from orders.analytics import partial_shares_by_order, with_net_amount
 from orders.subsidy_wallet import (
     precise_subsidy_income, requires_native_subsidy, subsidy_amount_hundredths, verified_subsidy_wallet_pair,
 )
@@ -215,7 +215,7 @@ def unassigned_sources(assignments, activities, start, end):
                                          Subquery(first_assign, output_field=DateTimeField()))).filter(
                 payroll_event_at__isnull=False)
         else:
-            orders = with_net_amount(Order.objects.filter(payment_status__in=PAID_STATES,
+            orders = with_net_amount(Order.objects.filter(payment_status__in=Order.PAID_STATES,
                 direct_payment__isnull=True, is_gift_snapshot=False)).annotate(
                 payroll_event_at=Coalesce(Subquery(first_create, output_field=DateTimeField()),
                                          Subquery(first_assign, output_field=DateTimeField()))).filter(
@@ -286,9 +286,9 @@ def calculate_payroll(month):
     else:
         order_ids = [row.order_id for row in activities if row.kind == 'DISPATCH']
         amounts = {row.pk: raw_to_fen(row._net_paid_amount) for row in with_net_amount(
-            Order.objects.filter(pk__in=order_ids, payment_status__in=PAID_STATES, direct_payment__isnull=True))}
+            Order.objects.filter(pk__in=order_ids, payment_status__in=Order.PAID_STATES, direct_payment__isnull=True))}
         store_orders = list(with_net_amount(Order.objects.filter(
-            created_at__gte=start, created_at__lt=end, payment_status__in=PAID_STATES,
+            created_at__gte=start, created_at__lt=end, payment_status__in=Order.PAID_STATES,
             direct_payment__isnull=True, is_gift_snapshot=False)))
         for order in store_orders:
             store_by_day[timezone.localdate(order.created_at).isoformat()] += raw_to_fen(order._net_paid_amount)
@@ -718,7 +718,7 @@ def operating_roi(first, last, *, include_platform_service_fees=False):
     roas_consumption = net_consumption
     # Include newly paid orders in the liability review even before completion.
     # Their captured provider terms can already establish the expected cost.
-    settled_or_refunded = Order.objects.filter(payment_status__in=[*PAID_STATES, 'REFUNDED'], direct_payment__isnull=True)
+    settled_or_refunded = Order.objects.filter(payment_status__in=Order.PAYMENT_HISTORY_STATES, direct_payment__isnull=True)
     cohort = with_net_amount(settled_or_refunded.annotate(recognition_at=Coalesce('completed_at', 'settled_at')).filter(
         recognition_at__gte=start, recognition_at__lt=end).filter(Q(status='COMPLETED') | Q(settled_at__isnull=False)))
     rows = list(cohort.prefetch_related('providers'))
@@ -822,13 +822,8 @@ def operating_roi(first, last, *, include_platform_service_fees=False):
             else:
                 unverified_service_costs.add(order.pk)
     rows = [row for row in rows if row.pk not in event_costs and row.pk not in card_orders]
-    from orders.analytics import partial_share_rows
-    partial = defaultdict(list)
-    # Existing analytics deliberately refuses estimates when a partial refund
-    # cannot be matched to original successful earnings and their reversals.
-    for order in rows:
-        if order.payment_status in ('PARTIALLY_REFUNDED', 'REFUNDED'):
-            partial[order.pk] = partial_share_rows(Order.objects.filter(pk=order.pk), include_refunded=True)
+    refunded_ids = [order.pk for order in rows if order.payment_status in ('PARTIALLY_REFUNDED', 'REFUNDED')]
+    partial = partial_shares_by_order(Order.objects.filter(pk__in=refunded_ids), include_refunded=True)
     provider_cost = sum(convert_coin_units(row['provider'], row.get('coin_units_per_coin', LEGACY_COIN_UNITS), COIN_HUNDREDTHS)
                         for row in event_costs.values())
     referral_cost = sum(convert_coin_units(row['referral'],

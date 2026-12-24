@@ -3,56 +3,81 @@
 The rebuilding function performs current reads only: callers must hold the
 receipt lock, never acquire another order's locks from this module.
 """
-from contextlib import contextmanager
-from contextvars import ContextVar
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import asdict
 
 from django.conf import settings
-from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
-from stores.context import current_store
 from stores.db import transaction
 from common.canonical_json import digest as compute_digest
 from .models import (OrderAddonPayment, OrderOriginalShareTransfer, OrderPointsFundingAllocation,
                      OrderPrestartHandoff, OrderSegmentFinancialSnapshot)
-from .points_business_access import _scope as _points_scope
-from .points_checkout_test import require_isolated_checkout
-
-
-_history_reads = ContextVar('points_addon_history_reads', default=None)
+from users.receipt_usage_guard import (ReceiptHistory, history_reads, history_scope, _usage_scope,
+                                       isolated_allocation_state_locked)
+from .points_checkout import require_isolated_checkout
 
 
 @contextmanager
-def reuse_history_locked(order, receipt_ids):
+def reuse_history_locked(order, receipt_ids, *, replay_releases=False):
     """Share historical facts while reading one locked order and its locked receipts."""
-    connection = transaction.get_connection()
+    connection, blocks, store, capability = _usage_scope()
     if not connection.in_atomic_block or order._state.db != connection.alias:
         raise RuntimeError('加购历史复用须在本单事务内执行')
-    state = (connection, tuple(connection.atomic_blocks), current_store(), _points_scope.get(),
-             order.pk, frozenset(receipt_ids), {})
-    token = _history_reads.set(state)
+    state = ReceiptHistory(connection, blocks, store, capability, order.pk, frozenset(receipt_ids))
+    parent = history_reads.get()
+    if replay_releases:
+        from .points_receipt_usage import reusable_history
+        state.sources = reusable_history
+        state.proofs = {}
+        if (parent and parent.proofs is not None and parent.active()
+                and order.pk == parent.order_id and state.receipts <= parent.receipts):
+            state.proofs = parent.proofs
+    token = history_reads.set(state)
     try:
-        yield
+        with connection.execute_wrapper(state.invalidate_on_write) if replay_releases else nullcontext():
+            yield
     finally:
-        _history_reads.reset(token)
+        history_reads.reset(token)
 
 
-def _history_scope(read_receipt_id, record):
-    state = _history_reads.get()
-    if state is None:
+def locked_history(order_id, *, receipt_id=None):
+    state = history_reads.get()
+    if (not state or state.order_id != order_id or not state.active()
+            or (receipt_id is not None and receipt_id not in state.receipts)):
         return None
-    connection, blocks, store, capability, locked_order_id, receipts, results = state
-    if (read_receipt_id not in receipts or record._state.db != connection.alias
-            or transaction.get_connection() is not connection or tuple(connection.atomic_blocks) != blocks
-            or current_store() is not store or _points_scope.get() != capability):
-        return None
-    return locked_order_id, results
+    return state
+
+
+def locked_proofs(order_id, *, receipt_id=None):
+    state = locked_history(order_id, receipt_id=receipt_id)
+    return state.proofs if state else None
+
+
+def release_facts_once(rebuild, row, source, *, witness=None, common_posting=False, **kwargs):
+    """只复用同一见证到账、同一历史时点的不可变释放凭证。"""
+    state = history_reads.get()
+    if state is None or state.proofs is None:
+        return rebuild(row, **kwargs)
+    allocation = row.allocation
+    witness = witness or getattr(row, 'read_receipt_id', allocation.receipt_id)
+    if (not history_scope(witness, allocation) or allocation.funding_order_id != state.order_id
+            or source._state.db != allocation._state.db
+            or getattr(row, '_state', allocation._state).db != allocation._state.db):
+        return rebuild(row, **kwargs)
+    key = (rebuild, witness, source.pk, allocation.pk, allocation.receipt_id, allocation.amount,
+           allocation.redemption_id, allocation.service_order_id, allocation.created_at,
+           None if common_posting else (row.pk, row.amount, getattr(row, 'history_before', None)))
+    if key not in state.proofs:
+        from .points_receipt_usage import local_event
+        with local_event(state.proofs, key):
+            state.proofs[key] = rebuild(row, **kwargs)
+    return state.proofs[key]
 
 
 def _read_history(rebuild, record, *, read_receipt_id, _event_history):
-    scope = _history_scope(read_receipt_id, record)
+    scope = history_scope(read_receipt_id, record)
     if scope is None:
         return rebuild(record, read_receipt_id=read_receipt_id, _event_history=_event_history)
     locked_order_id, results = scope
@@ -62,7 +87,9 @@ def _read_history(rebuild, record, *, read_receipt_id, _event_history):
     key = (rebuild, record.pk, read_receipt_id, _event_history)
     if key in results:
         return deepcopy(results[key])
-    result = rebuild(record, read_receipt_id=read_receipt_id, _event_history=_event_history)
+    from .points_receipt_usage import local_event
+    with local_event(history_reads.get().proofs, key):
+        result = rebuild(record, read_receipt_id=read_receipt_id, _event_history=_event_history)
     results[key] = deepcopy(result)
     return result
 
@@ -227,7 +254,7 @@ def eligible(order, *, payment_id=None):
         and (formal or order.addon_refunds.count() <= 1))
 
 
-def prelock(order, *, payment_id=None):
+def prelock(order, *, payment_id=None, proposal_id=None):
     """The caller holds order and money locks; take receipts before wallet facts."""
     from .points_business_access import permits
     formal = permits(order, phase='refund', kind='addon')
@@ -237,29 +264,33 @@ def prelock(order, *, payment_id=None):
         require_isolated_checkout()
     if not transaction.get_connection().in_atomic_block:
         raise ValidationError('加购到账预锁必须在门店事务中执行')
-    from users.models import PassRefundRepaymentReceipt
-    ids = set(OrderPointsFundingAllocation.objects.filter(
-        Q(redemption__order_id=order.pk) | Q(service_order_id=order.pk)).values_list('receipt_id', flat=True))
-    receipts = list(PassRefundRepaymentReceipt.objects.select_for_update().filter(pk__in=ids).order_by('pk'))
-    if len(receipts) != len(ids):
-        raise ValidationError('加购退款到账不存在')
-    from users.receipt_usage_guard import isolated_allocation_state_locked
+    from .points_receipt_usage import locked_order_receipts
+    receipts = locked_order_receipts(order, action='加购退款')
     from django.core.exceptions import ValidationError as DjangoValidationError
-    involved = False
-    for receipt in receipts:
-        if receipt.usage_version is not None:
-            involved = True
-            if not eligible(order, payment_id=payment_id):
-                from .models import OrderAddonFundingReleaseRun
-                if not OrderAddonFundingReleaseRun.objects.filter(refund__order=order,
-                        points_addon_snapshot__isnull=False).exists():
-                    raise ValidationError('该加购退款到账用途尚未接入')
-            try:
-                with reuse_history_locked(order, {receipt.pk}):
-                    isolated_allocation_state_locked(receipt)
-            except DjangoValidationError as exc:
-                raise ValidationError('加购退款到账用途凭证异常') from exc
-    return involved
+    # 多轮退款只认可本次付款的锁内预核，或同一方案已入账的资金版本。
+    round_refund = False
+    if (proposal_id and payment_id and permits(order, phase='refund', kind='transfer_addon')
+            and order.refund_records.count() >= 3):
+        from .models import PointsThirdAddonFundingRevision
+        from .points_third_addon_refund import active
+        payment = OrderAddonPayment.objects.filter(pk=payment_id, intent__order=order).first()
+        round_refund = payment and (active(order, payment) or PointsThirdAddonFundingRevision.objects.filter(
+            order=order, refund__order=order, refund__payment=payment, refund__proposal_id=proposal_id).exists())
+        if not round_refund:
+            raise ValidationError('多轮加购退款缺少本次付款的资金凭证')
+    tracked = [row for row in receipts if row.usage_version is not None]
+    if tracked and not round_refund and not eligible(order, payment_id=payment_id):
+        from .models import OrderAddonFundingReleaseRun
+        if not OrderAddonFundingReleaseRun.objects.filter(refund__order=order,
+                points_addon_snapshot__isnull=False).exists():
+            raise ValidationError('该加购退款到账用途尚未接入')
+    for receipt in tracked:
+        try:
+            with reuse_history_locked(order, {receipt.pk}, replay_releases=bool(round_refund)):
+                isolated_allocation_state_locked(receipt)
+        except DjangoValidationError as exc:
+            raise ValidationError('加购退款到账用途凭证异常') from exc
+    return bool(tracked)
 
 
 def digest(snapshot):
@@ -585,7 +616,7 @@ def _refund_facts(refund, *, read_receipt_id, _event_history):
         main = transfer_main or plan_service_funding(deal_units=redemption.deal_units, point_discount_units=redemption.discount_units,
             shares=[ProviderShare(item.incoming_basis, item.commission_type, item.commission_rate,
                                   item.commission_fixed, item.income_at_entry) for item in snapshots],
-            inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+            order=order,
             principal_units=sources['PREPAID'], gift_units=sources['GIFT'], compensation_units=sources['COMPENSATION'])
     except PointsFundingPlanError as exc:
         raise ValidationError('主单收益或支付构成异常') from exc
@@ -786,7 +817,7 @@ def _payment_facts(payment, *, read_receipt_id, _event_history):
         main = plan_service_funding(deal_units=redemption.deal_units, point_discount_units=redemption.discount_units,
             shares=[ProviderShare(item.incoming_basis, item.commission_type, item.commission_rate,
                                   item.commission_fixed, item.income_at_entry) for item in snapshots],
-            inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+            order=order,
             principal_units=sources['PREPAID'], gift_units=sources['GIFT'], compensation_units=sources['COMPENSATION'])
     except PointsFundingPlanError as exc:
         raise ValidationError('积分加购主单资金计算异常') from exc

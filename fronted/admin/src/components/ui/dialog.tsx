@@ -40,7 +40,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/80 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-black/50 duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className
       )}
       {...props}
@@ -55,12 +55,15 @@ function DialogContent({
   closeDisabled = false,
   showDefaultFooter = true,
   style,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
   closeDisabled?: boolean
   showDefaultFooter?: boolean
 }) {
+  const opener = React.useRef<{ element: HTMLElement; page: string } | null>(null)
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -73,6 +76,31 @@ function DialogContent({
         )}
         style={{ ...style, ...dialogContentStyle }}
         {...props}
+        onOpenAutoFocus={(event) => {
+          const active = document.activeElement
+          opener.current = active instanceof HTMLElement && active !== document.body && active !== document.documentElement
+            ? { element: active, page: window.location.href }
+            : null
+          onOpenAutoFocus?.(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          if (onCloseAutoFocus) {
+            onCloseAutoFocus(event)
+            return
+          }
+          queueMicrotask(() => {
+            const entry = opener.current
+            opener.current = null
+            if (
+              !entry
+              || document.activeElement !== document.body
+              || window.location.href !== entry.page
+              || !entry.element.isConnected
+              || entry.element.matches(":disabled")
+            ) return
+            entry.element.focus({ preventScroll: true })
+          })
+        }}
       >
         {dialogRegions(children, { header: DialogHeader, footer: DialogFooter, description: DialogDescription, bodySlot: "dialog-body", fallbackFooter: showDefaultFooter ? <DialogFooter><DialogPrimitive.Close asChild><Button type="button" variant="outline" disabled={closeDisabled}>关闭</Button></DialogPrimitive.Close></DialogFooter> : undefined })}
         {showCloseButton && (

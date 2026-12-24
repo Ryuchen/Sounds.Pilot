@@ -16,17 +16,10 @@ def enabled():
 
 
 def verify_coupon(order):
-    from coupons.models import UserCoupon
-    subsidy = OrderPlatformSubsidy.objects.filter(order=order).first()
-    coupon = (UserCoupon.objects.select_related('coupon').filter(pk=subsidy.coupon_id_snapshot).first()
-              if subsidy else None)
-    prefix = f'vip-safe:{order.customer_account_id}:{order.business_cycle}:'
-    if (not coupon or coupon.order_id != order.pk or coupon.account_id != order.customer_account_id
-            or coupon.business_cycle != order.business_cycle or coupon.status != UserCoupon.Status.USED
-            or not coupon.used_at or coupon.coupon.scope != 'SAFE_BOX'
-            or not order.in_service_at or coupon.used_at < order.created_at or coupon.used_at > order.in_service_at
-            or coupon.coupon.discount_type != 'RATE' or coupon.coupon.discount_rate != 0
-            or not (coupon.coupon.grant_key or '').startswith(prefix)):
+    from coupons.benefits import used_safety_box
+    voucher_id = OrderPlatformSubsidy.objects.filter(order=order).values('coupon_id_snapshot')[:1]
+    coupon = used_safety_box(order, voucher_id)
+    if not coupon or not order.in_service_at or not order.created_at <= coupon.used_at <= order.in_service_at:
         raise ValidationError('安全箱资格券及使用记录待核对')
     return coupon
 

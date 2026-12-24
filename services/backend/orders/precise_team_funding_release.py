@@ -172,8 +172,7 @@ def _previous_releases(execution):
 
 def post_locked(execution):
     from stores.db import transaction
-    from users.receipt_usage_ledger import append_locked
-    from .precise_discount_funding_release import release_facts
+    from .precise_discount_funding_release import post_releases_locked
 
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError('双陪退款释放须在本店资金事务内执行')
@@ -181,13 +180,8 @@ def post_locked(execution):
     facts = _facts(execution, _previous_releases(execution))
     refund.benefit_effects[SNAPSHOT_KEY] = signing.dumps(facts, salt=SALT)
     refund.save(update_fields=['benefit_effects'])
-    rows = [OrderPreciseFundingRelease.objects.create(refund=refund, allocation_id=pk, amount=amount)
-            for pk, amount in facts['released']]
     try:
-        for row in rows:
-            kind, key, request, amount, digest = release_facts(row, posting=True)
-            append_locked(row.allocation.receipt_id, request_key=request, kind=kind, allocation_key=key,
-                          amount=amount, source_digest=digest)
+        post_releases_locked(refund, facts['released'])
     except DjangoValidationError as exc:
         raise ValidationError('双陪退款的原补资释放待核对') from exc
     verified_released(execution)

@@ -1,10 +1,9 @@
-import os
-from unittest import skipUnless
 
 from django.test import override_settings
 from unittest.mock import patch
 from django.db import DatabaseError
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from console.models import AdminAuditLog
 from coupons.models import VipMonthlyCutover
@@ -14,9 +13,7 @@ from orders.tests.factories import make_boss_type, make_console_user, make_order
 from users.models import CustomUser
 
 
-@override_settings(VIP_TERMS_FREEZE_ENABLED=True, VIP_MONTHLY_DECISIONS_ENABLED=True,
-                   DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True)
-class TierRetirementTest(test_vip_disable_freeze.VipDisableFreezeTest):
+class TierRetirementTest(test_vip_disable_freeze.VipTermsFixture):
     def setUp(self):
         super().setUp()
         self.lower = VipTier.objects.create(level=2, boss_type=make_boss_type(), recharge_threshold=100)
@@ -27,8 +24,7 @@ class TierRetirementTest(test_vip_disable_freeze.VipDisableFreezeTest):
     def preview(self):
         return self.admin.get(f'/api/admin/vip-tiers/{self.tier.pk}/retirement-preview/')
 
-    @skipUnless(os.environ.get('PILOT_VIP_MONTHLY_CUTOVER_FORMAL') == '1',
-                '档位退休保留条款＋重算净消费审计属 VIP 月度切换正式契约深水区（18-盘点 VIP 权益待联调）；最终联调启用')
+    @integration_gates.vip_monthly_cutover
     def test_retirement_preserves_terms_and_recalculates_net_consumption(self):
         preview = self.preview()
         self.assertEqual(preview.status_code, 200, preview.data)
@@ -108,8 +104,7 @@ class TierRetirementTest(test_vip_disable_freeze.VipDisableFreezeTest):
         self.assertFalse(self.monthly.vip_terms_locked_by_downgrade)
         self.assertEqual(self.monthly.coupon.discount_rate, 80)
 
-    @skipUnless(os.environ.get('PILOT_VIP_MONTHLY_CUTOVER_FORMAL') == '1',
-                'VIP 停用期间档位退休保留停用快照属 VIP 月度切换正式契约深水区（18-盘点 VIP 权益待联调）；最终联调启用')
+    @integration_gates.vip_monthly_cutover
     def test_tier_retired_while_vip_disabled_keeps_disabled_snapshot(self):
         self.assertEqual(self.disable().status_code, 200)
         self.tier.monthly_discount = 70

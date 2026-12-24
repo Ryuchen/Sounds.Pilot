@@ -85,6 +85,13 @@ def plan_refund(parts, additional_amount, *, units=COIN_UNIT):
     partial refunds independent of the number of requests.
     """
     _whole_coin(additional_amount, '退款金额', units)
+    return refund_deltas(parts, additional_amount)
+
+
+def refund_deltas(parts, additional_amount):
+    """按原付款最小记账单位累计分配。默认付款允许不足一整店币的退款。"""
+    if type(additional_amount) is not int or additional_amount < 0:
+        raise FundingPlanError('退款金额须为非负整数')
     seen = set()
     for part in parts:
         if (type(part.allocation_id) is not int or part.allocation_id <= 0

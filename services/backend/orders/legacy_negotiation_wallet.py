@@ -24,14 +24,19 @@ def requires_proof(refund, *, execution=None):
                      or execution.customer_transaction.coin_units_per_coin == COIN_HUNDREDTHS))
 
 
-def has_cutover_refund(order):
+def cutover_refund_filter():
+    """Q selecting refunds that prove a legacy negotiation wallet cutover."""
     from django.db.models import Q
 
     actual_credit = Q(customer_transaction_id__isnull=False) | Q(
         negotiation_execution__customer_transaction__coin_units_per_coin=COIN_HUNDREDTHS)
-    return order.refund_records.filter(Q(benefit_effects__has_key=EVIDENCE_KEY) | (
+    return Q(benefit_effects__has_key=EVIDENCE_KEY) | (
         Q(negotiation_execution__proposal__precise_basis__isnull=True, negotiation_execution__isnull=False)
-        & actual_credit)).exists()
+        & actual_credit)
+
+
+def has_cutover_refund(order):
+    return order.refund_records.filter(cutover_refund_filter()).exists()
 
 
 def supports_original_order(order):

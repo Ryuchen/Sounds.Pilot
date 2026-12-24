@@ -9,6 +9,17 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@pilot/shared/ui"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useAdminAuth } from "@/lib/auth"
+import {
+  blockingUserGroupCreateStorageMessage,
+  clearUserGroupCreateIntent,
+  normalizeUserGroupName,
+  readUserGroupCreateIntent,
+  rememberUserGroupCreateIntent,
+  userGroupCreateStorageKey,
+  type UserGroupCreateContext,
+  type UserGroupCreateIntent,
+  type UserGroupCreateStorage,
+} from "@/lib/user-group-create-intent"
 
 type Group = { id: number; name: string }
 type Buyer = { account_id: number; account_no: string; business_cycle: number }
@@ -17,23 +28,58 @@ type RemovalIntent = { member_id: number; client_request_id: string }
 type Activity = { id: number; title: string }
 type CampaignIntent = { activity_id: number; client_request_id: string }
 const groupsPath = "/user-groups"
+const CLEAR_CREATE_RECORD_ERROR = "本机待核对建群记录未能清除，请检查会话存储后刷新核对。"
+
+function errorText(cause: unknown, fallback: string) {
+  return cause instanceof Error ? cause.message : fallback
+}
 
 export default function UserGroupsPage() {
   const { sessionId } = useAdminAuth()
-  const scope = `${getStoreSlug()}:${sessionId}`
-  return <GroupsWorkspace key={scope} scope={scope} />
+  const storeSlug = getStoreSlug()
+  const scope = `${storeSlug}:${sessionId}`
+  return <GroupsWorkspace key={scope} scope={scope} storeSlug={storeSlug} sessionId={sessionId} />
 }
 
-function GroupsWorkspace({ scope }: { scope: string }) {
+function sessionStorageOrNull(): UserGroupCreateStorage | null {
+  try {
+    return typeof sessionStorage === "undefined" ? null : sessionStorage
+  } catch {
+    return null
+  }
+}
+
+function GroupsWorkspace({ scope, storeSlug, sessionId }: {
+  scope: string
+  storeSlug: string
+  sessionId: string
+}) {
   const [params, setParams] = useSearchParams()
   const groups = useList("user-groups")
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState("")
-  const createRequest = useRef<{ name: string; client_request_id: string } | null>(null)
+  const createKey = userGroupCreateStorageKey(storeSlug, sessionId)
+  const createContext: UserGroupCreateContext = { storeSlug, sessionId }
+  const [restoredCreate] = useState(() => {
+    try {
+      return {
+        intent: readUserGroupCreateIntent(sessionStorageOrNull(), createKey, createContext),
+        error: "",
+      }
+    } catch (cause) {
+      return {
+        intent: null,
+        error: errorText(cause, "无法读取本机待核对建群记录，请检查会话存储后重试。"),
+      }
+    }
+  })
+  const [pendingCreate, setPendingCreate] = useState<UserGroupCreateIntent | null>(restoredCreate.intent)
+  const [createStorageError, setCreateStorageError] = useState(restoredCreate.error)
   const ready = !!groups.data && !groups.loading && !groups.error
   const group = ready ? groups.rows.find(row => String(row.id) === params.get("group")) as Group | undefined : undefined
   const { reload, setData } = groups
   const hasSnapshot = !!groups.data
+  const sameSession = () => scope === `${getStoreSlug()}:${getSession("admin").sessionId}`
 
   useEffect(() => {
     if (!hasSnapshot) return
@@ -57,14 +103,93 @@ function GroupsWorkspace({ scope }: { scope: string }) {
     }
   }, [hasSnapshot, reload, setData])
 
+  function openCreateDialog() {
+    if (!ready || createStorageError) return
+    setName(pendingCreate ? pendingCreate.name : "")
+    setCreating(true)
+  }
+
+  function clearCreateRecord(intent: UserGroupCreateIntent): Error | null {
+    try {
+      clearUserGroupCreateIntent(sessionStorageOrNull(), createKey, intent, createContext)
+      setPendingCreate(null)
+      setCreateStorageError("")
+      return null
+    } catch (cause) {
+      const message = errorText(cause, CLEAR_CREATE_RECORD_ERROR)
+      setCreateStorageError(message)
+      return cause instanceof Error ? cause : new Error(message)
+    }
+  }
+
+  async function submitCreate() {
+    if (!sameSession()) throw new Error("后台身份或门店已变化，请重新进入本页后再核对。")
+    if (createStorageError) throw new Error(createStorageError)
+    const replay = pendingCreate
+    let intent: UserGroupCreateIntent
+    if (replay) {
+      intent = replay
+    } else {
+      const normalized = normalizeUserGroupName(name)
+      if (!normalized) throw new Error("请填写群名称。")
+      if (normalized.length > 80) throw new Error("群名称最多 80 个字符。")
+      intent = { name: normalized, client_request_id: requestId("group-create") }
+    }
+    try {
+      rememberUserGroupCreateIntent(sessionStorageOrNull(), createKey, intent, createContext)
+    } catch (cause) {
+      const message = blockingUserGroupCreateStorageMessage(cause)
+      if (message) setCreateStorageError(message)
+      throw cause
+    }
+    if (!replay) setPendingCreate(intent)
+    try {
+      const { data } = await request<{ group_id: number }>({
+        url: groupsPath + "/", method: "POST", data: intent,
+      })
+      if (!sameSession()) throw new Error("后台身份或门店已变化，未在当前页面应用建群结果。")
+      if (!Number.isSafeInteger(data?.group_id) || data.group_id < 1) {
+        throw new Error("建群回执不完整，请核对原建群，不要另建新群。")
+      }
+      clearUserGroupCreateIntent(sessionStorageOrNull(), createKey, intent, createContext)
+      setPendingCreate(null)
+      setCreateStorageError("")
+      setName("")
+      groups.setPage(1)
+      setParams({ group: String(data.group_id) })
+      void groups.reload()
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        if (cause.status === 400) {
+          if (sameSession()) {
+            const clearError = clearCreateRecord(intent)
+            if (clearError) throw clearError
+            if (replay) setName(intent.name)
+          }
+          throw cause
+        }
+        if (cause.status === 403 && sameSession()) {
+          setCreating(false)
+          if (!replay) clearCreateRecord(intent)
+          groups.setData(null)
+          void groups.reload()
+          throw cause
+        }
+      }
+      throw cause
+    }
+  }
+
   return <div className="space-y-4">
     <PageHeader title="用户群" description="管理本店群成员与活动通知。">
-      <Button disabled={!ready} onClick={() => {
-        setName("")
-        createRequest.current = null
-        setCreating(true)
-      }}>新建群</Button>
+      <Button disabled={!ready || !!createStorageError} onClick={openCreateDialog}>
+        {pendingCreate ? "核对原建群" : "新建群"}
+      </Button>
     </PageHeader>
+    {createStorageError && <Feedback message={createStorageError} />}
+    {pendingCreate && !creating && ready && <p role="status" className="min-w-0 text-sm [overflow-wrap:anywhere]">
+      「{pendingCreate.name}」的建群结果待核对
+    </p>}
     <DataTable title="本店用户群" rows={groups.rows} loading={groups.loading} error={groups.error} retry={groups.reload}
       empty="本店暂无用户群" emptyDescription="新建群后可添加本店老板。"
       columns={[
@@ -77,20 +202,21 @@ function GroupsWorkspace({ scope }: { scope: string }) {
     <Pagination page={groups.page} total={groups.total} pageSize={groups.pageSize} loading={groups.loading}
       onChange={groups.setPage} onPageSizeChange={groups.setPageSize} snapshotAvailable={!!groups.data} />
     {group && <GroupDetails key={group.id} group={group} scope={scope} />}
-    {creating && <MutationDialog title="新建用户群" description="在本店创建用户群。"
-      disabled={!name.trim() || !!groups.error} onClose={() => setCreating(false)} onSubmit={async () => {
-        const payload = createRequest.current ?? { name: name.trim(), client_request_id: requestId("group-create") }
-        createRequest.current = payload
-        const { data } = await request<{ group_id: number }>({ url: groupsPath + "/", method: "POST", data: payload })
-        if (!Number.isSafeInteger(data?.group_id)) throw new Error("群编号待核，请重试原请求")
-        groups.setPage(1)
-        setParams({ group: String(data.group_id) })
-        void groups.reload()
-      }}>
+    {creating && <MutationDialog
+      title={pendingCreate ? "核对原建群" : "新建用户群"}
+      description={pendingCreate
+        ? `使用原请求号核对「${pendingCreate.name}」的建群结果，不会另建新群。`
+        : "在本店创建用户群。"}
+      disabled={(!pendingCreate && !name.trim()) || !!groups.error || !!createStorageError}
+      submitText={pendingCreate ? "核对原建群" : "新建群"}
+      onClose={() => setCreating(false)}
+      onSubmit={submitCreate}>
       <div className="space-y-2">
         <Label htmlFor="create-user-group-name">群名称</Label>
-        <Input id="create-user-group-name" maxLength={80} readOnly={!!createRequest.current}
-          value={name} onChange={event => setName(event.target.value)} />
+        <Input id="create-user-group-name" maxLength={80} readOnly={!!pendingCreate}
+          value={pendingCreate ? pendingCreate.name : name}
+          onChange={event => { if (!pendingCreate) setName(event.target.value) }} />
+        {pendingCreate && <p role="status" className="text-sm">建群结果待核对，将使用原群名称和原请求号重放，不会新建其他群。</p>}
       </div>
     </MutationDialog>}
   </div>

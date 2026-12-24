@@ -28,7 +28,7 @@ def applies(order):
 
 
 def accepts_new_case(order):
-    from .points_checkout_test import matches_simple_ordinary_funding_order
+    from .points_checkout import matches_simple_ordinary_funding_order
 
     return (applies(order) and order.completed_at is not None
             and order.service_clock_version is not None and order.service_aftersale_hours is not None

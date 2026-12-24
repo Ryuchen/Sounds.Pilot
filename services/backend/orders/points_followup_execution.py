@@ -14,7 +14,7 @@ from wallet.models import Wallet
 from .financial_lock import lock_order_money
 from .models import NegotiationProposal, OrderProvider
 from .negotiation_proposals import _decisions, _lock_case, _verified, enabled
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_followup_preview import preview_followup
 from .points_negotiation_preview import asset_terms, verified_asset_terms
 from .refunds import authorized_refund
@@ -46,11 +46,11 @@ def prepare_followup_locked(case_id, proposal_id, *, operator):
     from .models import OrderOriginalShareTransfer
     transferred = OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
     if transferred:
-        from .points_transfer_followup_preview import internal_agreement_enabled, preview_locked as transfer_followup_preview
+        from .points_transfer_followup_preview import internal_agreement_enabled, preview_with_basis_locked
         if ((not formal and not getattr(settings, 'SERVICE_POINTS_TRANSFER_FOLLOWUP_INTERNAL_EXECUTION_TESTING', False))
                 or not internal_agreement_enabled()):
             raise ValidationError('转单后的追加退款执行核对尚未开放')
-        calculation = transfer_followup_preview(case.pk, refund_equivalent_units=proposal.refund_units)
+        calculation, basis = preview_with_basis_locked(case.pk, refund_equivalent_units=proposal.refund_units)
     else:
         calculation = preview_followup(case.pk, refund_equivalent_units=proposal.refund_units)
         from .points_followup_termination import formal_followup_funding_ready
@@ -86,7 +86,7 @@ def prepare_followup_locked(case_id, proposal_id, *, operator):
     if not providers:
         raise ValidationError('后续退款缺少陪玩承担方案')
     return {'order': order, 'case': case, 'proposal': proposal, 'calculation': calculation,
-            'providers': providers, **providers[0]}
+            'providers': providers, **providers[0], **({'basis': basis} if transferred else {})}
 
 
 def post_followup_locked(case_id, proposal_id, *, operator, legacy_operator, request_id):
@@ -117,11 +117,8 @@ def _post_followup_locked(case_id, proposal_id, *, operator, legacy_operator, re
             or type(case_id) is not int or case_id <= 0 or type(proposal_id) is not int or proposal_id <= 0
             or not isinstance(request_id, str) or not 1 <= len(request_id) <= 64 or request_id != request_id.strip()):
         raise ValidationError('后续积分退款记账尚未开放或经办凭证无效')
-    from .models import OrderRefund, PointsNegotiationPosting, PointsNegotiationPostingShare
-    from .points_negotiation_execution import participant_digest, verify_posting_locked
-    from .points_service_refund import refund_assets_locked
-    from .refunds import request_fingerprint
-    from wallet.models import Transaction
+    from .models import OrderRefund, PointsNegotiationPosting
+    from .points_negotiation_execution import post_points_refund_locked, post_points_share_locked, verify_posting_locked
     order, case = _lock_case(case_id)
     if formal and not any(permits(order, phase='refund', kind=kind) for kind in ('service', 'addon')):
         raise ValidationError('后续退款与当前订单资金上下文不一致')
@@ -179,46 +176,10 @@ def _post_followup_locked(case_id, proposal_id, *, operator, legacy_operator, re
         current_deductions = deductions_at(order)
         participants = [{**item, 'prior_addon_deduction': current_deductions.get(item['account_id'], 0)}
                         for item in participants]
-    refund = OrderRefund.objects.create(order=order, amount=calc['coin_units'], reason=proposal.explanation,
-        operator=legacy_operator, operator_account=operator, client_request_id=request_id,
-        request_fingerprint=request_fingerprint(calc['coin_units'], proposal.explanation,
-            {'proposal_id': proposal.pk, 'terms_hash': proposal.terms_hash, 'equivalent_units': proposal.refund_units}))
-    proof = refund_assets_locked(order_id=order.pk, refund_id=refund.pk, equivalent_units=proposal.refund_units)
-    posting = PointsNegotiationPosting.objects.create(proposal=proposal, points_refund=proof, operator=operator,
-        terms_hash=proposal.terms_hash, accepted_at=proposal.accepted_at,
-        rounding_to_store_units=calc['rounding_to_store_units'], participants=participants,
-        participants_hash=participant_digest(proposal, participants))
-    wallet_tx = deficit = None
-    wallet_before = plan['wallet'].balance if plan['wallet'] else 0
-    deposit_before = plan['profile'].deposit_paid
-    if plan['wallet_units']:
-        from wallet.services import get_wallet, WalletAddressingError
-        try:
-            wallet = get_wallet(account_id=plan['profile'].account_id, user_id=plan['assignment'].provider_id,
-                                for_update=True, create=False)
-        except WalletAddressingError as exc:
-            raise ValidationError('陪玩钱包归属待核对') from exc
-        if not wallet or wallet.pk != plan['wallet'].pk or wallet.balance < plan['wallet_units']:
-            raise ValidationError('陪玩可用余额已变化，请重新核对')
-        before = wallet.balance
-        wallet.balance -= plan['wallet_units']; wallet.save(update_fields=['balance'])
-        wallet_tx = Transaction.objects.create(wallet=wallet, order=order, tx_type='REFUND',
-            amount=-plan['wallet_units'], balance_before=before, balance_after=wallet.balance,
-            operator=legacy_operator, operator_account=operator, remark=f'积分协商退款承担：{order.order_no}')
-    if plan['deposit_units']:
-        from wallet.refund_deposit import charge_refund_deposit
-        try:
-            deficit = charge_refund_deposit(refund=refund, profile=plan['profile'], amount=plan['deposit_units'],
-                                            operator=legacy_operator, operator_account=operator)
-        except ValueError as exc:
-            raise ValidationError('陪玩押金资金或凭证待核对') from exc
-    term = proposal.provider_terms[0]
-    PointsNegotiationPostingShare.objects.create(posting=posting, assignment=plan['assignment'],
-        account_id=plan['profile'].account_id, original_income=term['original_income_units'], burden=term['burden_units'],
-        pending_deduction=plan['pending_units'], wallet_available_before=wallet_before,
-        deposit_paid_before=deposit_before, wallet_deduction=plan['wallet_units'],
-        deposit_deduction=plan['deposit_units'], retained_income=term['retained_units'],
-        wallet_transaction=wallet_tx, deposit_deficit=deficit)
+    posting = post_points_refund_locked(order, proposal, calc, participants, operator=operator,
+        legacy_operator=legacy_operator, request_id=request_id)
+    refund = posting.points_refund.refund
+    post_points_share_locked(posting, plan, proposal.provider_terms[0])
     refund.recovered_amount = plan['wallet_units'] + plan['deposit_units']
     refund.save(update_fields=['recovered_amount'])
     posting = verify_posting_locked(posting)

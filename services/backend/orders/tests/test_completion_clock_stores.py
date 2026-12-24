@@ -1,5 +1,4 @@
 from datetime import timedelta
-from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -8,13 +7,16 @@ from rest_framework.test import APIClient
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from engagement.confirmation import process_order
+from engagement.services import config
 from orders.models import Order, OrderProvider
+from orders.service_settlement import legacy_report_next_subject_id
 from orders.tests.factories import make_console_user, make_order, make_provider, make_service, make_user
-from orders.tests.test_release_flow import screenshot
+from orders.tests.test_release_flow import screenshot, settlement_time
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from wallet.models import ProviderReport, ProviderReportImage, Transaction, Wallet
 from wallet.services import get_wallet
+from wallet.settlement_clocks import record, sample
 from stores.db import transaction
 
 
@@ -28,6 +30,8 @@ class CompletionClockStoreTests(TestCase):
     def test_completion_waits_for_report_and_both_clocks_in_each_store(self):
         for store, host in ((resolve_store(), 'sl.esports.club'), (xinan_store(), 'xa.esports.club')):
             with store_context(store):
+                # 下单前先初始化本店会员运营配置。
+                config()
                 boss_user = make_user()
                 boss = get_or_create_account_for_legacy_user(boss_user)
                 player_user = make_provider(deposit_mode='CASH', deposit_paid=40000)
@@ -65,7 +69,7 @@ class CompletionClockStoreTests(TestCase):
                 self.assertEqual(provider.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json').data['code'], 0)
                 self.assertEqual(admin.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json').data['code'], 0)
                 self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
-                with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):
+                with settlement_time(timezone.now() + timedelta(hours=73)):
                     self.assertTrue(process_order(order.pk))
                     self.assertFalse(process_order(order.pk))
                 order.refresh_from_db()
@@ -78,6 +82,7 @@ class CompletionClockStoreTests(TestCase):
         for store in (resolve_store(), xinan_store()):
             with store_context(store):
                 boss_user, first_user, second_user = make_user(), make_provider(), make_provider()
+                auditor_user = make_console_user(['report:audit'])
                 boss, first, second = [get_or_create_account_for_legacy_user(user)
                                        for user in (boss_user, first_user, second_user)]
                 for user, account in ((first_user, first), (second_user, second)):
@@ -95,28 +100,37 @@ class CompletionClockStoreTests(TestCase):
                     OrderProvider.objects.create(order=order, provider=user, provider_account=account,
                                                  settlement_base=500, provider_income=400, commission_rate=20)
                     report = ProviderReport.objects.create(order=order, provider=user, provider_account=account,
-                        game_name='双陪隔离测试', amount=1000, payout_amount=400, status='APPROVED',
+                        game_name='双陪隔离测试', amount=500, payout_amount=400, status='APPROVED',
                         submitted_at=now + timedelta(hours=offset), entry_image='test/entry.png',
                         completion_image='test/completion.png')
                     ProviderReportImage.objects.create(report=report, image='test/result.png')
-                with patch('django.utils.timezone.now', return_value=now + timedelta(hours=80)), transaction.atomic():
+                    report.commission_rate = 20
+                    report.audited_at = report.submitted_at
+                    report.auditor = auditor_user
+                    report.save(update_fields=['commission_rate', 'audited_at', 'auditor'])
+                    subject_id = legacy_report_next_subject_id(order, report.pk)
+                    with settlement_time(report.submitted_at):
+                        clock = sample()
+                        record(order, 'SUBMISSION', subject_id, 'SUBMIT', clock)
+                        record(order, 'SUBMISSION', subject_id, 'REVIEW', clock)
+                with settlement_time(now + timedelta(hours=80)), transaction.atomic():
                     locked = Order.objects.select_for_update().get(pk=order.pk)
                     self.assertEqual(settle_order(locked), [])
                 order.status, order.completed_at = 'COMPLETED', now
                 order.save(update_fields=['status', 'completed_at'])
                 clock_version = order.service_clock_version
                 Order.objects.filter(pk=order.pk).update(service_clock_version=None)
-                with patch('django.utils.timezone.now', return_value=now + timedelta(hours=80)), transaction.atomic():
+                with settlement_time(now + timedelta(hours=80)), transaction.atomic():
                     locked = Order.objects.select_for_update().get(pk=order.pk)
                     self.assertEqual(settle_order(locked), [])
                 self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
                 Order.objects.filter(pk=order.pk).update(service_clock_version=clock_version)
-                with patch('django.utils.timezone.now', return_value=now + timedelta(hours=74)), transaction.atomic():
+                with settlement_time(now + timedelta(hours=74)), transaction.atomic():
                     locked = Order.objects.select_for_update().get(pk=order.pk)
                     self.assertEqual(settle_order(locked), [first_user.pk])
                 self.assertEqual((get_wallet(user=first_user, account=first).balance,
                                   get_wallet(user=second_user, account=second).balance), (400, 0))
-                with patch('django.utils.timezone.now', return_value=now + timedelta(hours=76)), transaction.atomic():
+                with settlement_time(now + timedelta(hours=76)), transaction.atomic():
                     locked = Order.objects.select_for_update().get(pk=order.pk)
                     self.assertEqual(settle_order(locked), [second_user.pk])
                 self.assertEqual(get_wallet(user=second_user, account=second).balance, 400)

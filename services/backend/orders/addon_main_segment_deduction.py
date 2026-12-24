@@ -12,22 +12,24 @@ def remaining_locked(order, account_id):
     if OrderSegmentPersonSettlement.objects.filter(manifest__order=order, account_id=account_id).exists():
         return []
     transferred = OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
-    if transferred and order.refund_records.count() > 3:
+    refund_count = order.refund_records.count() if transferred else 0
+    if refund_count >= 3:
         from .points_service_payment import needs_integrated_processing
         if needs_integrated_processing(order):
             from .points_round_funding import current_locked
-            state = current_locked(order)
-            segments = list(order.original_attribution.segments.select_for_update().filter(
-                provider_account_id=account_id, pk__in=state['segment_income']).order_by('-accepted_at', '-pk'))
-            # A closed segment cannot be reopened, but its verified unpaid
-            # retained earnings still belong to this person and may cover an
-            # independent add-on refund before wallet or deposit is used.
-            return [(row.pk, state['segment_income'][row.pk]) for row in segments
-                    if state['segment_income'][row.pk] > 0]
-    if transferred and order.refund_records.count() == 3:
-        from .points_service_payment import needs_integrated_processing
-        if needs_integrated_processing(order):
-            return _third_remaining_locked(order, account_id)
+            from .points_round_settlement_plan import prepare_locked
+            from .settlement import SettlementError
+            try:
+                if refund_count == 3:
+                    prepare_locked(order.pk, funding_only=True, third_only=True)
+                income = current_locked(order)['segment_income']
+                verified_deductions(order)
+            except (SettlementError, KeyError, TypeError, ValueError) as exc:
+                raise ValidationError('多轮退款后本人主单收益待核对') from exc
+            # 终止不重开履约，已核实的本人留存收益仍可用于加购退款。
+            segments = order.original_attribution.segments.select_for_update().filter(
+                provider_account_id=account_id, pk__in=income).order_by('-accepted_at', '-pk')
+            return [(row.pk, income[row.pk]) for row in segments if income[row.pk] > 0]
     included_prior = {}
     points_closed = set()
     if transferred:
@@ -36,10 +38,10 @@ def remaining_locked(order, account_id):
         from .segment_settlement_plan import build_segment_settlement_plan
         from .settlement import SettlementError
         try:
-            if points and order.refund_records.exists():
+            if points and refund_count:
                 from .points_transfer_refund_evidence import reconstruct_funding_locked
                 postings = []
-                if order.refund_records.count() == 2:
+                if refund_count == 2:
                     from .models import PointsNegotiationPosting
                     from .points_transfer_followup_termination import verify_closed_or_settled_locked
                     postings = list(PointsNegotiationPosting.objects.filter(
@@ -80,7 +82,7 @@ def remaining_locked(order, account_id):
                         execution__zero_order=order, execution__termination_processed_at__isnull=False).exists()
                     plan = build_segment_settlement_plan(order, allow_recorded=True,
                         _allow_points=points,
-                        _allow_recorded_refunds=bool(not points and (order.refund_records.exists() or has_zero_agreement)))
+                        _allow_recorded_refunds=bool(not points and (refund_count or has_zero_agreement)))
                 income = {line.segment_id: line.income for line in plan.segments if line.account_id == account_id}
         except (SettlementError, KeyError, IndexError, ValueError) as exc:
             raise ValidationError('主单逐段收益待核对') from exc
@@ -260,56 +262,6 @@ def remaining_locked(order, account_id):
     return result
 
 
-def _third_remaining_locked(order, account_id):
-    """Read this person's verified unpaid segment income after round three."""
-    from .models import PointsRefundRoundEvidence
-    from .points_third_refund_settlement_plan import build_locked
-    from .points_transfer_refund_evidence import _reconstruct_from_verified_facts
-    from .aftersale_segment_scope import closed_segments_locked
-    from .settlement import SettlementError
-    try:
-        build_locked(order.pk, funding_only=True, _allow_addons=True)
-        version = PointsRefundRoundEvidence.objects.select_related(
-            'transfer_revision__first_posting__points_refund').get(order=order)
-        transfer = version.transfer_revision
-        facts = transfer.snapshot['facts']
-        history = _reconstruct_from_verified_facts(order.pk, facts,
-            refund_id=transfer.first_posting.points_refund.refund_id, through_transfer_id=transfer.transfer_id)
-        closed = closed_segments_locked(order)
-        if closed is None:
-            raise ValidationError('第三轮后已终止履约段待核对')
-        used = verified_deductions(order)
-        income = {line[0]: line[4] for line in history.segment_shares if line[1] == account_id}
-        rounds = version.snapshot.get('rounds') if isinstance(version.snapshot, dict) else None
-        if not isinstance(rounds, list) or len(rounds) != 3:
-            raise ValidationError('第三轮本人逐段承担版本缺失')
-        for event in rounds:
-            for entry in event.get('shares', []):
-                if not isinstance(entry, list) or len(entry) < 9:
-                    raise ValidationError('第三轮本人逐段承担版本异常')
-                if entry[1] != account_id:
-                    continue
-                for segment_id, amount in entry[8]:
-                    if segment_id not in income or type(amount) is not int or amount <= 0:
-                        raise ValidationError('第三轮本人主单承担段异常')
-                    income[segment_id] -= amount
-        segments = list(order.original_attribution.segments.select_for_update().filter(
-            pk__in=income, provider_account_id=account_id).order_by('-accepted_at', '-pk'))
-        result = []
-        for segment in segments:
-            remaining = income[segment.pk] - used.get(segment.pk, 0)
-            if remaining < 0:
-                raise ValidationError('第三轮后加购退款超过本人主单段收益')
-            # A confirmed termination cannot be reopened as service; its
-            # evidenced retained but unpaid earnings remain the same person's
-            # available funds for a separate add-on refund.
-            if remaining:
-                result.append((segment.pk, remaining))
-        return result
-    except (SettlementError, KeyError, TypeError, ValueError) as exc:
-        raise ValidationError('第三轮后本人主单收益待核对') from exc
-
-
 def allocate_locked(order, account_id, amount):
     if type(amount) is not int or amount < 0:
         raise ValidationError('主单扣减金额无效')
@@ -327,18 +279,24 @@ def allocate_locked(order, account_id, amount):
 
 
 def verified_deductions(order, *, before=None, include_refund_id=None):
-    from .models import OrderAddonRefundParticipant
-    participants = OrderAddonRefundParticipant.objects.filter(proposal__payment__intent__order=order,
-        proposal__refund__isnull=False, main_pending_deduction__gt=0)
-    if before is not None:
-        from django.db.models import Q
-        cutoff = Q(proposal__refund__created_at__lt=before)
-        if include_refund_id is not None:
-            cutoff |= Q(proposal__refund__pk=include_refund_id, proposal__refund__created_at=before)
-        participants = participants.filter(cutoff)
+    from django.db.models import Prefetch
+    from .models import OrderAddonRefundParticipant, OrderAddonRefundMainSegmentDeduction
+    from .points_receipt_usage import history_rows
+    from django.db.models import F
+
+    def load():
+        deductions = OrderAddonRefundMainSegmentDeduction.objects.select_related('segment__attribution')
+        return (OrderAddonRefundParticipant.objects.filter(proposal__payment__intent__order=order,
+                proposal__refund__isnull=False, main_pending_deduction__gt=0)
+                .annotate(refund_at=F('proposal__refund__created_at'), actual_refund_id=F('proposal__refund__pk'))
+                .prefetch_related(Prefetch('main_segment_deductions', queryset=deductions)))
+
     result = defaultdict(int)
-    for participant in participants:
-        rows = list(participant.main_segment_deductions.select_related('segment__attribution'))
+    for participant in history_rows(order, verified_deductions, load):
+        if before is not None and (participant.refund_at > before or
+                (participant.refund_at == before and participant.actual_refund_id != include_refund_id)):
+            continue
+        rows = participant.main_segment_deductions.all()
         if sum(row.amount for row in rows) != participant.main_pending_deduction:
             raise ValidationError('加购退款主单履约段扣减明细不完整')
         for row in rows:

@@ -916,7 +916,7 @@ def _post(order, case, refund, payment, plan, buyer, recipients, shop, clock, ac
     from wallet.refund_deposit import charge_waiver_deposit
     from .aftersale import append_history, schedule_aftersale_notices
     from .notifier import notify_order_update
-    from .refunds import schedule_refund_notices
+    from .refunds import post_refund_locked, schedule_refund_notices
     from .services import _credit_wallet
     from .state_machine import log_only
 
@@ -928,7 +928,7 @@ def _post(order, case, refund, payment, plan, buyer, recipients, shop, clock, ac
     closes_order = not points_partial and (not partial or plan['remaining_refundable'] == 0)
     amount = plan['refund_amount']
     trace = new_trace_id()
-    posting = dict(order=order, event=SCOPE, trace_id=trace, log_after_commit=True, posting_clock=clock,
+    posting = dict(order=order, event=SCOPE, trace_id=trace, posting_clock=clock,
                    operator=legacy_operator, operator_account=actor, coin_units_per_coin=units)
     if points:
         from .points_service_refund import refund_assets_locked
@@ -952,12 +952,8 @@ def _post(order, case, refund, payment, plan, buyer, recipients, shop, clock, ac
         debit_amount = seat['wallet_deduction']
         if not debit_amount:
             continue
-        before = provider.balance
-        provider.balance -= debit_amount
-        provider.save(update_fields=['balance'])
-        debit = Transaction.objects.create(wallet=provider, order=order, tx_type=Transaction.TxType.REFUND,
-            amount=-debit_amount, balance_before=before, balance_after=provider.balance, coin_units_per_coin=units,
-            operator=legacy_operator, operator_account=actor, remark=f'主单免单承担：{order.order_no}')
+        debit = post_refund_locked(provider, -debit_amount, units, order=order, operator=legacy_operator,
+            operator_account=actor, remark=f'主单免单承担：{order.order_no}')
         seat['wallet_debit_id'] = debit.pk
     if plan['deposit_deduction']:
         refund.save(update_fields=['benefit_effects'])
@@ -998,11 +994,6 @@ def _post(order, case, refund, payment, plan, buyer, recipients, shop, clock, ac
     case.save(update_fields=['status', 'resolution', 'operator', 'resolved_at', 'history'])
     log_only(order, action='REFUND', operator=legacy_operator, operator_account=actor, reason=refund.reason)
     verify_posted_waiver(refund)
-    if closes_order and history and history.prior_execution_id:
-        # Ordinary cumulative refunds retain the completed service count even
-        # when closing the last refund also closes the unpaid income.
-        profile = recipients[0][1]
-        EscortProfile.objects.filter(pk=profile.pk).update(completed_order_count=F('completed_order_count') + 1)
     if closes_order and settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED:
         if points:
             from .platform_service_fee_points import record_points_at_settlement

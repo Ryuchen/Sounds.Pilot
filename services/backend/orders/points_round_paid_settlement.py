@@ -52,10 +52,7 @@ def capture_locked(order, case):
             raise ValidationError('已付流水或多轮实际退款待核对') from exc
         return snapshot
     try:
-        if order.refund_records.count() == 3:
-            from .points_third_refund_settlement_plan import prepare_locked
-        else:
-            from .points_round_settlement_plan import prepare_locked
+        from .points_round_settlement_plan import prepare_locked
         plan, terms = prepare_locked(order.pk)
         if manifest.plan != terms or manifest.plan_hash != _hash(terms):
             raise ValidationError('已付人员原资金清单与真实订单不一致')

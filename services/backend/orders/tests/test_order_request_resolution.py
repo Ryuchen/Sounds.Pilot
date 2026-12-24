@@ -18,8 +18,10 @@ RESOLVE = '/api/orders/create/resolve/'
 
 
 def prepare_checkout():
+    from engagement.services import config as membership_config
     from orders.tests.test_points_redemption_preview import seed_recharge
 
+    membership_config()
     boss = make_user()
     account = get_or_create_account_for_legacy_user(boss)
     wallet = make_wallet(boss, balance=100000)
@@ -38,8 +40,6 @@ def prepare_checkout():
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
 class OrderRequestResolutionTest(APITestCase):
     def setUp(self):
-        from engagement.services import config as membership_config
-        membership_config()
         self.boss, self.account, self.checkout = prepare_checkout()
         token, _ = issue_account_tokens(self.account)
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)

@@ -1,11 +1,10 @@
-import os
-from unittest import skipUnless
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from unittest.mock import patch
 from rest_framework.exceptions import ValidationError
 
+from common import integration_gates
 from orders.models import OrderAddonRefund
 from orders.tests import test_addon_refund_flow
 from orders.tests.test_addon_configuration import staff_client
@@ -32,6 +31,17 @@ class AddonRefundExecutionTests(TestCase):
         self.assertEqual(self.fixture.fixture.client.post(user_url, {'accepted': True}, format='json').status_code, 200)
         self.assertEqual(self.fixture.fixture.provider_client.post(user_url, {'accepted': True}, format='json').status_code, 200)
         return self.fixture.staff_url + f'{proposal_id}/execute/'
+
+    def test_invalid_segment_reference_rejects_receipt(self):
+        from orders.addon_payment import verify_receipt
+        response = self.fixture.staff.post(self.approve('invalid-segment', 500), {}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        refund = OrderAddonRefund.objects.get()
+        person = refund.proposal.participants.get()
+        person.share_plan[0]['segment_id'] = []
+        person.save(update_fields=['share_plan'])
+        with self.assertRaisesMessage(ValidationError, '加购退款履约段分摊凭证异常'):
+            verify_receipt(refund.payment)
 
     def test_confirmed_refunds_restore_original_sources_and_deduct_pending_earnings_once(self):
         buyer = self.fixture.fixture.client
@@ -265,17 +275,23 @@ class AddonRefundExecutionTests(TestCase):
         self.assertEqual(dict(refund.earning_deductions.values_list('payment_id', 'amount')),
                          {self.fixture.payment.pk: 1200, second_payment: 300})
 
+    def limit_main_income(self):
+        # 退款按实际履约段核对可扣额，主单分配和该段快照须一致。
+        fixture = self.fixture.fixture
+        fixture.order.providers.filter(provider_account=fixture.provider).update(commission_rate=99, provider_income=100)
+        snapshot = fixture.segment.financial_snapshot
+        snapshot.commission_rate = 99
+        snapshot.income_at_entry = 100
+        snapshot.save(update_fields=['commission_rate', 'income_at_entry'])
+
     @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_refund_uses_wallet_then_verified_cash_deposit_and_records_deficit(self):
         profile = self.fixture.fixture.provider_user.escort_profile
         profile.deposit_mode = 'CASH'
         profile.deposit_paid = 0
         profile.save(update_fields=['deposit_mode', 'deposit_paid'])
-        assignment = self.fixture.fixture.order.providers.get(provider_account=self.fixture.fixture.provider)
-        assignment.provider_income = 100
-        assignment.save(update_fields=['provider_income'])
+        self.limit_main_income()
         wallet = get_wallet(account=self.fixture.fixture.provider, user=self.fixture.fixture.provider_user)
         wallet.balance = 100
         wallet.save(update_fields=['balance'])
@@ -328,13 +344,12 @@ class AddonRefundExecutionTests(TestCase):
         self.assertEqual((deficit.remaining, profile.deposit_paid, wallet.balance), (0, 100, 100))
 
     @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '加购退款结算 provider/gift_compensation/押金缺口分摊属正式资金口径深水区（18-盘点 加购退款结算待联调，口径②家族待用户裁定）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_insufficient_pending_wallet_and_deposit_leave_everything_unmodified(self):
         profile = self.fixture.fixture.provider_user.escort_profile
         profile.deposit_paid = 0
         profile.save(update_fields=['deposit_paid'])
-        self.fixture.fixture.order.providers.filter(provider_account=self.fixture.fixture.provider).update(provider_income=100)
+        self.limit_main_income()
         url = self.approve('insufficient-refund', 1500)
         response = self.fixture.staff.post(url, {}, format='json')
         self.assertEqual(response.status_code, 400, response.data)

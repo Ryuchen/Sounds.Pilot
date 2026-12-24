@@ -11,7 +11,7 @@ import {
 import { useState } from "react"
 import "./reservation-replacement.css"
 import { CalendarClock, LoaderCircle, UserRoundCheck, UsersRound } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import {
   Dialog,
   DialogContent,

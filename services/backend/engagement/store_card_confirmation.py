@@ -62,10 +62,9 @@ def verify_card_vip_decision(order, decision, *, grant):
         payment = settled_card_payment(order, new_benefit=grant)
     except SettlementError as exc:
         raise ValidationError(str(exc)) from exc
-    from orders.refunds import refunded_amount
     if (payment.created_at > decision.decided_at or order.settled_at > decision.decided_at
             or order.funding_benefits_resolved_at != decision.decided_at
             or payment.request.response['data'].get('card_benefits') != {'vip_enabled': True, 'points_enabled': False}
             or not decision.payment_vip_enabled or not decision.confirmation_vip_enabled
-            or decision.paid_units != order.amount or decision.refunded_units != refunded_amount(order)):
+            or decision.paid_units != order.amount or decision.refunded_units != order.refunded_amount()):
         raise ValidationError('店存卡原付款权益与实销核对凭证不一致')

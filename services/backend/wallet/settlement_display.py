@@ -17,10 +17,50 @@ WAITING = 'WAITING'
 SETTLED = 'SETTLED'
 
 
+def _legacy_round_income(order):
+    """只读核验历史局单提前完成退差后的收益；不适用时返回 None。"""
+    if getattr(order, 'price_unit_snapshot', None) != '局':
+        return None
+    if order.payment_status not in ('PARTIALLY_REFUNDED', 'REFUNDED'):
+        return None
+    from orders import early_completion_returns, precise_round_completion
+    from orders.settlement import SettlementError, compute_provider_income
+
+    if not early_completion_returns.has_posted_return(order):
+        return None
+    review = {'verified': False, 'provider_income': None, 'shop_income': None,
+              'settled_at': None, 'coin_units_per_coin': LEGACY_COIN_UNITS}
+    try:
+        verified = precise_round_completion.posted_return(order)
+    except SettlementError:
+        return review
+    if verified is None:
+        return review
+    original, state = verified
+    if original.plan_id:
+        return None
+    if original.payment.coin_units_per_coin != LEGACY_COIN_UNITS:
+        return review
+    net = -original.payment.amount - state['refund_amount']
+    settled_at = getattr(order, 'settled_at', None)
+    if not settled_at and (original.assignment.settled_at or order.transactions.filter(
+            tx_type__in=(Transaction.TxType.INCOME, Transaction.TxType.SHOP_INCOME)).exists()):
+        return review
+    if settled_at:
+        try:
+            precise_round_completion.verify_legacy_round_credits(order)
+        except SettlementError:
+            return review
+    provider_income = compute_provider_income(net, commission_rate=order.commission_rate)
+    return {'verified': True, 'provider_income': provider_income,
+            'shop_income': net - provider_income, 'coin_units_per_coin': LEGACY_COIN_UNITS,
+            'settled_at': settled_at}
+
+
 def legacy_customer_settlement_reason(order):
     """Explain why a completed historical order cannot mature automatically."""
     if (order and not order.is_gift_snapshot and order.status == 'COMPLETED'
-            and order.payment_status in ('PAID', 'PARTIALLY_REFUNDED') and not order.settled_at
+            and order.payment_status in order.PAID_STATES and not order.settled_at
             and any(value is None for value in (order.service_clock_version, order.service_aftersale_hours,
                                                 order.service_freeze_hours, order.service_deposit_percent))):
         return '订单结算时限快照不完整，请联系门店核对'
@@ -41,6 +81,9 @@ def prepare_order_settlement_display(orders, *, points_prepared=False, order_lis
         else:
             from orders.points_service_payment import prepare_points_display
             prepare_points_display(chunk)
+        if not order_list_only:
+            from orders.segment_financial_capture import prepare_transfer_display
+            prepare_transfer_display(chunk)
         subsidies = defaultdict(dict)
         if getattr(settings, 'VIP_SAFE_BOX_SUBSIDY_ENABLED', False):
             from orders.models import OrderPlatformSubsidyShare
@@ -54,17 +97,34 @@ def prepare_order_settlement_display(orders, *, points_prepared=False, order_lis
         refunded_ids = {order.pk for order in chunk if order.pk not in direct_ids
                         and order.payment_status in ('PARTIALLY_REFUNDED', 'REFUNDED')}
         completion_return_ids = set()
+        no_precise_evidence_ids = set()
+        no_cutover_refund_ids = set()
         if refunded_ids:
             from orders.early_completion_models import EarlyCompletionHours
             from orders.precise_round_completion import RECEIPT
             from orders.precise_settlement_models import OrderPreciseSettlement
-            completion_return_ids.update(EarlyCompletionHours.objects.filter(order_id__in=refunded_ids,
-                refund__isnull=False, applied_at__isnull=False).values_list('order_id', flat=True))
-            completion_return_ids.update(OrderRefund.objects.filter(order_id__in=refunded_ids,
-                benefit_effects__has_key=RECEIPT).values_list('order_id', flat=True))
-            completion_return_ids.update(OrderPreciseSettlement.objects.filter(order_id__in=refunded_ids,
-                zero_completion_refund__isnull=False).values_list('order_id', flat=True))
+            sources = (
+                EarlyCompletionHours.objects.filter(order_id__in=refunded_ids,
+                    refund__isnull=False, applied_at__isnull=False),
+                OrderRefund.objects.filter(order_id__in=refunded_ids, benefit_effects__has_key=RECEIPT),
+                OrderPreciseSettlement.objects.filter(order_id__in=refunded_ids, zero_completion_refund__isnull=False),
+            )
+            ids = [rows.order_by().values_list('order_id', flat=True) for rows in sources]
+            completion_return_ids.update(ids[0].union(*ids[1:], all=True))
             eligible_ids.update(completion_return_ids)
+            if order_list_only:
+                from orders.segment_financial_capture import prepare_transfer_display
+                prepare_transfer_display([order for order in chunk if order.pk in refunded_ids])
+            # 只复用本次查询明确排除的结果。有记录时仍需逐单核验。
+            from orders.legacy_negotiation_wallet import cutover_refund_filter
+            from orders.models import NegotiationExecution
+            precise_hit_ids = set(NegotiationExecution.objects.filter(
+                refund__order_id__in=refunded_ids, proposal__precise_basis__isnull=False
+            ).values_list('refund__order_id', flat=True))
+            cutover_hit_ids = set(OrderRefund.objects.filter(order_id__in=refunded_ids)
+                                  .filter(cutover_refund_filter()).values_list('order_id', flat=True))
+            no_precise_evidence_ids = refunded_ids - precise_hit_ids
+            no_cutover_refund_ids = refunded_ids - cutover_hit_ids
         # An order list's unsettled PENDING status returns before consulting
         # shares or identities. Report displays require the full data even for
         # partially settled orders, and therefore never use this shortcut.
@@ -120,17 +180,25 @@ def prepare_order_settlement_display(orders, *, points_prepared=False, order_lis
         for order in chunk:
             if hasattr(order, '_display_precise_projection'):
                 del order._display_precise_projection
+            if hasattr(order, '_display_precise_refunded_share'):
+                del order._display_precise_refunded_share
             if hasattr(order, '_display_cutover_refund'):
                 del order._display_cutover_refund
             order._display_has_direct = order.pk in direct_ids
             order._display_shares = shares[order.pk]
             order._display_entries = entries[order.pk]
             order._display_has_refund = order.pk in refund_ids
+            # 只有本页确实查过退款的订单，才能据此排除混合免单。
+            order._display_no_refunds = not order_list_only and order.pk in eligible_ids and order.pk not in refund_ids
             order._display_completion_return = order.pk in completion_return_ids
             order._display_legacy_accounts = legacy_accounts
             order._display_subsidies = subsidies[order.pk]
             order._display_segment_cutover_manifest = precise_manifests.get(order.pk)
             order._display_order_only = bool(order_list_only and order.pk in eligible_ids and order.pk not in detailed_ids)
+            if order.pk in no_precise_evidence_ids:
+                order._display_precise_refunded_share = None
+            if order.pk in no_cutover_refund_ids:
+                order._display_cutover_refund = None
 
 
 class OrderSettlementListSerializer(EntityNumberListSerializer):
@@ -272,6 +340,13 @@ def _precise_direct_subsidy(order):
                  or requires_native_subsidy(order, row)), None)
 
 
+def _display_native_transfer(order):
+    if hasattr(order, '_display_native_transfer'):
+        return order._display_native_transfer
+    from orders.segment_native_wallet import has_transfer
+    return has_transfer(order)
+
+
 def precise_order_income(order):
     from .dual_hourly_display import for_order as dual_hourly_display
     dual = dual_hourly_display(order)
@@ -282,7 +357,6 @@ def precise_order_income(order):
                 'shop_income': dual.shop_income if known else None}
 
     from orders.models import OrderSegmentSettlementManifest
-    from orders.segment_native_wallet import has_transfer
     from orders.segment_wallet_cutover import POINTS_ADDON_CUTOVER
 
     refund = order.payment_status == order.PaymentStatus.PARTIALLY_REFUNDED
@@ -290,7 +364,7 @@ def precise_order_income(order):
     points_cutover = (OrderSegmentSettlementManifest.objects.filter(order=order, finalized_at__isnull=False,
                       legacy_wallet_cutover__version__in=versions).first()
                       if order.settled_at and (refund or order.room_required_snapshot) else None)
-    if points_cutover or has_transfer(order):
+    if points_cutover or _display_native_transfer(order):
         from orders.segment_settlement import verify_finalized
         from orders.settlement import SettlementError
         data = {'coin_units_per_coin': COIN_HUNDREDTHS, 'provider_income': None, 'shop_income': None}
@@ -314,7 +388,7 @@ def precise_order_income(order):
         from orders.models import Order
         from orders.points_funding_plan import PointsFundingPlanError, plan_verified_order
         from orders.points_native_addon import verified_purchases
-        from orders.points_settlement_test import verified_order_settlement_display
+        from orders.points_settlement import verified_order_settlement_display
         from orders.settlement import SettlementError
         from stores.db import transaction
 
@@ -389,6 +463,12 @@ def precise_order_income(order):
         if _expects_level_settlement(order):
             return {'coin_units_per_coin': COIN_HUNDREDTHS, 'provider_income': None, 'shop_income': None,
                     'settlement_store_funding': None}
+        legacy = _legacy_round_income(order)
+        if legacy is not None:
+            known = legacy['verified']
+            return {'coin_units_per_coin': legacy['coin_units_per_coin'],
+                    'provider_income': legacy['provider_income'] if known else None,
+                    'shop_income': legacy['shop_income'] if known else None}
         return None
     plan, shares, addon = projection
     from orders.precise_settlement import shop_amount
@@ -417,7 +497,7 @@ def precise_report_income(report, *, include_addons=True):
                 'posted_at': credit.created_at if credit else None}
     from orders.negotiation_settlement import mixed_waiver_income
 
-    mixed = mixed_waiver_income(report.order, report.provider_account_id, report.provider_id, report=report)
+    mixed = mixed_waiver_income(report.order, report.provider_account_id, report.provider_id, report=report, display_only=True)
     if mixed is not None:
         return mixed
     from .dual_hourly_display import for_report as dual_hourly_display
@@ -431,8 +511,7 @@ def precise_report_income(report, *, include_addons=True):
 
 
 def precise_provider_income(order, account_id, user_id, *, report=None, include_addons=True):
-    from orders.segment_native_wallet import has_transfer
-    if has_transfer(order):
+    if _display_native_transfer(order):
         from orders.models import OrderSegmentPersonSettlement
         from orders.segment_settlement import verified_person_credit
         amount = None
@@ -444,7 +523,7 @@ def precise_provider_income(order, account_id, user_id, *, report=None, include_
                 'posted_income': amount, 'posted_at': posted_at}
     from orders.points_service_payment import uses_native_payment
     if uses_native_payment(order):
-        from orders.points_settlement_test import native_provider_income_display
+        from orders.points_settlement import native_provider_income_display
         return native_provider_income_display(order, account_id, user_id, report=report, include_addons=include_addons)
     funded = _precise_direct_subsidy(order)
     if funded and (funded.assignment.provider_account_id, funded.assignment.provider_id) == (account_id, user_id):
@@ -456,7 +535,7 @@ def precise_provider_income(order, account_id, user_id, *, report=None, include_
         return data
     from orders.negotiation_settlement import mixed_waiver_income
 
-    mixed = mixed_waiver_income(order, account_id, user_id, report=report)
+    mixed = mixed_waiver_income(order, account_id, user_id, report=report, display_only=True)
     if mixed is not None:
         return mixed
     refunded = _precise_refunded_share(order)
@@ -504,6 +583,14 @@ def precise_provider_income(order, account_id, user_id, *, report=None, include_
     if projection is None:
         if _expects_level_settlement(order):
             return {'coin_units_per_coin': COIN_HUNDREDTHS, 'expected_income': None, 'posted_income': None, 'posted_at': None}
+        legacy = _legacy_round_income(order)
+        if legacy is not None and (order.provider_account_id, order.provider_id) == (account_id, user_id):
+            from .reporting import report_has_valid_order_share
+            known = legacy['verified'] and (report is None or report_has_valid_order_share(report))
+            amount = legacy['provider_income'] if known else None
+            posted_at = legacy['settled_at'] if known else None
+            return {'coin_units_per_coin': legacy['coin_units_per_coin'], 'expected_income': amount,
+                    'posted_income': amount if known and posted_at else None, 'posted_at': posted_at}
         return None
     plan, shares, addon = projection
     share = (next((row for row in shares.values() if row.provider_id == user_id
@@ -542,13 +629,20 @@ def _order_settlement_status(order):
         return (SETTLED if execution.finalized_at else WAITING) if execution else REVIEW
     if getattr(order, '_display_completion_return', False):
         projection = _precise_projection(order)
-        if not projection or not projection[1]:
+        if projection is None:
+            legacy = _legacy_round_income(order)
+            if legacy is None:
+                return REVIEW
+            if not legacy['verified']:
+                return REVIEW
+            return SETTLED if legacy['settled_at'] else WAITING
+        if not projection[1]:
             return REVIEW
         return SETTLED if projection[0].finalized_at else WAITING
     from orders.points_service_payment import display_has_points
-    from orders.points_checkout_test import ordinary_settlement_order
+    from orders.points_checkout import ordinary_settlement_order
     if display_has_points(order) or ordinary_settlement_order(order):
-        from orders.points_settlement_test import verified_order_settlement_display
+        from orders.points_settlement import verified_order_settlement_display
         return verified_order_settlement_display(order)
     # Test-domain paid records are not evidence of live channel settlement.
     cache = order._state.fields_cache
@@ -670,11 +764,12 @@ def _order_settlement_status(order):
     return SETTLED
 
 
-def report_settlement_status(report):
+def _report_settlement_status(read):
+    report = read.report
     if report.order_id:
         if not hasattr(report.order, '_display_entries'):
             prepare_order_settlement_display([report.order])
-        precise = precise_report_income(report)
+        precise = read.precise
         if precise is not None:
             if precise['expected_income'] is None:
                 return REVIEW
@@ -686,25 +781,20 @@ def report_settlement_status(report):
             from orders.negotiation_settlement import report_settlement_snapshot
             status = report_settlement_snapshot(report)
             return status[0] if status is not None else REVIEW
-        from orders.points_service_payment import display_has_points
-        from orders.points_checkout_test import ordinary_settlement_order
-        if display_has_points(report.order) or ordinary_settlement_order(report.order):
-            from orders.points_settlement_test import verified_person_settlement_display
-            return verified_person_settlement_display(report)[0]
+        if read.person_settlement:
+            return read.settlement[0]
     from .reporting import report_has_valid_order_share
     if not report_has_valid_order_share(report):
         return REVIEW
     if report.order_id:
-        from orders.negotiation_settlement import report_settlement_snapshot
-        negotiated = report_settlement_snapshot(report)
+        negotiated = read.settlement
         if negotiated is not None:
             return negotiated[0]
         from .reporting import report_order_share
         order = report.order
         if getattr(order, '_display_order_only', False):
             prepare_order_settlement_display([order])
-        from orders.segment_financial_capture import transfer_income_pending
-        if transfer_income_pending(order, report.provider_account_id):
+        if read.transfer_pending:
             return REVIEW
         share = report_order_share(report)
         # A double order can remain open while this participant's own share
@@ -720,8 +810,7 @@ def report_settlement_status(report):
                 return REVIEW
             credits = [entry for entry in order._display_entries if entry['tx_type'] == 'INCOME'
                        and entry['wallet__user_id'] == share.provider_id and not entry['is_referral']]
-            from .reporting import report_subsidy_snapshot
-            has_subsidy, subsidy_amount, subsidy_paid_at = report_subsidy_snapshot(report)
+            has_subsidy, subsidy_amount, subsidy_paid_at = read.subsidy
             if has_subsidy and (subsidy_amount is None or subsidy_paid_at is None):
                 return REVIEW
             income_amount = subsidy_amount if has_subsidy else share.provider_income

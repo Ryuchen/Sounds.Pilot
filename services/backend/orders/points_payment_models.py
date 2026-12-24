@@ -1,6 +1,10 @@
 """Immutable payment facts for a future service-order points checkout."""
 from django.db import models
 
+from .fund_ledger import FundingReleaseSource
+from django.db.models.lookups import Exact
+from django.utils import timezone
+
 
 class OrderPointsRedemption(models.Model):
     order = models.OneToOneField('orders.Order', on_delete=models.PROTECT, related_name='points_redemption')
@@ -57,7 +61,8 @@ class OrderPointsRefund(models.Model):
     gift_units = models.PositiveIntegerField()
     compensation_units = models.PositiveIntegerField()
     is_final = models.BooleanField(default=False)
-    created_at = models.DateTimeField(auto_now_add=True)
+    funding_snapshot = models.JSONField(null=True, editable=False)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
 
     class Meta:
         constraints = [
@@ -74,12 +79,14 @@ class OrderPointsRefund(models.Model):
         ]
 
 
-class OrderPointsFundingAllocation(models.Model):
-    """A portion of one verified offline receipt earmarked for an order.
+class AllocationQuerySet(models.QuerySet):
+    def bulk_create(self, objs, *args, **kwargs):
+        raise ValueError('订单补资须逐笔核对到账并分类记账')
 
-    Creation and settlement are exposed only in isolated tests. Ordinary and
-    points orders share the receipt with pass-refund repayments.
-    """
+
+class OrderPointsFundingAllocation(models.Model):
+    """普通订单和积分订单共用一笔已核实到账的分配额。"""
+    objects = AllocationQuerySet.as_manager()
     request_key = models.CharField(max_length=64, unique=True)
     receipt = models.ForeignKey('users.PassRefundRepaymentReceipt', on_delete=models.PROTECT,
                                 related_name='points_funding_allocations')
@@ -101,6 +108,18 @@ class OrderPointsFundingAllocation(models.Model):
                        models.CheckConstraint(condition=(models.Q(redemption__isnull=False, service_order__isnull=True)
                            | models.Q(redemption__isnull=True, service_order__isnull=False)), name='service_funding_one_order')]
 
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            return super().save(*args, **kwargs)
+        from django.db import router, transaction
+        from .fund_ledger import OrderFundEntry
+        using = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using, savepoint=False):
+            super().save(*args, **kwargs)
+            OrderFundEntry.objects.using(using).create(
+                order_id=self.funding_order_id, kind='allocation', event_id=self.pk, source_id=self.receipt_id,
+                allocation_id=self.pk, amount=self.amount, units=self.coin_units_per_coin, occurred_at=self.created_at)
+
     @property
     def funding_order_id(self):
         return self.redemption.order_id if self.redemption_id else self.service_order_id
@@ -115,8 +134,13 @@ class OrderPointsFundingAction(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class OrderPointsFundingRelease(models.Model):
+class OrderPointsFundingRelease(FundingReleaseSource):
     """An immutable release from an allocation after an actual refund."""
+
+    @classmethod
+    def record_parts(cls, posting, parts):
+        cls.objects.bulk_create([cls(posting=posting, allocation_id=pk, amount=amount) for pk, amount in parts])
+
     posting = models.ForeignKey('orders.PointsNegotiationPosting', on_delete=models.PROTECT, related_name='funding_releases')
     allocation = models.ForeignKey(OrderPointsFundingAllocation, on_delete=models.PROTECT, related_name='releases')
     amount = models.PositiveIntegerField()
@@ -151,6 +175,7 @@ class OrderPointsSettlement(models.Model):
     recovery_units = models.PositiveBigIntegerField(default=0)
     gift_units = models.PositiveBigIntegerField()
     compensation_units = models.PositiveBigIntegerField()
+    collected_units = models.PositiveBigIntegerField(default=0)
     funding_units = models.PositiveBigIntegerField()
     provider_units = models.PositiveBigIntegerField()
     inviter_units = models.PositiveBigIntegerField()
@@ -166,7 +191,9 @@ class OrderPointsSettlement(models.Model):
         constraints = [models.CheckConstraint(
             condition=(models.Q(paid_units__gte=10) | models.Q(redemption__isnull=True, paid_units=0)) & models.Q(
                   paid_units=models.F('principal_units') + models.F('gift_units') + models.F('compensation_units'),
-                  principal_units__exact=models.F('provider_units') + models.F('inviter_units') + models.F('store_units') - models.F('funding_units') - models.F('recovery_units')),
+                  collected_units__lte=models.F('compensation_units')) & Exact(
+                      models.F('principal_units') + models.F('collected_units') + models.F('funding_units') + models.F('recovery_units'),
+                      models.F('provider_units') + models.F('inviter_units') + models.F('store_units')),
             name='points_settlement_balanced')]
 
 

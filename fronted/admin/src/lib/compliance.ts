@@ -11,6 +11,8 @@ export const COMPLIANCE_FIELDS = [
   "GAMEPLAY_DETAILS",
   "PROVIDER_DISPLAY_NAME",
   "PROVIDER_REGISTRATION_DISPLAY_NAME",
+  "PROVIDER_FEED_TEXT",
+  "PROVIDER_FEED_EVALUATION_TEXT",
 ] as const
 
 export const COMPLIANCE_CATEGORIES = [
@@ -18,6 +20,8 @@ export const COMPLIANCE_CATEGORIES = [
   "INTERPRETATION_CLAUSE",
   "NICKNAME_RESERVED",
 ] as const
+
+const PROVIDER_FEED_FIELDS: readonly string[] = ["PROVIDER_FEED_TEXT", "PROVIDER_FEED_EVALUATION_TEXT"]
 
 export type ComplianceField = (typeof COMPLIANCE_FIELDS)[number]
 export type ComplianceCategory = (typeof COMPLIANCE_CATEGORIES)[number]
@@ -100,6 +104,8 @@ export const complianceFieldLabels: Record<ComplianceField, string> = {
   GAMEPLAY_DETAILS: "玩法详情",
   PROVIDER_DISPLAY_NAME: "陪玩昵称",
   PROVIDER_REGISTRATION_DISPLAY_NAME: "陪玩注册昵称",
+  PROVIDER_FEED_TEXT: "陪玩动态正文",
+  PROVIDER_FEED_EVALUATION_TEXT: "陪玩动态评价",
 }
 
 export const complianceCategoryLabels: Record<ComplianceCategory, string> = {
@@ -189,9 +195,14 @@ export function parseComplianceRules(value: unknown): ComplianceRule[] {
       throw new Error(`第 ${index + 1} 条规则类别无效`)
     }
     if (!Array.isArray(item.applies_to) || !item.applies_to.length ||
+        item.applies_to.length > COMPLIANCE_FIELDS.length ||
         !item.applies_to.every(field => COMPLIANCE_FIELDS.includes(field as ComplianceField)) ||
         new Set(item.applies_to).size !== item.applies_to.length) {
       throw new Error(`第 ${index + 1} 条规则适用字段无效`)
+    }
+    if (item.applies_to.some(field => typeof field === "string" && PROVIDER_FEED_FIELDS.includes(field)) &&
+        (item.code.trim() !== "EXTREME_WORD_COMMON" || item.category !== "EXTREME_WORD")) {
+      throw new Error(`第 ${index + 1} 条规则适用字段无效：PROVIDER_FEED_TEXT 和 PROVIDER_FEED_EVALUATION_TEXT 仅允许 code 为 EXTREME_WORD_COMMON、category 为 EXTREME_WORD 的规则覆盖`)
     }
     if (!Array.isArray(item.terms) || !item.terms.length || item.terms.length > 30 ||
         !item.terms.every(term => typeof term === "string" && !!term.trim() && term.trim().length <= 100)) {

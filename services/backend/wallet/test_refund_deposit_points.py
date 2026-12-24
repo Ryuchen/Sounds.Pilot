@@ -1,5 +1,4 @@
 """Points refund deposit debit using real recorded assets and cash deposit."""
-import os
 from unittest.mock import patch
 from unittest import skipUnless
 
@@ -9,6 +8,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 from rest_framework.test import APITestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.models import OrderPointsRefund, OrderProvider, OrderRefund
@@ -24,8 +24,7 @@ from wallet.services import get_wallet
 from wallet import test_refund_deposit_direct
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '积分退款押金借记须可核对的押金配对凭证与正式积分退款链（18-盘点订单售后资金组合）；最终联调启用')
+@integration_gates.ordinary_settlement
 @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
                    BOSS_FUNDING_SELECTION_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=True,
@@ -123,8 +122,7 @@ class PointsRefundDepositTest(APITestCase):
         self.assertFalse(RefundDepositDeficit.objects.filter(refund__order=self.order).exists())
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '跨店积分退款押金配对凭证核验属正式押金退款链深水区（18-盘点订单售后资金组合）；最终联调启用')
+@integration_gates.ordinary_settlement
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
 @override_settings(ALLOWED_HOSTS=['*'], REFUND_DEPOSIT_DEFICIT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,

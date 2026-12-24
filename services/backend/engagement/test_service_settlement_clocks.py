@@ -1,13 +1,12 @@
 from datetime import timedelta
 import json
-import os
-from unittest import skipUnless
 from unittest.mock import patch
 
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from common import integration_gates
 from engagement.tasks import confirm_due_consumption
 from club_accounts.services import get_or_create_account_for_legacy_user
 from orders.models import Order, OrderProvider
@@ -15,12 +14,11 @@ from orders.refunds import can_request_aftersale
 from engagement.confirmation import refund_within_aftersale_window
 from orders.tests.factories import make_provider
 from orders.tests import test_release_flow as flow
+from wallet.reporting import ReportRead
 from wallet.models import IncomeHold, ProviderReport, SystemConfig, Wallet
-from wallet.settlement_display import report_settlement_status
 
 
-@skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-            '结算时钟须客服指定双陪派单（已被抢单池取代）＋正式报单结算释放（18-盘点客服安排抢单/订单售后资金组合）；最终联调启用')
+@integration_gates.staff_team_assign
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
@@ -35,7 +33,8 @@ class ServiceSettlementClockTests(APITestCase):
         flow.ReleaseFlowTest.setUp(self)
         profile = self.provider.escort_profile
         profile.deposit_mode = 'EARNINGS'
-        profile.save(update_fields=['deposit_mode'])
+        profile.deposit_business_cycle = self.accounts[self.provider.pk].business_cycle
+        profile.save(update_fields=['deposit_mode', 'deposit_business_cycle'])
 
     def test_service_waits_for_both_clocks_without_a_second_freeze(self):
         order = self.new_order()
@@ -139,11 +138,11 @@ class ServiceSettlementClockTests(APITestCase):
         second.escort_profile.account = second_account
         second.escort_profile.save(update_fields=['account'])
         self.ok(self.recharge())
-        data = self.ok(self.client.post('/api/admin/orders/dispatch/', {
-            'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk,
-            'client_request_id': 'double-clock-test', 'escort_mode': 'DOUBLE',
-            'providers': [{'provider_id': self.accounts[self.provider.pk].pk},
-                          {'provider_id': second_account.pk}],
+        self.login(self.boss)
+        data = self.ok(self.client.post('/api/orders/create/', {
+            'service_id': self.service.pk, 'support_contact_id': self.card.pk,
+            'client_request_id': 'double-clock-test',
+            'provider_ids': [self.accounts[self.provider.pk].pk, second_account.pk],
         }, format='json'))
         order = Order.objects.get(pk=data['id'])
         for user in (self.provider, second):
@@ -165,7 +164,7 @@ class ServiceSettlementClockTests(APITestCase):
             self.assertIsNone(order.settled_at)
             self.assertIsNotNone(OrderProvider.objects.get(order=order, provider=self.provider).settled_at)
             first.refresh_from_db()
-            self.assertEqual(report_settlement_status(first), 'SETTLED')
+            self.assertEqual(ReportRead(first).status, 'SETTLED')
             self.assertEqual(order.transactions.filter(tx_type='INCOME', wallet__user=self.provider).count(), 1)
             self.assertEqual(confirm_due_consumption(), 0)
             self.assertEqual(order.transactions.filter(tx_type='INCOME', wallet__user=self.provider).count(), 1)

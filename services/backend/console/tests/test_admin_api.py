@@ -739,11 +739,13 @@ class OrderDispatchTest(APITestCase):
         })
         self.assertEqual(res.data['code'], 0)
         order = Order.objects.get(id=res.data['data']['id'])
-        # 现行口径：推荐人按订单额 10% 分佣 1000，门店抽成 2000 扣除后余 1000
+        # 现行口径（PRD 资金 D43）：推荐佣金按门店主单收益（订单额-陪玩收入）的 10% 计，
+        # (10000-8000)*10%=200；门店收益扣佣后余 1800，三方守恒 200+1800+8000=10000。
         self.assertEqual(order.inviter_id, inviter.id)
-        self.assertEqual(order.inviter_commission, 1000)
-        self.assertEqual(order.shop_income, 1000)
+        self.assertEqual(order.inviter_commission, 200)
+        self.assertEqual(order.shop_income, 1800)
         self.assertEqual(order.provider_income, 8000)
+        self.assertEqual(order.inviter_commission + order.shop_income + order.provider_income, order.amount)
 
     def test_dispatch_rejected_when_balance_insufficient(self):
         make_wallet(self.boss, balance=1000)

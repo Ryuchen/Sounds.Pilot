@@ -11,7 +11,7 @@ import {
 } from "react-router"
 import { Headphones, Home, MessageSquare, Moon, ClipboardList, Sun, UserRound } from "lucide-react"
 import { useRealtime, useSession } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { Toaster } from "@/components/ui/sonner"
 import LoginPage from "./business/login"
 import {
@@ -304,7 +304,7 @@ function BossApp() {
             <Route path="/checkout" element={guarded(<H5OrderGate checkout recovery={<CheckoutReceiptRecovery />}><CheckoutPage /></H5OrderGate>)} />
             <Route path="/orders" element={guarded(<OrdersPage />)} />
             <Route path="/order-detail" element={guarded(<OrderPage />)} />
-            <Route path="/gifts" element={guarded(<H5OrderGate><GiftsPage /></H5OrderGate>)} />
+            <Route path="/gifts" element={guarded(<H5OrderGate recovery={<GiftsPage />}><GiftsPage /></H5OrderGate>)} />
             <Route
               path="/reservations"
               element={guarded(<ReservationsPage />)}

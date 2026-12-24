@@ -7,6 +7,18 @@ from .models import (OrderOriginalShareTransfer, OrderPrestartHandoff,
 
 def service_snapshots(order):
     """Keep the last pre-service entry in each seat, including terminated seats."""
+    from copy import deepcopy
+    from stores.db import transaction
+    from .points_addon_receipt_usage import locked_proofs
+    proofs = locked_proofs(order.pk)
+    if proofs is None or order._state.db != transaction.get_connection().alias:
+        return _load_snapshots(order)
+    if service_snapshots not in proofs:
+        proofs[service_snapshots] = _load_snapshots(order)
+    return deepcopy(proofs[service_snapshots])
+
+
+def _load_snapshots(order):
     if OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists():
         raise ValidationError('服务中转单须使用逐段履约凭证')
     query = OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order=order)

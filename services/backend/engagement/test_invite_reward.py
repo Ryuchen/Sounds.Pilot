@@ -475,6 +475,100 @@ class InviteRewardTests(LookupFixture, TransactionTestCase):
             self.assertEqual((receipt.paid_coin_hundredths, receipt.refunded_coin_hundredths), (10000, 3000))
             self.assertEqual(receipt.refund_ids, list(Order.objects.get(pk=order.id).refund_records.values_list('pk', flat=True)))
 
+    def test_partial_refund_keeps_first_order_qualifying_ahead_of_later_completion(self):
+        sample = self.invite()
+        version = self.configure(sample, minimum=6000)
+        first = self.pay(sample, 'part-keep-first')
+        second = self.pay(sample, 'part-keep-second')
+        due = max(self.partial_refund(sample, first), self.complete(sample, second))
+        with store_context(sample.store), patch('django.utils.timezone.now', return_value=due):
+            decision = award_invite_reward(sample.reference_id, 'partial-first-keep')
+            self.assertEqual((decision.state, decision.order_id), ('AWARDED', first.id))
+            receipt = decision.receipt
+            self.assertEqual((receipt.rule_id, receipt.ledger.amount), (version, 250))
+            self.assertEqual((receipt.paid_coin_hundredths, receipt.refunded_coin_hundredths), (10000, 3000))
+            refund = Order.objects.get(pk=first.id).refund_records.get()
+            self.assertEqual(receipt.refund_ids, [refund.pk])
+            self.assertEqual(receipt.earlier_payments, [])
+            self.assertEqual(MemberProfile.objects.get(account=sample.inviter).points_balance, 250)
+            # The scheduled retry and a foreign operation number must not create a second award.
+            self.assertEqual(award_invite_rewards(), 0)
+            replay = award_invite_reward(sample.reference_id, 'partial-first-keep')
+            self.assertEqual((replay.state, replay.receipt.pk), ('REPLAYED', receipt.pk))
+            with self.assertRaises(InviteRewardConflict):
+                award_invite_reward(sample.reference_id, 'another-request')
+            self.assertEqual(PointLedger.objects.filter(kind=POINT_KIND).count(), 1)
+
+    def test_payment_before_first_publication_never_qualifies_but_stays_recorded(self):
+        sample = self.invite()
+        with store_context(sample.store):
+            from engagement.services import config as membership_config
+            membership_config()
+        early = self.pay(sample, 'pre-rule-order')
+        early_due = self.complete(sample, early)
+        key = f'auto:invite-reward:{sample.reference_id}'
+        with store_context(sample.store), patch('django.utils.timezone.now', return_value=early_due):
+            # Without any published rule the scheduled scan stays idle and writes nothing.
+            self.assertEqual(award_invite_rewards(), 0)
+            self.assertFalse(PointLedger.objects.filter(kind=POINT_KIND).exists())
+        version = self.configure(sample)
+        with store_context(sample.store), patch('django.utils.timezone.now', return_value=early_due):
+            skipped = award_invite_reward(sample.reference_id, key)
+            self.assertEqual(skipped.state, 'NOT_QUALIFIED')
+            self.assertFalse(InviteRewardReceipt.objects.exists())
+            self.assertFalse(PointLedger.objects.filter(kind=POINT_KIND).exists())
+        late = self.pay(sample, 'post-rule-order')
+        due = max(early_due, self.complete(sample, late))
+        with store_context(sample.store), patch('django.utils.timezone.now', return_value=due):
+            self.assertEqual(award_invite_rewards(), 1)
+            replayed = award_invite_reward(sample.reference_id, key)
+            self.assertEqual(replayed.state, 'REPLAYED')
+            receipt = replayed.receipt
+            self.assertEqual((receipt.payment_id, receipt.rule_id, receipt.ledger.amount),
+                             (late.payment.pk, version, 250))
+            # The pre-publication payment keeps its own record instead of qualifying later.
+            self.assertEqual(receipt.earlier_payments, [{
+                'order_id': early.id, 'payment_id': early.payment.pk, 'rule_id': None,
+                'paid_coin_hundredths': 10000, 'refunded_coin_hundredths': 0,
+                'refund_ids': [], 'reason': 'NO_RULE_AT_PAYMENT',
+            }])
+            self.assertEqual(MemberProfile.objects.get(account=sample.inviter).points_balance, 250)
+            self.assertEqual(award_invite_rewards(), 0)
+            with self.assertRaises(InviteRewardConflict):
+                award_invite_reward(sample.reference_id, 'different-request')
+            self.assertEqual(PointLedger.objects.filter(kind=POINT_KIND).count(), 1)
+
+    def test_cancelled_first_order_and_partially_refunded_winner_keep_both_evidences(self):
+        sample = self.invite()
+        first_version = self.configure(sample, minimum=9000, points=250, key='chain-one')
+        first = self.pay(sample, 'chain-cancelled-order')
+        self.full_refund(sample, first, 'chain-cancel-refund')
+        winner_version = self.configure(sample, first_version, minimum=6000, points=500, key='chain-two')
+        winner = self.pay(sample, 'chain-winner-order')
+        due = self.partial_refund(sample, winner)
+        with store_context(sample.store), patch('django.utils.timezone.now', return_value=due):
+            decision = award_invite_reward(sample.reference_id, 'chain-award')
+            self.assertEqual((decision.state, decision.order_id), ('AWARDED', winner.id))
+            receipt = decision.receipt
+            self.assertEqual((receipt.payment_id, receipt.rule_id, receipt.ledger.amount),
+                             (winner.payment.pk, winner_version, 500))
+            self.assertEqual((receipt.paid_coin_hundredths, receipt.refunded_coin_hundredths), (10000, 3000))
+            refund = Order.objects.get(pk=winner.id).refund_records.get()
+            self.assertEqual(receipt.refund_ids, [refund.pk])
+            cancelled_refund = Order.objects.get(pk=first.id).refund_records.get()
+            self.assertEqual(receipt.earlier_payments, [{
+                'order_id': first.id, 'payment_id': first.payment.pk, 'rule_id': first_version,
+                'paid_coin_hundredths': 10000, 'refunded_coin_hundredths': 10000,
+                'refund_ids': [cancelled_refund.pk], 'reason': 'FULLY_REFUNDED_CANCELLATION',
+            }])
+            self.assertEqual(MemberProfile.objects.get(account=sample.inviter).points_balance, 500)
+            self.assertEqual(award_invite_rewards(), 0)
+            replay = award_invite_reward(sample.reference_id, 'chain-award')
+            self.assertEqual((replay.state, replay.receipt.pk), ('REPLAYED', receipt.pk))
+            with self.assertRaises(InviteRewardConflict):
+                award_invite_reward(sample.reference_id, 'different-request')
+            self.assertEqual(PointLedger.objects.filter(kind=POINT_KIND).count(), 1)
+
     def test_failed_receipt_rolls_back_points_and_original_key_and_later_refund_keeps_award(self):
         sample = self.invite()
         self.configure(sample)

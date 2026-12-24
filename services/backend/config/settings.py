@@ -53,6 +53,9 @@ SECRET_KEY = os.environ.get(
     # 仅用于本地开发；生产由 run_startup_checks() 强制要求环境变量注入。
     'django-insecure-pilot-local-development-key-change-before-production',
 )
+# 旧钥仅用于本店历史资金快照验签，不能恢复其他令牌的效力。
+FUNDING_SNAPSHOT_KEY = os.environ.get('PILOT_FUNDING_SNAPSHOT_KEY')
+FUNDING_SNAPSHOT_PREVIOUS_KEYS = os.environ.get('PILOT_FUNDING_SNAPSHOT_PREVIOUS_KEYS', '').splitlines()
 # 生产不再隐式回落 '*'：未显式配置时留空，由启动校验报错并阻断启动。
 ALLOWED_HOSTS = [
     host.strip()
@@ -220,7 +223,6 @@ REQUIRE_ORDER_EVIDENCE_IMAGES = env_bool(
 # 不能使用按时间窗口去重，否则超时重试可能重复扣款或入账。
 REQUIRE_CLIENT_REQUEST_ID = True
 REQUIRE_RECHARGE_PROOF = env_bool('REQUIRE_RECHARGE_PROOF', True)
-AUDITION_RECORDINGS_REQUIRED = env_bool('AUDITION_RECORDINGS_REQUIRED', False)
 VIP_SAFE_BOX_SUBSIDY_ENABLED = env_bool('VIP_SAFE_BOX_SUBSIDY_ENABLED', False)
 VIP_SAFE_BOX_NEGOTIATION_ENABLED = env_bool('VIP_SAFE_BOX_NEGOTIATION_ENABLED', False)
 VIP_SAFE_BOX_TRANSFER_NEGOTIATION_ENABLED = env_bool('VIP_SAFE_BOX_TRANSFER_NEGOTIATION_ENABLED', False)
@@ -428,37 +430,7 @@ CELERY_TASK_ALWAYS_EAGER = False  # 测试时设为 True 即可同步执行
 CHAT_NOTIFICATION_OUTBOX_ENABLED = env_bool('CHAT_NOTIFICATION_OUTBOX_ENABLED', False)
 LICENSE_NOTICE_DISPATCH_ENABLED = env_bool('LICENSE_NOTICE_DISPATCH_ENABLED', True)
 WITHDRAW_AUDIT_AUTO_RECOVERY_ENABLED = env_bool('WITHDRAW_AUDIT_AUTO_RECOVERY_ENABLED', False)
-WITHDRAWAL_NOTICE_RECOVERY_ENABLED = env_bool('WITHDRAWAL_NOTICE_RECOVERY_ENABLED', False)
-CHECKIN_NOTICE_RECOVERY_ENABLED = env_bool('CHECKIN_NOTICE_RECOVERY_ENABLED', False)
-RESERVATION_NOTICE_RECOVERY_ENABLED = env_bool('RESERVATION_NOTICE_RECOVERY_ENABLED', False)
-RESERVATION_STATUS_NOTICE_RECOVERY_ENABLED = env_bool('RESERVATION_STATUS_NOTICE_RECOVERY_ENABLED', False)
-RESERVATION_CANCELLATION_NOTICE_RECOVERY_ENABLED = env_bool('RESERVATION_CANCELLATION_NOTICE_RECOVERY_ENABLED', False)
-RESERVATION_EXPIRY_NOTICE_RECOVERY_ENABLED = env_bool('RESERVATION_EXPIRY_NOTICE_RECOVERY_ENABLED', False)
-RESERVATION_CONVERSION_NOTICE_RECOVERY_ENABLED = env_bool('RESERVATION_CONVERSION_NOTICE_RECOVERY_ENABLED', False)
-AUDITION_NOTICE_RECOVERY_ENABLED = env_bool('AUDITION_NOTICE_RECOVERY_ENABLED', False)
-GRAB_RESULT_NOTICE_RECOVERY_ENABLED = env_bool('GRAB_RESULT_NOTICE_RECOVERY_ENABLED', False)
-GRAB_INVITE_NOTICE_RECOVERY_ENABLED = env_bool('GRAB_INVITE_NOTICE_RECOVERY_ENABLED', False)
-ORDER_APPLICATION_NOTICE_RECOVERY_ENABLED = env_bool('ORDER_APPLICATION_NOTICE_RECOVERY_ENABLED', False)
-AFTERSALE_CLOSURE_NOTICE_RECOVERY_ENABLED = env_bool('AFTERSALE_CLOSURE_NOTICE_RECOVERY_ENABLED', False)
-AFTERSALE_OPEN_NOTICE_RECOVERY_ENABLED = env_bool('AFTERSALE_OPEN_NOTICE_RECOVERY_ENABLED', False)
-EVALUATION_NOTICE_RECOVERY_ENABLED = env_bool('EVALUATION_NOTICE_RECOVERY_ENABLED', False)
-REPORT_APPROVAL_NOTICE_RECOVERY_ENABLED = env_bool('REPORT_APPROVAL_NOTICE_RECOVERY_ENABLED', False)
-EVALUATION_REPLY_NOTICE_RECOVERY_ENABLED = env_bool('EVALUATION_REPLY_NOTICE_RECOVERY_ENABLED', False)
-ORDER_ASSIGNMENT_NOTICE_RECOVERY_ENABLED = env_bool('ORDER_ASSIGNMENT_NOTICE_RECOVERY_ENABLED', False)
-ROOM_CONFIRMATION_NOTICE_RECOVERY_ENABLED = env_bool('ROOM_CONFIRMATION_NOTICE_RECOVERY_ENABLED', False)
-ROOM_REVIEW_NOTICE_RECOVERY_ENABLED = env_bool('ROOM_REVIEW_NOTICE_RECOVERY_ENABLED', False)
-ROOM_OBJECTION_NOTICE_RECOVERY_ENABLED = env_bool('ROOM_OBJECTION_NOTICE_RECOVERY_ENABLED', False)
-ORDER_COMPLETION_NOTICE_RECOVERY_ENABLED = env_bool('ORDER_COMPLETION_NOTICE_RECOVERY_ENABLED', False)
-ORDER_TIMEOUT_NOTICE_RECOVERY_ENABLED = env_bool('ORDER_TIMEOUT_NOTICE_RECOVERY_ENABLED', False)
-CUSTOMER_CANCEL_NOTICE_RECOVERY_ENABLED = env_bool('CUSTOMER_CANCEL_NOTICE_RECOVERY_ENABLED', False)
-ORDER_REFUND_NOTICE_RECOVERY_ENABLED = env_bool('ORDER_REFUND_NOTICE_RECOVERY_ENABLED', False)
-POINTS_AFTERSALE_NOTICE_RECOVERY_ENABLED = env_bool('POINTS_AFTERSALE_NOTICE_RECOVERY_ENABLED', False)
-ADDON_REFUND_NOTICE_RECOVERY_ENABLED = env_bool('ADDON_REFUND_NOTICE_RECOVERY_ENABLED', False)
-ZERO_REFUND_CLOSURE_NOTICE_RECOVERY_ENABLED = env_bool('ZERO_REFUND_CLOSURE_NOTICE_RECOVERY_ENABLED', False)
-ADDON_HANDOVER_NOTICE_RECOVERY_ENABLED = env_bool('ADDON_HANDOVER_NOTICE_RECOVERY_ENABLED', False)
-SERVICE_TRANSFER_NOTICE_RECOVERY_ENABLED = env_bool('SERVICE_TRANSFER_NOTICE_RECOVERY_ENABLED', False)
 
-# Celery beat 定时计划
 CELERY_BEAT_SCHEDULE = {
     'recover-withdrawal-audits': {'task': 'stores.withdrawal_audit_tasks.dispatch', 'schedule': 60.0},
     'license-notices': {'task': 'stores.license_tasks.deliver_license_notices', 'schedule': 60.0},
@@ -478,32 +450,6 @@ CELERY_BEAT_SCHEDULE = {
     'drain-chat-notifications': {'task': 'chat.tasks.drain_chat_notifications', 'schedule': 30.0},
     'recover-payroll-separation-waivers': {'task': 'console.tasks.recover_separation_performance_waivers', 'schedule': 60.0},
     'drain-manual-messages': {'task': 'site_messages.tasks.drain_manual_messages', 'schedule': 30.0},
-    'recover-checkin-notices': {'task': 'site_messages.tasks.recover_checkin_notices', 'schedule': 60.0},
-    'recover-reservation-invites': {'task': 'site_messages.tasks.recover_reservation_invites', 'schedule': 60.0},
-    'recover-reservation-status-notices': {'task': 'site_messages.tasks.recover_reservation_status_notices', 'schedule': 60.0},
-    'recover-reservation-event-notices': {'task': 'site_messages.tasks.recover_reservation_event_notices', 'schedule': 60.0},
-    'recover-reservation-seat-timeout-notices': {'task': 'site_messages.tasks.recover_reservation_seat_timeout_notices', 'schedule': 60.0},
-    'recover-audition-notices': {'task': 'site_messages.tasks.recover_audition_notices', 'schedule': 60.0},
-    'recover-grab-result-notices': {'task': 'site_messages.tasks.recover_grab_result_notices', 'schedule': 60.0},
-    'recover-grab-invites': {'task': 'site_messages.tasks.recover_grab_invites', 'schedule': 60.0},
-    'recover-order-application-notices': {'task': 'site_messages.tasks.recover_order_application_notices', 'schedule': 60.0},
-    'recover-aftersale-closure-notices': {'task': 'site_messages.tasks.recover_aftersale_closure_notices', 'schedule': 60.0},
-    'recover-aftersale-open-notices': {'task': 'site_messages.tasks.recover_aftersale_open_notices', 'schedule': 60.0},
-    'recover-evaluation-notices': {'task': 'site_messages.tasks.recover_evaluation_notices', 'schedule': 60.0},
-    'recover-room-confirmation-notices': {'task': 'site_messages.tasks.recover_room_confirmation_notices', 'schedule': 60.0},
-    'recover-room-review-notices': {'task': 'site_messages.tasks.recover_room_review_notices', 'schedule': 60.0},
-    'recover-room-objection-notices': {'task': 'site_messages.tasks.recover_room_objection_notices', 'schedule': 60.0},
-    'recover-order-completion-notices': {'task': 'site_messages.tasks.recover_order_completion_notices', 'schedule': 60.0},
-    'recover-order-timeout-notices': {'task': 'site_messages.tasks.recover_order_timeout_notices', 'schedule': 60.0},
-    'recover-customer-cancellation-notices': {'task': 'site_messages.tasks.recover_customer_cancellation_notices', 'schedule': 60.0},
-    'recover-order-refund-notices': {'task': 'site_messages.tasks.recover_order_refund_notices', 'schedule': 60.0},
-    'recover-points-aftersale-refund-notices': {'task': 'site_messages.tasks.recover_points_aftersale_refund_notices', 'schedule': 60.0},
-    'recover-addon-refund-notices': {'task': 'site_messages.tasks.recover_addon_refund_notices', 'schedule': 60.0},
-    'recover-zero-refund-closure-notices': {'task': 'site_messages.tasks.recover_zero_refund_closure_notices', 'schedule': 60.0},
-    'recover-addon-handover-result-notices': {'task': 'site_messages.tasks.recover_addon_handover_result_notices', 'schedule': 60.0},
-    'recover-service-transfer-notices': {'task': 'site_messages.tasks.recover_service_transfer_notices', 'schedule': 60.0},
-    'recover-grab-team-result-notices': {'task': 'site_messages.tasks.recover_grab_team_result_notices', 'schedule': 60.0},
-    'recover-grab-disqualification-notices': {'task': 'site_messages.tasks.recover_grab_disqualification_notices', 'schedule': 60.0},
     'grant-club-member-coupons': {'task': 'engagement.tasks.grant_member_coupons', 'schedule': 60.0},
     'retry-addon-vip-recalculations': {'task': 'engagement.tasks.retry_addon_vip_recalculations', 'schedule': 60.0},
     # 每分钟兜底扫描超时未接单订单
@@ -519,6 +465,103 @@ CELERY_BEAT_SCHEDULE = {
         'schedule': 300.0,
     },
 }
+
+# 补发开关与任务并非一一对应。保留独立开关，未明确启用时关闭。
+for _flag in (
+    'WITHDRAWAL_NOTICE_RECOVERY_ENABLED',
+    'CHECKIN_NOTICE_RECOVERY_ENABLED',
+    'RESERVATION_NOTICE_RECOVERY_ENABLED',
+    'RESERVATION_STATUS_NOTICE_RECOVERY_ENABLED',
+    'RESERVATION_CANCELLATION_NOTICE_RECOVERY_ENABLED',
+    'RESERVATION_EXPIRY_NOTICE_RECOVERY_ENABLED',
+    'RESERVATION_CONVERSION_NOTICE_RECOVERY_ENABLED',
+    'AUDITION_NOTICE_RECOVERY_ENABLED',
+    'GRAB_RESULT_NOTICE_RECOVERY_ENABLED',
+    'GRAB_INVITE_NOTICE_RECOVERY_ENABLED',
+    'ORDER_APPLICATION_NOTICE_RECOVERY_ENABLED',
+    'AFTERSALE_CLOSURE_NOTICE_RECOVERY_ENABLED',
+    'AFTERSALE_OPEN_NOTICE_RECOVERY_ENABLED',
+    'EVALUATION_NOTICE_RECOVERY_ENABLED',
+    'REPORT_APPROVAL_NOTICE_RECOVERY_ENABLED',
+    'EVALUATION_REPLY_NOTICE_RECOVERY_ENABLED',
+    'ORDER_ASSIGNMENT_NOTICE_RECOVERY_ENABLED',
+    'ROOM_CONFIRMATION_NOTICE_RECOVERY_ENABLED',
+    'ROOM_REVIEW_NOTICE_RECOVERY_ENABLED',
+    'ROOM_OBJECTION_NOTICE_RECOVERY_ENABLED',
+    'ORDER_COMPLETION_NOTICE_RECOVERY_ENABLED',
+    'ORDER_TIMEOUT_NOTICE_RECOVERY_ENABLED',
+    'CUSTOMER_CANCEL_NOTICE_RECOVERY_ENABLED',
+    'ORDER_REFUND_NOTICE_RECOVERY_ENABLED',
+    'POINTS_AFTERSALE_NOTICE_RECOVERY_ENABLED',
+    'ADDON_REFUND_NOTICE_RECOVERY_ENABLED',
+    'ZERO_REFUND_CLOSURE_NOTICE_RECOVERY_ENABLED',
+    'ADDON_HANDOVER_NOTICE_RECOVERY_ENABLED',
+    'SERVICE_TRANSFER_NOTICE_RECOVERY_ENABLED',
+    'PRESTART_HANDOFF_NOTICE_RECOVERY_ENABLED',
+    'RESERVATION_TEAM_CONFIRMED_NOTICE_RECOVERY_ENABLED',
+    'RESERVATION_TEAM_DECLINED_NOTICE_RECOVERY_ENABLED',
+    'RESERVATION_TEAM_REPLACED_NOTICE_RECOVERY_ENABLED',
+    'NEGOTIATION_PROPOSAL_NOTICE_RECOVERY_ENABLED',
+    'GIFT_RECEIPT_NOTICE_RECOVERY_ENABLED',
+    'STAFF_START_NOTICE_RECOVERY_ENABLED',
+    'ADDON_PAYMENT_NOTICE_RECOVERY_ENABLED',
+    'ADDON_COMPLETION_NOTICE_RECOVERY_ENABLED',
+    'ADDON_REFUND_PROPOSAL_NOTICE_RECOVERY_ENABLED',
+    'ADDON_HANDOVER_PROPOSAL_NOTICE_RECOVERY_ENABLED',
+    'DEPOSIT_EVENT_NOTICE_RECOVERY_ENABLED',
+    'DEPOSIT_APPLICATION_NOTICE_RECOVERY_ENABLED',
+    'RECHARGE_RECEIPT_NOTICE_RECOVERY_ENABLED',
+    'RECHARGE_GIFT_DECISION_NOTICE_RECOVERY_ENABLED',
+):
+    globals()[_flag] = env_bool(_flag, False)
+
+# 仅站内消息按分钟恢复，提现等其他任务沿用各自的调度。
+for _task in (
+    'recover_checkin_notices',
+    'recover_reservation_invites',
+    'recover_reservation_status_notices',
+    'recover_reservation_event_notices',
+    'recover_reservation_seat_timeout_notices',
+    'recover_audition_notices',
+    'recover_grab_result_notices',
+    'recover_grab_invites',
+    'recover_order_application_notices',
+    'recover_aftersale_closure_notices',
+    'recover_aftersale_open_notices',
+    'recover_evaluation_notices',
+    'recover_room_confirmation_notices',
+    'recover_room_review_notices',
+    'recover_room_objection_notices',
+    'recover_order_completion_notices',
+    'recover_order_timeout_notices',
+    'recover_customer_cancellation_notices',
+    'recover_order_refund_notices',
+    'recover_points_aftersale_refund_notices',
+    'recover_addon_refund_notices',
+    'recover_zero_refund_closure_notices',
+    'recover_addon_handover_result_notices',
+    'recover_service_transfer_notices',
+    'recover_grab_team_result_notices',
+    'recover_grab_disqualification_notices',
+    'recover_prestart_handoff_notices',
+    'recover_reservation_team_declined_notices',
+    'recover_reservation_team_replaced_notices',
+    'recover_negotiation_proposal_notices',
+    'recover_gift_receipt_notices',
+    'recover_staff_start_notices',
+    'recover_order_assignment_notices',
+    'recover_addon_payment_notices',
+    'recover_addon_completion_notices',
+    'recover_addon_refund_proposal_notices',
+    'recover_addon_handover_proposal_notices',
+    'recover_deposit_event_notices',
+    'recover_deposit_application_notices',
+    'recover_recharge_receipt_notices',
+    'recover_recharge_gift_decision_notices',
+):
+    CELERY_BEAT_SCHEDULE[_task.replace('_', '-')] = {
+        'task': f'site_messages.tasks.{_task}', 'schedule': 60.0,
+    }
 
 # 微信公众号网页授权与未来开放平台身份分开保存。
 WECHAT_H5_APPID = os.environ.get('WECHAT_H5_APPID', os.environ.get('WECHAT_OFFICIAL_APPID', ''))
@@ -542,16 +585,9 @@ PLATFORM_IDENTITY_ENABLED = env_bool('PLATFORM_IDENTITY_ENABLED', False)
 
 # 试音链接按端拆分，避免陪玩链接被错误地分发到仅支持老板身份的 H5。
 # 保留 AUDITION_LINK_BASE_URL 作为旧部署的向后兼容兜底。
-_legacy_audition_base_url = os.environ.get('AUDITION_LINK_BASE_URL', 'https://h5.example.com/audition')
-# Keep the historical name for integrations that have not yet moved to the
-# per-client settings below.
-AUDITION_LINK_BASE_URL = _legacy_audition_base_url
-AUDITION_BOSS_LINK_BASE_URL = os.environ.get(
-    'AUDITION_BOSS_LINK_BASE_URL', _legacy_audition_base_url,
-)
-AUDITION_PROVIDER_LINK_BASE_URL = os.environ.get(
-    'AUDITION_PROVIDER_LINK_BASE_URL', _legacy_audition_base_url,
-)
+AUDITION_LINK_BASE_URL = os.environ.get('AUDITION_LINK_BASE_URL', 'https://h5.example.com/audition')
+AUDITION_BOSS_LINK_BASE_URL = os.environ.get('AUDITION_BOSS_LINK_BASE_URL', AUDITION_LINK_BASE_URL)
+AUDITION_PROVIDER_LINK_BASE_URL = os.environ.get('AUDITION_PROVIDER_LINK_BASE_URL', AUDITION_LINK_BASE_URL)
 
 # KOOK 订单派单通知。默认关闭，避免本地/测试环境误发真实频道。
 # 机器人需已加入目标服务器，并拥有目标文字频道的发消息权限。
@@ -572,8 +608,6 @@ KOOK_REQUEST_TIMEOUT = float(os.environ.get('KOOK_REQUEST_TIMEOUT', '8'))
 # 群机器人发单独立于面向老板的微信客服入口；Webhook 仅在服务端使用。
 WECOM_DISPATCH_ENABLED = env_bool('WECOM_DISPATCH_ENABLED', False)
 WECOM_DISPATCH_WEBHOOK = os.environ.get('WECOM_DISPATCH_WEBHOOK', '').strip()
-WECOM_DISPATCH_NEW_ORDERS = env_bool('WECOM_DISPATCH_NEW_ORDERS', True)
-WECOM_DISPATCH_REJECTED_ORDERS = env_bool('WECOM_DISPATCH_REJECTED_ORDERS', True)
 WECOM_REQUEST_TIMEOUT = float(os.environ.get('WECOM_REQUEST_TIMEOUT', '8'))
 
 # 默认最低提现浪花对应的内部账务值。C 端未配置时回落此值。
@@ -679,40 +713,3 @@ LICENSE_ACCOUNT_ADMISSION_ENABLED = env_bool('LICENSE_ACCOUNT_ADMISSION_ENABLED'
 LICENSE_BENEFIT_ENFORCEMENT_ENABLED = env_bool('LICENSE_BENEFIT_ENFORCEMENT_ENABLED', True)
 STORE_CERTIFICATE_ENFORCEMENT_ENABLED = env_bool('STORE_CERTIFICATE_ENFORCEMENT_ENABLED', False)
 LICENSE_SNAPSHOT_CACHE_ENABLED = env_bool('LICENSE_SNAPSHOT_CACHE_ENABLED', True)
-
-PRESTART_HANDOFF_NOTICE_RECOVERY_ENABLED = env_bool('PRESTART_HANDOFF_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-prestart-handoff-notices'] = {'task': 'site_messages.tasks.recover_prestart_handoff_notices', 'schedule': 60.0}
-
-RESERVATION_TEAM_CONFIRMED_NOTICE_RECOVERY_ENABLED = env_bool('RESERVATION_TEAM_CONFIRMED_NOTICE_RECOVERY_ENABLED', False)
-
-RESERVATION_TEAM_DECLINED_NOTICE_RECOVERY_ENABLED = env_bool('RESERVATION_TEAM_DECLINED_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-reservation-team-declined-notices'] = {'task': 'site_messages.tasks.recover_reservation_team_declined_notices', 'schedule': 60.0}
-
-RESERVATION_TEAM_REPLACED_NOTICE_RECOVERY_ENABLED = env_bool('RESERVATION_TEAM_REPLACED_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-reservation-team-replaced-notices'] = {'task': 'site_messages.tasks.recover_reservation_team_replaced_notices', 'schedule': 60.0}
-
-NEGOTIATION_PROPOSAL_NOTICE_RECOVERY_ENABLED = env_bool('NEGOTIATION_PROPOSAL_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-negotiation-proposal-notices'] = {'task': 'site_messages.tasks.recover_negotiation_proposal_notices', 'schedule': 60.0}
-
-GIFT_RECEIPT_NOTICE_RECOVERY_ENABLED = env_bool('GIFT_RECEIPT_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-gift-receipt-notices'] = {'task': 'site_messages.tasks.recover_gift_receipt_notices', 'schedule': 60.0}
-
-STAFF_START_NOTICE_RECOVERY_ENABLED = env_bool('STAFF_START_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-staff-start-notices'] = {'task': 'site_messages.tasks.recover_staff_start_notices', 'schedule': 60.0}
-CELERY_BEAT_SCHEDULE['recover-order-assignment-notices'] = {'task': 'site_messages.tasks.recover_order_assignment_notices', 'schedule': 60.0}
-ADDON_PAYMENT_NOTICE_RECOVERY_ENABLED = env_bool('ADDON_PAYMENT_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-addon-payment-notices'] = {'task': 'site_messages.tasks.recover_addon_payment_notices', 'schedule': 60.0}
-ADDON_COMPLETION_NOTICE_RECOVERY_ENABLED = env_bool('ADDON_COMPLETION_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-addon-completion-notices'] = {'task': 'site_messages.tasks.recover_addon_completion_notices', 'schedule': 60.0}
-ADDON_REFUND_PROPOSAL_NOTICE_RECOVERY_ENABLED = env_bool('ADDON_REFUND_PROPOSAL_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-addon-refund-proposal-notices'] = {'task': 'site_messages.tasks.recover_addon_refund_proposal_notices', 'schedule': 60.0}
-ADDON_HANDOVER_PROPOSAL_NOTICE_RECOVERY_ENABLED = env_bool('ADDON_HANDOVER_PROPOSAL_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-addon-handover-proposal-notices'] = {'task': 'site_messages.tasks.recover_addon_handover_proposal_notices', 'schedule': 60.0}
-DEPOSIT_EVENT_NOTICE_RECOVERY_ENABLED = env_bool('DEPOSIT_EVENT_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-deposit-event-notices'] = {'task': 'site_messages.tasks.recover_deposit_event_notices', 'schedule': 60.0}
-DEPOSIT_APPLICATION_NOTICE_RECOVERY_ENABLED = env_bool('DEPOSIT_APPLICATION_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-deposit-application-notices'] = {'task': 'site_messages.tasks.recover_deposit_application_notices', 'schedule': 60.0}
-RECHARGE_RECEIPT_NOTICE_RECOVERY_ENABLED = env_bool('RECHARGE_RECEIPT_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-recharge-receipt-notices'] = {'task': 'site_messages.tasks.recover_recharge_receipt_notices', 'schedule': 60.0}
-RECHARGE_GIFT_DECISION_NOTICE_RECOVERY_ENABLED = env_bool('RECHARGE_GIFT_DECISION_NOTICE_RECOVERY_ENABLED', False)
-CELERY_BEAT_SCHEDULE['recover-recharge-gift-decision-notices'] = {'task': 'site_messages.tasks.recover_recharge_gift_decision_notices', 'schedule': 60.0}

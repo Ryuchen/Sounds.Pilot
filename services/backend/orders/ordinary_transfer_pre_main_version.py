@@ -60,7 +60,7 @@ def facts(order, transfer, boundary, allocated):
         compensation_units=paid['COMPENSATION'], returned_prepaid_units=0, returned_gift_units=0,
         returned_compensation_units=0, provider_income_units=sum(retained.values()), pending_deduction_units=0,
         provider_external_units=0,
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+        order=order,
         allocated_units=allocated)
     history = combined_at(order, main, boundary, segment_shares=[
         (line.segment_id, line.account_id, line.basis, line.fee, line.income) for line in lines])

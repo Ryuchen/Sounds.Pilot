@@ -1,10 +1,9 @@
-import os
 from datetime import timedelta
-from unittest import skipUnless
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from common import integration_gates
 from coupons.models import Coupon, UserCoupon
 from orders.models import Order, OrderProvider, OrderStatusLog
 from orders.tests.factories import (
@@ -88,8 +87,7 @@ class CustomerOrderIntegrationTest(APITestCase):
         ClubOperationConfig.objects.get_or_create(pk=1)
         self.client.force_authenticate(self.customer)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '跨端报价定价/完成结算付款来源快照/账号维度券退还属正式契约深水区（18-盘点 跨端资金/券契约待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_quote_uses_backend_pricing_without_deducting_wallet(self):
         response = self.client.post('/api/orders/quote/', {
             'service_id': self.service.id,
@@ -146,8 +144,7 @@ class MultiProviderVisibilityTest(APITestCase):
         self.assertFalse(response.data['data'][0]['can_operate'])
         self.assertFalse(response.data['data'][0]['can_reject'])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '跨端报价定价/完成结算付款来源快照/账号维度券退还属正式契约深水区（18-盘点 跨端资金/券契约待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_primary_completion_settles_both_providers(self):
         customer = make_user()
         primary = make_provider()
@@ -184,8 +181,7 @@ class MultiProviderVisibilityTest(APITestCase):
 
 
 class CouponRefundFlowTest(APITestCase):
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '跨端报价定价/完成结算付款来源快照/账号维度券退还属正式契约深水区（18-盘点 跨端资金/券契约待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_cancel_returns_used_coupon(self):
         customer = make_user()
         service = make_service(price=10000)

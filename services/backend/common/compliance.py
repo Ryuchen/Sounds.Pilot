@@ -241,7 +241,8 @@ def _evaluate(field, value, rules, *, version, digest, allow_reserved):
     if field in _PROVIDER_FEED_FIELDS and not any(
         rule['enabled'] and field in rule['applies_to'] for rule in rules
     ):
-        raise ComplianceFieldNotCovered('当前合规规则尚未启用动态正文校验')
+        label = '动态评价' if field == PROVIDER_FEED_EVALUATION_TEXT else '动态正文'
+        raise ComplianceFieldNotCovered(f'当前合规规则尚未启用{label}校验')
     content = normalize_text(value, plain_text=field in _PROVIDER_FEED_FIELDS)
     content_sha256 = hashlib.sha256(value.encode('utf-8')).hexdigest()
     matched = []
@@ -289,7 +290,8 @@ def check_content(field, value, allow_reserved=False, *, enabled=None, lock_rule
         return None
     snapshot = current_rules(for_update=True) if lock_rules else current_rules()
     if field in _PROVIDER_FEED_FIELDS and snapshot.source != 'DATABASE':
-        raise ComplianceUnavailable('动态正文需要平台已发布的合规规则')
+        label = '动态评价' if field == PROVIDER_FEED_EVALUATION_TEXT else '动态正文'
+        raise ComplianceUnavailable(f'{label}需要平台已发布的合规规则')
     return _evaluate(field, value, snapshot.rules, version=snapshot.version,
                      digest=snapshot.rules_sha256, allow_reserved=allow_reserved)
 

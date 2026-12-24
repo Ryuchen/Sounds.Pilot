@@ -196,7 +196,7 @@ def verify_revisions(manifest):
 
 
 def transition_locked(order, manifest, plan, terms):
-    from .points_checkout_test import require_isolated_checkout
+    from .points_checkout import require_isolated_checkout
     from .segment_settlement import _hash, _validate_records
 
     from .points_service_payment import needs_integrated_processing

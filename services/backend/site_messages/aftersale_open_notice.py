@@ -5,7 +5,7 @@ from django.conf import settings
 
 from common.canonical_json import digest
 
-from .delivery import DeliveryDecision, account_matches_cycle, deliver_intent, record_intent
+from .delivery import DeliveryDecision, account_matches_cycle, deliver_order_event, record_intent
 
 log = logging.getLogger(__name__)
 
@@ -42,19 +42,8 @@ def record(case, *, account_id, legacy_user_id, cycle, account_type, title, prev
 
 
 def deliver(intent_id):
-    from club_accounts.models import ClubAccount
-    from orders.models import AfterSale, Order
     from .models import AfterSaleOpenNotice
     from .order_cycle import recipient_cycle
-
-    def lock_targets(initial):
-        account = ClubAccount.objects.select_for_update().filter(pk=initial['account_id']).first()
-        order_id = AfterSale.objects.filter(pk=initial['case_id']).values_list('order_id', flat=True).first()
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        case = AfterSale.objects.select_for_update().filter(pk=initial['case_id'], order=order).first() if order else None
-        intent = AfterSaleOpenNotice.objects.select_for_update().filter(
-            pk=intent_id, account_id=initial['account_id'], case_id=initial['case_id']).first()
-        return intent, (account, order, case)
 
     def evaluate(intent, ctx):
         account, order, case = ctx
@@ -88,20 +77,6 @@ def deliver(intent_id):
         )
         if not valid:
             return DeliveryDecision.skip('售后登记已结束或收件账号周期已变化')
-        return DeliveryDecision.send(
-            account=account,
-            business_cycle=cycle,
-            msg_type='ORDER',
-            recipient_id=intent.legacy_user_id,
-            title=intent.title,
-            preview=intent.preview,
-            related_order_id=order.pk,
-        )
+        return DeliveryDecision.order_notice(intent, account, order, recipient_id=intent.legacy_user_id)
 
-    deliver_intent(
-        intent_id,
-        model=AfterSaleOpenNotice,
-        initial_fields=('account_id', 'case_id'),
-        lock_targets=lock_targets,
-        evaluate=evaluate,
-    )
+    deliver_order_event(intent_id, AfterSaleOpenNotice, 'case', evaluate)

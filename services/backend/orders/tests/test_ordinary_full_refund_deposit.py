@@ -2,7 +2,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.test import override_settings
-from rest_framework.test import APITestCase, APITransactionTestCase
+from rest_framework.test import APITransactionTestCase
 
 from orders.models import Order
 from orders.tests import test_release_flow as flow
@@ -20,12 +20,7 @@ from wallet.services import get_wallet
     ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False,
     ORDINARY_FULL_REFUND_ZERO_SETTLEMENT_INTERNAL_TESTING=False,
     REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
-class OrdinaryFullRefundDepositTest(APITestCase):
-    databases = {'default', 'store_b'}
-    setUp = flow.ReleaseFlowTest.setUp
-    login = flow.ReleaseFlowTest.login
-    ok = flow.ReleaseFlowTest.ok
-    recharge = flow.ReleaseFlowTest.recharge
+class OrdinaryFullRefundDepositTest(prior.RefundFixture):
     finish = flow.ReleaseFlowTest.finish
 
     def scenario(self, *, concurrent=False, partial=False, addon=False):
@@ -224,14 +219,7 @@ class OrdinaryFullRefundDepositTest(APITestCase):
         ADDON_SETTLEMENT_INTERNAL_TESTING=False, ADDON_COMPLETION_INTERNAL_TESTING=False,
         ORDINARY_REFUNDED_ADDON_COMPLETION_INTERNAL_TESTING=False)
     def test_single_addon_deposit_recovery_in_xinan(self):
-        from stores.tests_hosts import xinan_store
-        with store_context(xinan_store()):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-            self.login = bound_login
+        with prior.xinan_refund(self):
             self.scenario(addon=True)
 
     def test_partial_income_releases_one_next_recovery_opportunity(self):
@@ -241,14 +229,7 @@ class OrdinaryFullRefundDepositTest(APITestCase):
         self.scenario()
 
     def test_full_refund_deposit_and_recovery_xinan(self):
-        from stores.tests_hosts import xinan_store
-        with store_context(xinan_store()):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-            self.login = bound_login
+        with prior.xinan_refund(self):
             self.scenario()
 
 

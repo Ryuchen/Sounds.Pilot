@@ -203,20 +203,63 @@ export function savePlatformSession(value: { token: string; refresh: string; pro
   const previous = platformSession()
   const sessionId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`
   sessionStorage.setItem(key, JSON.stringify({ token: value.token, refresh: value.refresh, profile, sessionId }))
-  removeWithdrawalIntents(previous)
+  removeExpiredSessionData(previous)
   clearSession("admin")
 }
 
 export function clearPlatformSession() {
   const session = platformSession()
   try { sessionStorage.removeItem(key) } catch { return /* The next request still revalidates authorization. */ }
-  removeWithdrawalIntents(session)
+  removeExpiredSessionData(session)
 }
 
-function removeWithdrawalIntents(session: PlatformSession | null) {
+function removeExpiredSessionData(session: PlatformSession | null) {
   if (!session) return
-  try { sessionStorage.removeItem(withdrawalIntentKey(session.profile.id, session.sessionId)) }
-  catch { /* A different session cannot read this session's markers. */ }
+  const actor = session.profile.id
+  const sessionId = session.sessionId
+  const exactKeys = [
+    withdrawalIntentKey(actor, sessionId),
+    `pilot:platform-store-payroll:pending:${actor}:${sessionId}`,
+    `pilot:platform-salary-period:pending:${actor}:${sessionId}`,
+  ]
+  const prefixes = [
+    `pilot:platform-salary-payments:pending:${actor}:${sessionId}:`,
+    `pilot:platform-aftersale-review:${actor}:${sessionId}:`,
+    `pilot:fronted:platform:guarantee-closure:${actor}:${sessionId}:`,
+    `pilot:fronted:platform:h5-contract:${encodeURIComponent(actor)}:${encodeURIComponent(sessionId)}:`,
+    `pilot:fronted:platform:closure-returns:${actor}:${sessionId}:`,
+    `pilot:fronted:platform:license-billing:${actor}:${sessionId}:`,
+  ]
+  const customizationSuffix =
+    `:${encodeURIComponent(actor)}:${encodeURIComponent(sessionId)}`
+  for (const name of exactKeys) {
+    try { sessionStorage.removeItem(name) }
+    catch { /* A different session cannot read this session's markers. */ }
+  }
+  try {
+    const names: string[] = []
+    if (typeof sessionStorage.key === "function") {
+      for (let index = 0; index < sessionStorage.length; index += 1) {
+        const name = sessionStorage.key(index)
+        if (
+          name
+          && (
+            prefixes.some((prefix) => name.startsWith(prefix))
+            || (
+              name.startsWith("pilot:fronted:admin:h5-customization:")
+              && name.endsWith(customizationSuffix)
+            )
+          )
+        ) {
+          names.push(name)
+        }
+      }
+    }
+    for (const name of names) {
+      try { sessionStorage.removeItem(name) }
+      catch { /* Keep checking the remaining session markers. */ }
+    }
+  } catch { /* Storage iteration is unavailable; exact keys were still cleared. */ }
 }
 
 function parsePlatformResponse(path: string, value: unknown, session: PlatformSession): unknown {
@@ -252,6 +295,10 @@ export type PlatformRequestPath =
   | "pass-refund-shortfalls"
   | `pass-refund-shortfalls/${string}`
   | `pass-refund-repayments/${string}`
+  | `points-funding/${string}/orders`
+  | `points-funding/${string}/orders?${string}`
+  | `points-funding/${string}/orders/${number}`
+  | `points-funding/${string}/${string}/recover`
   | "withdrawals"
   | `withdrawals/${string}`
   | `aftersale-adjustments/${string}`
@@ -259,8 +306,44 @@ export type PlatformRequestPath =
   | `saas/modules/${string}`
   | `orders?${string}`
   | `orders/${string}`
+  | PlatformStorePayrollPath
+  | "salaries/roster"
+  | "salaries/close"
+  | "salary-adjustments"
+  | "salary-payments"
+  | "salary-supplements"
+  | `salaries?month=${string}`
+  | `salaries/${string}`
+  | `salaries/${string}/confirm`
+  | `salaries/${string}/separation`
+  | `salary-supplements/${string}/payments`
+  | `ledger?month=${string}`
+  | `service-fees?month=${string}`
+  | "license-settings"
+  | `licenses/${string}/void`
+  | `licenses/${string}/reissue`
+  | `license-contracts/${string}`
+  | `license-contracts/${string}/receipts`
+  | `license-receipts/${string}`
+  | `license-receipts/${string}/void`
+  | `license-tiers/${string}/features`
+  | `license-tiers/${string}/features/${string}`
+  | "license-notices"
+  | `license-notices?${string}`
+  | `license-notices/${string}/read`
 
-export async function platformRequest<T>(path: PlatformRequestPath, options: { method?: "GET" | "POST" | "PUT" | "PATCH"; data?: unknown } = {}): Promise<T> {
+export type PlatformStorePayrollPath =
+  | `store-payroll/${string}/plans`
+  | `store-payroll/${string}/plans/${number}`
+  | `store-payroll/${string}/config`
+  | `store-payroll/${string}/assignments`
+  | `store-payroll/${string}/assignments?month=${string}`
+  | `store-payroll/${string}/employees`
+  | `store-payroll/${string}/preview?month=${string}`
+  | `store-payroll/${string}/runs?month=${string}`
+  | `store-payroll/${string}/confirm`
+
+export async function platformRequest<T>(path: PlatformRequestPath, options: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; data?: unknown } = {}): Promise<T> {
   const session = platformSession()
   if (!session) throw new PlatformSessionError("平台登录已失效，请重新登录")
   const method = options.method || "GET"
@@ -297,6 +380,10 @@ export async function platformRequest<T>(path: PlatformRequestPath, options: { m
     }
     session.token = body.data.token
     sessionStorage.setItem(key, JSON.stringify(session))
+    if (write) {
+      verify()
+      throw new PlatformRequestError("登录状态已刷新，本次写操作未自动重放，请核对原记录后再操作。", 401)
+    }
     response = await send(session.token)
     verify()
   }

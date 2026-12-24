@@ -12,6 +12,8 @@ from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 from stores.context import current_store
 from stores.db import transaction
+from identifiers.services import batch_entity_numbers
+from .financial_lock import lock_payroll_if_enabled
 
 
 _scope = ContextVar('pilot_points_business_capability', default=None)
@@ -39,14 +41,20 @@ def formal_service_read_candidate(order, *, phase):
 def formal_service_read_scope_locked(order, *, phase):
     """Reenter the applicable service capability after locking the tenant order."""
     from .addon_settlement import has_paid_addons
-    from .models import Order, OrderOriginalShareTransfer
+    from .models import Order, OrderOriginalShareTransfer, OrderPointsSettlement
     from .points_main_order_waiver import maturing_waiver_candidates
     from .points_service_payment import uses_native_payment
     addon = has_paid_addons(order)
+    addon_non_native = addon and not uses_native_payment(order)
+    settled_addon_display_ready = (
+        phase == 'settlement' and addon_non_native
+        and order.settled_at is not None
+        and OrderPointsSettlement.objects.filter(
+            order=order, redemption__order=order, finalized_at=order.settled_at).exists())
     if (not configured() or not formal_service_read_candidate(order, phase=phase)
             or ((order.payment_status != Order.PaymentStatus.PAID or order.refund_records.exists())
                 and not (not addon and maturing_waiver_candidates(order).exists()))
-            or (addon and not uses_native_payment(order))
+            or (addon_non_native and not settled_addon_display_ready)
             or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
         yield False
         return
@@ -1336,9 +1344,7 @@ def case_refund_scope(case_id):
     if permits(case.order, phase='refund', kind=kind):
         yield
         return
-    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-        from console.payroll_event_barrier import lock_payment_refund_events
-        lock_payment_refund_events()
+    lock_payroll_if_enabled()
     if transferred and case.addon_payment_id and case.order.refund_records.exists():
         with transferred_refunded_addon(case.order_id, case.addon_payment_id):
             yield
@@ -1392,7 +1398,7 @@ def scoped_refund_case_action(fn):
     def wrapped(self, request, *args, **kwargs):
         with transaction.atomic():
             case = self.get_object()
-            with case_refund_scope(case.pk):
+            with case_refund_scope(case.pk), batch_entity_numbers(transaction.get_connection()):
                 return fn(self, request, *args, **kwargs)
     return wrapped
 
@@ -1418,9 +1424,7 @@ def scoped_customer_aftersale_action(fn):
             previous_segment__attribution__order=candidate).exists())
         if (configured() and candidate and needs_integrated_processing(candidate)
                 and (candidate.refund_records.exists() or transferred)):
-            if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                from console.payroll_event_barrier import lock_payment_refund_events
-                lock_payment_refund_events()
+            lock_payroll_if_enabled()
             from collections.abc import Mapping
             requested_addon = bool(isinstance(getattr(request, 'data', None), Mapping)
                                    and request.data.get('addon_payment_id'))
@@ -1486,9 +1490,7 @@ def scoped_transfer_open_action(fn):
             addon = (request.data.get('addon_payment_id') is not None or
                      OrderAddonPayment.objects.filter(intent__order=candidate).exists())
             if transferred or addon or candidate.refund_records.exists():
-                if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                    from console.payroll_event_barrier import lock_payment_refund_events
-                    lock_payment_refund_events()
+                lock_payroll_if_enabled()
                 if transferred:
                     if request.data.get('addon_payment_id') is not None and candidate.refund_records.exists():
                         payment_id = serializers.IntegerField(min_value=1).run_validation(request.data.get('addon_payment_id'))
@@ -1541,9 +1543,8 @@ def scoped_addon_refund_action(fn):
         with transaction.atomic():
             candidate = Order.objects.filter(pk=order_id).first()
             formal = candidate and configured() and needs_integrated_processing(candidate)
-            if formal and getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                from console.payroll_event_barrier import lock_payment_refund_events
-                lock_payment_refund_events()
+            if formal:
+                lock_payroll_if_enabled()
             if candidate and request.method in ('GET', 'HEAD') and requires_refund_history_scope(candidate):
                 candidate = Order.objects.select_for_update().get(pk=candidate.pk)
                 if candidate.settled_at:

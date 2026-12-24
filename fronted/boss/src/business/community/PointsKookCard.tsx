@@ -1,7 +1,7 @@
 import { Copy as PointsCopy, Headphones as PointsHeadphones, Link2 as PointsLink } from "lucide-react"
 import { toast } from "sonner"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import { date, type Row } from "../ui"
 
 export function PointsKookCard({

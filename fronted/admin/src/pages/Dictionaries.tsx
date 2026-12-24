@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useSearchParams } from "react-router"
 import { useCurrentStore } from "@pilot/shared"
-import { ArrowRight, ChartColumn, ChevronRight, ClipboardCheck, Package, Send, Users, Wallet, type LucideIcon } from "lucide-react"
+import { ArrowRight, ChevronRight, ClipboardCheck } from "lucide-react"
 import { request } from "@/api/request"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -18,21 +18,17 @@ import DictionaryItems from "@/pages/DictionaryItems"
 import GameCommissionDraft from "@/pages/GameCommissionDraft"
 import OrderConfig from "@/pages/OrderConfig"
 import OrderAccountFields from "@/pages/OrderAccountFields"
-import { PaymentRules } from "@/pages/financials/PaymentRules"
+import { PaymentRules } from "@/components/PaymentRules"
 import { WithdrawConfig } from "@/pages/Financials"
 
-const groupIcons: Record<string, LucideIcon> = {
-  "商品与下单": Package, "派单与接单": Send, "会员与陪玩": Users, "资金与结算": Wallet, "薪资与经营": ChartColumn,
-}
-
 function ShortcutEntry({ item, open }: { item: Shortcut; open: (editor: ConfigEditor) => void }) {
-  const className = "group flex w-full items-center justify-between gap-3 rounded-md px-3 py-3 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+  const className = "group flex w-full items-start justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors duration-[160ms] ease-out hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
   const content = <>
     <span className="min-w-0">
-      <span className="block text-sm font-semibold text-foreground group-hover:text-primary">{item.title}</span>
-      <span className="mt-1 block text-xs leading-5 text-muted-foreground">{item.description}</span>
+      <span className="block text-sm font-medium text-foreground group-hover:text-primary">{item.title}</span>
+      <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{item.description}</span>
     </span>
-    <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+    <ChevronRight aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
   </>
   return "to" in item
     ? <Link to={item.to} className={className}>{content}</Link>
@@ -65,7 +61,8 @@ export default function DictionariesPage() {
   const groups = quickConfigGroups(catalog.data, setup, auth.hasPerm)
   const [opened, setOpened] = useState<{ editor: ConfigEditor; scope: string } | null>(null)
   const scope = JSON.stringify([auth.revision, store.slug, store.status, permissionScope, location.key])
-  const trigger = useRef<HTMLElement | null>(null)
+  const editor = opened?.scope === scope ? opened.editor : null
+  const focusTarget = useRef<{ element: HTMLElement; page: string } | null>(null)
   const previousSection = useRef(section)
   useLayoutEffect(() => {
     if (section === previousSection.current) return
@@ -73,19 +70,32 @@ export default function DictionariesPage() {
     window.scrollTo({ top: 0, behavior: "instant" })
     document.getElementById("main-content")?.focus({ preventScroll: true })
   }, [section])
+  useLayoutEffect(() => {
+    if (editor || catalog.loading || catalog.error || !focusTarget.current) return
+    const entry = focusTarget.current
+    focusTarget.current = null
+    if (
+      document.activeElement !== document.body
+      || window.location.href !== entry.page
+      || !entry.element.isConnected
+      || entry.element.matches(":disabled")
+    ) return
+    entry.element.focus({ preventScroll: true })
+  }, [editor, catalog.loading, catalog.error, catalog.data])
   const open = (editor: ConfigEditor) => {
-    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const active = document.activeElement
+    focusTarget.current = active instanceof HTMLElement && active !== document.body && active !== document.documentElement
+      ? { element: active, page: window.location.href }
+      : null
     setOpened({ editor, scope })
   }
   const close = () => {
     setOpened(null)
     void catalog.reload()
-    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }))
   }
   const type = dictionaryTypes.find(item => item.code === section)
   const showChecklist = !catalog.data || catalog.data.setup_evidence_capability === "SELECTED_RULES_V1"
   const fromChecklist = section === "checklist" && showChecklist
-  const editor = opened?.scope === scope ? opened.editor : null
   const allowed = groups.some(group => group.entries.some(entry => "editor" in entry && entry.editor === editor))
   // Checklist evidence supplies its own scoped access during store setup and for authorized reviewers.
   const allowedByChecklist = fromChecklist && catalog.data?.setup_evidence?.some((row: Row) =>
@@ -110,22 +120,31 @@ export default function DictionariesPage() {
   } else {
     page = <div className="admin-source-page space-y-4">
       <SourcePageHeader title="快捷配置" description="选择要调整的本店规则，直接进入对应业务页面或配置窗口。" />
-      {showChecklist && <Link to="/dictionaries?section=checklist" className="flex items-center gap-4 rounded-lg border bg-accent/40 px-5 py-4 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
-        <ClipboardCheck aria-hidden="true" className="size-5 text-primary" />
-        <span className="flex-1"><strong className="block text-sm">{setup ? "开店设置清单" : "核心配置核对"}</strong>
-          <span className="mt-1 block text-xs leading-5 text-muted-foreground">查看接单、押金和提现等规则的保存与确认记录。</span></span>
-        <ArrowRight aria-hidden="true" className="size-4 text-primary" />
-      </Link>}
       <ReadErrorNotice error={catalog.error} retry={catalog.reload} hasSnapshot={!!catalog.data} />
-      {catalog.loading && !catalog.data && <div role="status" aria-label="正在读取业务配置入口" className="h-12 animate-pulse rounded-lg bg-muted motion-reduce:animate-none" />}
-      {groups.map(({ title, entries }) => {
-        const Icon = groupIcons[title] ?? Package
-        return <section key={title} aria-label={title} className="rounded-lg border bg-card px-4 py-3 text-card-foreground">
-        <h2 className="flex items-center gap-2 border-b px-3 pb-3 pt-1 text-sm font-semibold"><Icon className="size-4 text-primary" aria-hidden="true" />{title}</h2>
-        <ul className="mt-1 grid grid-cols-2 gap-x-4 xl:grid-cols-3">
-          {entries.map(item => <li key={item.title}><ShortcutEntry item={item} open={open} /></li>)}
-        </ul>
-      </section>})}
+      <div className="overflow-hidden rounded-lg border bg-card text-card-foreground">
+        {showChecklist && <Link to="/dictionaries?section=checklist" className="group flex items-center gap-3 border-b px-5 py-4 transition-colors duration-[160ms] ease-out hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none">
+          <ClipboardCheck aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1">
+            <strong className="block text-sm font-semibold text-foreground group-hover:text-primary">{setup ? "开店设置清单" : "核心配置核对"}</strong>
+            <span className="mt-1 block text-xs leading-5 text-muted-foreground">查看接单、押金和提现等规则的保存与确认记录。</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-primary">
+            打开清单
+            <ArrowRight aria-hidden="true" className="size-4 transition-transform duration-[160ms] ease-out group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
+          </span>
+        </Link>}
+        {catalog.loading && !catalog.data && <div role="status" aria-label="正在读取业务配置入口" className="h-12 animate-pulse border-b bg-muted motion-reduce:animate-none" />}
+        <div className="divide-y divide-border/70">
+          {groups.map(({ title, entries }) => (
+            <section key={title} aria-label={title} className="grid grid-cols-[128px_minmax(0,1fr)] gap-4 px-5 py-4">
+              <h2 className="pt-1.5 text-sm font-semibold text-foreground">{title}</h2>
+              <ul className="grid grid-cols-3 gap-x-4">
+                {entries.map(item => <li key={item.title}><ShortcutEntry item={item} open={open} /></li>)}
+              </ul>
+            </section>
+          ))}
+        </div>
+      </div>
     </div>
   }
   return <>

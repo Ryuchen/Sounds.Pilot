@@ -1,9 +1,7 @@
 """Real operator recharge/adjustment, customer spending, and refund updates."""
 import asyncio
 import io
-import os
 import tempfile
-from unittest import skipUnless
 from uuid import uuid4
 
 from asgiref.sync import async_to_sync
@@ -15,6 +13,7 @@ from django.test import override_settings
 from PIL import Image
 from rest_framework.test import APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
 from config.asgi import application
@@ -30,8 +29,7 @@ def proof():
     return SimpleUploadedFile('receipt.png', data.getvalue(), content_type='image/png')
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '充值实时旅程含客服代下抢单池＋赠送资金 FIFO＋正式结算发布，属正式资金链深水区（18-盘点订单售后资金组合）；最终联调启用')
+@integration_gates.ordinary_settlement
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, REQUIRE_RECHARGE_PROOF=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})

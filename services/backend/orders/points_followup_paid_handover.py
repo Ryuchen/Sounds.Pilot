@@ -11,22 +11,16 @@ def _digest(snapshot):
 
 def capture_before_locked(order, handover):
     """Capture credited people under the exact handover's preflight and locks."""
-    from .models import OrderSegmentPersonSettlement, OrderSegmentSettlementManifest
+    from .models import OrderSegmentPersonSettlement
     from .points_transfer_followup_addon_version import handover_preflight_active
-    from .points_transfer_refund_evidence import _prior_settlement, _verify_prior_settlement
-    from .segment_addon_settlement_revision import verify_revisions
+    from .points_transfer_refund_evidence import verified_addon_snapshot_locked
     if not transaction.get_connection().in_atomic_block or not handover_preflight_active(order, handover):
         raise ValidationError('已付接替凭证须绑定本次接替事务')
     if not OrderSegmentPersonSettlement.objects.filter(manifest__order=order).exists():
         return None
-    paid = _prior_settlement(order)
-    if not paid:
-        raise ValidationError('已付接替缺少真实人员及流水清单')
-    manifest = OrderSegmentSettlementManifest.objects.select_for_update().get(pk=paid['manifest_id'], order=order)
-    if manifest.finalized_at or order.settled_at:
+    if order.settled_at:
         raise ValidationError('整单已结算，不能变增加购责任')
-    verify_revisions(manifest)
-    _verify_prior_settlement(order, paid)
+    paid = verified_addon_snapshot_locked(order, '已付接替缺少真实人员及流水清单')
     affected = {handover.source_segment.provider_account_id, handover.target_segment.provider_account_id}
     if affected.intersection(row['account_id'] for row in paid['people']):
         raise ValidationError('已付陪玩不能变更加购责任')
@@ -116,30 +110,6 @@ def _check_revision(evidence, before, after, *, receipt_id=None):
     return paid
 
 
-def transition_locked(order, manifest, plan, terms, evidence):
-    from .models import PointsPaidHandoverSettlementRevision
-    from .segment_settlement import _hash, _validate_records
-    from .settlement import SettlementError
-    if (not transaction.get_connection().in_atomic_block or manifest.order_id != order.pk
-            or manifest.finalized_at or order.settled_at or evidence.manifest_id != manifest.pk
-            or manifest.plan_hash != _hash(manifest.plan)
-            or PointsPaidHandoverSettlementRevision.objects.filter(evidence=evidence).exists()):
-        raise SettlementError('已付接替清单上下文异常')
-    before = manifest.plan
-    try:
-        paid = _check_revision(evidence, before, terms)
-        _validate_records(order, manifest, plan, snapshot_ids=[item['id'] for item in paid['people']],
-                          paid_addon_snapshot=paid, paid_addon_cutoff=evidence.handover.accepted_at)
-    except ValidationError as exc:
-        raise SettlementError('已付接替清单与流水不一致') from exc
-    PointsPaidHandoverSettlementRevision.objects.create(manifest=manifest, evidence=evidence,
-        before_plan=before, before_plan_hash=manifest.plan_hash,
-        after_plan=terms, after_plan_hash=_hash(terms))
-    manifest.plan, manifest.plan_hash = terms, _hash(terms)
-    manifest.save(update_fields=['plan', 'plan_hash'])
-    return _validate_records(order, manifest, plan)
-
-
 def _derive_in_service_plan(order, run, before):
     from copy import deepcopy
     from .addon_handover import current_responsibilities
@@ -220,7 +190,7 @@ def _derive_in_service_plan(order, run, before):
     terms.update(calculation=calculation, allocations=allocations, addons=addons, addon_totals=totals,
                  addon_refund_ids=refunds, main_segment_deductions=snapshot.get('main_segment_deductions', []))
     after['store_income'], after['inviter_income'] = funding['store_income_units'], funding['inviter_income_units']
-    incoming = funding['net_principal_units'] + funding['planned_provider_external_units'] + sum(row['amount'] for row in allocations)
+    incoming = funding['net_principal_units'] + funding.get('collected_units', 0) + funding['planned_provider_external_units'] + sum(row['amount'] for row in allocations)
     outgoing = (sum(row['income'] for row in after['people']) + sum(row['provider_income_units'] for row in addons)
                 + after['store_income'] + after['inviter_income'])
     if incoming + funding['remaining_units'] != outgoing:

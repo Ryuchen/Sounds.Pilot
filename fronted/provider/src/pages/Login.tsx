@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
-import { ArrowLeft, ArrowRight, BadgeCheck, ClipboardCheck, LockKeyhole, MessageCircle, Moon, QrCode, Smartphone, Sun, UserRoundPlus, WalletCards } from "lucide-react"
+import { ArrowLeft, ArrowRight, BadgeCheck, ClipboardCheck, LockKeyhole, MessageCircle, Moon, Smartphone, Sun, UserRoundPlus, WalletCards } from "lucide-react"
 import { AccountLoginError, AccountLoginField, AccountLoginLayout, getSession, isWechatBrowser, persistSession, storeBrandLogo, syncThemeColor, useCurrentStore, useH5Auth } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Button } from "@pilot/shared/ui/button"
+import { Input } from "@pilot/shared/ui/input"
 import { anonymous, message } from "@/lib/provider"
 
 type LoginData = {
@@ -29,6 +29,7 @@ export default function LoginPage() {
   const [cooldown, setCooldown] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const codeRef = useRef<HTMLInputElement>(null)
   const [dark, setDark] = useState(() => {
     try {
       const saved = localStorage.getItem("pilot_fronted_provider_theme")
@@ -53,6 +54,9 @@ export default function LoginPage() {
     const timer = window.setInterval(() => setCooldown(value => Math.max(0, value - 1)), 1000)
     return () => window.clearInterval(timer)
   }, [challenge?.smsChallenge])
+  useEffect(() => {
+    if (!busy && challenge) codeRef.current?.focus()
+  }, [challenge, busy])
 
   function finish(data: LoginData) {
     if (!active.current) return
@@ -150,7 +154,7 @@ export default function LoginPage() {
       {!challenge ? <>
         <AccountLoginField label="账号" htmlFor="username"><Input id="username" className="h-11 rounded-[8px]" autoComplete="username" placeholder="请输入陪玩账号…" value={username} disabled={busy} onChange={event => setUsername(event.target.value)} /></AccountLoginField>
         <AccountLoginField label="密码" htmlFor="password"><Input id="password" className="h-11 rounded-[8px]" autoComplete="current-password" type="password" placeholder="请输入登录密码…" value={password} disabled={busy} onChange={event => setPassword(event.target.value)} /></AccountLoginField>
-      </> : <AccountLoginField label={challenge.requiresOTP ? "动态验证码或恢复码" : "短信验证码"} htmlFor="sms-code"><div className="flex gap-2"><Input id="sms-code" className="h-11 min-w-0 flex-1 rounded-[8px]" inputMode={challenge.requiresOTP ? "text" : "numeric"} autoComplete="one-time-code" maxLength={challenge.requiresOTP ? 32 : 6} placeholder={challenge.requiresOTP ? "例如 123456 或恢复码…" : "例如 6 位短信验证码…"} value={smsCode} disabled={busy} onChange={event => setSmsCode(challenge.requiresOTP ? event.target.value : event.target.value.replace(/\D/g, ""))} />{!challenge.requiresOTP && <Button type="button" variant="outline" className="h-11 shrink-0 rounded-[8px]" disabled={busy || cooldown > 0} onClick={resend}>{cooldown > 0 ? `${cooldown} 秒` : "重新发送"}</Button>}</div></AccountLoginField>}
+      </> : <AccountLoginField label={challenge.requiresOTP ? "动态验证码或恢复码" : "短信验证码"} htmlFor="sms-code"><div className="flex gap-2"><Input ref={codeRef} id="sms-code" className="h-11 min-w-0 flex-1 rounded-[8px]" inputMode={challenge.requiresOTP ? "text" : "numeric"} autoComplete="one-time-code" maxLength={challenge.requiresOTP ? 32 : 6} placeholder={challenge.requiresOTP ? "例如 123456 或恢复码…" : "例如 6 位短信验证码…"} value={smsCode} disabled={busy} onChange={event => setSmsCode(challenge.requiresOTP ? event.target.value : event.target.value.replace(/\D/g, ""))} />{!challenge.requiresOTP && <Button type="button" variant="outline" className="h-11 shrink-0 rounded-[8px]" disabled={busy || cooldown > 0} onClick={resend}>{cooldown > 0 ? `${cooldown} 秒` : "重新发送"}</Button>}</div></AccountLoginField>}
       <Button type="submit" className="h-12 w-full rounded-[8px]" disabled={busy}>{busy ? "验证中…" : challenge ? "验证并登录" : "下一步"}{!busy && <ArrowRight className="size-4" />}</Button>
       {challenge?.requiresOTP && <Button type="button" variant="outline" disabled={busy} onClick={switchToSms}>切换短信验证</Button>}
       {challenge && <Button type="button" variant="outline" className="h-11 w-full rounded-[8px]" onClick={() => { setChallenge(null); setSmsCode(""); setError("") }}><ArrowLeft className="size-4" />返回账号密码</Button>}
@@ -158,7 +162,6 @@ export default function LoginPage() {
     <div className="grid gap-3 border-t pt-4">
       {isWechatBrowser() ? <Button type="button" variant="outline" className="h-11 w-full rounded-[8px]" disabled={wechat.busy} onClick={() => wechat.start()}><MessageCircle className="size-4" />{wechat.busy ? "正在打开微信授权…" : "微信快捷登录"}</Button> : <div className="rounded-[8px] bg-muted/50 p-3 text-xs leading-5 text-muted-foreground"><Smartphone className="mr-2 inline size-4" />微信内打开本页可使用微信快捷登录；普通浏览器请使用账号密码和短信验证码。</div>}
       {wechat.flow && <Button asChild variant="ghost" className="h-10 w-full rounded-[8px]"><a href={wechat.flow.authorization_url} target="_blank" rel="noopener noreferrer">继续微信授权<ArrowRight className="size-4" /></a></Button>}
-      <Button type="button" variant="ghost" className="h-10 w-full rounded-[8px]" disabled title="微信开放平台申请完成后开放"><QrCode className="size-4" />微信扫码登录 · 待开发</Button>
     </div>
     <div className="grid gap-2 border-t pt-4"><Button type="button" variant="outline" className="h-11 w-full rounded-[8px]" asChild><Link to="/register"><UserRoundPlus className="size-4" />申请成为陪玩 / 查询审核</Link></Button><p className="text-center text-xs text-muted-foreground">账号或绑定有问题，请联系门店管理员。</p></div>
     <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground"><LockKeyhole className="mt-0.5 size-3.5 shrink-0" />登录信息仅用于当前门店账号验证，请勿向他人透露密码和短信验证码。</p>

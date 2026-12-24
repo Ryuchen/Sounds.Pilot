@@ -10,6 +10,7 @@ from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 
 from club_accounts.models import LegacyAccountMap
+from .settlement import ordinary_income_matches
 from .financial_lock import lock_order_money
 from .models import NegotiationExecution, NegotiationExecutionShare, OrderRefund
 from .negotiation_execution import _allocation_hash, prepare_locked
@@ -102,8 +103,7 @@ def verify_zero_execution(execution, *, _allow_linked_refunds=False):
     assignments = list(order.providers.select_for_update().order_by('pk'))
     if (not assignments or len(assignments) != len(allocations)
             or any(not row.provider_id or not row.provider_account_id for row in assignments)
-            or sum(row.settlement_base for row in assignments) != order.amount
-            or sum(row.provider_income for row in assignments) != order.provider_income
+            or not ordinary_income_matches(order, assignments)
             or order.provider_income + order.inviter_commission + order.shop_income != order.amount):
         raise ValidationError('零退款协商履约份额不完整')
     terms = {item['account_id']: item for item in proposal.provider_terms}

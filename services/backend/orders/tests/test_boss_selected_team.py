@@ -2,8 +2,6 @@
 from datetime import timedelta
 from io import BytesIO
 from tempfile import TemporaryDirectory
-import os
-from unittest import skipUnless
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -11,6 +9,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
 from engagement.models import ClubOperationConfig, PointFundingLot
@@ -83,8 +82,7 @@ class BossSelectedTeamTest(APITestCase):
         self.assertFalse(Order.objects.exists())
         self.assertFalse(Transaction.objects.exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '按最终联调门禁运行老板选人、团队履约和分账回归')
+    @integration_gates.ordinary_settlement
     def test_quote_and_selected_two_person_order_keep_package_price_and_both_shares(self):
         quote = self.client.post('/api/orders/quote/', self.payload(), format='json')
         self.assertEqual(quote.data['code'], 0, quote.data)
@@ -119,8 +117,7 @@ class BossSelectedTeamTest(APITestCase):
             self.assertEqual(detail.data['code'],0,detail.data)
             self.assertEqual(detail.data['data']['amount'],10000)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '按最终联调门禁运行老板选人、团队履约和分账回归')
+    @integration_gates.ordinary_settlement
     def test_fixed_commission_is_deducted_once_and_shared_by_two(self):
         self.double.commission_override=True
         self.double.commission_type='FIXED'
@@ -136,8 +133,7 @@ class BossSelectedTeamTest(APITestCase):
         self.assertEqual(order.provider_income+order.shop_income+order.inviter_commission,10000)
 
     @override_settings(REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '按最终联调门禁运行老板选人、团队履约和分账回归')
+    @integration_gates.ordinary_settlement
     def test_selected_two_person_order_requires_each_members_entry_and_completion(self):
         response=self.create()
         self.assertEqual(response.data['code'],0,response.data)
@@ -204,8 +200,7 @@ class BossSelectedTeamTest(APITestCase):
         self.assertEqual(self.wallet.balance,100000)
         self.assertFalse(Transaction.objects.exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '按最终联调门禁运行老板选人、团队履约和分账回归')
+    @integration_gates.ordinary_settlement
     def test_each_selected_member_needs_the_purchased_game_platform_and_grade(self):
         game=GameCategory.objects.create(name='双陪资格测试游戏')
         self.double.game_category=game
@@ -257,8 +252,7 @@ class BossSelectedTeamTest(APITestCase):
         self.assertEqual(response.data.get('errorCode'), 'SERVICE_CHANGED', response.data)
         self.assert_no_payment()
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '按最终联调门禁运行老板选人、团队履约和分账回归')
+    @integration_gates.ordinary_settlement
     def test_selected_profiles_are_rechecked_after_dispatch_locks_before_debit(self):
         from orders.services import lock_provider_dispatch
         def become_unavailable(ids):
@@ -270,8 +264,7 @@ class BossSelectedTeamTest(APITestCase):
         locked.assert_called_once_with([a.pk for a in self.accounts[:2]])
         self.assert_no_payment()
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '按最终联调门禁运行老板选人、团队履约和分账回归')
+    @integration_gates.ordinary_settlement
     def test_empty_double_selection_enters_existing_team_application_flow(self):
         audition = {'dispatch_mode': 'BOSS_SELECT', 'provider_ids': []}
         quote = self.client.post('/api/orders/quote/', self.payload(**audition), format='json')
@@ -322,8 +315,7 @@ class BossSelectedTeamTest(APITestCase):
         self.assertIn('联系客服确认方案与报价', consult.data['msg'])
         self.assert_no_payment()
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '按最终联调门禁运行老板选人、团队履约和分账回归')
+    @integration_gates.ordinary_settlement
     def test_single_array_and_legacy_scalar_remain_supported(self):
         response=self.create(service_id=self.single.pk,provider_ids=[self.accounts[0].pk])
         self.assertEqual(response.data['code'],0,response.data)
@@ -334,8 +326,7 @@ class BossSelectedTeamTest(APITestCase):
         self.assertEqual(response.data['code'],0,response.data)
         self.assertEqual(Order.objects.get(pk=response.data['data']['id']).provider_account_id,self.accounts[1].pk)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '按最终联调门禁运行老板选人、团队履约和分账回归')
+    @integration_gates.ordinary_settlement
     def test_selected_team_fund_request_replay_never_debits_twice(self):
         response=self.create()
         self.assertEqual(response.data['code'],0,response.data)

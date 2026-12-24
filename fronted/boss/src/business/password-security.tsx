@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react"
 import { ArrowRight, LockKeyhole } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Button } from "@pilot/shared/ui/button"
+import { Input } from "@pilot/shared/ui/input"
 import { api } from "./ui"
 
 export function PasswordSecurityForm({ username: initialUsername, onSaved }: { username: string; onSaved: (username: string) => void }) {

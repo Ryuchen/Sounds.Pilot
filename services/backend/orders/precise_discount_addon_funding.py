@@ -6,7 +6,7 @@ from rest_framework.exceptions import ValidationError
 from stores.context import current_store
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 
-from .models import OrderAddonFundingRelease, OrderAddonFundingReleaseRun, OrderAddonPayment
+from .models import OrderAddonFundingReleaseRun, OrderAddonPayment
 from .points_funding_allocation import plan_rebalance
 from .precise_discount_funding import SHORTFALL_KEY, recorded
 from .settlement import SettlementError
@@ -113,8 +113,7 @@ def _history(order, payment, *, until=None, cutoff=None, write=False):
             run = OrderAddonFundingReleaseRun.objects.create(refund=refund, required_amount=plan.required,
                 allocated_before=plan.allocated_before, released_amount=released, allocation_snapshot=snapshot,
                 ordinary_refund_snapshot={'kind': KIND, 'signature': signing.dumps(facts, salt=SALT)})
-            OrderAddonFundingRelease.objects.bulk_create([OrderAddonFundingRelease(run=run, allocation_id=pk, amount=amount)
-                                                        for pk, amount in parts])
+            run.record_parts(plan.release_parts)
         try:
             saved = run.ordinary_refund_snapshot if run else None
             signed = signing.loads(saved['signature'], salt=SALT) if isinstance(saved, dict) and saved.get('kind') == KIND else None
@@ -192,14 +191,11 @@ def release_facts(row):
 
 
 def record(order, refund):
-    from users.receipt_usage_ledger import append_locked
+    from .addon_funding_release import record_precise_releases_locked
 
     _, run = _history(order, refund.payment, until=refund, write=True)
     try:
-        for row in run.releases.select_related('allocation').order_by('allocation__receipt_id', 'pk'):
-            kind, key, request, amount, digest = release_facts(row)
-            append_locked(row.allocation.receipt_id, request_key=request, kind=kind,
-                          allocation_key=key, amount=amount, source_digest=digest)
+        record_precise_releases_locked(run, release_facts)
     except DjangoValidationError as exc:
         raise ValidationError('原到账补资释放未能登记') from exc
     return run

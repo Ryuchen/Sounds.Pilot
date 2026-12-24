@@ -9,9 +9,8 @@ from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
 from club_accounts.models import LegacyAccountMap
-from .payment_calculation import RECOVERY_ORDER, waterfall
 from stores.db import transaction
-from users.models import EscortProfile
+from .points_receipt_usage import funding_savepoint, verified_posting
 from wallet.models import Wallet
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
 
@@ -19,7 +18,7 @@ from common.canonical_json import digest
 from .financial_lock import lock_order_money
 from .models import NegotiationProposal
 from .negotiation_proposals import _decisions, _lock_case, _scope, _verified, enabled
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_negotiation_preview import (
     asset_terms, combined_funding_sufficient, preview_locked, provider_burden_base, verified_asset_terms,
 )
@@ -126,6 +125,7 @@ def verify_participants(posting):
         pk__in=[row.get('assignment_id') for row in rows])}
     if len(snapshots) != len(rows) or len(assignments) != len(rows):
         raise ValidationError('积分协商陪玩履约范围已变化')
+    shares = {share.account_id: share for share in posting.shares.all()}
     for snap, evidence in zip(snapshots, rows):
         segment = snap.segment
         assignment = assignments.get(evidence.get('assignment_id'))
@@ -140,18 +140,13 @@ def verify_participants(posting):
             'game_commission_snapshot': snap.game_commission_snapshot}
         if (not assignment or assignment.provider_account_id != segment.provider_account_id or actual != evidence):
             raise ValidationError('积分协商陪玩收益或身份快照异常')
-        share = posting.shares.filter(account_id=segment.provider_account_id).first()
+        share = shares.get(segment.provider_account_id)
         if share and share.original_income != snap.income_at_entry - actual['prior_addon_deduction']:
             raise ValidationError('积分协商的个人剩余收益不一致')
     return rows
 
 
-def prepare_locked(case_id, proposal_id, *, operator):
-    """Revalidate consent and plan pending income, wallet, then deposit.
-
-    This internal test-only preflight neither authorizes nor implements a
-    refund, and must not be exposed as evidence of a posted recovery.
-    """
+def require_execution(proposal_id, operator):
     if not transaction.get_connection().in_atomic_block:
         raise ValidationError('积分协商退款核对必须在门店资金事务内执行')
     if (not enabled() or not authorized_refund(operator)
@@ -160,16 +155,24 @@ def prepare_locked(case_id, proposal_id, *, operator):
     if type(proposal_id) is not int or proposal_id <= 0:
         raise ValidationError('协商方案无效')
 
+
+def prepare_locked(case_id, proposal_id, *, operator):
+    """Revalidate consent and plan pending income, wallet, then deposit.
+
+    This internal test-only preflight neither authorizes nor implements a
+    refund, and must not be exposed as evidence of a posted recovery.
+    """
+    require_execution(proposal_id, operator)
     order, case = _lock_case(case_id)
     lock_order_money()
     from .points_receipt_usage import prelock_transfer_refund_receipts
     prelock_transfer_refund_receipts(order)
-    scope = _scope(order, case)
+    from .points_transfer_refund_access import permits
+    scope = _scope(order, case, for_calculation=permits(order, phase='refund'))
     proposal = NegotiationProposal.objects.select_for_update().filter(case=case, pk=proposal_id).first()
     latest = NegotiationProposal.objects.select_for_update().filter(case=case).order_by('-version').first()
     if not proposal or not latest or proposal.pk != latest.pk or proposal.affected_accounts != scope:
         raise ValidationError('协商方案已变化，请重新核对')
-    from .points_transfer_refund_access import permits
     if not permits(order, phase='refund'):
         try:
             require_isolated_checkout()
@@ -206,41 +209,15 @@ def prepare_locked(case_id, proposal_id, *, operator):
         raise ValidationError('订单收益或退款构成已变化，请重新确认方案')
 
     assignments = {item.provider_account_id: item for item in order.providers.select_for_update().order_by('pk')}
-    profiles = {item.account_id: item for item in EscortProfile.objects.select_for_update()
-                .filter(account_id__in=scope).order_by('pk')}
-    user_ids = [assignments[account].provider_id for account in scope]
-    wallets = list(Wallet.objects.select_for_update().filter(
-        Q(account_id__in=scope) | Q(user_id__in=user_ids)).order_by('pk'))
+    from .negotiation_posting import lock_provider_funds, matched_wallet_locked, provider_plan
+    profiles, wallets = lock_provider_funds(assignments, scope)
     plans = []
     for term in proposal.provider_terms:
         account_id = term['account_id']
         assignment, profile = assignments[account_id], profiles.get(account_id)
-        matches = [wallet for wallet in wallets
-                   if wallet.account_id == account_id or wallet.user_id == assignment.provider_id]
-        if (not profile or profile.user_id != assignment.provider_id or profile.deposit_paid < 0
-                or not LegacyAccountMap.objects.select_for_update().filter(
-                    account_id=account_id, legacy_user_id=assignment.provider_id).exists()
-                or len(matches) > 1 or any(not wallet.is_active or wallet.balance < 0
-                    or wallet.account_id not in (None, account_id)
-                    or wallet.user_id not in (None, assignment.provider_id) for wallet in matches)):
-            raise ValidationError('陪玩钱包或押金归属不完整，请先核对')
-        # Do not backfill a legacy wallet in a read-only preflight. A posting
-        # operation must resolve its complete identity again before debiting.
-        wallet = matches[0] if matches else None
-        if native_refund:
-            # Native wallet amounts are already converted by the signed preview.
-            pending = min(term['burden_units'], term['original_income_units'])
-            recovery = calculated['provider_recovery_preview'][0]
-            available, deposit, missing = recovery['wallet_units'], recovery['deposit_units'], recovery['shortfall_units']
-        else:
-            deductions, missing = waterfall(term['burden_units'], {
-                'PENDING': term['original_income_units'], 'WALLET': wallet.balance if wallet else 0,
-                'DEPOSIT': profile.deposit_paid,
-            }, RECOVERY_ORDER)
-            pending, available, deposit = deductions['PENDING'], deductions['WALLET'], deductions['DEPOSIT']
-        plans.append({'account_id': account_id, 'assignment': assignment, 'profile': profile, 'wallet': wallet,
-                      'pending_units': pending, 'wallet_units': available, 'deposit_units': deposit,
-                      'shortfall_units': missing})
+        wallet = matched_wallet_locked(assignment, profile, wallets)
+        preview = calculated['provider_recovery_preview'][0] if native_refund else None
+        plans.append(provider_plan(term, assignment, profile, wallet, profile.deposit_paid, preview=preview))
     if any(item['shortfall_units'] for item in plans):
         raise ValidationError('陪玩待结算收益、可用余额及押金不足，本次不能退款')
     return {'order': order, 'case': case, 'proposal': proposal, 'calculation': calculated,
@@ -252,19 +229,28 @@ def _verify_posting_core_locked(posting):
     if not transaction.get_connection().in_atomic_block:
         raise ValidationError('积分退款凭证必须在门店事务内核对')
     from .models import PointsNegotiationPostingShare
-    from .points_service_refund import verify_refund_history_locked
+    from .points_service_refund import verified_history_locked
     from .refunds import request_fingerprint
+    cached = verified_posting(posting)
+    if cached:
+        return cached[0]
     posting = type(posting).objects.select_for_update().select_related(
         'proposal__case__order', 'points_refund__refund', 'operator').get(pk=posting.pk)
     proposal, proof = posting.proposal, posting.points_refund
     case, refund = proposal.case, proof.refund
+    from .points_addon_receipt_usage import locked_proofs
+    proofs = locked_proofs(case.order_id)
+    proof_key = (_verify_posting_core_locked, posting.pk)
+    if proofs is not None and proof_key in proofs:
+        return posting
     from copy import copy
     episode = copy(case)
     episode.created_at, episode.client_request_id = proposal.case_opened_at, proposal.case_request_id
-    _verified(episode, proposal)
+    _, assets = _verified(episode, proposal)
+    if not assets:
+        raise ValidationError('积分协商退款构成凭证缺失')
     _decisions(episode, proposal, lock=True)
-    assets = verified_asset_terms(proposal)
-    verified = verify_refund_history_locked(refund.pk)
+    verified = verified_history_locked(case.order_id).require(refund.pk)
     if (verified.pk != proof.pk or proposal.status != 'ACCEPTED' or posting.terms_hash != proposal.terms_hash
             or posting.accepted_at != proposal.accepted_at or posting.operator_id != refund.operator_account_id
             or refund.order_id != case.order_id or refund.reason != proposal.explanation
@@ -335,6 +321,10 @@ def _verify_posting_core_locked(posting):
             - provider_burden_base(proposal.refund_units, assets)
             or refund.recovered_amount != sum(row.wallet_deduction + row.deposit_deduction for row in rows)):
         raise ValidationError('积分协商退款承担合计异常')
+    if proofs is not None:
+        from copy import deepcopy
+        proofs[proof_key] = True
+        proofs[verified_posting, posting.pk] = deepcopy((posting, rows))
     return posting
 
 
@@ -343,7 +333,13 @@ def verify_posting_locked(posting):
     from .points_receipt_usage import prelock_posting_receipts
     prelock_posting_receipts(posting)
     posting = _verify_posting_core_locked(posting)
-    verify_participants(posting)
+    from .points_addon_receipt_usage import locked_proofs
+    proofs = locked_proofs(posting.proposal.case.order_id)
+    key = (verify_participants, posting.pk)
+    if proofs is None or key not in proofs:
+        verify_participants(posting)
+        if proofs is not None:
+            proofs[key] = True
     return posting
 
 
@@ -391,9 +387,71 @@ def post_locked(case_id, proposal_id, *, operator, legacy_operator, request_id):
         raise ValidationError('积分协商退款须由完整的门店事务调用')
     # A caller can catch the exception; do not leave asset returns or debits
     # in that caller's transaction when a later posting step fails.
-    with transaction.atomic():
+    with funding_savepoint():
         return _post_locked(case_id, proposal_id, operator=operator, legacy_operator=legacy_operator,
                             request_id=request_id)
+
+
+def post_points_refund_locked(order, proposal, calculation, participants, *, operator, legacy_operator,
+                              request_id, transfer_proposal=None, created_at=None):
+    from .models import OrderRefund, PointsNegotiationPosting
+    from .points_service_refund import refund_assets_locked
+    from .refunds import request_fingerprint
+
+    if not transaction.get_connection().in_atomic_block or proposal.case.order_id != order.pk:
+        raise ValidationError('积分退款与原订单不一致')
+    amount = calculation['coin_units']
+    fingerprint = request_fingerprint(amount, proposal.explanation, {
+        'proposal_id': proposal.pk, 'terms_hash': proposal.terms_hash, 'equivalent_units': proposal.refund_units})
+    refund = OrderRefund.objects.create(order=order, amount=amount, reason=proposal.explanation,
+        operator=legacy_operator, operator_account=operator, client_request_id=request_id,
+        request_fingerprint=fingerprint, **({'created_at': created_at} if created_at is not None else {}))
+    proof = refund_assets_locked(order_id=order.pk, refund_id=refund.pk, equivalent_units=proposal.refund_units,
+                                 transfer_proposal=transfer_proposal)
+    return PointsNegotiationPosting.objects.create(proposal=proposal, points_refund=proof, operator=operator,
+        terms_hash=proposal.terms_hash, accepted_at=proposal.accepted_at,
+        rounding_to_store_units=calculation['rounding_to_store_units'], participants=participants,
+        participants_hash=participant_digest(proposal, participants))
+
+
+def post_points_share_locked(posting, item, term, *, cutover=False, units=LEGACY_COIN_UNITS):
+    from .models import PointsNegotiationPostingShare
+    from .negotiation_posting import debit_provider_locked
+
+    refund = posting.points_refund.refund
+    assignment, profile = item['assignment'], item['profile']
+    account_id = term['account_id']
+    if (assignment.order_id != refund.order_id or assignment.provider_account_id != account_id
+            or profile.account_id != account_id or profile.user_id != assignment.provider_id):
+        raise ValidationError('积分退款承担人与本单履约记录不一致')
+    native = units == COIN_HUNDREDTHS
+    wallet_before = item['wallet'].balance if item['wallet'] and (
+        not cutover or native and item['wallet_units']) else 0
+    deposit_before = (profile.deposit_paid_hundredths if native and item['deposit_units']
+                      else 0 if cutover else profile.deposit_paid)
+    wallet_tx = deficit = None
+    if item['wallet_units']:
+        from wallet.services import get_wallet, WalletAddressingError
+        try:
+            wallet = get_wallet(account_id=account_id, user_id=assignment.provider_id, for_update=True, create=False)
+        except WalletAddressingError as exc:
+            raise ValidationError('陪玩钱包归属待核对') from exc
+        if not wallet or not item['wallet'] or wallet.pk != item['wallet'].pk or wallet.balance < item['wallet_units']:
+            raise ValidationError('陪玩可用余额已变化，请重新核对')
+        wallet_tx = debit_provider_locked(refund, assignment, wallet, item['wallet_units'], units=units, points=True)
+    if item['deposit_units']:
+        from wallet.refund_deposit import charge_refund_deposit
+        try:
+            deficit = charge_refund_deposit(refund=refund, profile=profile, amount=item['deposit_units'],
+                operator=refund.operator, operator_account=refund.operator_account, units=units)
+        except ValueError as exc:
+            raise ValidationError('陪玩押金资金或凭证待核对') from exc
+    return PointsNegotiationPostingShare.objects.create(posting=posting, assignment=assignment,
+        account_id=account_id, original_income=term['original_income_units'], burden=term['burden_units'],
+        pending_deduction=item['pending_units'], wallet_available_before=wallet_before,
+        deposit_paid_before=deposit_before, wallet_deduction=item['wallet_units'],
+        deposit_deduction=item['deposit_units'], retained_income=term['retained_units'],
+        wallet_transaction=wallet_tx, deposit_deficit=deficit)
 
 
 def _post_locked(case_id, proposal_id, *, operator, legacy_operator, request_id):
@@ -410,10 +468,7 @@ def _post_locked(case_id, proposal_id, *, operator, legacy_operator, request_id)
             and legacy_operator is not None and not LegacyAccountMap.objects.select_for_update().filter(
                 account=operator, legacy_user_id=legacy_operator.pk).exists()):
         raise ValidationError('退款经办人的业务账号与历史身份不一致')
-    from .models import OrderRefund, PointsNegotiationPosting, PointsNegotiationPostingShare
-    from .refunds import request_fingerprint
-    from .points_service_refund import refund_assets_locked
-    from wallet.models import Transaction
+    from .models import OrderRefund, PointsNegotiationPosting
     order, case = _lock_case(case_id)
     if permits(phase='refund') and not permits(order, phase='refund'):
         raise ValidationError('转单退款上下文不属于当前订单')
@@ -487,61 +542,21 @@ def _post_locked(case_id, proposal_id, *, operator, legacy_operator, request_id)
                 or (has_funding and not permits(order, phase='refund')
                     and not getattr(settings, 'SERVICE_POINTS_TRANSFER_REFUND_RELEASE_TESTING', False))):
             raise ValidationError('积分转单退款记账或补资释放尚未开放')
-        from .points_transfer_refund_evidence import capture_locked
-        participants = capture_locked(case_id, refund_equivalent_units=proposal.refund_units)
+        from .points_transfer_refund_evidence import capture_from_preview_locked
+        participants = capture_from_preview_locked(calc)
     else:
         participants = participant_snapshot(order)
-    refund = OrderRefund.objects.create(order=order, amount=calc['coin_units'], reason=proposal.explanation,
-        operator=legacy_operator, operator_account=operator, client_request_id=request_id,
-        request_fingerprint=request_fingerprint(calc['coin_units'], proposal.explanation,
-            {'proposal_id': proposal.pk, 'terms_hash': proposal.terms_hash, 'equivalent_units': proposal.refund_units}))
-    proof = refund_assets_locked(order_id=order.pk, refund_id=refund.pk, equivalent_units=proposal.refund_units,
-                                 transfer_proposal=proposal if plan['wallet_cutover'] else None)
-    refund = proof.refund
-    posting = PointsNegotiationPosting.objects.create(proposal=proposal, points_refund=proof, operator=operator,
-        terms_hash=proposal.terms_hash, accepted_at=proposal.accepted_at,
-        rounding_to_store_units=calc['rounding_to_store_units'], participants=participants,
-        participants_hash=participant_digest(proposal, participants))
+    posting = post_points_refund_locked(order, proposal, calc, participants, operator=operator,
+        legacy_operator=legacy_operator, request_id=request_id,
+        transfer_proposal=proposal if plan['wallet_cutover'] else None)
+    refund = posting.points_refund.refund
     terms = {row['account_id']: row for row in proposal.provider_terms}
     for item in plan['providers']:
-        wallet_tx = deficit = None
         if native_refund and (item['wallet_units'] or item['deposit_units']):
             from .points_native_transfer_recovery import remember
             remember(posting, refund, item)
-        # Native rows store the external balances in the signed hundredths.
-        wallet_before = item['wallet'].balance if item['wallet'] and (
-            not plan['wallet_cutover'] or native_refund and item['wallet_units']) else 0
-        deposit_before = (item['profile'].deposit_paid_hundredths if native_refund and item['deposit_units']
-                          else 0 if plan['wallet_cutover'] else item['profile'].deposit_paid)
-        units = COIN_HUNDREDTHS if native_refund else LEGACY_COIN_UNITS
-        if item['wallet_units']:
-            from wallet.services import get_wallet, WalletAddressingError
-            try:
-                wallet = get_wallet(account_id=item['account_id'], user_id=item['assignment'].provider_id,
-                                    for_update=True, create=False)
-            except WalletAddressingError as exc:
-                raise ValidationError('陪玩钱包归属待核对') from exc
-            if not wallet or wallet.pk != item['wallet'].pk or wallet.balance < item['wallet_units']:
-                raise ValidationError('陪玩可用余额已变化，请重新核对')
-            before = wallet.balance
-            wallet.balance -= item['wallet_units']; wallet.save(update_fields=['balance'])
-            wallet_tx = Transaction.objects.create(wallet=wallet, order=order, tx_type='REFUND',
-                amount=-item['wallet_units'], balance_before=before, balance_after=wallet.balance, coin_units_per_coin=units,
-                operator=legacy_operator, operator_account=operator, remark=f'积分协商退款承担：{order.order_no}')
-        if item['deposit_units']:
-            from wallet.refund_deposit import charge_refund_deposit
-            try:
-                deficit = charge_refund_deposit(refund=refund, profile=item['profile'], amount=item['deposit_units'],
-                    operator=legacy_operator, operator_account=operator, units=units)
-            except ValueError as exc:
-                raise ValidationError('陪玩押金资金或凭证待核对') from exc
-        term = terms[item['account_id']]
-        PointsNegotiationPostingShare.objects.create(posting=posting, assignment=item['assignment'],
-            account_id=item['account_id'], original_income=term['original_income_units'], burden=term['burden_units'],
-            pending_deduction=item['pending_units'], wallet_available_before=wallet_before,
-            deposit_paid_before=deposit_before, wallet_deduction=item['wallet_units'],
-            deposit_deduction=item['deposit_units'], retained_income=term['retained_units'],
-            wallet_transaction=wallet_tx, deposit_deficit=deficit)
+        post_points_share_locked(posting, item, terms[item['account_id']],
+            cutover=plan['wallet_cutover'], units=COIN_HUNDREDTHS if native_refund else LEGACY_COIN_UNITS)
     refund.recovered_amount = sum(row['wallet_units'] + row['deposit_units'] for row in plan['providers'])
     if native_refund and refund.recovered_amount:
         refund.recovered_coin_units_per_coin = COIN_HUNDREDTHS

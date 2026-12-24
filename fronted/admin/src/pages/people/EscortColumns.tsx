@@ -15,38 +15,57 @@ export function buildEscortColumns({
     {
       key: "display_name",
       label: "陪玩",
-      render: (row) => (
-        <div className="flex items-center gap-3">
-          {row.avatar_url ? (
-            <img
-              src={row.avatar_url}
-              alt=""
-              width={40}
-              height={40}
-              className="size-10 shrink-0 rounded-full object-cover"
-            />
-          ) : (
-            <span className="admin-provider-avatar-fallback">
-              {String(row.display_name || row.username || "陪").slice(0, 1)}
-            </span>
-          )}
-          <div>
-            <button
-              type="button"
-              className="text-sm font-medium text-primary hover:underline"
-              onClick={() => onSelectDetail(row)}
-            >
-              {row.display_name || row.username}
-            </button>
-            <p className="mt-1 font-mono text-xs text-muted-foreground">
-              {row.escort_no} · {row.username}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {[row.gender_display, row.level_name].filter(Boolean).join(" · ")}
-            </p>
+      render: (row) => {
+        const displayName = String(
+          row.display_name || row.username || "未填写昵称",
+        )
+        const identityMeta = [row.escort_no, row.username]
+          .filter((value) => value != null && value !== "")
+          .join(" · ")
+        const profileMeta = [row.gender_display, row.level_name]
+          .filter((value) => value != null && value !== "")
+          .join(" · ")
+        return (
+          <div className="flex items-center gap-3">
+            {row.avatar_url ? (
+              <img
+                src={row.avatar_url}
+                alt=""
+                width={40}
+                height={40}
+                className="size-10 shrink-0 rounded-full object-cover"
+              />
+            ) : (
+              <span className="admin-provider-avatar-fallback">
+                {displayName.slice(0, 1)}
+              </span>
+            )}
+            <div className="min-w-0">
+              <button
+                type="button"
+                className="inline-block max-w-full truncate text-left text-sm font-medium text-primary hover:underline"
+                title={displayName}
+                onClick={() => onSelectDetail(row)}
+              >
+                {displayName}
+              </button>
+              {identityMeta ? (
+                <p
+                  className="mt-1 truncate font-mono text-xs text-muted-foreground"
+                  title={identityMeta}
+                >
+                  {identityMeta}
+                </p>
+              ) : null}
+              {profileMeta ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {profileMeta}
+                </p>
+              ) : null}
+            </div>
           </div>
-        </div>
-      ),
+        )
+      },
     },
     {
       key: "gender_display",

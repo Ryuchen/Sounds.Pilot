@@ -212,10 +212,9 @@ class RoomObjectionResolveView(APIView):
                 return error_from_status(409, '房间确认计时待核对')
             elif request.data['confirmation_ready']:
                 from .room_completion_review import _completion_evidence_ready, _participants, _payment_eligible
-                from .refunds import negotiated_aftersale_blocks_completion
                 participants = _participants(order)
                 if (order.status != Order.Status.IN_SERVICE or not _payment_eligible(order, participants)
-                        or participants != wait.request.participants or negotiated_aftersale_blocks_completion(order)):
+                        or participants != wait.request.participants or order.completion_block_reason()):
                     return error_from_status(409, '订单状态或参与人已变化，请核对结单条件')
                 if not _completion_evidence_ready(order, participants):
                     return error_from_status(409, '结单凭证待核对，请当前陪玩重新提交所需凭证')

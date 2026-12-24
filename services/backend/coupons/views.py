@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from club_accounts.models import ClubAccount
 from club_accounts.permissions import IsClubAccountAuthenticated
+from orders.models import ServiceItem
 from wallet.book_snapshot import wallet_book_read
 from wallet.book_write_gate import WalletBookWritePaused, admit_wallet_write
 from wallet.money import LEGACY_COIN_UNITS
@@ -90,7 +91,6 @@ class MyCouponListView(APIView):
 
         service_id = request.query_params.get('service_id')
         if service_id and service_id.isdigit():
-            from orders.models import ServiceItem
             service = ServiceItem.objects.filter(pk=int(service_id)).select_related('service_category','required_level').first()
             qs = [row for row in qs if service and applies_to(row.coupon, service)]
         serializer = UserCouponSerializer(qs, many=True, context=context)

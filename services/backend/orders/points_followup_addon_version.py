@@ -132,6 +132,8 @@ class EffectiveRevision:
                    'recovered_units': 'planned_provider_external_units', 'provider_units': 'provider_income_units',
                    'inviter_units': 'inviter_income_units', 'store_units': 'store_income_units',
                    'required_units': 'required_units'}
+        if name == 'collected_units':
+            return values.get('collected_units', 0)
         if name == 'addon_snapshot':
             return {'addon_history': self.snapshot['addon_history'], 'main_deductions': self.snapshot['main_deductions']}
         if name == 'remaining_provider_units' and 'paid_provider_units' in self.snapshot:
@@ -170,13 +172,13 @@ def capture(order, revision, net_allocations, at):
                 'COMPENSATION': sum(item.compensation_units for item in proofs)}
     if sum(paid.values()) != order.amount or returned != expected:
         raise ValidationError('后续退款的店币来源不一致')
-    main = funding_after_refund(principal_units=paid['PREPAID'], gift_units=paid['GIFT'],
+    main = funding_after_refund(through=second.points_refund, principal_units=paid['PREPAID'], gift_units=paid['GIFT'],
         compensation_units=paid['COMPENSATION'], returned_prepaid_units=returned['PREPAID'],
         returned_gift_units=returned['GIFT'], returned_compensation_units=returned['COMPENSATION'],
         provider_income_units=sum(item.income_at_entry for item in snapshots),
         pending_deduction_units=sum(item.pending_deduction for item in shares),
         provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in shares),
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+        order=order,
         allocated_units=sum(item[1] for item in net_allocations),
         rounding_reserved_units=first.rounding_to_store_units + second.rounding_to_store_units)
     pending = {item.account_id: item.pending_deduction for item in shares}
@@ -299,11 +301,11 @@ def verify(run, net_allocations):
 def record_locked(order, *, refund=None, payment=None):
     """Record one event's rebalance inside its original locked transaction."""
     from django.utils import timezone
-    from .models import OrderAddonFundingRelease, OrderAddonFundingReleaseRun, OrderPointsFundingRelease
+    from .models import OrderAddonFundingReleaseRun, OrderPointsFundingRelease
     from .points_funding_allocation import plan_release
     from .points_funding_evidence import verified_order_allocations_locked
     from .points_receipt_usage import followup_eligible
-    from .addon_funding_release import addon_release_totals
+    from .addon_funding_release import release_inputs
     from stores.db import transaction
     if not transaction.get_connection().in_atomic_block or bool(refund) == bool(payment):
         raise ValidationError('后续加购资金事件不完整')
@@ -312,18 +314,13 @@ def record_locked(order, *, refund=None, payment=None):
     with _bind(phase='refund', kind='addon', order_id=order.pk,
                account_id=order.customer_account_id, service_id=order.service_id):
         allocations = verified_order_allocations_locked(order, _main_refund_usage=followup_eligible(order))
-    prior_addon = addon_release_totals(allocations)
-    snapshot = []
-    for allocation in allocations:
-        main = list(OrderPointsFundingRelease.objects.filter(allocation=allocation).order_by('pk'))
-        if any(item.posting.proposal.case.order_id != order.pk for item in main):
-            raise ValidationError('后续加购主单释放不属于本单')
-        snapshot.append([allocation.pk, allocation.amount, prior_addon[allocation.pk], [],
-                         [[item.pk, item.amount] for item in main]])
-    normalized = [[item[0], item[1], item[2] + sum(entry[1] for entry in item[4])] for item in snapshot]
+    main = OrderPointsFundingRelease.objects.filter(allocation__in=allocations).select_related(
+        'posting__proposal__case').order_by('pk')
+    if any(item.posting.proposal.case.order_id != order.pk for item in main):
+        raise ValidationError('后续加购主单释放不属于本单')
+    snapshot, normalized, before = release_inputs(allocations, (), main)
     net = [[item[0], item[1] - item[2], allocation.receipt_id]
            for item, allocation in zip(normalized, allocations)]
-    before = sum(item[1] for item in net)
     facts = capture(order, revision, net, timezone.now())
     required = facts['funding']['required_units']
     released = max(before - required, 0)
@@ -333,8 +330,7 @@ def record_locked(order, *, refund=None, payment=None):
         allocation_snapshot=snapshot, points_followup_snapshot=facts)
     run.points_followup_hash = digest(run, facts)
     run.save(update_fields=['points_followup_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
+    run.record_parts(parts)
     from .addon_funding_release import verify_run
     verify_run(run, _skip_usage=True)
     from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked

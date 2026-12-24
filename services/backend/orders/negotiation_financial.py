@@ -1,8 +1,30 @@
 """Read-only, conservative burden calculation for a service negotiation."""
 from rest_framework.exceptions import ValidationError
+from wallet.models import Transaction
+from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from .models import OrderOriginalAttribution, OrderOriginalShareTransfer
 from .refund_math import provider_refund_burden
-from .settlement import compute_provider_income
+from .settlement import ordinary_income_matches, compute_provider_income
+
+
+def original_payment(order, *, lock, legacy_only=False):
+    """主单只认一笔未冲正的原付款。历史核账不受钱包当前启停影响。"""
+    query = order.transactions.select_related('wallet').filter(
+        tx_type=Transaction.TxType.PAY, status=Transaction.Status.SUCCESS, reversal_of__isnull=True)
+    try:
+        payment = (query.select_for_update() if lock else query).get()
+    except (Transaction.DoesNotExist, Transaction.MultipleObjectsReturned) as exc:
+        raise ValidationError('原订单支付流水不完整，请先核对') from exc
+    units = payment.coin_units_per_coin
+    reversals = payment.reversals.all()
+    if (payment.tx_type != Transaction.TxType.PAY or payment.status != Transaction.Status.SUCCESS
+            or payment.wallet.account_id != order.customer_account_id or payment.wallet.user_id != order.customer_id
+            or units not in (LEGACY_COIN_UNITS, COIN_HUNDREDTHS) or (legacy_only and units != LEGACY_COIN_UNITS)
+            or payment.amount != -convert_coin_units(order.amount, LEGACY_COIN_UNITS, units)
+            or payment.balance_after != payment.balance_before + payment.amount
+            or (reversals.select_for_update() if lock else reversals).exists()):
+        raise ValidationError('原订单支付流水不完整，请先核对')
+    return payment
 
 
 def preview(order, scope, refund_units, *, lock=False):
@@ -47,17 +69,12 @@ def preview(order, scope, refund_units, *, lock=False):
 
     if order.amount <= 0 or order.settled_at or locked(order.refund_records.all()).exists():
         raise ValidationError('订单已有退款或收益流水，请先人工核对')
-    payments = list(locked(order.transactions.filter(tx_type='PAY', status='SUCCESS', reversal_of__isnull=True).select_related('wallet')))
-    if (len(payments) != 1 or payments[0].wallet.account_id != order.customer_account_id
-            or payments[0].amount != -order.amount or locked(payments[0].reversals.all()).exists()
-            or payments[0].balance_after != payments[0].balance_before + payments[0].amount):
-        raise ValidationError('原订单支付流水不完整，请先核对')
+    original_payment(order, lock=lock, legacy_only=True)
     rows = list(order.providers.select_for_update().order_by('pk'))
     if not rows or any(row.released_at or not row.provider_account_id for row in rows):
         raise ValidationError('转单或历史陪玩份额须先人工核对')
     if (len({row.provider_account_id for row in rows}) != len(rows)
-            or sum(row.settlement_base for row in rows) != order.amount
-            or sum(row.provider_income for row in rows) != order.provider_income
+            or not ordinary_income_matches(order, rows)
             or order.provider_income + order.inviter_commission + order.shop_income != order.amount
             or any(row.provider_income != compute_provider_income(row.settlement_base, row.commission_type,
                        row.commission_rate, row.commission_fixed) for row in rows)):

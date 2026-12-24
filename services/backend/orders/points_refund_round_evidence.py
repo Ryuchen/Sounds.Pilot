@@ -16,31 +16,48 @@ def _digest(snapshot):
 
 
 def _facts(order, posting, *, current_release=None):
-    from .models import (OrderPointsFundingRelease, OrderPointsFundingReleaseEvidence,
-                         OrderPointsTransferFollowupFundingRevision, PointsNegotiationPosting,
+    from django.db.models import Prefetch
+    from .models import (OrderPointsFundingRelease, PointsNegotiationPosting, PointsNegotiationPostingShare,
                          PointsRefundRoundEvidence)
-    from .points_service_refund import verify_refund_history_locked
+    from .negotiation_models import PointsNegotiationAddonDeduction, PointsNegotiationSegmentDeduction
+    from .points_service_refund import verified_refunds_locked
 
     postings = list(PointsNegotiationPosting.objects.filter(
         points_refund__redemption__order=order, created_at__lte=posting.created_at)
-        .select_related('points_refund__refund', 'proposal__case').order_by('created_at', 'pk'))
+        .select_related('points_refund__refund', 'proposal__case', 'proposal__points_terms',
+                        'funding_release_evidence', 'transfer_followup_funding_revision')
+        .prefetch_related(
+            Prefetch('shares', queryset=PointsNegotiationPostingShare.objects.select_related('assignment').order_by('pk')),
+            Prefetch('shares__segment_deductions', queryset=PointsNegotiationSegmentDeduction.objects
+                     .select_related('segment__attribution').order_by('segment_id')),
+            Prefetch('shares__addon_deductions', queryset=PointsNegotiationAddonDeduction.objects
+                     .select_related('payment__intent', 'segment__attribution').order_by('position')),
+            Prefetch('funding_releases', queryset=OrderPointsFundingRelease.objects
+                     .select_related('allocation').order_by('allocation_id')))
+        .order_by('created_at', 'pk'))
     if (len(postings) < 3 or postings[-1].pk != posting.pk
             or len({item.created_at for item in postings}) != len(postings)
             or any(item.proposal.case.order_id != order.pk for item in postings)):
         raise ValidationError('多轮退款实际顺序待核对')
-    rounds = []
+    previous = {version.posting_id: version for version in PointsRefundRoundEvidence.objects.filter(
+        order=order, posting__in=postings[:-1])}
+    history = verified_refunds_locked(order.pk)
+    from .points_funding_evidence import order_allocations
+    owned = {row.pk: row.amount for row in order_allocations(order)}
+    rounds, segment_deductions = [], []
     for item in postings:
-        proof = verify_refund_history_locked(item.points_refund.refund_id)
-        if proof.pk != item.points_refund_id:
+        proof = history.get(item.points_refund.refund_id)
+        if not proof or proof.pk != item.points_refund_id:
             raise ValidationError('多轮退款原付款来源不一致')
         shares = []
-        for share in item.shares.select_related('assignment').order_by('pk'):
-            deductions = list(share.segment_deductions.select_related('segment__attribution').order_by('segment_id'))
+        for share in item.shares.all():
+            deductions = list(share.segment_deductions.all())
             parts = [[row.segment_id, row.amount] for row in deductions]
             terms = getattr(item.proposal, 'points_terms', None)
             addon_plan = terms.addon_pending_plan if terms else None
-            addon_rows = list(share.addon_deductions.select_related('payment__intent', 'segment__attribution')
-                              .order_by('position')) if addon_plan is not None else []
+            addon_rows = list(share.addon_deductions.all())
+            if addon_rows and addon_plan is None:
+                raise ValidationError('历史退款存在未经确认的加购承担')
             if addon_plan is not None:
                 from .points_third_refund_debit_facts import verify as verify_debits
                 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -80,12 +97,13 @@ def _facts(order, posting, *, current_release=None):
             if addon_plan is not None:
                 entry.append([[row.pk, row.payment_id, row.segment_id, row.addon_share_id,
                                row.income_before, row.amount] for row in addon_rows])
+            segment_deductions.extend(parts)
             shares.append(entry)
-        release = OrderPointsFundingReleaseEvidence.objects.filter(posting=item).first()
-        followup = OrderPointsTransferFollowupFundingRevision.objects.filter(posting=item).first()
+        release = getattr(item, 'funding_release_evidence', None)
+        followup = getattr(item, 'transfer_followup_funding_revision', None)
         current = current_release if item.pk == posting.pk else None
         if item.pk != posting.pk:
-            old = PointsRefundRoundEvidence.objects.filter(posting=item, order=order).first()
+            old = previous.get(item.pk)
             if old:
                 old_rounds = old.snapshot.get('rounds') if isinstance(old.snapshot, dict) else None
                 if (old.evidence_hash != _digest(old.snapshot) or not isinstance(old_rounds, list)
@@ -97,8 +115,7 @@ def _facts(order, posting, *, current_release=None):
                 current = source[1]
         if sum((bool(release), bool(followup), current is not None)) != 1:
             raise ValidationError('多轮退款缺少唯一的实际补资释放版本')
-        rows = list(OrderPointsFundingRelease.objects.filter(posting=item).select_related('allocation')
-                    .order_by('allocation_id'))
+        rows = list(item.funding_releases.all())
         if (any(row.allocation.redemption_id != proof.redemption_id
                        and row.allocation.service_order_id != order.pk for row in rows)):
             raise ValidationError('多轮退款释放与本单到账不一致')
@@ -135,11 +152,7 @@ def _facts(order, posting, *, current_release=None):
                 parts = plan_release(allocations=allocations, amount=funding['release_units'])
             except PointsFundingAllocationError as exc:
                 raise ValidationError('当前退款释放资金计划异常') from exc
-            from .models import OrderPointsFundingAllocation
-            from django.db.models import Q
-            owner = Q(redemption__order=order) | Q(service_order=order)
-            actual_allocations = dict(OrderPointsFundingAllocation.objects.filter(owner,
-                pk__in=[item[0] for item in allocations]).values_list('pk', 'amount'))
+            actual_allocations = {pk: owned[pk] for pk, *_ in allocations if pk in owned}
             if actual_allocations != {item[0]: item[1] for item in allocations}:
                 raise ValidationError('当前退款计划中的原分配不属于本单')
             actual = sorted([[row.allocation_id, row.amount] for row in rows])
@@ -153,7 +166,7 @@ def _facts(order, posting, *, current_release=None):
                        proof.prepaid_units, proof.gift_units, proof.compensation_units],
             'shares': shares, 'release_source': release_source,
             'releases': [[row.pk, row.allocation_id, row.amount] for row in rows]})
-    return {'order_id': order.pk, 'rounds': rounds}
+    return {'order_id': order.pk, 'rounds': rounds}, segment_deductions
 
 
 def record_locked(order, posting, *, transfer_revision, previous=None, current_release=None,
@@ -168,7 +181,7 @@ def record_locked(order, posting, *, transfer_revision, previous=None, current_r
         raise ValidationError('多轮退款的实际前序转单版本异常')
     if previous and (previous.order_id != order.pk or previous.posting_id == posting.pk):
         raise ValidationError('多轮退款前版不属于本单')
-    snapshot = _facts(order, posting, current_release=current_release)
+    snapshot, _ = _facts(order, posting, current_release=current_release)
     snapshot['transfer_revision_id'] = transfer_revision.pk
     if len(snapshot['rounds']) > 3:
         from .models import PointsThirdAddonFundingRevision, PointsThirdTransferRevision

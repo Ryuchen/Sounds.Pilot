@@ -10,11 +10,11 @@ import { renewPrivateMedia } from "@pilot/shared"
 import { chatDraftKey, readChatDraft, saveChatDraft } from "@pilot/shared"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
-import { useSession } from "@pilot/shared"
+import { ApiError, getStoreSlug, useCurrentStore, useSession } from "@pilot/shared"
 import { toast } from "sonner"
 import { Bell, BookOpenText, CalendarDays, ChevronRight, Clock3, Crown, FileText, FileCheck2, ShieldCheck, Headphones, Megaphone, MessageSquareText, Pin, Sparkles, Trophy, WalletCards, AudioLines, ImagePlus, Send } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
 import { GroupActivityPanel } from "./group-activity"
 import {
   api,
@@ -40,6 +40,7 @@ import {
   type Row,
 } from "./ui"
 import { delegationDetailPath, delegationListPath, StaffDelegation } from "./staff-delegation"
+import { formatProviderName } from "./provider-name"
 
 function destination(message: Row) {
   const delegation = /^\/staff-auditions\/([1-9]\d*)$/.exec(String(message.action_url || ""))
@@ -59,6 +60,50 @@ function ReadingHeader({ title, category, time, kind }: { title: string; categor
 }
 function MessageShortcut({ to, title, note, icon: Icon }: { to: string; title: string; note: string; icon: typeof Headphones }) {
   return <Link className="boss-message-shortcut" to={to}><Icon size={20} /><span><strong>{title}</strong><small>{note}</small></span><ChevronRight size={16} /></Link>
+}
+
+const positiveRouteId = (value: string | null) =>
+  /^[1-9]\d*$/.test(value || "") ? value : ""
+type SupportContext =
+  | { status: "ready"; service: { id: string; name: string }; provider: { id: string; name: string } | null }
+  | { status: "service-invalid" }
+  | { status: "provider-invalid"; service: { id: string; name: string } }
+function useSupportContext(query: URLSearchParams, enabled: boolean) {
+  const store = useCurrentStore()
+  const storeSlug = getStoreSlug()
+  const serviceId = positiveRouteId(query.get("service_id"))
+  const providerId = serviceId ? positiveRouteId(query.get("provider_id")) : ""
+  const load = useLoad<SupportContext | null>(async () => {
+    if (!enabled || !serviceId) return null
+    let service: { id?: unknown; name?: unknown }
+    try {
+      service = await api.get<{ id?: unknown; name?: unknown }>(`/orders/services/${serviceId}/`)
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 400 || error.status === 404)) return { status: "service-invalid" }
+      throw error
+    }
+    if (getStoreSlug() !== storeSlug) return null
+    if (String(service?.id ?? "") !== serviceId) return { status: "service-invalid" }
+    const serviceName = typeof service?.name === "string" ? service.name.trim() : ""
+    if (!serviceName) throw new Error("套餐名称暂未返回，请重试核对")
+    const verifiedService = { id: serviceId, name: serviceName }
+    if (!providerId) return { status: "ready", service: verifiedService, provider: null }
+    let provider: { id?: unknown; nickname?: unknown; eligible_service_item_ids?: unknown }
+    try {
+      provider = await api.get<{ id?: unknown; nickname?: unknown; eligible_service_item_ids?: unknown }>(queryUrl(`/users/escorts/${providerId}/`, { service_item: serviceId }))
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 400 || error.status === 404)) return { status: "provider-invalid", service: verifiedService }
+      throw error
+    }
+    if (getStoreSlug() !== storeSlug) return null
+    if (String(provider?.id ?? "") !== providerId) return { status: "provider-invalid", service: verifiedService }
+    const providerName = typeof provider?.nickname === "string" ? provider.nickname.trim() : ""
+    if (!providerName) throw new Error("陪玩名称暂未返回，请重试核对")
+    const eligible = Array.isArray(provider.eligible_service_item_ids) ? provider.eligible_service_item_ids.map(String) : null
+    if (!eligible || !eligible.includes(serviceId)) return { status: "provider-invalid", service: verifiedService }
+    return { status: "ready", service: verifiedService, provider: { id: providerId, name: providerName } }
+  }, [enabled, serviceId, providerId, storeSlug])
+  return { load, serviceId, providerId, store }
 }
 
 export function MessagesPage() {
@@ -153,19 +198,33 @@ export function SupportPage() {
         ),
       [session.revision, orderId, cardId]
     ),
-    card = load.data
+    card = load.data,
+    support = useSupportContext(query, !!session.token),
+    context = support.load.data,
+    hasContextQuery = Boolean(session.token && support.serviceId),
+    serviceName = context?.status === "ready" || context?.status === "provider-invalid" ? context.service.name : "",
+    providerName = context?.status === "ready" && context.provider ? formatProviderName(context.provider.name, support.store.provider_name_prefix) : "",
+    wecomUrl = typeof card?.wecom_service_url === "string" && /^https:\/\//.test(card.wecom_service_url) ? String(card.wecom_service_url) : "",
+    chatPath = queryUrl("/chat", { order_id: orderId, service_id: support.serviceId, provider_id: support.providerId })
   const copy = (value: string) =>
     void navigator.clipboard
       .writeText(value)
       .then(() => toast.success("已复制"))
       .catch(() => toast.error("复制失败，请手动复制内容"))
+  const copyInfo = () =>
+    copy([serviceName ? "套餐 " + serviceName : "", providerName ? "指定陪玩 " + providerName : "", card?.customer_reference ? "咨询编号 " + card.customer_reference : "", card?.order_no ? "订单号 " + card.order_no : ""].filter(Boolean).join("，"))
   return <><BackLink to="/mine">个人中心</BackLink><Title title={scene === "recharge" ? "充值咨询" : "客服与帮助"} description={scene === "recharge" ? "联系客服核对付款，到账后可在钱包查看流水。" : "账号绑定、服务需求与订单问题，都可以联系我们。"} />
     <State {...load}>{card ? <div className="boss-support-sections">
-      {(card.customer_reference || card.order_no) && <section className="boss-support-context"><div className="boss-section-heading"><h2>本次咨询</h2><Badge variant="outline">{card.order_no ? "已关联订单" : scene === "recharge" ? "充值场景" : "老板账号"}</Badge></div><Info entries={[["关联订单", card.order_no], ["咨询编号", card.customer_reference]]} /><Button variant="outline" onClick={() => copy([card.customer_reference ? "咨询编号 " + card.customer_reference : "", card.order_no ? "订单号 " + card.order_no : ""].filter(Boolean).join("，"))}>复制咨询信息</Button></section>}
+      {(card.customer_reference || card.order_no || hasContextQuery) && <section className="boss-support-context"><div className="boss-section-heading"><h2>本次咨询</h2><Badge variant="outline">{card.order_no ? "已关联订单" : scene === "recharge" ? "充值场景" : "老板账号"}</Badge></div><Info entries={[["关联订单", card.order_no], ["咨询编号", card.customer_reference], ["咨询套餐", serviceName], ["指定陪玩", providerName]]} />
+        {hasContextQuery && support.load.loading && <p className="boss-muted" role="status">正在核对所选套餐与陪玩…</p>}
+        {hasContextQuery && support.load.error && <div className="boss-actions" role="alert"><span>{support.load.error}</span><Button variant="outline" onClick={support.load.reload}>重试核对</Button></div>}
+        {hasContextQuery && context?.status === "service-invalid" && <div className="boss-actions" role="status"><span>所选套餐已失效，请重新选择。</span><Button asChild variant="outline"><Link to="/catalog">重新选择套餐</Link></Button></div>}
+        {hasContextQuery && context?.status === "provider-invalid" && <div className="boss-actions" role="status"><span>所选陪玩已失效，请重新选择。</span><Button asChild variant="outline"><Link to={queryUrl("/companion-picker", { service_id: support.serviceId })}>重新选择陪玩</Link></Button></div>}
+        <Button variant="outline" onClick={copyInfo}>复制咨询信息</Button></section>}
       {scene === "recharge" && <section className="boss-support-recharge"><WalletCards size={20} /><div><h2>先核对，再付款</h2><p>请勿重复付款。客服核对后，实际到账以钱包余额和充值流水为准。</p></div></section>}
-      <section><div className="boss-section-heading"><div><h2>选择咨询方式</h2><p>企业微信与平台会话均可咨询</p></div></div><div className="boss-support-channels"><article><div className="boss-support-identity"><Image src={card.avatar_url} alt={card.name || "客服头像"} className="boss-avatar" /><div><h3>{card.name || card.nickname || "平台客服"}</h3><p>{card.company || card.description || card.remark}</p></div></div>{card.tips && <p className="boss-support-tips">{card.tips}</p>}{card.wecom_service_url && /^https:\/\//.test(card.wecom_service_url) ? <Button asChild><a href={card.wecom_service_url} target="_blank" rel="noopener noreferrer">打开微信客服<ChevronRight size={16} /></a></Button> : <p className="boss-support-unavailable">当前未配置企业微信客服，请使用下方平台会话。</p>}</article><article><div className="boss-support-identity"><span className="boss-support-icon"><MessageSquareText size={20} /></span><div><h3>平台客服会话</h3><p>在网页内发送文字与图片</p></div></div><p className="boss-support-tips">{orderId ? "会话会保留当前订单入口，便于继续核对问题。" : "保留历史消息，方便继续核对服务与账号问题。"}</p><Button asChild variant="outline"><Link to={queryUrl("/chat", { order_id: orderId })}>进入平台会话<ChevronRight size={16} /></Link></Button></article></div></section>
+      <section><div className="boss-section-heading"><div><h2>选择咨询方式</h2>{wecomUrl && <p>企业微信与平台会话均可咨询</p>}</div></div><div className="boss-support-channels"><article><div className="boss-support-identity">{card.avatar_url ? <Image src={card.avatar_url} alt={card.name || "客服头像"} className="boss-avatar" /> : <span className="boss-support-icon"><Headphones size={20} /></span>}<div><h3>{card.name || card.nickname || "平台客服"}</h3><p>{card.company || card.description || card.remark}</p></div></div>{card.tips && <p className="boss-support-tips">{card.tips}</p>}{wecomUrl ? <Button asChild><a href={wecomUrl} target="_blank" rel="noopener noreferrer">打开微信客服<ChevronRight size={16} /></a></Button> : <p className="boss-support-unavailable">当前未配置企业微信客服，请使用下方平台会话。</p>}</article><article><div className="boss-support-identity"><span className="boss-support-icon"><MessageSquareText size={20} /></span><div><h3>平台客服会话</h3><p>在网页内发送文字与图片</p></div></div><p className="boss-support-tips">{orderId ? "会话会保留当前订单入口，便于继续核对问题。" : "保留历史消息，方便继续核对服务与账号问题。"}</p><Button asChild variant="outline"><Link to={chatPath}>进入平台会话<ChevronRight size={16} /></Link></Button></article></div></section>
       {(card.wechat_id || card.qrcode_url || card.service_hours || card.working_hours) && <Panel title="其他联系方式" className="boss-support-other"><Info entries={[["客服微信号", card.wechat_id], ["服务时间", card.service_hours || card.working_hours]]} />{card.wechat_id && <Button variant="outline" onClick={() => copy(card.wechat_id)}>复制客服微信号</Button>}{card.qrcode_url && <Image src={card.qrcode_url} alt="平台客服二维码，请使用微信识别" className="boss-login-code" />}<p className="boss-muted">请在沟通时提供咨询编号与关联订单，方便核对。</p></Panel>}
-    </div> : !load.loading && <Panel><p>客服资料暂未配置，请稍后重试。</p>{session.token && <Button asChild variant="outline"><Link to={queryUrl("/chat", { order_id: orderId })}>平台客服会话</Link></Button>}</Panel>}</State>
+    </div> : !load.loading && <Panel><p>客服资料暂未配置，请稍后重试。</p>{session.token && <Button asChild variant="outline"><Link to={chatPath}>平台客服会话</Link></Button>}</Panel>}</State>
   </>
 }
 
@@ -378,6 +437,7 @@ function ChatConversation() {
       [orderId],
       false
     )
+  const support = useSupportContext(query, !guest && !delegation)
   useEffect(() => {
     if (guest) return
     const saved = saveChatDraft("boss", orderId || "", content)
@@ -527,6 +587,22 @@ function ChatConversation() {
     fileRef.current = file
     setPending(original)
     await retry(original)
+  }
+  function quotePackage() {
+    const quote = support.load.data
+    if (guest || busy || load.loading || load.error || !quote || quote.status !== "ready") return
+    if (pending) {
+      toast.error("请先核对上次消息")
+      return
+    }
+    if (content.trim()) {
+      toast.info("已有草稿，未覆盖")
+      return
+    }
+    setContent([
+      `我想咨询套餐：${quote.service.name}`,
+      quote.provider ? `指定陪玩：${formatProviderName(quote.provider.name, support.store.provider_name_prefix)}` : "",
+    ].filter(Boolean).join("\n"))
   }
   async function renew(item: Row) {
     if (item.renewed) return
@@ -683,6 +759,15 @@ function ChatConversation() {
             disabled={guest || busy || !!pending || load.loading || !!load.error}
             placeholder={guest ? "登录后可发送咨询消息" : "描述你的问题，客服会在会话中回复"}
           />
+          {!guest && !delegation && support.serviceId && (
+            <div className="boss-actions col-span-full text-xs text-muted-foreground">
+              {support.load.loading && <span role="status">正在核对套餐信息…</span>}
+              {support.load.error && <><span role="alert">{support.load.error}</span><Button type="button" variant="outline" onClick={support.load.reload}>重试核对</Button></>}
+              {!support.load.loading && !support.load.error && support.load.data?.status === "service-invalid" && <><span role="status">所选套餐已失效，请重新选择。</span><Button asChild variant="outline"><Link to="/catalog">重新选择套餐</Link></Button></>}
+              {!support.load.loading && !support.load.error && support.load.data?.status === "provider-invalid" && <><span role="status">所选陪玩已失效，请重新选择。</span><Button asChild variant="outline"><Link to={queryUrl("/companion-picker", { service_id: support.serviceId })}>重新选择陪玩</Link></Button></>}
+              {!support.load.loading && !support.load.error && support.load.data?.status === "ready" && <Button type="button" variant="outline" disabled={busy || !!pending || load.loading || !!load.error} onClick={quotePackage}>引用套餐</Button>}
+            </div>
+          )}
           <label className="boss-chat-attachment"><ImagePlus size={18} /><span>添加图片</span><small>JPG、PNG、WebP，不超过 5MB</small>
             <input
               className="sr-only"

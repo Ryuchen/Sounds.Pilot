@@ -15,7 +15,7 @@ from .models import Order, OrderOriginalShareTransfer
 from .negotiation_proposals import _lock_case, _staff, enabled
 from .negotiation_termination import continuing_team
 from .refund_math import provider_refund_burden
-from .settlement import SettlementError, compute_provider_income
+from .settlement import ordinary_income_matches, SettlementError, compute_provider_income
 
 
 def followup_enabled():
@@ -110,13 +110,14 @@ def _preview_followup_locked(case_id, *, refund_units):
             or not EscortProfile.objects.select_for_update().filter(account_id=provider.provider_account_id,
                                                                     user_id=provider.provider_id).exists()):
         raise ValidationError('当前陪玩账号归属待核对')
-    if (sum(row.settlement_base for row in rows) != order.amount
-            or sum(row.provider_income for row in rows) != order.provider_income
+    if (not ordinary_income_matches(order, rows)
             or order.provider_income + order.inviter_commission + order.shop_income != order.amount
             or any(row.provider_income != compute_provider_income(row.settlement_base, row.commission_type,
                                                                   row.commission_rate, row.commission_fixed)
                    for row in rows)):
         raise ValidationError('订单收益或抽成快照待核对')
+    if sum(row.provider_income for row in rows) > order.amount:
+        raise ValidationError('追加协商须通过门店补资结算，不能仅按老板实付分配')
     refunds = list(order.refund_records.select_for_update().order_by('pk'))
     if receipt.zero_order_id:
         if refunds or order.payment_status != Order.PaymentStatus.PAID:
@@ -164,10 +165,11 @@ def _preview_followup_locked(case_id, *, refund_units):
         raise ValidationError('前次协商收益归属待核对')
     previous = previous_shares[0]
     recovered = 0 if receipt.zero_order_id else receipt.refund.recovered_amount
-    referral_rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    if order.inviter_commission != order.amount * referral_rate // 100:
+    from .referral import original as original_commission, after_refund
+    if order.inviter_commission != original_commission(order):
         raise ValidationError('主单推荐佣金快照待核对')
-    inviter_income = (order.amount - prior - refund_units) * referral_rate // 100
+    inviter_income = after_refund(order, prior + refund_units,
+        retained=previous.retained_income + retained - recovered - additional)
     store_income = order.shop_income + order.inviter_commission - inviter_income
     if (previous.retained_income + retained + inviter_income + store_income
             + receipt.rounding_to_store_units + rounding

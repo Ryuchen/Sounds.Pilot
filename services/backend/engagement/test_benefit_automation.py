@@ -7,6 +7,7 @@ from unittest import skipUnless
 from django.test import override_settings
 from rest_framework.test import APITestCase
 from rest_framework.exceptions import ValidationError
+from common import integration_gates
 from orders.tests.factories import make_user, make_provider, make_wallet, make_service, make_service_category, make_superuser
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from orders.models import Order, ExperienceUse, AfterSale, ServiceItem
@@ -166,8 +167,7 @@ class BenefitAutomationTest(APITestCase):
         self.client.post(f'/api/orders/orders/{order.pk}/cancel/',{},format='json')
         self.assertNotEqual(self.buy(s).data.get('code',400),0)
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_payment_failure_and_rollback_do_not_take_quota(self):
         s=self.service('DAILY'); self.wallet.balance=0; self.wallet.save()
         self.assertNotEqual(self.buy(s).data['code'],0); self.assertFalse(ExperienceUse.objects.exists())
@@ -188,8 +188,7 @@ class BenefitAutomationTest(APITestCase):
         row=issue(self.account,'ordinary',name='折扣券',rate=85,max_discount=10000)[0]
         with self.assertRaises(ValidationError): prepare_purchase(self.account,s,1,row.pk)
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_monthly_cap_compare_vip_and_no_consumption_when_worse(self):
         tiers=self.tiers(); self.account.boss_type=tiers[5].boss_type; self.account.save(); grant_periodic(self.account)
         rows=UserCoupon.objects.filter(coupon__grant_key__startswith=f'vip-month:{self.account.pk}:1:')
@@ -203,8 +202,7 @@ class BenefitAutomationTest(APITestCase):
         pricing,_,_=prepare_purchase(self.account,self.service(price=200000),1,row.pk)
         self.assertEqual(pricing.coupon_discount,10000)
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_month_mid_upgrade_topup_and_refund_original_expiry(self):
         tiers=self.tiers(); self.account.boss_type=tiers[1].boss_type; self.account.save(); grant_periodic(self.account)
         row=UserCoupon.objects.filter(coupon__grant_key__startswith='vip-month:').first(); expiry=row.valid_to
@@ -214,8 +212,7 @@ class BenefitAutomationTest(APITestCase):
         o=self.completed(); row.status='USED'; row.order=o; row.save()
         restore_order_coupons(o); row.refresh_from_db(); self.assertEqual(row.valid_to,expiry)
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_no_upgrade_before_72h_last_report_or_approval(self):
         tiers=self.tiers(); order=self.completed(submitted_age=71)
         self.assertFalse(process_order(order.pk)); self.account.refresh_from_db(); self.assertIsNone(self.account.boss_type)
@@ -227,8 +224,7 @@ class BenefitAutomationTest(APITestCase):
         self.assertEqual(UserCoupon.objects.filter(coupon__scope='COMPANION').count(),2)
         self.assertIsNone(UserCoupon.objects.filter(coupon__scope='COMPANION').first().valid_to)
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_only_confirmed_not_pending_consumption_counts(self):
         tiers=self.tiers(); mature=self.completed(amount=200000); pending=self.completed(amount=200000,submitted_age=1)
         process_order(mature.pk); process_order(pending.pk)
@@ -258,8 +254,7 @@ class BenefitAutomationTest(APITestCase):
         with transaction.atomic(): refresh_report_clock(order)
         self.assertGreater(order.consumption_ready_at,self.now+timedelta(hours=71))
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_open_aftersale_blocks_confirmation_after_deadline(self):
         self.tiers(); order=self.completed()
         AfterSale.objects.create(order=order,account=self.account,reason='窗口内客诉')
@@ -280,8 +275,7 @@ class BenefitAutomationTest(APITestCase):
         with patch('django.utils.timezone.now',return_value=self.now+timedelta(days=1)):
             self.assertFalse(row.is_usable)
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_safety_one_permanent_low_tier_upgrade_no_reissue(self):
         tiers=self.tiers(); self.account.boss_type=tiers[0].boss_type; self.account.save(); grant_periodic(self.account)
         row=UserCoupon.objects.get(coupon__scope='SAFE_BOX'); self.assertIsNone(row.valid_to)
@@ -290,8 +284,7 @@ class BenefitAutomationTest(APITestCase):
         row.status='USED'; row.save(); grant_periodic(self.account)
         self.assertEqual(UserCoupon.objects.filter(coupon__scope='SAFE_BOX').count(),1)
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_safety6_replenish_after_confirmation_once_refund_original(self):
         tiers=self.tiers(); self.account.boss_type=tiers[5].boss_type; self.account.save(); grant_periodic(self.account)
         row=UserCoupon.objects.get(coupon__scope='SAFE_BOX'); order=self.completed(amount=0,submitted_age=1)
@@ -306,8 +299,7 @@ class BenefitAutomationTest(APITestCase):
         self.assertEqual(UserCoupon.objects.filter(coupon__scope='SAFE_BOX',status='UNUSED').count(),1)
         self.assertEqual(UserCoupon.objects.filter(coupon__scope='SAFE_BOX').count(),2)
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_companion_stack_and_other_entitlements_topup(self):
         tiers=self.tiers(); tag=RewardItem.objects.create(code='tag',name='TAG',kind='TAG',in_shop=False)
         naming=RewardItem.objects.create(code='naming',name='冠名',kind='NAMING',in_shop=False,duration_days=7)
@@ -342,8 +334,7 @@ class BenefitAutomationTest(APITestCase):
         mixed.refresh_from_db()
         self.assertEqual((mixed.remaining, mixed.gift_remaining), (0, 0))
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益发放/实销口径正式链仍在接线（18-盘点会员权益待最终联调）；断言保留')
+    @integration_gates.vip_benefit
     def test_retirement_new_cycle_no_old_task_or_grant_dedupe(self):
         self.tiers(); old=self.completed(); process_order(old.pk)
         self.wallet.balance=0; self.wallet.save(); self._retire('退店清空')

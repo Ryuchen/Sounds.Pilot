@@ -7,12 +7,21 @@ from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from common.canonical_json import digest as compute_digest
+from .report_eligibility import assignment_report_error, report_wait_reason, settlement_wait_reason
 from .ordinary_addon_production import eligible as _ordinary_addon_eligible
 from .models import (NegotiationExecution, OrderAddonPayment, OrderOrdinaryRefundAddonSettlementEvidence,
                      OrderPointsSettlement, OrderPointsSettlementFunding)
-from .points_checkout_test import require_order_funding_access, ordinary_refund_production_order
+from .points_checkout import require_order_funding_access, ordinary_refund_production_order
 from .points_funding_plan import PointsFundingPlanError
 from .settlement import SettlementError
+from .addon_settlement import check_refund_recovery, settle_refunded_person
+
+
+def retained_addon_contribution(economics):
+    return max(0, sum(
+        row['principal_units'] + row.get('collected_units', 0) + row['recovery_units'] - row['provider_units']
+        for row in economics['addon_history']
+    ))
 
 
 def _production_order(order):
@@ -585,10 +594,9 @@ def _verify_paid_people(order, settlement, execution, economics, *, segment_ids=
     """Reconcile already released individual income before another release."""
     from datetime import timedelta
     from django.utils import timezone
-    from wallet.models import ProviderReport, Transaction
-    from .addon_settlement import verify_addon_records
+    from wallet.models import Transaction
+    from .addon_settlement import verified_paid_addons
     from .negotiation_settlement import _check_credit
-    from .services import missing_report_evidence
 
     evidence = getattr(settlement, 'ordinary_refund_addon_evidence', None)
     converted_at = _converted_at(order, evidence)
@@ -619,12 +627,8 @@ def _verify_paid_people(order, settlement, execution, economics, *, segment_ids=
                 or person.settled_at > timezone.now()
                 or (converted_at and not posted_before_cutover and person.settled_at < converted_at)
                 or person.settled_at < start + timedelta(hours=order.service_aftersale_hours)
-                or report.order_id != order.pk or report.provider_account_id != fact['account_id']
-                or report.provider_id != fact['user_id'] or report.status != ProviderReport.Status.APPROVED
-                or not report.submitted_at or not report.audited_at or report.audited_at < report.submitted_at
-                or report.audited_at > person.settled_at
-                or person.settled_at < report.submitted_at + timedelta(hours=order.service_freeze_hours)
-                or report.payout_amount != assignment.provider_income or missing_report_evidence(report)):
+                or report_wait_reason(order, report, person.settled_at)
+                or assignment_report_error(order, report, assignment, person.settled_at)):
             raise SettlementError('普通退款已结算陪玩的报单或收益凭证异常')
         if share:
             if (share.settled_at != person.settled_at or share.income_transaction_id != person.income_transaction_id
@@ -656,28 +660,16 @@ def _verify_paid_people(order, settlement, execution, economics, *, segment_ids=
                 or settlement.addon_settlements.filter(segment_id=person.segment_id).exclude(amount=0).exists()):
             raise SettlementError('普通退款及加购的零收益补差凭证异常')
     parts = _parts(economics)
-    paid = verify_addon_records(order, settlement, parts, people, segment_ids=segment_ids,
-                                legacy_posting_units=units, pre_cutover_segment_id=prior_segment_id)
-    expected_addons = {(part.payment_id, part.segment_id) for part in parts
-                       if part.segment_id in {person.segment_id for person in people}}
-    if paid != expected_addons:
-        raise SettlementError('普通退款已结算陪玩的加购收益凭证不完整')
-    by_segment = {row['segment_id']: row for row in economics['people']}
-    addon_query = settlement.addon_settlements.select_related('income_transaction__wallet')
-    if segment_ids is not None:
-        addon_query = addon_query.filter(segment_id__in=segment_ids)
-    for row in addon_query:
-        tx = row.income_transaction
-        if tx and (tx.wallet.user_id != by_segment[row.segment_id]['user_id']
-                   or tx.reversal_of_id or tx.reversals.exists()):
-            raise SettlementError('普通退款已结算陪玩的加购收益流水异常')
+    paid = verified_paid_addons(order, settlement, parts, people, segment_ids=segment_ids,
+        legacy_posting_units=units, pre_cutover_segment_id=prior_segment_id,
+        incomplete='普通退款已结算陪玩的加购收益凭证不完整')
     if prior and any(person.pk == prior.pk for person in people):
         original = [] if evidence.pre_cutover_deposits is None else evidence.pre_cutover_deposits
         if _pre_cutover_deposits(order, execution, prior, evidence.wallet_cutover) != original:
             raise SettlementError('换算前陪玩的原押金流水与换算凭证不一致')
     if converted_at and segment_ids is None:
         postings = order.transactions.filter(tx_type=Transaction.TxType.INCOME, status=Transaction.Status.SUCCESS)
-        recorded = {row.income_transaction_id for row in addon_query if row.income_transaction_id}
+        recorded = {row.income_transaction_id for row in paid if row.income_transaction_id}
         recorded.update(person.income_transaction_id for person in people if person.income_transaction_id)
         if order.settled_at and settlement.inviter_transaction_id:
             recorded.add(settlement.inviter_transaction_id)
@@ -720,7 +712,7 @@ def verify_recorded_locked(order, *, allow_unfunded_followup=False):
     if ((plan.remaining and not (allow_unfunded_followup and stage_enabled(
                 'ORDINARY_ADDON_FOLLOWUP_UNFUNDED_INTERNAL_TESTING')))
             or plan.releasable or sum(amount for _, amount in uses) != plan.allocated
-            or settlement.redemption_id or recorded != expected
+            or settlement.redemption_id or recorded != expected or settlement.collected_units != combined.collected_units
             or list(settlement.funding_uses.order_by('allocation_id').values_list('allocation_id', 'amount')) != uses
             or not evidence or evidence.execution_id != execution.pk or evidence.facts != economics
             or evidence.facts_hash != _digest(evidence.facts)):
@@ -751,8 +743,7 @@ def _verify_destinations(order, settlement, execution, economics, people):
     rounding = execution.rounding_to_store_units + sum(row.rounding_surplus for row in addon_refunds)
     if rounding > settlement.store_units:
         raise SettlementError('退款取整差额资金待核对')
-    addon_contribution = max(0, sum(row['principal_units'] + row['recovery_units'] - row['provider_units']
-                                    for row in economics['addon_history']))
+    addon_contribution = retained_addon_contribution(economics)
     if (not order.settled_at or settlement.finalized_at != order.settled_at
             or execution.finalized_at != order.settled_at or len(people) != len(economics['people'])
             or settlement.inviter_transaction_id != execution.inviter_transaction_id
@@ -871,17 +862,18 @@ def reserve_locked(order, *, allow_unfunded_followup=False):
         if (settlement.redemption_id or settlement.finalized_at or settlement.inviter_transaction_id
                 or settlement.store_transaction_id or (not has_paid_people and settlement.addon_settlements.exists())):
             raise SettlementError('普通退款及加购的结算预留已变化，请先核对')
-        if has_paid_people and (stored != facts or existing_uses != uses):
+        if has_paid_people and (stored != facts or settlement.collected_units != combined.collected_units or existing_uses != uses):
             raise SettlementError('部分陪玩已结算，后续资金变化尚待核对')
         if stored == facts and existing_uses != uses:
             raise SettlementError('普通退款及加购的补资使用记录待核对')
         # Nothing has been paid yet: a verified change to add-on refunds or
         # funding can safely replace the pending reservation.
-        if stored != facts:
+        if stored != facts or settlement.collected_units != combined.collected_units:
             (settlement.paid_units, settlement.principal_units, settlement.recovery_units,
              settlement.gift_units, settlement.compensation_units, settlement.funding_units,
              settlement.provider_units, settlement.inviter_units, settlement.store_units) = facts
-            settlement.save(update_fields=['paid_units', 'principal_units', 'recovery_units', 'gift_units',
+            settlement.collected_units = combined.collected_units
+            settlement.save(update_fields=['paid_units', 'principal_units', 'recovery_units', 'gift_units', 'collected_units',
                 'compensation_units', 'funding_units', 'provider_units', 'inviter_units', 'store_units'])
         if existing_uses != uses:
             settlement.funding_uses.all().delete()
@@ -892,7 +884,7 @@ def reserve_locked(order, *, allow_unfunded_followup=False):
         settlement = OrderPointsSettlement.objects.create(order=order, redemption=None,
             paid_units=facts[0], principal_units=facts[1], recovery_units=facts[2], gift_units=facts[3],
             compensation_units=facts[4], funding_units=facts[5], provider_units=facts[6],
-            inviter_units=facts[7], store_units=facts[8])
+            inviter_units=facts[7], store_units=facts[8], collected_units=combined.collected_units)
         OrderPointsSettlementFunding.objects.bulk_create([
             OrderPointsSettlementFunding(settlement=settlement, allocation_id=pk, amount=amount) for pk, amount in uses])
     evidence = OrderOrdinaryRefundAddonSettlementEvidence.objects.select_for_update().filter(settlement=settlement).first()
@@ -916,17 +908,13 @@ def reserve_locked(order, *, allow_unfunded_followup=False):
 def settle_due_locked(order, *, trace_id=None):
     """Release each matured person's main and add-on income exactly once."""
     from datetime import timedelta
-    from django.db.models import F
     from django.utils import timezone
     from club_accounts.models import LegacyAccountMap
     from common.logging_utils import new_trace_id
     from users.models import EscortProfile
-    from wallet.income import hold_provider_income
-    from wallet.models import ProviderReport, RefundDepositDeficit, RefundDepositRecoveryPermit, Transaction
-    from .aftersale_scope import applies_to
-    from .addon_settlement import settle_person_addons
-    from .models import OrderPointsSettlementPerson, OrderSegmentFinancialSnapshot
-    from .services import _credit_wallet, missing_report_evidence, refresh_escort_status
+    from wallet.models import ProviderReport, Transaction
+    from .models import OrderSegmentFinancialSnapshot
+    from .services import _credit_wallet, finish_provider_settlement
 
     if not (_production_order(order) or getattr(settings, 'ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING', False)):
         raise SettlementError('普通退款及加购的逐人收益结算尚未开放')
@@ -964,15 +952,12 @@ def settle_due_locked(order, *, trace_id=None):
             raise SettlementError('普通退款待结算陪玩的身份或流水待核对')
         from .negotiation_settlement import negotiated_aftersale_start
         start = negotiated_aftersale_start(order, execution, assignment, share)
-        if (not start or now < order.completed_at or now < start + timedelta(hours=order.service_aftersale_hours)
-                or any(applies_to(case, fact['account_id']) for case in cases)
-                or not report or report.status != ProviderReport.Status.APPROVED or not report.submitted_at
-                or report.submitted_at + timedelta(hours=order.service_freeze_hours) > now):
+        if not start or now < order.completed_at or settlement_wait_reason(
+                order, report, account_id=fact['account_id'], open_cases=cases, now=now,
+                deadline=start + timedelta(hours=order.service_aftersale_hours)):
             continue
-        if (report.provider_id != fact['user_id'] or not report.audited_at or report.audited_at < report.submitted_at
-                or report.audited_at > now or report.amount != assignment.settlement_base
-                or report.commission_rate != assignment.commission_rate
-                or report.payout_amount != assignment.provider_income or missing_report_evidence(report)):
+        if (assignment.provider_id != fact['user_id'] or assignment.provider_account_id != fact['account_id']
+                or assignment_report_error(order, report, assignment, now)):
             raise SettlementError('普通退款待结算陪玩的报单凭证待核对')
         eligible.append((fact, assignment, snapshot, report, share))
     converted_at = _capture_cutover(order, evidence, people, now) if eligible else _converted_at(order, evidence)
@@ -990,30 +975,11 @@ def settle_due_locked(order, *, trace_id=None):
         profile = profiles.get(fact['user_id'])
         if not profile or profile.account_id != fact['account_id']:
             raise SettlementError('普通退款陪玩资料待核对')
-        from wallet.refund_deposit import enabled as deficit_enabled
-        from wallet.refund_recovery_order import tracking_enabled
-        gap = RefundDepositDeficit.objects.filter(profile=profile, remaining__gt=0).exists()
-        permit = RefundDepositRecoveryPermit.objects.filter(profile=profile, closed_at__isnull=True).exists()
-        if ((gap or permit) and not deficit_enabled()) or (permit and not tracking_enabled()):
-            raise SettlementError('普通退款押金缺口或补差机会尚未接通')
-        income = _credit_wallet(order=order, amount=convert_coin_units(fact['main_income'], LEGACY_COIN_UNITS, units),
-            tx_type=Transaction.TxType.INCOME,
-            remark=f'订单收入：{order.order_no}', event='order.ordinary_refund_addon_settle.provider', trace_id=trace_id,
-            user_id=fact['user_id'], account_id=fact['account_id'], log_after_commit=True, coin_units_per_coin=units)
-        if converted_at:
-            if income:
-                from wallet.notifier import notify_wallet_update
-
-                transaction.on_commit(lambda wallet=income.wallet: notify_wallet_update(wallet), robust=True)
-        else:
-            hold_provider_income(income, profile=profile, hold_hours=0, deposit_percent=order.service_deposit_percent,
-                                 apply_without_hold=True)
-        person = OrderPointsSettlementPerson.objects.create(settlement=settlement, segment=snapshot.segment,
-            report=report, income_transaction=income, amount=fact['main_income'], settled_at=now)
-        settle_person_addons(order, settlement, parts, snapshot=snapshot, assignment=assignment,
-                             report=report, profile=profile, now=now, trace_id=trace_id, legacy_posting_units=units)
-        assignment.settled_at = now
-        assignment.save(update_fields=['settled_at'])
+        permit = check_refund_recovery(profile, '普通退款押金缺口或补差机会尚未接通')
+        person = settle_refunded_person(order, settlement, parts, snapshot=snapshot, assignment=assignment,
+            report=report, profile=profile, amount=fact['main_income'], now=now, units=units,
+            event='order.ordinary_refund_addon_settle.provider', trace_id=trace_id)
+        income = person.income_transaction
         if permit and not fact['main_income'] and not any(
                 part.provider_account_id == fact['account_id'] and part.provider_income_units for part in parts):
             from wallet.refund_recovery_order import close_for_zero_ordinary_addon
@@ -1029,9 +995,7 @@ def settle_due_locked(order, *, trace_id=None):
             execution.save(update_fields=['unaffected_report_evidence'])
         settled.append(fact['user_id'])
     if settled:
-        EscortProfile.objects.filter(user_id__in=settled).update(completed_order_count=F('completed_order_count') + 1)
-        refresh_escort_status(provider_ids=settled, account_ids=[item[0]['account_id'] for item in eligible],
-                              exclude_order_ids=[order.pk])
+        finish_provider_settlement(order, settled, [item[0]['account_id'] for item in eligible])
         from .notifier import notify_report_update
         for _, _, _, report, _ in eligible:
             transaction.on_commit(lambda report=report: notify_report_update(report))
@@ -1050,8 +1014,8 @@ def settle_due_locked(order, *, trace_id=None):
         settlement.inviter_transaction = _credit_wallet(order=order,
             amount=convert_coin_units(settlement.inviter_units, LEGACY_COIN_UNITS, units),
             tx_type=Transaction.TxType.INCOME, remark=f'推荐分佣：{order.order_no}',
-            event='order.ordinary_refund_addon_settle.inviter', trace_id=trace_id,
-            user_id=order.inviter_id, account_id=order.inviter_account_id, log_after_commit=True, coin_units_per_coin=units)
+            event='order.ordinary_refund_addon_settle.inviter', trace_id=trace_id, verify_fee_at_close=True,
+            user_id=order.inviter_id, account_id=order.inviter_account_id, coin_units_per_coin=units)
         if settlement.inviter_transaction_id and order.inviter_account_id:
             from club_accounts.models import ClubAccount
             if ClubAccount.objects.filter(pk=order.inviter_account_id, account_type=ClubAccount.AccountType.BOSS).exists():
@@ -1067,12 +1031,12 @@ def settle_due_locked(order, *, trace_id=None):
         settlement.store_transaction = _credit_wallet(order=order,
             amount=convert_coin_units(settlement.store_units - rounding, LEGACY_COIN_UNITS, units),
             tx_type=Transaction.TxType.SHOP_INCOME, remark=f'平台收入：{order.order_no}',
-            event='order.ordinary_refund_addon_settle.store', trace_id=trace_id, platform=True, log_after_commit=True,
+            event='order.ordinary_refund_addon_settle.store', trace_id=trace_id, platform=True,
             coin_units_per_coin=units)
         evidence.rounding_transaction = _credit_wallet(order=order,
             amount=convert_coin_units(execution.rounding_to_store_units, LEGACY_COIN_UNITS, units),
             tx_type=Transaction.TxType.SHOP_INCOME, remark=f'退款取整差额：{order.order_no}',
-            event='order.ordinary_refund_addon_settle.rounding', trace_id=trace_id, platform=True, log_after_commit=True,
+            event='order.ordinary_refund_addon_settle.rounding', trace_id=trace_id, platform=True,
             coin_units_per_coin=units)
         evidence.save(update_fields=['rounding_transaction', 'updated_at'])
         for refund in addon_refunds:
@@ -1080,7 +1044,7 @@ def settle_due_locked(order, *, trace_id=None):
                 amount=convert_coin_units(refund.rounding_surplus, LEGACY_COIN_UNITS, units),
                 tx_type=Transaction.TxType.SHOP_INCOME, remark=f'加购退款取整差额：{order.order_no}（退款 {refund.pk}）',
                 event='order.ordinary_refund_addon_settle.addon_rounding', trace_id=trace_id, coin_units_per_coin=units,
-                platform=True, log_after_commit=True)
+                platform=True)
             refund.save(update_fields=['rounding_transaction'])
         settlement.finalized_at = now
         settlement.save(update_fields=['inviter_transaction', 'store_transaction', 'finalized_at'])
@@ -1089,18 +1053,22 @@ def settle_due_locked(order, *, trace_id=None):
         execution.finalized_at = now
         execution.save(update_fields=['inviter_transaction', 'shop_transaction', 'rounding_transaction', 'finalized_at'])
         order.settlement_store_funding = settlement.funding_units
-        order.settlement_addon_contribution = max(0, sum(
-            row['principal_units'] + row['recovery_units'] - row['provider_units'] for row in economics['addon_history']))
+        order.settlement_addon_contribution = retained_addon_contribution(economics)
         order.settled_at = now
         order.save(update_fields=['settlement_store_funding', 'settlement_addon_contribution', 'settled_at'])
         _verify_destinations(order, settlement, execution, economics, people)
-        if (settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED and order.required_provider_count == 2 and execution.refund_id
-                and execution.proposal.precise_basis is None and not evidence.wallet_cutover_id
-                and 0 < execution.refund.amount < order.amount
-                and order.funding_allocations.order_by().values('kind').distinct().count() > 1):
-            from .platform_service_fee import _original_cash_payment, record_at_settlement
-
-            payment = _original_cash_payment(order)
-            if payment is not None:
-                record_at_settlement(order, payment, now, prior_refunds=(execution.refund,))
+        if (settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED and not evidence.wallet_cutover_id
+                and execution.proposal.precise_basis is None):
+            from .platform_service_fee import _original_cash_payment, record_at_settlement, record_negotiated_fees
+            if (order.required_provider_count == 2 and not economics['addon_history'] and execution.refund_id
+                    and 0 < execution.refund.amount < order.amount
+                    and order.funding_allocations.order_by().values('kind').distinct().count() > 1):
+                payment = _original_cash_payment(order)
+                if payment is not None:
+                    record_at_settlement(order, payment, now, prior_refunds=(execution.refund,))
+            else:
+                record_negotiated_fees(order)
+        if settlement.inviter_transaction_id:
+            from .referral import verify_fee
+            verify_fee(order, order.amount - (execution.refund.amount if execution.refund_id else 0))
     return settled

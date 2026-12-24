@@ -29,6 +29,32 @@ def pending_transfer_segments(order, *, account_id=None):
     return query.filter(provider_account_id=account_id) if account_id is not None else query
 
 
+def followup_entry_revision(order, segment_id, *, lock=False):
+    from .models import PointsFollowupTransferRevision, PointsThirdTransferRevision
+    from .team_progress import formal_transfer_display_enabled
+
+    if order.payment_status != Order.PaymentStatus.PARTIALLY_REFUNDED or not formal_transfer_display_enabled():
+        return None
+    count = order.refund_records.count()
+    if count < 2:
+        return None
+    model = PointsFollowupTransferRevision if count == 2 else PointsThirdTransferRevision
+    versions = model.objects.filter(order=order, transfer__next_segment_id=segment_id)
+    if not lock:
+        return versions.first()
+    from .points_transfer_refund_access import after_transfer
+    with after_transfer(order.pk, phase='refund', allow_addon_completion=count >= 3):
+        version = versions.select_for_update().first()
+        if version:
+            if count == 2:
+                from .points_followup_transfer_revision import verify_locked
+                verify_locked(version)
+            else:
+                from .points_third_addon_receipt_usage import verify_third_transfer_run_locked
+                verify_third_transfer_run_locked(version)
+        return version
+
+
 def _fingerprint(request, order_id):
     image = request.FILES.get('entry_image')
     digest = hashlib.sha256()
@@ -72,10 +98,15 @@ class TransferParticipationStartView(APIView):
                 return error_from_status(404, '订单不存在')
             if order.payment_status != Order.PaymentStatus.PAID:
                 from rest_framework.exceptions import ValidationError
-                from .ordinary_transfer_continuation import verify_locked
+                from .points_service_payment import needs_integrated_processing
                 try:
-                    verify_locked(order)
-                except (ValidationError, ValueError):
+                    if needs_integrated_processing(order):
+                        if not followup_entry_revision(order, segment_id, lock=True):
+                            raise ValidationError('转入履约段缺少对应的资金版本')
+                    else:
+                        from .ordinary_transfer_continuation import verify_locked
+                        verify_locked(order)
+                except (ValidationError, DjangoValidationError, ValueError):
                     return error_from_status(409, '协商退款后的履约凭证待核对')
             attribution = OrderOriginalAttribution.objects.select_for_update().filter(order=order).first()
             if not attribution or attribution.status != 'ACTIVE':
@@ -252,18 +283,14 @@ class TransferParticipationCompletionEvidenceView(APIView):
         except (serializers.ValidationError, DjangoValidationError):
             return error_from_status(400, '请选择本人履约记录并上传有效结单截图')
         from contextlib import ExitStack
-        from django.conf import settings
         with transaction.atomic(), ExitStack() as scopes:
             order = Order.objects.select_for_update().filter(pk=order_id).first()
             if not order:
                 return error_from_status(404, '订单不存在')
-            if getattr(settings, 'SERVICE_POINTS_MYSQL_ENABLED', False) is True:
-                from .points_service_payment import needs_integrated_processing
-                from .models import OrderOriginalShareTransfer
-                if needs_integrated_processing(order) and OrderOriginalShareTransfer.objects.filter(
-                        previous_segment__attribution__order=order).exists():
-                    from .points_transfer_refund_access import after_transfer
-                    order = scopes.enter_context(after_transfer(order.pk, phase='report'))
+            from .segment_reports import enter_points_report_scope, verified_round_report
+            verified_report = verified_round_report(order)
+            if not verified_report:
+                order = enter_points_report_scope(scopes, order)
             if not original_attribution_enabled():
                 from .principal_segments import enabled_for_order
                 if not enabled_for_order(order):
@@ -278,7 +305,7 @@ class TransferParticipationCompletionEvidenceView(APIView):
             from .services import report_edit_error
             from .segment_reports import supports as segment_reports_support
             segment_report = None
-            segment_supported = segment_reports_support(order)
+            segment_supported = verified_report or segment_reports_support(order)
             if segment_supported:
                 from .models import OrderSegmentReport
                 segment_report = OrderSegmentReport.objects.select_for_update().filter(segment=segment).first()
@@ -286,7 +313,8 @@ class TransferParticipationCompletionEvidenceView(APIView):
                 return error_from_status(409, '本段报单已提交，请先撤回或等待审核')
             from .points_service_payment import needs_integrated_processing
             from .points_transfer_capture import enabled as points_transfer_enabled
-            isolated_points_segment = segment_supported and points_transfer_enabled() and needs_integrated_processing(order)
+            isolated_points_segment = verified_report or (segment_supported and points_transfer_enabled()
+                                                           and needs_integrated_processing(order))
             error = '' if segment_report or isolated_points_segment or negotiated_current else (report_edit_error(report) if report else '请先创建本人订单报单')
             if error:
                 return error_from_status(400, error)

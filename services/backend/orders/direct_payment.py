@@ -194,6 +194,8 @@ def prepare_direct_order(request, *, appid, mchid):
             inviter=inviter, inviter_account=inviter_mapping.account if inviter_mapping else None,
             inviter_commission=split.inviter_commission, shop_income=split.shop_income,
         )
+        from .referral import freeze
+        freeze(order)
         intent = DirectPaymentIntent.objects.create(
             order=order, account=account, client_request_id=request_id,
             request_fingerprint=fingerprint, merchant_order_no='PILOT' + uuid.uuid4().hex[:27],

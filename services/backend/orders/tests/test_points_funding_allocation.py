@@ -1,11 +1,28 @@
 from django.test import SimpleTestCase
 
 from orders.points_funding_allocation import (PointsFundingAllocationError, plan_allocation,
-                                              plan_shared_receipt_allocation, order_funding_is_complete, plan_release,
-                                              plan_rebalance)
+                                              plan_shared_receipt_allocation, plan_release,
+                                              plan_rebalance, plan_round_change)
 
 
 class PointsFundingAllocationTests(SimpleTestCase):
+    def test_round_change_uses_net_allocations_and_only_the_changed_earnings(self):
+        before = dict(net_coin_units=1100, net_principal_units=1000, net_gift_units=80,
+            net_compensation_units=20, provider_income_units=1180, planned_provider_external_units=20,
+            inviter_income_units=30, rounding_reserved_units=1, allocated_units=191)
+        rows = [(1, 140, 40), (2, 100, 9)]
+        moved, parts = plan_round_change(before, rows, provider_delta=-120)
+        self.assertEqual([(p.allocation_id, p.amount) for p in parts], [(2, 91), (1, 29)])
+        self.assertEqual((moved['required_units'], moved['release_units'], moved['store_income_units']), (71, 120, 1))
+        refund, parts = plan_round_change(before, rows, provider_delta=-50, coin_delta=-100,
+            principal_delta=-80, gift_delta=-20, external_delta=10, rounding_delta=1)
+        self.assertEqual((refund['remaining_units'], refund['store_income_units'], parts), (21, 2, ()))
+        for invalid in (dict(coin_delta=1), dict(provider_delta=-1200), dict(coin_delta=-81, gift_delta=-81)):
+            with self.assertRaises(PointsFundingAllocationError):
+                plan_round_change(before, rows, **({'provider_delta': 0} | invalid))
+        with self.assertRaises(PointsFundingAllocationError):
+            plan_round_change(before, rows[:1], provider_delta=0)
+
     def test_rebalance_keeps_prior_releases_and_returns_only_actual_excess(self):
         result = plan_rebalance(allocations=[(1, 150, 0), (2, 350, 50)], required=200)
         self.assertEqual((result.allocated_before, result.allocated_after, result.remaining), (450, 200, 0))
@@ -27,14 +44,6 @@ class PointsFundingAllocationTests(SimpleTestCase):
                                 ([(1, 150, 0), (1, 100, 0)], 1), (rows, True)):
             with self.subTest(invalid=invalid, amount=amount), self.assertRaises(PointsFundingAllocationError):
                 plan_release(allocations=invalid, amount=amount)
-
-    def test_no_provider_is_funded_until_the_whole_order_shortfall_is_covered(self):
-        self.assertFalse(order_funding_is_complete(order_required=1000, order_allocated=500))
-        self.assertTrue(order_funding_is_complete(order_required=1000, order_allocated=1000))
-        self.assertTrue(order_funding_is_complete(order_required=0, order_allocated=0))
-        for allocated in (1001, -1, True):
-            with self.subTest(allocated=allocated), self.assertRaises(PointsFundingAllocationError):
-                order_funding_is_complete(order_required=1000, order_allocated=allocated)
 
     def test_both_purposes_consume_the_same_receipt_without_inventing_money(self):
         args = dict(receipt_amount=1000, pass_allocated=400, points_allocated=200,
@@ -60,7 +69,8 @@ class PointsFundingAllocationTests(SimpleTestCase):
     def test_allocation_cannot_exceed_receipt_or_order_and_rejects_bad_snapshots(self):
         base = dict(receipt_amount=100, receipt_allocated=50, order_required=40, order_allocated=10, amount=1)
         invalid = ({'amount': 51}, {'amount': 31}, {'amount': 0}, {'amount': True},
-                   {'receipt_allocated': 101}, {'order_allocated': 41}, {'receipt_amount': 0},
+                   {'receipt_allocated': 101}, {'order_allocated': 41}, {'order_allocated': -1},
+                   {'order_allocated': True}, {'receipt_amount': 0},
                    {'order_required': -1}, {'amount': 1.0}, {'receipt_amount': 2147483648})
         for change in invalid:
             with self.subTest(change=change), self.assertRaises(PointsFundingAllocationError):

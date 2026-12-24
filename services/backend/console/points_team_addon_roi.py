@@ -22,7 +22,7 @@ def costs(order_id, start, end):
     from orders.points_business_access import configured, service_order
     from orders.points_funding_evidence import verified_order_allocations_locked, verify_order_funding
     from orders.points_funding_plan import PointsFundingPlanError, plan_verified_order
-    from orders.points_settlement_test import _verify_person
+    from orders.points_settlement import _verify_person
     from orders.points_team_addon_handover_facts import verify_locked as verify_handover
     from orders.referral_evidence import ReferralEvidenceError, paid_referral_credits
     from orders.settlement import SettlementError

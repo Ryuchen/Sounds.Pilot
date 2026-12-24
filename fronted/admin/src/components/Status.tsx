@@ -54,7 +54,7 @@ export function Status({ value, label, tone, readState }: {
     kind = "disabled"
   }
   if (state) {
-    display = state === "loading" ? "读取中" : state === "error" ? "接口异常" : "未读取"
+    display = state === "loading" ? "读取中" : state === "error" ? "读取失败" : "未读取"
     resolvedTone = state === "error" ? "destructive" : "muted"
     Icon = state === "loading" ? LoaderCircle : state === "error" ? TriangleAlert : CircleHelp
     kind = state

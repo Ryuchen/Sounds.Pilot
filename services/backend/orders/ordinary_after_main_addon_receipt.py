@@ -463,12 +463,11 @@ def _verified_release(run, witness_receipt_id, *, order_locked=False):
         assignments = list(order.providers.order_by('pk'))
     pending = {x.account_id: x.pending_deduction for x in shares}
     retained = {x.provider_account_id: x.provider_income - pending.get(x.provider_account_id, 0) for x in assignments}
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     main = funding_after_refund(principal_units=paid['PREPAID'], gift_units=paid['GIFT'],
         compensation_units=paid['COMPENSATION'], returned_prepaid_units=returned['PREPAID'],
         returned_gift_units=returned['GIFT'], returned_compensation_units=returned['COMPENSATION'],
-        provider_income_units=order.provider_income, pending_deduction_units=sum(pending.values()),
-        provider_external_units=execution.refund.recovered_amount, inviter_rate=rate, allocated_units=before)
+        provider_income_units=sum(row.provider_income for row in assignments), pending_deduction_units=sum(pending.values()),
+        provider_external_units=execution.refund.recovered_amount, order=order, allocated_units=before)
     segment_shares = [(x.pk, x.provider_account_id, 0, 0, retained[x.provider_account_id]) for x in assignments]
     history = combined_at(order, main, run.created_at, segment_shares=segment_shares)
     combined = combine_refunded_history(main, history, main_retained_by_account=retained)

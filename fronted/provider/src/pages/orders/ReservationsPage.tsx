@@ -14,9 +14,9 @@ import {
 import { ArrowLeft, CalendarClock, ChevronRight } from "lucide-react"
 import { useMemo, useState } from "react"
 import { Link, useSearchParams } from "react-router"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Textarea } from "@pilot/shared/ui/textarea"
 import {
   Confirm,
   DetailGrid,

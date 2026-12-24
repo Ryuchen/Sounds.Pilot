@@ -5,7 +5,8 @@ from contextvars import ContextVar
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
-from .points_checkout_test import require_isolated_checkout
+from .financial_lock import lock_payroll_if_enabled
+from .points_checkout import require_isolated_checkout
 
 
 _order_id = ContextVar('points_transfer_revision_order', default=None)
@@ -18,11 +19,9 @@ def revision_scope(order_id, *, outgoing_accounts=(), native_command=False):
         from .points_service_payment import needs_integrated_processing
         order = Order.objects.filter(pk=order_id).first()
         if order and needs_integrated_processing(order):
-            if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                # The caller holds the lifecycle locks. Take the payroll
-                # barrier before the capability locks the order and funds.
-                from console.payroll_event_barrier import lock_payment_refund_events
-                lock_payment_refund_events()
+            # The caller holds the lifecycle locks. Take the payroll
+            # barrier before the capability locks the order and funds.
+            lock_payroll_if_enabled()
             from .points_transfer_refund_access import transfer_capture, post_refund_transfer, third_refund_transfer
             scope = (third_refund_transfer(order_id) if order.refund_records.count() >= 3 else
                      post_refund_transfer(order_id) if order.refund_records.exists() else

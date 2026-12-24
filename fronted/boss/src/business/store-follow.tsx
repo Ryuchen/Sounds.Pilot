@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import { ApiError, clearSession, getSession, getStoreSlug, requestId, storeStorageKey, useSession } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { api } from "./ui"
 
 const followPath = "/club/store-follow/"

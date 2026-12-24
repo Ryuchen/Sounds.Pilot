@@ -43,6 +43,16 @@ test("8 deduplicated UI primitives live only in shared/src/ui and never reappear
   }
 })
 
+test("boss and provider resolve their common controls from shared", async () => {
+  for (const name of ["badge", "button", "checkbox", "input", "popover", "select", "switch", "textarea", "tooltip"]) {
+    const controls = await import(`@pilot/shared/ui/${name}`)
+    assert.ok(Object.keys(controls).length, name)
+    for (const app of ["boss", "provider"]) {
+      assert.equal(existsSync(join(frontedDir, app, "src/components/ui", `${name}.tsx`)), false, `${app}/${name}`)
+    }
+  }
+})
+
 test("app sources import the 8 shared UI primitives from @pilot/shared/ui without local duplicates", () => {
   for (const app of apps) {
     const srcDir = resolve(frontedDir, app, "src")

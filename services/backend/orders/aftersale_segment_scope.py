@@ -109,12 +109,17 @@ def resolve_locked(order, accounts, requested):
                 raise ValidationError('当前售后暂不支持按履约段选择')
             return None
         closed = set()
-    query = OrderParticipationSegment.objects.select_for_update().filter(
-        attribution__order=order, started_at__isnull=False)
+    query = OrderParticipationSegment.objects.select_for_update().filter(attribution__order=order)
     if accounts:
         query = query.filter(provider_account_id__in=accounts)
     candidates = list(query.order_by('pk'))
-    eligible = {row.pk: row for row in candidates if row.pk not in closed}
+    # 首次按人申请时，转回的份额尚未开工，不能自动把责任缩到上一个履约段。
+    if not closed and requested is None and any(
+            not row.started_at and row.original_share for row in candidates):
+        from .points_service_payment import needs_integrated_processing
+        if needs_integrated_processing(order):
+            return None
+    eligible = {row.pk: row for row in candidates if row.started_at and row.pk not in closed}
     if not accounts:
         accounts = sorted({row.provider_account_id for row in eligible.values()})
         if not accounts:
@@ -136,9 +141,8 @@ def resolve_locked(order, accounts, requested):
 
 def _closed_points_segments_locked(order):
     """Read the segment IDs closed by confirmed points refunds."""
-    from .points_transfer_refund_access import permits
-    if not permits(order, phase='refund') or not transaction.get_connection().in_atomic_block:
-        raise ValidationError('积分转单售后范围须在已核验的订单资金事务中确定')
+    from .points_transfer_refund_preview import require_preview_scope_locked
+    require_preview_scope_locked(order)
     refund_count = order.refund_records.count()
     from .points_native_transfer_refund import applies, recorded, verify_closed
     if applies(order):

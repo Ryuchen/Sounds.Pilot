@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from django.conf import settings
-from django.db.models import F
+from django.db.models import Count, F
 
 from stores.context import current_store
 from stores.db import transaction
@@ -20,8 +20,7 @@ def formal_transfer_display_enabled():
 
 def prepare_team_progress(orders, *, for_display=False):
     """Batch screenshots and active seats for progress and fulfilment."""
-    candidates = [order for order in orders if order.escort_mode == 'DOUBLE'
-                  and order.requires_boss_selection and order.status in ('GRABBED', 'IN_SERVICE')]
+    candidates = [order for order in orders if order.requires_team_evidence and order.status in ('GRABBED', 'IN_SERVICE')]
     if not candidates:
         return
     formal_display = for_display and formal_transfer_display_enabled()
@@ -60,9 +59,17 @@ def prepare_team_progress(orders, *, for_display=False):
                                                     'started_at', 'completion_image'):
                 active_segments[(row['attribution__order_id'], row['provider_account_id'])].append(row)
         stopped = defaultdict(set)
-        scoped_orders = {order.pk for order in chunk if order.pk in segment_orders and order.pk in refunded_orders
-                         and order.refund_records.count() == 1}
-        formal_progress_orders = (paid_orders & segment_orders) | scoped_orders
+        from .points_transfer_refund_access import permits
+        from .models import OrderRefund, PointsRefundRoundEvidence
+        continuations = segment_orders & (refunded_orders | {order.pk for order in chunk
+            if permits(order, phase='report') and len(assignments[order.pk]) == 1
+            and order.payment_status == Order.PaymentStatus.PARTIALLY_REFUNDED})
+        counts = OrderRefund.objects.filter(order_id__in=continuations).values('order_id').annotate(total=Count('pk'))
+        rounds = dict(PointsRefundRoundEvidence.objects.filter(order_id__in=continuations)
+                      .values('order_id').annotate(total=Count('pk')).values_list('order_id', 'total'))
+        scoped_orders = {row['order_id'] for row in counts if row['total'] == 1
+                         or (row['total'] >= 3 and rounds.get(row['order_id']) == row['total'] - 2)}
+        formal_progress_orders = (paid_orders & segment_orders) | (scoped_orders & refunded_orders)
         if scoped_orders:
             from .models import PointsNegotiationPostingShare
             # Display durable assignments and the recorded termination. The
@@ -94,7 +101,7 @@ def prepare_team_progress(orders, *, for_display=False):
             # team member completing the order; ordinary team flows need two.
             continuation = False
             if len(people) == 1 and order.status == 'IN_SERVICE':
-                if use_formal_display:
+                if order.pk in scoped_orders:
                     continuation = len(stopped[order.pk]) == 1 and people[0]['provider_account_id'] not in stopped[order.pk]
                 else:
                     from .ordinary_transfer_continuation import applies

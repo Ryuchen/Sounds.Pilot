@@ -55,7 +55,7 @@ def allocation_started(order):
 
 
 def supported_at_checkout(amount):
-    from .points_checkout_test import ordinary_production_enabled
+    from .points_checkout import ordinary_production_enabled
 
     return (amount > 0 and settings.PRECISE_DISCOUNT_STORE_FUNDING_ENABLED is True
             and settings.RECEIPT_USAGE_LEDGER_ENABLED is True and ordinary_production_enabled())
@@ -82,7 +82,7 @@ def prelock_receipts(order, *, extra_receipt_id=None):
 
 def _funded_partial_execution(order):
     from .models import NegotiationExecution
-    from .points_checkout_test import matches_simple_ordinary_funding_order
+    from .points_checkout import matches_simple_ordinary_funding_order
     from .staff_grab_funding import needs_shortfall_evidence
 
     if (not (recorded(order) or needs_shortfall_evidence(order)) or order.status != order.Status.COMPLETED
@@ -136,7 +136,7 @@ def _funded_team_execution(order):
 
 
 def permits_order_funding(order):
-    from .points_checkout_test import matches_simple_ordinary_funding_order
+    from .points_checkout import matches_simple_ordinary_funding_order
     from .staff_grab_funding import needs_shortfall_evidence
 
     # Existing receipt recovery is valid during an open case. Readiness for

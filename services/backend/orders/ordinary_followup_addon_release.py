@@ -37,7 +37,7 @@ def record_locked(order, refund):
     from .models import (OrderAddonFundingReleaseRun, OrderPointsFundingRelease,
                          OrderPointsTransferFundingRelease, PointsPostRefundTransferRelease,
                          OrdinaryTransferFollowupRound)
-    from .addon_funding_release import addon_release_totals, verify_run
+    from .addon_funding_release import release_inputs, verify_run, record_release_usage
     from .ordinary_transfer_followup_funding import plan_locked
     from .points_funding_evidence import _verified_allocations_for_locked_order
     from django.conf import settings
@@ -55,49 +55,24 @@ def record_locked(order, refund):
     if allocations and (getattr(settings, 'RECEIPT_USAGE_LEDGER_ENABLED', False) is not True
                         or any(item.receipt.usage_version is None for item in allocations)):
         raise ValidationError('追加协商后加购退款须核验真实到账用途账本')
-    previous = addon_release_totals(allocations)
-    snapshot = []
-    for allocation in allocations:
-        transfer = list(OrderPointsTransferFundingRelease.objects.filter(allocation=allocation)
-                        .order_by('pk').values_list('pk', 'amount'))
-        main = list(OrderPointsFundingRelease.objects.filter(allocation=allocation)
-                    .order_by('pk').values_list('pk', 'amount'))
-        post = list(PointsPostRefundTransferRelease.objects.filter(allocation=allocation)
-                    .order_by('pk').values_list('pk', 'amount'))
-        snapshot.append([allocation.pk, allocation.amount, previous[allocation.pk],
-                         [list(item) for item in transfer], [list(item) for item in main],
-                         [list(item) for item in post]])
-    before = sum(item[1] - item[2] - sum(entry[1] for group in item[3:] for entry in group)
-                 for item in snapshot)
+    snapshot, normalized, before = release_inputs(allocations,
+        OrderPointsTransferFundingRelease.objects.filter(allocation__in=allocations).order_by('pk'),
+        OrderPointsFundingRelease.objects.filter(allocation__in=allocations).order_by('pk'),
+        PointsPostRefundTransferRelease.objects.filter(allocation__in=allocations).order_by('pk'))
     plan, _ = plan_locked(row.pk, allocated=before)
     if not allocations and plan.release_units:
         raise ValidationError('无到账分配不能释放资金')
     from .points_funding_allocation import plan_release
-    normalized = [[item[0], item[1], item[2] + sum(entry[1] for group in item[3:] for entry in group)]
-                  for item in snapshot]
     parts = plan_release(allocations=normalized, amount=plan.release_units)
     run = OrderAddonFundingReleaseRun.objects.create(refund=refund, required_amount=plan.required_units,
         allocated_before=before, released_amount=plan.release_units, allocation_snapshot=snapshot,
         ordinary_refund_snapshot={'round_id': row.pk})
-    facts = facts_locked(run)
-    from .ordinary_refunded_addon_release import _digest
-    run.ordinary_refund_snapshot, run.ordinary_refund_hash = facts, _digest(run, facts)
-    run.save(update_fields=['ordinary_refund_snapshot', 'ordinary_refund_hash'])
-    from .models import OrderAddonFundingRelease
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
+    run.record_ordinary_parts(run.negotiation_id, facts_locked(run), parts)
     verified = verify_run(run)
     from .ordinary_followup_addon_receipt import verify as verify_receipt
     if not allocations:
         verify_receipt(run, None)
     for receipt_id in sorted({item.receipt_id for item in allocations}):
         verify_receipt(run, receipt_id)
-    from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
-    touched = set()
-    for release in run.releases.select_related('allocation__receipt', 'run__refund').order_by('allocation__receipt_id', 'pk'):
-        if release.allocation.receipt.usage_version is not None:
-            record_first_addon_release_locked(release)
-            touched.add(release.allocation.receipt_id)
-    for receipt_id in sorted(touched):
-        verify_allocations_locked(receipt_id)
+    record_release_usage(run, 'run__refund')
     return verified

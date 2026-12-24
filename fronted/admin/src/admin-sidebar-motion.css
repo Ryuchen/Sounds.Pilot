@@ -5,7 +5,7 @@
   }
 }
 .admin-application {
-  transition: grid-template-columns 180ms ease-out;
+  transition: grid-template-columns 160ms ease-out;
 }
 .admin-sidebar {
   --admin-nav-active: var(--primary);
@@ -53,12 +53,13 @@
   justify-content: center;
   gap: 4px;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: 6px;
   color: var(--muted-foreground);
   font-size: 12px;
   line-height: 16px;
   font-weight: 400;
   transform: none;
+  transition: background-color 160ms ease-out, color 160ms ease-out;
 }
 .admin-sidebar .admin-rail-item svg {
   width: 16px;
@@ -66,8 +67,8 @@
 }
 .admin-sidebar .admin-rail-item[aria-current="true"] {
   color: var(--admin-nav-active);
-  background: color-mix(in oklab, var(--admin-nav-active) 10%, var(--sidebar));
-  font-weight: 600;
+  background: color-mix(in oklab, var(--admin-nav-active) 12%, var(--sidebar));
+  font-weight: 500;
 }
 .admin-sidebar
   .admin-rail-item[aria-expanded="true"]:not([aria-current="true"]) {
@@ -159,7 +160,7 @@
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
-  height: 56px;
+  height: 48px;
   padding: 8px 12px 8px 20px;
 }
 .admin-panel-heading h2 {
@@ -175,7 +176,7 @@
 .admin-domain-menu {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 16px;
 }
 .admin-group-toggle {
   display: flex;
@@ -192,6 +193,7 @@
   color: var(--muted-foreground);
   text-align: left;
   cursor: pointer;
+  transition: background-color 160ms ease-out, color 160ms ease-out;
 }
 .admin-group-toggle:hover {
   background: var(--accent);
@@ -221,21 +223,22 @@
   overflow-wrap: anywhere;
   color: var(--sidebar-foreground);
   text-decoration: none;
+  transition: background-color 160ms ease-out, color 160ms ease-out;
 }
 .admin-page-link:hover {
   background: var(--accent);
 }
 .admin-page-link[aria-current="page"] {
-  background: color-mix(in oklab, var(--admin-nav-active) 10%, var(--sidebar));
+  background: color-mix(in oklab, var(--admin-nav-active) 12%, var(--sidebar));
   color: var(--admin-nav-active);
-  font-weight: 600;
+  font-weight: 500;
 }
 .admin-nav-search[data-slot="popover-content"] {
   width: 384px;
   max-width: calc(100vw - 112px);
   padding: 12px;
   gap: 12px;
-  border-radius: 12px;
+  border-radius: 8px;
 }
 .admin-search-heading {
   display: flex;
@@ -290,8 +293,8 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 12px;
-  min-height: 56px;
+  padding: 8px 10px;
+  min-height: 48px;
   border-radius: 6px;
   color: var(--foreground);
   text-decoration: none;

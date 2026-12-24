@@ -331,7 +331,7 @@ class AddonRefundRetirementLiveTests(TransactionTestCase):
               f'list_inflight={[late[path].status_code for path in list_paths]} list_new=200_empty '
               f'list_xinan_cycle={other_account.business_cycle} wallet_rows_unchanged={True}', flush=True)
         self.assertEqual(fresh.status_code, 404, fresh.data)
-        self.assertEqual(fresh.json(), {'code': 404, 'msg': '方案不存在'})
+        self.assertEqual(fresh.json(), {'code': 404, 'errorCode': 'NOT_FOUND', 'msg': '方案不存在'})
 
     def test_boss_original_decision_during_real_retirement_and_rejoin(self):
         self.exercise('boss')

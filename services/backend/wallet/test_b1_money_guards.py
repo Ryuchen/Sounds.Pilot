@@ -17,16 +17,13 @@ from wallet.models import (
     WithdrawRequest,
     compute_withdraw_tax,
     get_pass_daily_price,
-    get_pass_daily_prices,
     get_pass_delay_seconds,
 )
 from wallet.services import (
-    DuplicateRequestError,
     WalletAddressingError,
     claim_fund_write,
     claim_idempotency_key,
     normalize_request_id,
-    require_idempotency_key,
 )
 
 User = get_user_model()
@@ -43,37 +40,22 @@ def _make_provider_account(suffix='1'):
 class ComputeWithdrawTaxTest(SimpleTestCase):
     """税额必须是 ROUND_HALF_UP，且可被人工用计算器复算。"""
 
-    def test_half_rounds_up_not_to_even(self):
-        # 银行家舍入下 round(2.5) == 2；税额必须进位成 3。
-        self.assertEqual(compute_withdraw_tax(50, 5), 3)   # 2.5 -> 3
-        self.assertEqual(compute_withdraw_tax(150, 5), 8)  # 7.5 -> 8
-
-    def test_exact_values(self):
-        self.assertEqual(compute_withdraw_tax(10000, 2), 200)
-        self.assertEqual(compute_withdraw_tax(9999, 2), 200)  # 199.98 -> 200
-
-    def test_zero_and_negative_inputs(self):
-        self.assertEqual(compute_withdraw_tax(0, 10), 0)
-        self.assertEqual(compute_withdraw_tax(1000, 0), 0)
-        self.assertEqual(compute_withdraw_tax(-100, 10), 0)
-
-    def test_tax_never_exceeds_principal(self):
-        """异常税率不得击穿 actual_amount = amount - tax 的非负约束。"""
-        self.assertEqual(compute_withdraw_tax(1000, 100), 1000)
-
-    def test_result_is_int(self):
-        self.assertIsInstance(compute_withdraw_tax(333, 7), int)
+    def test_tax_rounding_and_limits(self):
+        for amount, rate, expected in (
+            (50, 5, 3), (150, 5, 8), (10000, 2, 200), (9999, 2, 200), (333, 7, 23),
+            (0, 10, 0), (1000, 0, 0), (-100, 10, 0), (1000, 100, 1000),
+        ):
+            with self.subTest(amount=amount, rate=rate):
+                tax = compute_withdraw_tax(amount, rate)
+                self.assertIs(type(tax), int)
+                self.assertEqual(tax, expected)
 
 
 class NormalizeRequestIdTest(SimpleTestCase):
-    def test_none_becomes_empty(self):
+    def test_normalized_key_fits_field(self):
         self.assertEqual(normalize_request_id(None), '')
-
-    def test_strips_whitespace(self):
         self.assertEqual(normalize_request_id('  abc  '), 'abc')
-
-    def test_truncated_to_field_length(self):
-        self.assertEqual(len(normalize_request_id('x' * 200)), 64)
+        self.assertEqual(normalize_request_id('x' * 200), 'x' * 64)
 
 
 class IdempotencyKeyTest(TestCase):
@@ -111,11 +93,6 @@ class IdempotencyKeyTest(TestCase):
             claim_idempotency_key(account=None, request_id='x')
         with self.assertRaises(WalletAddressingError):
             claim_idempotency_key(account=self.account, request_id='  ')
-
-    def test_require_variant_raises_on_duplicate(self):
-        require_idempotency_key(account=self.account, request_id='req-3')
-        with self.assertRaises(DuplicateRequestError):
-            require_idempotency_key(account=self.account, request_id='req-3')
 
     def test_rollback_releases_the_key(self):
         """业务失败回滚后，用户必须能用同一个键重试。"""
@@ -319,9 +296,4 @@ class PassConfigTest(TestCase):
         self.assertEqual(
             get_pass_delay_seconds('BRONZE'),
             DEFAULT_PASS_DELAY_SECONDS['BRONZE'],
-        )
-
-    def test_price_map_covers_all_sellable_tiers(self):
-        self.assertEqual(
-            set(get_pass_daily_prices()), set(DEFAULT_PASS_DAILY_PRICES),
         )

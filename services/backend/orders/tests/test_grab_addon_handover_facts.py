@@ -1,10 +1,9 @@
-import os
-from unittest import skipUnless
 from datetime import timedelta
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from common import integration_gates
 from orders.grab_original_facts import original_amount_facts
 from orders.grab_ranking import SubmittedCandidate, SubmittedMember, build_rankable_candidates, decide
 from orders.tests import test_addon_handover
@@ -18,8 +17,7 @@ class GrabAddonHandoverFactsTest(TestCase):
     create = test_addon_handover.AddonHandoverTests.create
     agree = test_addon_handover.AddonHandoverTests.agree
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/团队草稿/积分抢单/退款事实/分组恢复属正式契约深水区（18-盘点 抢单池/积分/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_actual_refunds_before_and_after_handover_count_once_per_person(self):
         from orders.models import AfterSale, OrderAddonRefund
         from orders.tests.test_addon_configuration import staff_client
@@ -90,7 +88,8 @@ class GrabAddonHandoverFactsTest(TestCase):
         old.released_at = timezone.now() - timedelta(seconds=1)
         old.save(update_fields=['accepted_at', 'started_at', 'released_at'])
         newer = OrderParticipationSegment.objects.create(attribution=old.attribution, provider_account_id=first,
-            slot=old.slot, original_share=0, accepted_at=old.released_at, started_at=old.released_at)
+            slot=old.slot, provider_business_cycle=self.fixture.provider.business_cycle, original_share=0,
+            accepted_at=old.released_at, started_at=old.released_at)
         OrderOriginalShareTransfer.objects.create(previous_segment=old, next_segment=newer,
             original_share_before=5000, retained_share=5000, transferred_share=0,
             operator=self.fixture.boss, agreement='履约记录测试', created_at=old.released_at)

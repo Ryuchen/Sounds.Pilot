@@ -15,6 +15,7 @@ from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from engagement.models import ConsumptionConfirmation, PointLedger
@@ -103,7 +104,11 @@ class ClearingFixture:
         last_submitted = completed + timedelta(hours=1)
         Order.objects.filter(pk=order.pk).update(report_ready_at=last_submitted,
                                                   consumption_ready_at=last_submitted + timedelta(hours=72))
-        return Order.objects.get(pk=order.pk), intent, participants
+        order.refresh_from_db()
+        if inviter:
+            from orders.referral import freeze
+            freeze(order)
+        return order, intent, participants
 
 
 @override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
@@ -343,8 +348,7 @@ class DirectClearingApiFlowTest(TestCase):
         Image.new('RGB', (4, 4), 'white').save(output, format='PNG')
         return SimpleUploadedFile('test.png', output.getvalue(), content_type='image/png')
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；断言保留待最终联调')
+    @integration_gates.staff_team_assign
     def test_staff_assign_provider_service_report_and_simulated_clearing(self):
         media = TemporaryDirectory()
         self.addCleanup(media.cleanup)

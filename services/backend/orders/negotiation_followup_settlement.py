@@ -5,7 +5,7 @@ order and perform all writes in one tenant transaction. Creating links remains
 behind the follow-up execution gate.
 """
 from datetime import timedelta
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
@@ -14,6 +14,7 @@ from club_accounts.models import LegacyAccountMap
 from users.models import EscortProfile
 from wallet.models import ProviderReport
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
+from .report_eligibility import assignment_report_error, settlement_wait_reason
 from .financial_lock import lock_existing_order_money
 from .models import NegotiationFollowupLink
 from .negotiation_followup_accounting import verify_followup_accounting, verify_followup_termination
@@ -24,7 +25,11 @@ def settle_followup_internal(order, link, *, now=None, trace_id=None):
     """Pay each person's verified net share after their own overlapping clocks."""
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError('追加协商结算必须在门店事务内执行')
+    if order.status != order.Status.COMPLETED or not order.completed_at:
+        return []
     lock_existing_order_money()
+    from .negotiation_settlement import (_check_credit, _verify_settled_assignment, post_negotiated_income,
+                                         negotiated_aftersale_start, require_principal_funding_locked)
     from .precise_discount_funding import prelock_receipts, verified_capacity_locked
     from .precise_team_negotiation import required_team_funding, team_rebalances_funding
 
@@ -56,20 +61,19 @@ def settle_followup_internal(order, link, *, now=None, trace_id=None):
             if not funding.fully_funded:
                 return []
     else:
-        funding = list(order.funding_allocations.select_for_update().order_by('pk'))
-        if (not funding or sum(row.amount for row in funding) != order.amount
-                or any(row.kind in ('GIFT', 'COMPENSATION') and row.amount > row.refunded_amount for row in funding)):
-            raise SettlementError('追加协商的赠送或赔付来源须先通过门店补资结算')
+        from .models import OrderOriginalShareTransfer
+        from .points_service_payment import needs_integrated_processing
+        if (needs_integrated_processing(order) or order.addon_intents.filter(payment__isnull=False).exists()
+                or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
+            raise SettlementError('追加协商的积分、加购或转单须按原付款分别核对')
+        require_principal_funding_locked(order)
     if (previous.finalized_at or previous.shop_transaction_id or previous.inviter_transaction_id
             or previous.unaffected_report_evidence or current.unaffected_report_evidence
             or order.service_clock_version is None or order.service_aftersale_hours is None
             or order.service_freeze_hours is None or order.service_deposit_percent is None
             or not 0 <= order.service_deposit_percent <= 100):
         raise SettlementError('追加协商结算快照待核对')
-    from .negotiation_settlement import _check_credit, _credit, _verify_settled_assignment, negotiated_aftersale_start
-    from .aftersale_scope import applies_to
-    from .services import missing_report_evidence, refresh_escort_status
-    from wallet.income import hold_provider_income
+    from .services import _credit_wallet, finish_provider_settlement
     from wallet.refund_recovery_order import close_for_zero_negotiated
     pairs = [(previous, previous_share), (current, current_share)]
     rows = list(order.providers.select_for_update().order_by('pk'))
@@ -99,16 +103,10 @@ def settle_followup_internal(order, link, *, now=None, trace_id=None):
         else:
             aftersale_start = (order.completed_at if receipt.pk == current.pk
                                and link.projected_ledger.get('completion_evidence') is not None else receipt.accepted_at)
-        if aftersale_start + timedelta(hours=order.service_aftersale_hours) > now:
+        if settlement_wait_reason(order, report, account_id=account_id, open_cases=open_cases, now=now,
+                deadline=aftersale_start + timedelta(hours=order.service_aftersale_hours)):
             continue
-        if any(applies_to(case, account_id) for case in open_cases):
-            continue
-        if not report or report.status != ProviderReport.Status.APPROVED or not report.submitted_at:
-            continue
-        if report.submitted_at + timedelta(hours=order.service_freeze_hours) > now:
-            continue
-        if (report.provider_id != user_id or report.payout_amount != assignment.provider_income
-                or missing_report_evidence(report)):
+        if assignment_report_error(order, report, assignment, now):
             raise SettlementError('陪玩报单或原收益凭证待核对')
         if order.transactions.filter(tx_type='INCOME', status='SUCCESS', wallet__account_id=account_id,
                                      remark=f'订单收入：{order.order_no}').exists():
@@ -127,19 +125,10 @@ def settle_followup_internal(order, link, *, now=None, trace_id=None):
                     or (wallet.account_id, wallet.user_id, wallet.coin_units_per_coin) != (account_id, user_id, units)
                     or assignment.provider_business_cycle != assignment.provider_account.business_cycle):
                 raise SettlementError('追加协商的百分位钱包、押金或账号周期待核对')
-        income = _credit(order, amount=share.retained_income, kind='INCOME', remark=f'订单收入：{order.order_no}',
-                         event='order.settle.negotiated', trace_id=trace_id, account_id=account_id, user_id=user_id,
-                         units=units, posting_clock=clock)
+        income = post_negotiated_income(order, assignment, profile, share.retained_income, units, now, clock, trace_id)
         if precise:
             from wallet.settlement_clocks import record
-            from wallet.notifier import notify_wallet_update
             record(order, 'PRECISE_SHARE', receipt.proposal.precise_basis['share_id'], 'PERSON', clock)
-            if income:
-                transaction.on_commit(lambda wallet=income.wallet: notify_wallet_update(wallet))
-        else:
-            hold_provider_income(income, profile=profile, hold_hours=0,
-                                 deposit_percent=order.service_deposit_percent, apply_without_hold=True)
-        assignment.settled_at = now; assignment.save(update_fields=['settled_at'])
         share.settled_at = now; share.income_transaction = income
         share.settled_report = report; share.report_submitted_at = report.submitted_at
         share.save(update_fields=['settled_at', 'income_transaction', 'settled_report', 'report_submitted_at'])
@@ -159,8 +148,7 @@ def settle_followup_internal(order, link, *, now=None, trace_id=None):
             close_for_zero_negotiated(profile, share)
         settled_users.append(user_id); settled_accounts.append(account_id)
     if settled_users:
-        EscortProfile.objects.filter(user_id__in=settled_users).update(completed_order_count=F('completed_order_count') + 1)
-        refresh_escort_status(provider_ids=settled_users, account_ids=settled_accounts, exclude_order_ids=[order.pk])
+        finish_provider_settlement(order, settled_users, settled_accounts)
     if not open_cases and all(row.settled_at for row in rows):
         inviter_income = link.projected_ledger['inviter_income_units']
         store_income = link.projected_ledger['store_income_units']
@@ -181,7 +169,7 @@ def settle_followup_internal(order, link, *, now=None, trace_id=None):
                 raise SettlementError('门店或推荐收益已有未关联流水')
             if inviter_income and not (order.inviter_id or order.inviter_account_id):
                 raise SettlementError('推荐收益身份待核对')
-            current.inviter_transaction = _credit(order, amount=inviter_income, kind='INCOME',
+            current.inviter_transaction = _credit_wallet(order=order, amount=inviter_income, tx_type='INCOME',
                 remark=f'推荐分佣：{order.order_no}', event='order.settle.inviter', trace_id=trace_id,
                 account_id=order.inviter_account_id, user_id=order.inviter_id)
             if current.inviter_transaction and current.inviter_transaction.wallet.account_id:
@@ -192,12 +180,12 @@ def settle_followup_internal(order, link, *, now=None, trace_id=None):
                     PointFundingLot.objects.create(account_id=current.inviter_transaction.wallet.account_id,
                         source_key=f'negotiation-referral:{current.pk}', kind=PointFundingLot.Kind.PREPAID,
                         remaining=inviter_income)
-            current.shop_transaction = _credit(order, amount=store_income, kind='SHOP_INCOME',
+            current.shop_transaction = _credit_wallet(order=order, amount=store_income, tx_type='SHOP_INCOME',
                 remark=f'平台收入：{order.order_no}', event='order.settle.platform', trace_id=trace_id, platform=True,
-                units=units, posting_clock=clock)
+                coin_units_per_coin=units, posting_clock=clock)
             for receipt in (previous, current):
-                receipt.rounding_transaction = _credit(order, amount=receipt.rounding_to_store_units,
-                    kind='SHOP_INCOME', remark=f'退款取整差额：{order.order_no}（协商 {receipt.pk}）',
+                receipt.rounding_transaction = _credit_wallet(order=order, amount=receipt.rounding_to_store_units,
+                    tx_type='SHOP_INCOME', remark=f'退款取整差额：{order.order_no}（协商 {receipt.pk}）',
                     event='order.settle.rounding', trace_id=trace_id, platform=True)
                 receipt.save(update_fields=['rounding_transaction'])
             current.finalized_at = now

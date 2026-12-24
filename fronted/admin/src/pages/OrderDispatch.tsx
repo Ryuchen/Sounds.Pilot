@@ -18,6 +18,57 @@ function pendingDispatch() {
   return pendingReviews().find(review => review.key === storeReviewKey(dispatchPath) || review.key === dispatchPath)
 }
 
+function summaryValue(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  if (typeof value === "string" && value.trim()) return value.trim()
+  return "—"
+}
+
+function summaryAmount(payload: Row) {
+  let units: CoinUnitsPerCoin
+  try {
+    units = serviceQuoteUnits(payload.coin_units_per_coin ?? COIN_UNIT)
+  } catch {
+    return "—"
+  }
+  const amount = payload.expected_amount
+  if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount < 0) return "—"
+  return `${amountToPilotCoin(amount, units)} ${coinUnit()}`
+}
+
+function PendingDispatchSummary({ payload }: { payload: Row }) {
+  return (
+    <FormSection title="原请求摘要">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+        <div>
+          <dt className="text-xs text-muted-foreground">老板账号编号</dt>
+          <dd className="mt-1 font-medium tabular-nums">{summaryValue(payload.customer_id)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">服务编号</dt>
+          <dd className="mt-1 font-medium tabular-nums">{summaryValue(payload.service_id)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">购买数量</dt>
+          <dd className="mt-1 font-medium tabular-nums">{summaryValue(payload.game_rounds)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">预计扣款</dt>
+          <dd className="mt-1 font-medium tabular-nums">{summaryAmount(payload)}</dd>
+        </div>
+        <div className="col-span-2">
+          <dt className="text-xs text-muted-foreground">请求编号</dt>
+          <dd className="mt-1">
+            <code className="block select-all break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">
+              {summaryValue(payload.client_request_id)}
+            </code>
+          </dd>
+        </div>
+      </dl>
+    </FormSection>
+  )
+}
+
 export default function DispatchDialog({
   onClose,
   onSaved,
@@ -149,6 +200,7 @@ export default function DispatchDialog({
         quote.balance_sufficient === false || missingPaymentConfirmation
       )}
       onSubmit={async () => {
+        let payload: Row | null = pending
         if (!unknown) {
           if (!quote || !reviewed || invalidAccountFields || quote.balance_sufficient === false || missingPaymentConfirmation)
             return
@@ -158,7 +210,7 @@ export default function DispatchDialog({
             setUnknown(true)
             throw new Error("有一笔代下单结果待核对，请先查看原请求。")
           }
-          setPending({
+          payload = {
             client_request_id: requestId("dispatch"),
             customer_id: form.customer_id,
             service_id: form.service_id,
@@ -175,11 +227,12 @@ export default function DispatchDialog({
             ...(quote.funding_selection_enabled ? quote.selected : {}),
             ...((fundingEnabled || quote.discount_selection_enabled)
               ? {boss_confirmation: String(form.bossConfirmation).trim()} : {}),
-          })
+          }
+          setPending(payload)
         }
-        if (!pending) return
+        if (!payload) return
         try {
-          await reviewedFundRequest(dispatchPath, pending, unknown ? "resume" : "capture")
+          await reviewedFundRequest(dispatchPath, payload, unknown ? "resume" : "capture")
           setPending(null)
           toast.success("已扣款，订单等待系统分配")
           onSaved()
@@ -199,6 +252,7 @@ export default function DispatchDialog({
         }
       }}
     >
+      {!unknown && (
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(300px,1fr)]">
         <FormSection title="老板、服务与接单安排">
           <fieldset
@@ -345,6 +399,8 @@ export default function DispatchDialog({
           )}
         </FormSection>
       </div>
+      )}
+      {unknown && pending && <PendingDispatchSummary payload={pending} />}
       {unknown && (
         <Feedback message={pending
           ? "提交结果未确认。可核对原扣款请求，系统会用同一编号恢复已提交的结果。"

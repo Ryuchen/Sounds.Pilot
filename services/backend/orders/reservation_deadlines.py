@@ -54,12 +54,16 @@ def required_rules(*, lock=False):
     return rules
 
 
+def payment_cutoff(reservation):
+    return reservation.payment_deadline or reservation.end_time
+
+
 def saved_deadline(reservation):
     """Return the cutoff snapshot; legacy rows retain their end-time fallback."""
     if reservation.status == reservation.Status.PENDING:
         return reservation.confirmation_deadline or reservation.end_time
     if reservation.status == reservation.Status.CONFIRMED:
-        return reservation.payment_deadline or reservation.end_time
+        return payment_cutoff(reservation)
     return None
 
 

@@ -67,7 +67,7 @@ class ProviderVueFulfillmentRetryHTTPTest(LiveServerTestCase):
     def test_team_last_completion_response_reset(self):
         self.invite()
         self.login(self.partner)
-        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         self.login(self.boss)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/applications/{self.application.pk}/select/', {}, format='json'))
         for provider in (self.provider, self.partner):

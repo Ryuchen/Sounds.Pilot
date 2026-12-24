@@ -3,8 +3,8 @@ import { getStoreSlug } from "@pilot/shared"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router"
 import { toast } from "sonner"
-import { getSession } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
+import { getSession, useSession } from "@pilot/shared"
+import { Button } from "@pilot/shared/ui/button"
 import { Ticket, Gamepad2 } from "lucide-react"
 import {
   api,
@@ -35,6 +35,17 @@ import { providerIds, providerLimit } from "./commerce"
 import { formatProviderName, ProviderName } from "./provider-name"
 import { requiredAccountFields, validateAccountFields } from "./account-fields"
 import { checkoutReceiptMatches, createOrderPath, readSubmittedCheckoutIntent, resolveCheckoutRequest, type Intent } from "./trial-flow"
+import {
+  buildStoreCardOrderPayload,
+  checkoutIntentMatchesPath,
+  evaluateStoreCardOrder,
+  evaluateStoreCards,
+  parseStoreCardList,
+  STORE_CARD_CREATE_PATH,
+  STORE_CARD_LIST_PATH,
+  type StoreCardOption,
+} from "./store-card-checkout"
+import { StoreCardPicker } from "./store-card-picker"
 
 const serviceTerms = [
   "name",
@@ -60,6 +71,10 @@ const fixedRounds = (service: Row) =>
     ["小时", "时", "hour"].includes(service.price_unit))
 const validTimeout = (value: unknown) =>
   Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 1440
+function checkoutScopeKey() {
+  const session = getSession("boss")
+  return `${getStoreSlug()}:${String(session.user?.id ?? "")}:${session.revision}`
+}
 function storedDraft(key: string) {
   try {
     return JSON.parse(sessionStorage.getItem(key) || "{}")
@@ -90,16 +105,19 @@ export function CheckoutReceiptRecovery() {
   if (!intent) return sealed ? (
     <p className="boss-feedback" role="status">已核实原请求未扣款，系统已停止该请求。</p>
   ) : null
+  const storeCard = intent.path === STORE_CARD_CREATE_PATH
 
   return (
     <>
       <section className="boss-feedback boss-pending-operation" role="alert">
-        <strong>上次下单结果待核对</strong>
+        <strong>{storeCard ? "上次店存卡下单结果待核对" : "上次下单结果待核对"}</strong>
         <p className="break-all">原请求编号 {intent.id}</p>
         <div className="boss-actions">
           <Button type="button" onClick={() => confirm({
-            title: "核对上次下单",
-            description: "若已生成订单，将打开原订单。若原请求尚未提交成功，系统会停止该请求。",
+            title: storeCard ? "核对上次店存卡下单" : "核对上次下单",
+            description: storeCard
+              ? "将按原店存卡请求和请求编号核对结果，不会改用钱包余额重复付款。若已生成订单，将打开原订单。"
+              : "若已生成订单，将打开原订单。若原请求尚未提交成功，系统会停止该请求。",
             confirm: "确认核对",
             action: () => resolve(intent.id),
           })}>
@@ -113,11 +131,13 @@ export function CheckoutReceiptRecovery() {
 }
 
 export function CheckoutPage() {
-  const store = useCurrentStore()
-  const query = useQuery(),
+  const store = useCurrentStore(),
+    session = useSession("boss"),
+    query = useQuery(),
     navigate = useNavigate(),
     serviceId = query.get("service_id") || query.get("serviceId"),
-    accountId = getSession("boss").user?.id,
+    accountId = session.user?.id,
+    checkoutScope = checkoutScopeKey(),
     draftKey = `pilot:store:${getStoreSlug()}:pilot:boss:web:checkout:${accountId}:${serviceId}`,
     draft = useMemo(() => storedDraft(draftKey), [draftKey])
   const [form, setForm] = useState<Row>(() => ({
@@ -150,6 +170,7 @@ export function CheckoutPage() {
     [quoting, setQuoting] = useState(false),
     [intent, setIntent] = useState<Intent | null>(() => readIntent("order")),
     [storageError, setStorageError] = useState(""),
+    [cardPick, setCardPick] = useState<{ scope: string; cardId: number | null }>(() => ({ scope: checkoutScope, cardId: null })),
     quoteSeq = useRef(0),
     discountSeq = useRef(0),
     { busy, run } = useAction(),
@@ -184,6 +205,11 @@ export function CheckoutPage() {
       providers,
     }
   }, [serviceId, ids.join(","), form.gender])
+  const cardLoad = useLoad(async () => {
+    const cards = parseStoreCardList(await api.get<unknown>(STORE_CARD_LIST_PATH))
+    if (!cards) throw new Error("暂时无法核对店存卡列表，请重试。")
+    return cards
+  })
   // 优惠组合按"套餐 + 局数"这条读取 key 落位：key 一变，上一轮的组合状态在渲染期自动回落为读取中。
   const discountReadKey = `${serviceId ?? ""}:${String(form.rounds)}`
   // 报价读取只用派生值：form 整体进依赖会让每次输入重放读取。
@@ -252,6 +278,56 @@ export function CheckoutPage() {
   // 报价与报价错误都按读取 key 落位：不同 key 的结果互不覆盖，key 没变就替换。
   const setQuote = useCallback((key: string, value: Row | null) => setQuoteDraft({ key, value }), [])
   const setQuoteError = useCallback((key: string, value: string | ((old: string) => string)) => setQuoteErrorDraft((current: { key: string; value: string } | null) => ({ key, value: typeof value === "function" ? value(current?.key === key ? current.value : "") : value })), [])
+  const selectedCardId = cardPick.scope === checkoutScope ? cardPick.cardId : null
+  const storeCards = cardLoad.error ? null : cardLoad.data
+  const selectedDiscountOption = discountOptions.find((option) => option.key === discountKey)
+  const cardCouponSelected = discountState === "ready"
+    ? selectedDiscountOption?.coupon_id != null
+    : Number(form.coupon) > 0
+  const cardFundingSelected = fundingEnabled && [form.giftBalance, form.compensationBalance].some((value) => {
+    const text = String(value ?? "").trim()
+    if (!text) return false
+    return !/^\d+$/.test(text) || Number(text) !== 0
+  })
+  const cardPointsSelected = ("preview_points_hundredths" in payload) ||
+    ("points_checkout_test_token" in payload) ||
+    (quote != null && (quote.points_preview != null || quote.points_checkout_test_token != null))
+  const cardOrder = evaluateStoreCardOrder({
+    service: service ?? null,
+    serviceId: Number(serviceId),
+    providerCount: ids.length,
+    quote: quote ?? null,
+    quoteUnits,
+    discountOptions: discountState === "ready" ? discountOptions : undefined,
+    couponSelected: cardCouponSelected,
+    fundingSelected: cardFundingSelected,
+    pointsSelected: cardPointsSelected,
+  })
+  const cardOptions = storeCards ? evaluateStoreCards(storeCards, cardOrder, Number(serviceId)) : []
+  const selectedCardOption = selectedCardId == null
+    ? null
+    : cardOptions.find((option) => option.cardId === selectedCardId) ?? null
+  const cardMode = selectedCardId != null
+  const activeCard: StoreCardOption | null =
+    cardMode && !cardLoad.loading && !cardLoad.error && cardOrder.eligible &&
+      selectedCardOption != null && selectedCardOption.eligible
+      ? selectedCardOption
+      : null
+  const cardReason = !cardMode || activeCard
+    ? ""
+    : cardLoad.loading
+      ? "正在核验店存卡…"
+      : cardLoad.error
+        ? cardLoad.error
+        : !cardOrder.eligible
+          ? cardOrder.reason
+          : !selectedCardOption
+            ? "所选店存卡不在本店当前列表，请重新选择"
+            : selectedCardOption.reason || "所选店存卡暂不可用"
+  const showStoreCardPicker = cardOrder.eligible || cardMode
+  function selectStoreCard(cardId: number | null) {
+    setCardPick({ scope: checkoutScope, cardId })
+  }
   const shortcuts = useLoad(
     () =>
       serviceId
@@ -419,6 +495,17 @@ export function CheckoutPage() {
     }
   }
   async function send(original: Intent) {
+    if (!checkoutIntentMatchesPath(original.path, original.id, original.payload))
+      throw new Error("原请求凭证不完整，请保留原请求并联系客服")
+    const stored = readIntent("order")
+    if (
+      !stored ||
+      stored.blocked === true ||
+      stored.id !== original.id ||
+      stored.path !== original.path ||
+      !checkoutIntentMatchesPath(stored.path, stored.id, stored.payload)
+    )
+      throw new Error("原请求记录已变化，请保留原请求并核对")
     try {
       const result = await submitIntent("order", original, data => checkoutReceiptMatches(original, data))
       if (!result?.id) throw new Error("已收到下单响应，请在订单列表核对结果")
@@ -435,6 +522,7 @@ export function CheckoutPage() {
         setQuote(quoteKey, null)
         load.reload()
       }
+      if (original.path === STORE_CARD_CREATE_PATH) cardLoad.reload()
       throw error
     } finally {
       syncIntent()
@@ -442,8 +530,13 @@ export function CheckoutPage() {
   }
   async function resolve() {
     if (!intent) return
-    const orderId = await resolveCheckoutRequest(intent)
-    storeIntent("order", null)
+    const stored = readIntent("order")
+    if (!stored || stored.id !== intent.id || stored.path !== intent.path) {
+      syncIntent()
+      throw new Error("原请求记录已变化，请重新核对")
+    }
+    const orderId = await resolveCheckoutRequest(stored)
+    if (readIntent("order")?.id === stored.id) storeIntent("order", null)
     syncIntent()
     if (orderId === null) load.reload()
     else void navigate("/order-detail?id=" + orderId)
@@ -457,10 +550,16 @@ export function CheckoutPage() {
       syncIntent()
       throw new Error("请先核对上次订单")
     }
-    const [current, latest] = await Promise.all([
+    const scopeAtStart = checkoutScopeKey()
+    const cardModeAtStart = cardMode
+    const selectedCardAtStart = selectedCardId
+    const [current, latest, latestCardsRaw] = await Promise.all([
       api.get<any>(`/orders/services/${serviceId}/`),
       api.post<any>("/orders/quote/", payload),
+      cardModeAtStart ? api.get<unknown>(STORE_CARD_LIST_PATH) : Promise.resolve(null),
     ])
+    if (checkoutScopeKey() !== scopeAtStart)
+      throw new Error("门店或账号已切换，请重新核对待支付信息")
     if (JSON.stringify(current.account_fields) !== JSON.stringify(service.account_fields))
       throw new Error("游戏资料要求已变化，请刷新页面重新核对")
     validateAccountFields(current, { game_region: String(form.region), game_nickname: String(form.nickname), game_uid: String(form.uid) })
@@ -486,13 +585,6 @@ export function CheckoutPage() {
       fields.some((key) => latest[key] !== quote[key])
     )
       throw new Error("价格或优惠已变化，请刷新报价后重新确认")
-    if (!latest.balance_sufficient) throw new Error(latest.funding_error || "余额不足，请联系客服充值")
-    if (
-      !ids.length &&
-      (!validTimeout(latest.pending_timeout_minutes) ||
-        latest.pending_timeout_minutes !== quote.pending_timeout_minutes)
-    )
-      throw new Error("待接单时限已变化，请刷新报价后重新确认")
     const expectedService: Row = {
       name: current.name,
       price_unit: current.price_unit,
@@ -503,6 +595,100 @@ export function CheckoutPage() {
     }
     for (const key of serviceTerms)
       if (current[key] !== undefined) expectedService[key] = current[key]
+    const arrangement = ids.length
+      ? `已指定 ${load.data.providers.map((item) => formatProviderName(item.nickname, store.provider_name_prefix)).join("、")}`
+      : form.dispatch === "STAFF"
+        ? `等待客服指定 ${limit} 位陪玩，不进入公开接单池`
+        : limit === 2
+          ? "符合条件的陪玩组队报名，由你在订单详情选人"
+          : form.mode === "AUTO_GRAB"
+            ? "符合条件的陪玩直接接单"
+            : "陪玩报名后，由你在订单详情选人"
+    if (cardModeAtStart) {
+      const chosenProviderId = ids[0]
+      if (chosenProviderId == null) throw new Error("请先指定一名陪玩")
+      if (selectedCardAtStart == null) throw new Error("请选择本人本店店存卡")
+      const providerId: number = chosenProviderId
+      const selectedCardIdToPay: number = selectedCardAtStart
+      const freshCards = parseStoreCardList(latestCardsRaw)
+      if (!freshCards) throw new Error("暂时无法核对店存卡列表，请重试。")
+      const freshOrder = evaluateStoreCardOrder({
+        service: current,
+        serviceId: Number(serviceId),
+        providerCount: ids.length,
+        quote: latest,
+        quoteUnits: latestUnits,
+        discountOptions: discountState === "ready" ? discountOptions : undefined,
+        couponSelected: cardCouponSelected,
+        fundingSelected: cardFundingSelected,
+        pointsSelected: cardPointsSelected,
+      })
+      if (!freshOrder.eligible) throw new Error(freshOrder.reason)
+      const freshOption = evaluateStoreCards(freshCards, freshOrder, Number(serviceId))
+        .find((option) => option.cardId === selectedCardIdToPay)
+      if (!freshOption) throw new Error("所选店存卡不在本店当前列表，请重新选择")
+      if (!freshOption.eligible) throw new Error(freshOption.reason || "所选店存卡暂不可用")
+      const cardAmount = freshOption.amount
+      const originalAmount = freshOption.originalAmount
+      const cardBalance = freshOption.balanceHundredths
+      if (cardAmount == null || originalAmount == null || cardBalance == null)
+        throw new Error("店存卡金额待核对，请重试")
+      if (activeCard && activeCard.amount !== cardAmount)
+        throw new Error("店存卡预计卡价已变化，请刷新后重新确认")
+      cardLoad.setData(freshCards)
+      confirm({
+        title: "确认店存卡支付",
+        description: (
+          <>
+            <p>
+              {current.name} · {form.rounds} {current.price_unit || "份"}
+            </p>
+            <p>卡号 {freshOption.cardId} · 卡内余额 {money(cardBalance, HUNDREDTH_COIN_UNIT)} {coinText(" 浪花")}</p>
+            <p>原价 {money(originalAmount, COIN_UNIT)} {coinText(" 浪花")} · 预计实际卡价 {money(cardAmount, COIN_UNIT)} {coinText(" 浪花。")}</p>
+            <p>{arrangement}。</p>
+            <p>从店存卡本金扣款，不扣减钱包余额。</p>
+          </>
+        ),
+        confirm: "确认店存卡支付",
+        action: async () => {
+          if (readIntent("order")) throw new Error("请先核对上次订单")
+          const id = requestId("order")
+          const cardPayload = buildStoreCardOrderPayload({
+            clientRequestId: id,
+            cardId: freshOption.cardId,
+            expectedAmount: cardAmount,
+            serviceId: Number(serviceId),
+            providerId,
+            gameRounds: Number(form.rounds),
+            expectedService,
+            expectedQuote: {
+              original_amount: originalAmount,
+              boss_discount: 0,
+              promo_discount: 0,
+              coupon_discount: 0,
+            },
+            supportContactId: Number(form.contact) > 0 ? Number(form.contact) : undefined,
+            providerGender: String(form.gender || "ANY"),
+            gameRegion: String(form.region).trim(),
+            gameNickname: String(form.nickname).trim(),
+            gameUid: String(form.uid).trim(),
+            remark: String(form.remark).trim(),
+          })
+          const original: Intent = { id, path: STORE_CARD_CREATE_PATH, payload: cardPayload }
+          storeIntent("order", original)
+          setIntent(original)
+          await send(original)
+        },
+      })
+      return
+    }
+    if (!latest.balance_sufficient) throw new Error(latest.funding_error || "余额不足，请联系客服充值")
+    if (
+      !ids.length &&
+      (!validTimeout(latest.pending_timeout_minutes) ||
+        latest.pending_timeout_minutes !== quote.pending_timeout_minutes)
+    )
+      throw new Error("待接单时限已变化，请刷新报价后重新确认")
     const finalPayload: Row = {
       ...payload,
       expected_service: expectedService,
@@ -515,15 +701,6 @@ export function CheckoutPage() {
         ? { expected_timeout_minutes: latest.pending_timeout_minutes }
         : {}),
     }
-    const arrangement = ids.length
-      ? `已指定 ${load.data.providers.map((item) => formatProviderName(item.nickname, store.provider_name_prefix)).join("、")}`
-      : form.dispatch === "STAFF"
-        ? `等待客服指定 ${limit} 位陪玩，不进入公开接单池`
-        : limit === 2
-          ? "符合条件的陪玩组队报名，由你在订单详情选人"
-          : form.mode === "AUTO_GRAB"
-            ? "符合条件的陪玩直接接单"
-            : "陪玩报名后，由你在订单详情选人"
     confirm({
       title: latest.amount === 0 ? "确认下单" : "确认余额支付",
       description: (
@@ -569,9 +746,10 @@ export function CheckoutPage() {
         }}
         resolve={() =>
           confirm({
-            title: "核对或停止上次下单",
-            description:
-              "如已下单，将打开原订单；如尚未下单，系统将停止原请求，随后可重新购买。",
+            title: intent?.path === STORE_CARD_CREATE_PATH ? "核对上次店存卡下单" : "核对或停止上次下单",
+            description: intent?.path === STORE_CARD_CREATE_PATH
+              ? "将按原店存卡请求和请求编号核对结果，不会改用钱包余额重复付款。如已下单，将打开原订单。"
+              : "如已下单，将打开原订单；如尚未下单，系统将停止原请求，随后可重新购买。",
             confirm: "确认核对",
             action: resolve,
           })
@@ -883,15 +1061,35 @@ export function CheckoutPage() {
                         ],
                       ]}
                     />
-                    <div className="boss-quote-total"><span>实付</span><strong>{money(quote.amount, quoteUnits)}<small>{coinUnit()}</small></strong></div>
-                    {!quote.balance_sufficient && (
+                    <div className="boss-quote-total">
+                      <span>{cardMode ? "店存卡预计实付" : "实付"}</span>
+                      <strong>{cardMode ? (activeCard ? money(activeCard.amount, quoteUnits) : "待核") : money(quote.amount, quoteUnits)}<small>{coinUnit()}</small></strong>
+                    </div>
+                    {!cardMode && !quote.balance_sufficient && (
                       <p role="alert">所选余额不足，请调整赠送或赔付金额，或联系客服核对。</p>
                     )}
                   </>
                 )}
               </State>
+              {showStoreCardPicker && (
+                <StoreCardPicker
+                  order={cardOrder}
+                  loading={cardLoad.loading}
+                  error={cardLoad.error}
+                  cards={storeCards}
+                  options={cardOptions}
+                  selectedCardId={selectedCardId}
+                  cardReason={cardReason}
+                  busy={busy}
+                  onSelect={selectStoreCard}
+                  onReload={cardLoad.reload}
+                />
+              )}
               <div className="boss-form boss-checkout-submit" style={{ marginTop: 20 }}>
-                <div className="boss-checkout-submit-amount" role="status"><span>实际应付</span><strong>{quoting ? "核价中…" : quote ? money(quote.amount, quoteUnits) : "待核价"}{quote && !quoting && <small>{coinUnit()}</small>}</strong></div>
+                <div className="boss-checkout-submit-amount" role="status">
+                  <span>{cardMode ? "店存卡预计实付" : "实际应付"}</span>
+                  <strong>{quoting ? "核价中…" : cardMode ? (activeCard ? money(activeCard.amount, quoteUnits) : "待核价") : quote ? money(quote.amount, quoteUnits) : "待核价"}{(cardMode ? activeCard != null : !!quote) && !quoting && <small>{coinUnit()}</small>}</strong>
+                </div>
                 <Button
                   disabled={
                     busy ||
@@ -902,20 +1100,21 @@ export function CheckoutPage() {
                     load.loading ||
                     !!load.error ||
                     !load.data?.traffic.self_order_enabled ||
-                    !quote.balance_sufficient
+                    (cardMode ? activeCard == null : !quote.balance_sufficient)
                   }
                   onClick={() =>
                     void run(prepare, "").catch((error) => {
+                      if (cardMode) cardLoad.reload()
                       setQuote(quoteKey, null)
                       setQuoteError(quoteKey, error.message)
                       syncIntent()
                     })
                   }
                 >
-                  {busy ? "正在核对…" : "核对并确认下单"}
+                  {busy ? "正在核对…" : cardMode ? "核对并确认店存卡支付" : "核对并确认下单"}
                 </Button>
               </div>
-              <Button asChild variant={quote && !quote.balance_sufficient ? "default" : "ghost"} className="w-full"><Link to="/support?scene=recharge">联系客服充值</Link></Button>
+              <Button asChild variant={quote && !quote.balance_sufficient && !cardMode ? "default" : "ghost"} className="w-full"><Link to="/support?scene=recharge">联系客服充值</Link></Button>
               <Explanation title="余额与下单说明" returnLabel="返回确认下单">实际应付由当前服务、会员优惠、活动与优惠券共同核算，下单前请核对最新报价。余额不足时可联系客服充值。上次下单结果未确认时，请先核对原请求；不会自动重新下单。</Explanation>
             </Panel>
           </div>

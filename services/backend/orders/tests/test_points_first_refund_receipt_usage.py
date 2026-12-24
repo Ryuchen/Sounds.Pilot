@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.test import TestCase, override_settings
+from django.test import override_settings
 from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user
@@ -14,16 +14,16 @@ from orders.models import (AfterSale, NegotiationDecision, Order, OrderProvider,
                            OrderPointsFundingReleaseEvidence)
 from orders.tests import test_points_recharge_closure as base
 from orders.tests.test_release_flow import screenshot
-from orders.tests.factories import make_console_user
+from orders.tests.factories import fail_receipt_event, make_console_user
 from stores import test_platform_pass_repayment as platform_tests
 from stores.context import store_context
 from stores.db import transaction
-from users.models import EscortProfile, PassReceiptUsageEvent
+from users.models import EscortProfile
 from users.receipt_usage_ledger import initialize_empty_locked
 from users.receipt_usage_sources import verify_allocations_locked
 
 
-@override_settings(**base.PointsRealRechargeClosureTest._overridden_settings)
+@override_settings(**base.POINTS_RECHARGE_SETTINGS)
 @override_settings(SERVICE_POINTS_NEGOTIATION_TESTING=True, SERVICE_POINTS_NEGOTIATION_AGREEMENT_TESTING=True,
     SERVICE_POINTS_NEGOTIATION_EXECUTION_TESTING=True, SERVICE_POINTS_NEGOTIATION_POSTING_TESTING=True,
     SERVICE_POINTS_NEGOTIATION_TERMINATION_TESTING=True, SERVICE_POINTS_FUNDING_RELEASE_TESTING=True,
@@ -33,15 +33,10 @@ from users.receipt_usage_sources import verify_allocations_locked
     SERVICE_POINTS_RESERVATION_CANCEL_TESTING=True, SERVICE_POINTS_RESERVATION_CANCEL_FUNDING_TESTING=True,
     NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated stores')
-class FirstNegotiationReceiptUsageTest(TestCase):
-    databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
-    payload = base.PointsRealRechargeClosureTest.payload
-    quoted_payload = base.PointsRealRechargeClosureTest.quoted_payload
-    fund = base.PointsRealRechargeClosureTest.fund
-    verify = base.PointsRealRechargeClosureTest.verify
-
+class FirstNegotiationReceiptUsageTest(base.PointsRechargeFixture):
     def setUp(self):
-        base.PointsRealRechargeClosureTest.setUp(self, recharge_gift=2300, commission_rate=65)
+        # 原价 10000，陪玩分得 2100。试算退回店币 3860 时还需押金 1760。
+        super().setUp(recharge_gift=2300, commission_rate=79)
 
     def test_shared_receipt_first_refund_release_is_atomic_and_replayable(self):
         pass_refund = platform_tests.PlatformPassRepaymentTests.setup_refunds(self)[0]
@@ -192,14 +187,8 @@ class FirstNegotiationReceiptUsageTest(TestCase):
                     self.assertEqual(result.data['code'], 0, result.data)
                 path = f'/api/admin/aftersales/{case_id}/negotiation-execution/'
                 payload = {'proposal_id': proposal_id, 'client_request_id': 'receipt-main-refund'}
-                original = PassReceiptUsageEvent.objects.create
-                def fail_release(**kwargs):
-                    if kwargs.get('kind') == 'RELEASE':
-                        raise RuntimeError('release event failure')
-                    return original(**kwargs)
-                with patch('users.receipt_usage_ledger.PassReceiptUsageEvent.objects.create', side_effect=fail_release):
-                    with self.assertRaisesMessage(RuntimeError, 'release event failure'):
-                        manager.post(path, payload, format='json')
+                with fail_receipt_event(self):
+                    manager.post(path, payload, format='json')
                 self.assertFalse(order.refund_records.exists())
                 self.assertFalse(OrderPointsFundingReleaseEvidence.objects.exists())
                 with transaction.atomic():

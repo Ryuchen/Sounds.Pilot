@@ -1,6 +1,4 @@
 """Platform setup writes use real store rules and preserve identity boundaries."""
-import os
-from unittest import skipUnless
 import json
 from unittest.mock import patch
 
@@ -10,6 +8,7 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from console.config_readiness import selected_configuration_evidence
 from console.models import AdminAuditLog
 from orders.capacity import CONFIG_KEY
@@ -320,8 +319,7 @@ class PlatformSetupTests(TransactionTestCase):
         with store_context(self.original):
             self.assertFalse(VipTier.objects.filter(level=5, recharge_threshold=1230).exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_reservation_deadlines_are_store_local_visible_and_audited(self):
         from orders.reservation_deadlines import current_rules
         data = self.client.get(self.url).data['data']
@@ -505,8 +503,7 @@ class PlatformSetupTests(TransactionTestCase):
             self.assertFalse(VipMonthlyCutover.objects.exists())
 
     @override_settings(VIP_MONTHLY_DECISIONS_ENABLED=False)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_monthly_cutover_cannot_start_without_new_rule(self):
         from coupons.models import VipMonthlyCutover
         response = self.client.post(self.url + '/monthly-cutover', {'confirm': True}, format='json')
@@ -662,13 +659,17 @@ class PlatformSetupTests(TransactionTestCase):
 
     def test_withdrawal_preview_never_pairs_old_rules_with_new_fingerprint(self):
         from wallet.withdraw_rules import withdrawal_setup_snapshot
-        with patch('wallet.withdraw_rules.withdraw_config_fingerprint', side_effect=['old', 'new', 'new', 'new']), \
-             patch('wallet.withdraw_rules.withdraw_rule_snapshot', side_effect=[{'min_amount': 1}, {'min_amount': 2}]):
-            self.assertEqual(withdrawal_setup_snapshot(), {'rules': {'min_amount': 2}, 'fingerprint': 'new'})
-        with patch('wallet.withdraw_rules.withdraw_config_fingerprint', side_effect=['a', 'b'] * 3), \
-             patch('wallet.withdraw_rules.withdraw_rule_snapshot', return_value={'min_amount': 1}):
-            with self.assertRaises(ValueError):
-                withdrawal_setup_snapshot()
+        # 快照与平台设置页一致要读本店账本单位；无门店上下文会走控制库报错。
+        with store_context(self.branch):
+            with patch('wallet.withdraw_rules.withdraw_config_fingerprint',
+                       side_effect=['old', 'new', 'new', 'new']), \
+                 patch('wallet.withdraw_rules.withdraw_rule_snapshot',
+                       side_effect=[{'min_amount': 1}, {'min_amount': 2}]):
+                self.assertEqual(withdrawal_setup_snapshot(), {'rules': {'min_amount': 2}, 'fingerprint': 'new'})
+            with patch('wallet.withdraw_rules.withdraw_config_fingerprint', side_effect=['a', 'b'] * 3), \
+                 patch('wallet.withdraw_rules.withdraw_rule_snapshot', return_value={'min_amount': 1}):
+                with self.assertRaises(ValueError):
+                    withdrawal_setup_snapshot()
 
     @override_settings(WALLET_HUNDREDTHS_API_ENABLED=True)
     def test_platform_withdrawal_rule_edits_follow_the_target_store_coin_unit(self):

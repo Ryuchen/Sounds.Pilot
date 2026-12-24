@@ -1,10 +1,14 @@
 import { Link } from "react-router"
 import { Details, type Row } from "@/components/business"
 import { Button } from "@/components/ui/button"
-import { formatDateTime } from "@/lib/format"
 import { pendingMixedRefund } from "@/lib/mixed-refund-review"
 import { RecordSection as FormSection } from "../OrderRecordVisual"
-import { pendingOrderCancellation, pendingTransfer } from "./order-helpers"
+import {
+  pendingOrderCancellation,
+  pendingTransfer,
+  responsibleStaffNo,
+  supportContactName,
+} from "./order-helpers"
 
 export function OrderDetailAside({
   orderId,
@@ -17,6 +21,11 @@ export function OrderDetailAside({
   hasPerm: (perm: string) => boolean
   onOperation: (kind: string, row: Row) => void
 }) {
+  const cardName = supportContactName(
+    row.support_contact_name_snapshot,
+    row.support_contact,
+  )
+  const staffNo = responsibleStaffNo(row.responsible_staff)
   return (
     <aside className="admin-order-detail-aside">
       <FormSection
@@ -146,21 +155,16 @@ export function OrderDetailAside({
           data={row}
           fields={[
             ["remark", "订单备注"],
-            ["created_at", "下单时间"],
             ["aftersale_deadline", "售后截止"],
             ["consumption_confirmed_at", "实销确认"],
           ]}
         />
       </FormSection>
       <FormSection title="负责客服">
-        <p>
-          {row.support_contact_name_snapshot ||
-            row.support_contact?.name ||
-            "未记录客服"}
-        </p>
-        <p className="mt-2 text-xs text-muted-foreground">
-          下单时间 {formatDateTime(row.created_at)}
-        </p>
+        <p>{cardName || staffNo || "未记录客服"}</p>
+        {cardName && staffNo && (
+          <p className="mt-1 text-xs text-muted-foreground">{staffNo}</p>
+        )}
       </FormSection>
     </aside>
   )

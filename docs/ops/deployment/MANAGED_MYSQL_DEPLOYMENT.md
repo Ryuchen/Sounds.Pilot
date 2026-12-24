@@ -1,6 +1,6 @@
 # 托管 MySQL 部署
 
-更新：2026-09-23。增加外部 MySQL 的独立生产编排，复用现有应用镜像、迁移、业务配置与网关。尚未购买腾讯云资源或执行公网部署。
+仅在获准使用外部 MySQL 时按本页核对。先查[发布门禁](RELEASE_READINESS.md)。
 
 ## 配置与启动
 
@@ -50,30 +50,4 @@ docker compose --env-file .env.release -f deploy/compose/docker-compose.managed.
 - `node --test scripts/test-deploy-release.mjs` 验证两种部署模式及错误模式的拦截，不连接真实部署服务器。
 - 后端 `config.test_database` 验证有效/无效配置、实际 PyMySQL TLS 上下文、认证前拒绝 TLS 降级。
 
-目标腾讯云实例及内核版本尚未提供。本地 MySQL 验证不能代替目标 TXSQL 上的迁移、并发、证书、私网、备份恢复和持续负载验收。资源选择及外部平台条件见 [腾讯云方案](TENCENT_DEPLOYMENT_PLAN.md)。
-
-## 2026-09-23 本地验收记录
-
-配置检查 4 项、部署脚本 7 项通过；后端数据库配置与原启动检查合计 27 项通过。
-
-另建隔离的 `pilot-managed-db-test` 数据库项目与 `pilot-managed-validation` 应用项目，使用本地生成的短期 CA/服务器证书、专用非 root 账号和 `REQUIRE SSL`。数据库不属于应用的 Compose 服务，两个项目通过专用 Docker 网络连接。
-
-| 实际检查 | 结果 |
-| --- | --- |
-| 使用正确 CA 和服务器身份 | TLS 会话成功，实际会话加密套件非空 |
-| 使用同一服务器的错误主机名别名 | 实际连接因证书身份校验失败而拒绝 |
-| 使用不相关 CA | 实际连接因证书链校验失败而拒绝 |
-| 生产迁移与数据库预检 | 完整迁移完成；READ COMMITTED、InnoDB、命名时区转换通过 |
-| 访问游玩项目 HTTP API | 经 TLS MySQL 查询成功 |
-| TLS 后端关键回归 | 56 项通过，覆盖发布业务流、并发派单、报单结算、提现账户与申请、资金幂等回执、微信绑定并发及新配置检查 |
-| 完整应用部署 | 8 个应用容器运行，含两个 Web、一个 Beat，无内置数据库；Web、Worker、Beat 实际数据库预检通过 |
-| Redis 与异步任务 | 真实队列 → Worker 执行超时扫描 → 结果查询通过 |
-| 三端入口与收尾 | 临时 API、管理端、陪玩端入口均返回 200；验收容器已停止，数据卷保留，原有 18080/18081/18082 入口继续正常 |
-
-56 项使用单独的 `test_pilot_test_managed` 测试库、内存通知/任务和临时上传目录，没有使用现有本地业务库。它是 TLS 部署专项，不与历史 955 项全量回归相加计算覆盖率，也不宣称已执行最新全量回归。
-
-首次启动时，验证夹具的 `mysqladmin ping` 过早把 MySQL 初始化临时进程视为就绪；夹具改为经 TCP、使用真实账号执行 `SELECT 1` 后继续通过，沿用同一数据卷和配置，未重置数据库。
-
-证据：`.tools/wsl-setup/managed-compose-tests.log`、`managed-deploy-script-tests.log`、`managed-mysql-drill.log`、`managed-mysql-stack.log`。临时数据库配置与证书保存在 WSL `/var/lib/pilot-local-validation/managed-mysql-*` 的受限目录；短期证书仅用于本地验证，不能移用到云端。
-
-（微信小程序相关内容已按用户 2026-11-17 决定删除，git 历史可追溯。）
+目标腾讯云实例及内核版本尚未提供。本地 MySQL 验证不能代替目标 TXSQL 上的迁移、并发、证书、私网、备份恢复和持续负载验收。资源选择及外部平台条件见 [容量与恢复](RELEASE_READINESS.md#容量与恢复)。

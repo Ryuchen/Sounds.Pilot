@@ -5,7 +5,6 @@ import socket
 import subprocess
 import sys
 import time
-from datetime import timedelta
 from pathlib import Path
 from unittest import skipUnless
 
@@ -13,13 +12,12 @@ import redis
 from django.conf import settings
 from django.db import connection
 from django.test import TransactionTestCase, override_settings
-from django.utils import timezone
 from rest_framework.test import APIClient
 
 from engagement.models import ConsumptionConfirmation
-from orders.models import Order
 from orders.tests import test_release_flow as flow
-from wallet.models import ProviderReport, Wallet
+from wallet.models import SystemConfig, Wallet
+from wallet.settlement_clocks import CONFIG_KEY
 
 
 @skipUnless(os.environ.get('PILOT_SETTLEMENT_BEAT_TEST') == '1', 'Requires an isolated file database and broker')
@@ -39,6 +37,8 @@ class SettlementBeatNetworkTest(TransactionTestCase):
     def test_scheduled_worker_settles_without_manual_task_invocation(self):
         database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         self.assertTrue(database and connection.settings_dict['NAME'] == database)
+        SystemConfig.objects.update_or_create(key=CONFIG_KEY,
+            defaults={'value': '{"aftersale_hours":0,"income_freeze_hours":0,"version":1}'})
         order = self.new_order()
         report = self.finish(order)
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/images/',
@@ -46,11 +46,8 @@ class SettlementBeatNetworkTest(TransactionTestCase):
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
-        completed = timezone.now() - timedelta(hours=74)
-        submitted = completed + timedelta(minutes=10)
-        Order.objects.filter(pk=order.pk).update(completed_at=completed, report_ready_at=submitted,
-            consumption_ready_at=submitted + timedelta(hours=72))
-        ProviderReport.objects.filter(pk=report.pk).update(submitted_at=submitted)
+        order.refresh_from_db()
+        self.assertIsNone(order.consumption_confirmed_at)
 
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0))

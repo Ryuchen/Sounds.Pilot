@@ -564,7 +564,7 @@ def apply_locked(order, *, operator, actor):
         credit = _credit_wallet(order=order, amount=returned, tx_type=Transaction.TxType.REFUND,
             remark=f'{reason}：{order.order_no}', event='order.refund.hourly_completion', trace_id=new_trace_id(),
             user_id=order.customer_id, account_id=order.customer_account_id,
-            coin_units_per_coin=COIN_HUNDREDTHS, log_after_commit=True,
+            coin_units_per_coin=COIN_HUNDREDTHS,
             operator=operator, operator_account=actor)
         refund.customer_transaction = credit
         refund.save(update_fields=['customer_transaction'])
@@ -1296,7 +1296,7 @@ def apply_dual_hourly_seat_refund(order_id, seat_number, *, actor, client_reques
         credit = _credit_wallet(order=order, amount=refund.amount, tx_type=Transaction.TxType.REFUND,
             remark=f'{reason}：{order.order_no}', event=DUAL_REFUND_SCOPE, trace_id=new_trace_id(),
             user_id=order.customer_id, account_id=order.customer_account_id, coin_units_per_coin=principal.coin_units_per_coin,
-            log_after_commit=True, posting_clock=clock, operator=refund.operator, operator_account=actor)
+            posting_clock=clock, operator=refund.operator, operator_account=actor)
         refund.customer_transaction = credit
         refund.save(update_fields=['customer_transaction'])
         agreement.refund = refund

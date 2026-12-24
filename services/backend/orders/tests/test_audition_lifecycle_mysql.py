@@ -105,7 +105,15 @@ class AuditionLifecycleMySQLTest(TransactionTestCase):
             partner_account = self.prepare(partner)
             providers.append(partner_account.pk)
             payload.update(team_size=2, partner_id=partner_account.pk)
-        self.ok(self.client.post(f'{path}grab/', payload, format='json'))
+        # 宿主墙钟可能回拨，抢单时点取当前时间与订单开放基准的较晚者
+        open_at = order.pool_entered_at or order.created_at
+        grab_at = max(timezone.now(), open_at)
+        self.assertEqual(self.provider.escort_profile.order_visibility_delay_seconds, 0)
+        if count == 2:
+            self.assertEqual(partner.escort_profile.order_visibility_delay_seconds, 0)
+        self.assertLess(grab_at, order.auto_cancel_at)
+        with patch('django.utils.timezone.now', return_value=grab_at):
+            self.ok(self.client.post(f'{path}grab/', payload, format='json'))
         application = OrderApplication.objects.get(order=order)
         selection = f'{path}applications/{application.pk}/select/'
         if count == 2:

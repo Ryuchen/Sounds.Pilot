@@ -1,4 +1,3 @@
-from .views_wallet import PaymentRulesView
 from engagement.kook_console import KookPointsConfigView
 from .wecom_dispatch import WecomConfigView
 from wallet.deposit_applications import (StaffDepositApplicationListView, StaffDepositApplicationProcessView,
@@ -141,6 +140,7 @@ from .views import (
     UserCouponViewSet,
     UserViewSet,
     WalletViewSet,
+    PaymentRulesView,
     WithdrawConfigView,
     WithdrawRequestViewSet,
 )
@@ -403,6 +403,9 @@ urlpatterns = [
     path('platform/withdrawals', PlatformWithdrawalStoresView.as_view()),
     path('platform/withdrawals/<slug:slug>', PlatformWithdrawalListView.as_view()),
     path('platform/withdrawals/<slug:slug>/<int:pk>/<str:action>', PlatformWithdrawalActionView.as_view()),
+    path('platform/aftersale-compensations/<slug:slug>', PlatformAfterSaleAdjustmentView.as_view(compensation=True)),
+    path('platform/aftersale-compensations/<slug:slug>/<int:pk>/review',
+         PlatformAfterSaleAdjustmentView.as_view(compensation=True)),
     path('platform/aftersale-adjustments/<slug:slug>', PlatformAfterSaleAdjustmentView.as_view()),
     path('platform/aftersale-adjustments/<slug:slug>/<int:pk>/review', PlatformAfterSaleAdjustmentView.as_view()),
     path('platform/wechat-recharge-refunds/<slug:slug>', PlatformWeChatRechargeRefundView.as_view()),

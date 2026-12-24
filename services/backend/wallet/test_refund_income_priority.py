@@ -12,6 +12,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from console.deposit_clearance import clearance_evidence
@@ -213,8 +214,7 @@ class RefundIncomePriorityTest(TestCase):
         first.refresh_from_db(); second.refresh_from_db(); deficit.refresh_from_db()
         self.assertEqual((first.released_at, second.released_at, deficit.remaining), (None, None, 2000))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '售后关闭后收入释放优先级须可信结算与释放保护落地（18-盘点订单售后资金组合）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_late_aftersale_closure_does_not_use_freeze_deadline_as_priority(self):
         from orders.tests.factories import make_provider
         from wallet.services import get_wallet
@@ -277,8 +277,7 @@ class RefundIncomePriorityStoresTest(TestCase):
                 RefundIncomePriorityTest.setUp(self)
                 RefundIncomePriorityTest.test_due_gift_precedes_later_zero_clock_gift_and_clearance_accepts_queue(self)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '跨店售后收入释放不饿死其他钱包须可信结算与释放保护落地（18-盘点订单售后资金组合）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_late_aftersale_does_not_starve_other_wallet_in_either_store(self):
         for store in (resolve_store(), xinan_store()):
             with self.subTest(store=store.slug), store_context(store):

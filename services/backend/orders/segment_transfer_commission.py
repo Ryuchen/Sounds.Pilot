@@ -70,6 +70,8 @@ def lock_standard_transfer_plans(order, catalog_service, profiles, *, capture_fi
         except ValidationError as exc:
             raise IllegalTransitionError('积分订单转入抽成基数待核对') from exc
     try:
+        from .referral import provider_basis
+        amount = provider_basis(order, amount)
         plans = {}
         for profile in profiles:
             plan = resolve(purchased, amount, profile=profile, promotion=promotion, game_profile=game_profile,

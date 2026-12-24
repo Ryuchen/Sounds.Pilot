@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import check_backend_layering as guard
+import check_canonical_digests
+import check_canonical_envelope
 
 
 class LayeringTests(unittest.TestCase):
@@ -21,7 +23,11 @@ class LayeringTests(unittest.TestCase):
                 path = root / 'orders' / name
                 path.parent.mkdir(exist_ok=True)
                 path.write_text('import users\n')
-            module = root / 'orders' / 'points_checkout_test.py'
+            module = root / 'orders' / 'imported_test.py'
+            for scanner in (guard, check_canonical_digests, check_canonical_envelope):
+                with self.subTest(scanner=scanner.__name__):
+                    self.assertFalse(scanner.is_test_file(module))
+                    self.assertTrue(scanner.is_test_file(module.with_name('test_views.py')))
             module.write_text('import wallet\ndef check():\n    import wallet\n')
             baseline = root / 'baseline.json'
             with (patch.object(guard, 'BACKEND', root), patch.object(guard, 'BASELINE', baseline),

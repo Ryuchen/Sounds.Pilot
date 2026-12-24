@@ -12,7 +12,6 @@ def verify_locked(order, *, after_decision=False, baseline=0, unpaid_addon_only=
         raise RuntimeError('主单会员证据核对须在门店事务中')
     from orders.financial_lock import lock_order_money
     from orders.models import OrderOriginalShareTransfer
-    from orders.refunds import refunded_amount
     if (order.is_gift_snapshot or order.funding_terms is not None or order.source_order_id
             or not order.settled_at
             or order.status_logs.filter(action='TRANSFER').exists()
@@ -34,7 +33,7 @@ def verify_locked(order, *, after_decision=False, baseline=0, unpaid_addon_only=
             or paid[0].reversals.exists()):
         raise ValidationError('主单本金支付流水待核对')
     sources = verified_sources(order, snapshot)
-    refunded = refunded_amount(order)
+    refunded = order.refunded_amount()
     if (sum(row.amount for row in sources) != order.amount or any(row.kind != 'PREPAID' for row in sources)
             or sum(row.refunded_amount for row in sources) != refunded or not 0 <= refunded <= order.amount):
         raise ValidationError('主单本金及退款来源待核对')

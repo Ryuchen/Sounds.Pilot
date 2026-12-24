@@ -66,11 +66,11 @@ def handover_permitted(order, payment):
 def eligible(order, *, allow_unpaid=False, proposal=None, allow_open=False, payment_intent_id=None):
     """Limit the new add-on route to the real remaining zero-termination seat."""
     from django.utils import timezone
-    from django.core.exceptions import ValidationError as DjangoValidationError
+    from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
     from .ordinary_zero_followup_capability import eligible as zero_eligible
     from .negotiation_zero import marked_execution_id
     from .ordinary_zero_followup_evidence import verified_first
-    from .models import NegotiationExecution, OrderAddonHandover
+    from .models import NegotiationExecution, OrderAddonHandover, OrderAddonIntent
 
     if (not zero_eligible(order) or order.status != order.Status.IN_SERVICE or order.settled_at
             or (not allow_open and order.aftersales.filter(status='OPEN').exists())):
@@ -90,23 +90,18 @@ def eligible(order, *, allow_unpaid=False, proposal=None, allow_open=False, paym
         return False
     if proposal is not None and proposal.affected_accounts != [active[0]]:
         return False
-    intents_query = order.addon_intents.select_related('segment')
-    if allow_unpaid and payment_intent_id is not None:
-        from django.db.models import Q
-        intents_query = intents_query.filter(Q(payment__isnull=False) | Q(pk=payment_intent_id))
-        if not order.addon_intents.filter(pk=payment_intent_id).exists():
-            return False
-    elif not allow_unpaid:
-        intents_query = intents_query.filter(payment__isnull=False)
-    intents = list(intents_query.order_by('pk'))
+    intents = OrderAddonIntent.payment_scope(order, allow_unpaid=allow_unpaid, payment_intent_id=payment_intent_id)
     if not intents:
         return False
     for intent in intents:
-        from .models import OrderAddonPayment
-        payments = list(OrderAddonPayment.objects.filter(intent=intent).select_related('buyer_transaction'))
-        if len(payments) > 1 or (not payments and not allow_unpaid):
+        payment = getattr(intent, 'payment', None)
+        if payment is None and not allow_unpaid:
             return False
-        if not payments or payments[0].buyer_transaction.created_at >= execution.termination_processed_at:
+        try:
+            paid_at = payment.buyer_transaction.created_at if payment else None
+        except ObjectDoesNotExist:
+            return False
+        if payment is None or paid_at >= execution.termination_processed_at:
             if (intent.provider_id != active[0] or intent.segment.provider_account_id != active[0]
                     or intent.segment.attribution.order_id != order.pk):
                 return False
@@ -151,8 +146,6 @@ def verify_addon_refunds_before(order, first, boundary, *, witness_receipt_id=No
 
     continuing = list(order.providers.exclude(provider_account_id__in=first.proposal.affected_accounts)
                       .values_list('provider_account_id', flat=True))
-    if len(continuing) != 1 or not continuing[0]:
-        raise ValidationError('零退款后加购责任人待核对')
     # Replay only payments that actually existed at the reconstructed time.
     # A later purchase must not change an earlier receipt's proof.
     for payment in OrderAddonPayment.objects.filter(
@@ -176,7 +169,8 @@ def verify_addon_refunds_before(order, first, boundary, *, witness_receipt_id=No
                     or any(not at or at < proposal.created_at for _, _, _, at in decisions)
                     or max(at for _, _, _, at in decisions) != proposal.accepted_at
                     or (refund.created_at >= first.termination_processed_at
-                        and {person.account_id for person in people} != {continuing[0]})
+                        and (len(continuing) != 1 or not continuing[0]
+                             or {person.account_id for person in people} != {continuing[0]}))
                     or not tx or tx.wallet.account_id != order.customer_account_id or not refund.matches_buyer_credit_amount()
                     or tx.tx_type != 'REFUND' or tx.status != 'SUCCESS' or tx.reversal_of_id or tx.reversals.exists()
                     or tx.balance_after != tx.balance_before + tx.amount

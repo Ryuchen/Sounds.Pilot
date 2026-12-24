@@ -1,7 +1,7 @@
 """Recover the staff review result of a room completion request."""
 from django.conf import settings
 
-from .delivery import DeliveryDecision, account_matches_cycle, deliver_intent, record_intent
+from .delivery import DeliveryDecision, account_matches_cycle, deliver_order_event, record_intent
 
 
 def enabled():
@@ -24,21 +24,9 @@ def record(request, *, account_id, account_type, cycle, decision, title, preview
 
 
 def deliver(intent_id):
-    from club_accounts.models import ClubAccount
-    from orders.models import Order, OrderRoomCompletionRequest, OrderRoomConfirmation
+    from orders.models import Order, OrderRoomConfirmation
     from .models import RoomReviewNotice
     from .order_cycle import recipient_cycle
-
-    def lock_targets(initial):
-        account = ClubAccount.objects.select_for_update().filter(pk=initial['account_id']).first()
-        order_id = OrderRoomCompletionRequest.objects.filter(pk=initial['request_id']).values_list(
-            'room__order_id', flat=True).first()
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        request = (OrderRoomCompletionRequest.objects.select_for_update().filter(
-            pk=initial['request_id'], room__order=order).first() if order else None)
-        intent = RoomReviewNotice.objects.select_for_update().filter(
-            pk=intent_id, account_id=initial['account_id'], request_id=initial['request_id']).first()
-        return intent, (account, order, request)
 
     def evaluate(intent, ctx):
         account, order, request = ctx
@@ -62,20 +50,7 @@ def deliver(intent_id):
                                 and order.customer_account_id == intent.account_id and order.business_cycle == cycle)
         if not source_valid or not account_matches_cycle(account, cycle, account_type=intent.account_type):
             return DeliveryDecision.skip('核实来源不可核验、状态或收件账号周期已变化')
-        return DeliveryDecision.send(
-            account=account,
-            business_cycle=cycle,
-            msg_type='ORDER',
-            title=intent.title,
-            preview=intent.preview,
-            detail=request.review_note if intent.account_type == 'PROVIDER' else '',
-            related_order_id=order.pk,
-        )
+        return DeliveryDecision.order_notice(intent, account, order,
+            detail=request.review_note if intent.account_type == 'PROVIDER' else '')
 
-    deliver_intent(
-        intent_id,
-        model=RoomReviewNotice,
-        initial_fields=('account_id', 'request_id'),
-        lock_targets=lock_targets,
-        evaluate=evaluate,
-    )
+    deliver_order_event(intent_id, RoomReviewNotice, 'request', evaluate, order_path='room__order')

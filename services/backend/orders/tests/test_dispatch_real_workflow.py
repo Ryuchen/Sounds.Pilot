@@ -1,20 +1,20 @@
-import os
 """隔离数据库中的真实接口验收：鉴权、试算、派单与余额变动。"""
 from datetime import datetime, time, timedelta
 from uuid import uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from unittest import skipUnless
 from unittest.mock import patch
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from common import integration_gates
+from identifiers.services import get_entity_number
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.models import ClubAccount
 from club_accounts.tokens import issue_account_tokens
 from orders.models import AfterSale, Evaluation, GameCategory, KookDispatchRecord, Order, WecomDispatchRecord
-from orders.tests.factories import make_console_user, make_promotion, make_provider as provider_fixture, make_service, make_user, make_wallet
+from orders.tests.factories import make_completed_order, make_console_user, make_promotion, make_provider as provider_fixture, make_service, make_user, make_wallet
 from users.models import EscortProfile
 from wallet.models import DisposeRecord, ProviderReport, SystemConfig, Transaction, Wallet
 from support.models import SupportContactCard
@@ -49,6 +49,41 @@ class DispatchRealWorkflowTest(APITestCase):
         token, _ = issue_account_tokens(self.staff_account)
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
 
+    def test_report_keyword_finds_order_and_report_numbers(self):
+        provider = make_provider()
+        provider_account = get_or_create_account_for_legacy_user(provider)
+        order_public = make_completed_order(self.boss, provider)
+        order_internal = make_completed_order(self.boss, provider)
+        draft_order = make_completed_order(self.boss, provider)
+        public_no = get_entity_number(order_public)
+        self.assertTrue(public_no)
+        report_public = ProviderReport.objects.create(
+            provider=provider, provider_account=provider_account, order=order_public,
+            game_name='峡谷巅峰赛', amount=10000, status=ProviderReport.Status.PENDING,
+        )
+        report_internal = ProviderReport.objects.create(
+            provider=provider, provider_account=provider_account, order=order_internal,
+            game_name='星空护航', amount=20000, status=ProviderReport.Status.APPROVED,
+        )
+        ProviderReport.objects.create(
+            provider=provider, provider_account=provider_account, order=draft_order,
+            game_name='草稿陪玩局', amount=30000, status=ProviderReport.Status.DRAFT,
+        )
+
+        def search_ids(**params):
+            response = self.client.get('/api/admin/reports/', params)
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data['code'], 0, response.data)
+            return sorted(item['id'] for item in response.data['data']['list'])
+
+        self.assertEqual(search_ids(keyword=public_no), [report_public.pk])
+        self.assertEqual(search_ids(keyword=order_internal.order_no), [report_internal.pk])
+        self.assertEqual(search_ids(keyword=' %s ' % public_no), [report_public.pk])
+        self.assertEqual(search_ids(keyword='#%d' % report_internal.pk), [report_internal.pk])
+        self.assertEqual(search_ids(keyword='#' + '9' * 40), [])
+        self.assertEqual(search_ids(keyword=get_entity_number(draft_order)), [])
+        self.assertEqual(search_ids(keyword='峡谷巅峰赛'), [report_public.pk])
+
     def quote(self):
         response = self.client.get('/api/admin/orders/dispatch-quote/', {
             'customer_id': self.boss_account.pk, 'service_id': self.service.pk, 'game_rounds': 1,
@@ -73,8 +108,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 100000 - quote['amount'])
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='PAY').count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_dashboard_paid_pending_routes_match_real_lists_and_transitions(self):
         boss_token, _ = issue_account_tokens(self.boss_account)
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + boss_token)
@@ -154,8 +188,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertNotIn('overdue_pending_order', mixed)
         self.assertEqual(mixed['aftersale_queue_order'], 'opened_asc')
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_staff_queue_orders_real_orders_by_deadline_across_pages(self):
         boss_token, _ = issue_account_tokens(self.boss_account)
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + boss_token)
@@ -184,8 +217,7 @@ class DispatchRealWorkflowTest(APITestCase):
         remaining = self.client.get('/api/admin/orders/', {'actionable_staff': '1'}).data['data']
         self.assertEqual([item['id'] for item in remaining['list']], [ids[3], ids[0], ids[2]])
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_order_team_identity_survives_real_transfer_and_legacy_fallback(self):
         self.service.billing_provider_count = 2
         self.service.save(update_fields=['billing_provider_count'])
@@ -355,8 +387,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual(self.client.patch(f'/api/admin/support-cards/{row_id}/', {'name': '无权修改'}, format='json').status_code, 403)
         self.assertEqual(self.client.get('/api/admin/support-cards/999999/').status_code, 404)
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_service_creation_and_filtered_lookup_use_real_records(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'service:view', 'service:edit']
@@ -550,8 +581,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertFalse(Order.objects.exists())
         self.assertFalse(Transaction.objects.filter(tx_type='PAY').exists())
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_double_package_assigns_two_distinct_providers(self):
         self.service.billing_provider_count = 2
         self.service.save(update_fields=['billing_provider_count'])
@@ -573,8 +603,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 100000 - quote['amount'])
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='PAY').count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_invalid_team_selection_does_not_debit_before_real_double_dispatch(self):
         providers = [make_provider(), make_provider()]
         accounts = [get_or_create_account_for_legacy_user(user) for user in providers]
@@ -687,8 +716,7 @@ class DispatchRealWorkflowTest(APITestCase):
             self.assertEqual(self.client.get('/api/admin/orders/', {'created_day': '2026-02-30'}).status_code, 400)
             self.assertNotIn('created_day_applied', self.client.get('/api/admin/orders/').data['data'])
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_dashboard_status_counts_match_real_order_filters(self):
         ids = {}
         for target in ('PENDING', 'CANCELLED', 'GRABBED', 'IN_SERVICE', 'COMPLETED'):
@@ -770,8 +798,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertFalse(record['can_login'])
         self.assertEqual(record['wallet_balance'], 100000)
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_boss_staff_route_then_assign_two_providers(self):
         self.service.billing_provider_count = 2
         self.service.save(update_fields=['billing_provider_count'])
@@ -802,8 +829,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual(set(order.providers.values_list('provider_id', flat=True)), {user.pk for user in providers})
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='PAY').count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_single_lobby_assignment_changes_order_without_second_debit(self):
         provider = make_provider()
         provider_account = get_or_create_account_for_legacy_user(provider)
@@ -821,8 +847,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertNotEqual(repeated.data['code'], 0, repeated.data)
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 90000)
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '手动发单预览旅程已被抢单池按通行证群发取代（18-盘点抢单实时刷新）；断言保留待最终联调')
+    @integration_gates.staff_team_assign
     def test_real_order_message_preview_and_unconfigured_channel(self):
         created = self.client.post('/api/admin/orders/dispatch/', self.payload(self.quote()['amount']), format='json')
         self.assertEqual(created.data['code'], 0, created.data)
@@ -839,8 +864,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertFalse(KookDispatchRecord.objects.filter(order=order).exists())
         self.assertFalse(WecomDispatchRecord.objects.filter(order=order).exists())
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_transfer_checks_penalty_and_splits_real_order_income(self):
         old, new = make_provider(), make_provider()
         accounts = [get_or_create_account_for_legacy_user(user) for user in (old, new)]
@@ -878,8 +902,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 90000)
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='PAY').count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_fixed_transfer_uses_integer_units_and_caps_at_available_income(self):
         for requested, expected_old in ((1, 1), (99999, 8000)):
             with self.subTest(requested=requested):
@@ -934,8 +957,7 @@ class DispatchRealWorkflowTest(APITestCase):
         return order
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_real_order_deposit_follows_frozen_snapshot_and_current_ratio(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'deposit_rule:view', 'deposit_rule:edit']
@@ -969,16 +991,14 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual(list(Transaction.objects.filter(order=orders[1], tx_type='DEPOSIT').values_list('amount', flat=True)), [-2000])
 
     @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_complete_service_waits_for_report_approval(self):
         order = self.run_fulfillment_flow('REPORT_APPROVAL')
         self.assertIsNone(order.settled_at)
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
 
     @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_dashboard_pending_report_count_tracks_real_submission_and_approval(self):
         order = self.run_fulfillment_flow('REPORT_APPROVAL')
         report = ProviderReport.objects.get(order=order)
@@ -1007,8 +1027,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertIsNone(self.client.get('/api/admin/dashboard/stats').data['data']['pending_report_total'])
 
     @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_report_identity_search_matches_current_account_and_profile(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'escort:view', 'escort:edit']
@@ -1059,16 +1078,14 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual(legacy_result[0]['provider_no'], profile.escort_no)
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_complete_service_uses_legacy_settlement_mode(self):
         order = self.run_fulfillment_flow('COMPLETION')
         self.assertIsNotNone(order.settled_at)
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME').count(), 1)
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_multiple_real_reviews_and_admin_deletion_keep_three_roles_in_sync(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'evaluation:view', 'evaluation:delete', 'escort:view']
@@ -1113,8 +1130,7 @@ class DispatchRealWorkflowTest(APITestCase):
         check_roles(1.0, 6)
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_real_evaluation_reply_filter_and_rating_rollback(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'evaluation:view', 'evaluation:reply', 'evaluation:delete']
@@ -1152,8 +1168,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertFalse(Evaluation.objects.filter(pk=evaluation.pk).exists())
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_evaluation_follows_explicit_accounts_after_identity_migration(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'evaluation:view', 'evaluation:reply', 'evaluation:delete']
@@ -1216,8 +1231,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual((current_profile.rating_count, historical_profile.rating_count), (0, 0))
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_evaluation_rating_uses_mapped_legacy_profile_if_unlinked(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'evaluation:view', 'evaluation:delete']
@@ -1241,8 +1255,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual(profile.rating_count, 0)
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_staff_and_provider_replies_reject_stale_versions(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'evaluation:view', 'evaluation:reply', 'evaluation:delete']
@@ -1300,8 +1313,7 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertEqual(repeated.status_code, 404)
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_dashboard_distinguishes_discounted_order_amount_from_partial_refund_net(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'order:refund']
@@ -1345,8 +1357,7 @@ class DispatchRealWorkflowTest(APITestCase):
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION',
                        CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_player_dashboard_cross_day_partial_and_remaining_refund_follow_order_date(self):
         import asyncio
         from asgiref.sync import async_to_sync
@@ -1480,8 +1491,7 @@ class DispatchRealWorkflowTest(APITestCase):
                 transaction.set_rollback(True)
 
     @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '客服指派旅程已被抢单池取代（18-盘点客服安排抢单）；迁移到 grab 旅程留最终联调，断言保留')
+    @integration_gates.staff_team_assign
     def test_resolve_real_aftersale_without_refunding(self):
         order = self.run_fulfillment_flow('REPORT_APPROVAL')
         boss_token, _ = issue_account_tokens(self.boss_account)

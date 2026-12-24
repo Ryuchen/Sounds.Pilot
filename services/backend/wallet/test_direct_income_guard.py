@@ -1,15 +1,14 @@
 """Direct-channel holds remain frozen until trusted settlement is implemented."""
-import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event
-from unittest import skipUnless
 from unittest.mock import patch
 
 from django.db import close_old_connections, transaction
 from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from orders.direct_payment_evidence_compare import flag_payment_evidence_risk
 from orders.direct_payment_models import DirectPaymentIntent
@@ -46,8 +45,7 @@ class DirectHoldFixture:
 
 
 class DirectIncomeGuardTest(DirectHoldFixture, TestCase):
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '直付渠道收入释放须可信结算落地（模块自述 holds remain frozen until trusted settlement，18-盘点订单售后资金组合）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_paid_direct_hold_cannot_starve_balance_or_orderless_holds(self):
         self.assertEqual(release_due_income(now=trusted_test_clock(self.now), limit=1), 1)
         self.assertEqual(release_due_income(now=trusted_test_clock(self.now), limit=1), 1)

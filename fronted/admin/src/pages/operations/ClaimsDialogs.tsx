@@ -197,11 +197,6 @@ export function ClaimDetailDialog({
                 )}
               </DataRegion>
             </section>
-            <div className="rounded-xl border p-4">
-              <Button variant="outline" disabled className="w-full">
-                处理轨迹 · 待开放
-              </Button>
-            </div>
           </div>
           <aside className="min-w-0 space-y-4 xl:sticky xl:top-0">
             {claim && ["COMPLETED", "CANCELLED"].includes(claim.status) && (

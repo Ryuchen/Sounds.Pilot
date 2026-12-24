@@ -32,5 +32,3 @@
 
 - 复用 DataPageState、DataTable、Pagination 和目录的 SourceDirectoryCard。DataRegion 放在真实卡片内，多来源用 snapshotAvailable 或独立读态，局部失败不遮挡成功数据。
 - DataValue 只处理显示。未知值显示空白或「—」，禁止据此计算或提交默认配置。
-
-2026-11-11 浏览器已逐一打开 59 个门店入口，其中 13 个实际读取异常；均保留真实结构，无页面渲染报错。加载到异常/成功的结构对照、成功空查询、五类共享读态与配置未知态检查通过，记录见 [逐页审查](ACCEPTANCE.md#page-state-audit)。平台 7 页完成源码修复、类型与构建验证，当前门店身份下未作独立平台身份实测。

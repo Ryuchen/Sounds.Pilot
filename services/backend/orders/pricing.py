@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from django.utils import timezone
 
 from wallet.models import get_commission_rate
+from .payment_calculation import _clamp_rate
 
 
 class PricingError(Exception):
@@ -31,14 +32,6 @@ class DiscountResult:
     promo_discount: int    # 活动折扣额
     coupon_discount: int   # 优惠券抵扣额
     amount: int            # 最终实付
-
-
-def _clamp_rate(rate) -> int:
-    try:
-        rate = int(rate)
-    except (TypeError, ValueError):
-        return 0
-    return min(max(rate, 0), 100)
 
 
 def promotion_available_for_new_order():

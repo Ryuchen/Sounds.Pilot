@@ -8,7 +8,8 @@ All amounts are integer internal units; ten units are one store coin.
 from dataclasses import dataclass, replace
 from collections.abc import Sequence
 
-from .payment_calculation import distribute, historical_referral
+from .payment_calculation import distribute
+from .referral import CommissionBasis, load_commission_basis
 from .settlement import ProviderShare, compute_provider_income
 
 
@@ -41,22 +42,51 @@ def _integer(value, name, *, minimum=0, maximum=None):
     return value
 
 
-def plan_service_funding(*, deal_units, point_discount_units, shares, inviter_rate,
-                         principal_units=None, gift_units=0, compensation_units=0, provider_basis_units=None):
-    """Reconcile provider shares, referral and store top-up to actual coin.
+@dataclass(frozen=True)
+class ServiceFundingInputs:
+    deal: int
+    discount: int
+    basis: int
+    principal: int
+    gift: int
+    compensation: int
+    referral: CommissionBasis
 
-    ``shares`` are individually verified, already-allocated snapshots.
-    Their basis is the deal price unless an independently verified original
-    price is supplied. Callers must use the correct fixed-fee policy
-    and transfer/seat allocations before invoking this function; the function
-    does not guess which participants or portions should receive income.
-    """
+
+def load_service_inputs(*, deal_units, point_discount_units, inviter_rate=None, order=None,
+                        principal_units=None, gift_units=0, compensation_units=0,
+                        provider_basis_units=None, addon_collected=0):
+    """按原付款核对分成基数、赔付实扣及计佣前费用，供本次各履约版本共用。"""
     deal = _integer(deal_units, '成交金额', minimum=10)
-    provider_basis = deal if provider_basis_units is None else _integer(provider_basis_units, '陪玩原价基数', minimum=deal)
+    from .referral import provider_basis
+    basis = provider_basis(order, deal) if order is not None else deal
+    if provider_basis_units is not None:
+        basis = _integer(provider_basis_units, '陪玩原价基数', minimum=basis)
+        if order is not None and basis != order.original_amount:
+            raise PointsFundingPlanError('陪玩原价基数与订单不符')
     discount = _integer(point_discount_units, '积分抵扣等值')
-    rate = _integer(inviter_rate, '推荐佣金比例', maximum=100)
+    if inviter_rate is not None or order is None:
+        _integer(inviter_rate, '推荐佣金比例', maximum=100)
     if deal % 10 or discount % 10 or discount > deal - 10:
         raise PointsFundingPlanError('成交和积分抵扣须为整数店币且至少支付一店币')
+    customer_coin = deal - discount
+    gift = _integer(gift_units, '赠送余额支付')
+    compensation = _integer(compensation_units, '赔付余额支付')
+    principal = customer_coin - gift - compensation if principal_units is None else _integer(principal_units, '本金支付')
+    if (principal < 0 or any(value % 10 for value in (principal, gift, compensation))
+            or principal + gift + compensation != customer_coin):
+        raise PointsFundingPlanError('订单支付来源与实付金额不一致')
+    from .compensation import collected
+    available = principal + (collected(order, compensation) if order else
+                             _integer(addon_collected, '加购赔付扣收', maximum=compensation))
+    referral = load_commission_basis(order, paid=customer_coin, principal=available, rate=inviter_rate)
+    return ServiceFundingInputs(deal, discount, basis, principal, gift, compensation, referral)
+
+
+def calculate_funding(inputs: ServiceFundingInputs, shares: Sequence[ProviderShare]):
+    deal, discount, basis = inputs.deal, inputs.discount, inputs.basis
+    principal, gift, compensation = inputs.principal, inputs.gift, inputs.compensation
+    customer_coin, available = inputs.referral.paid, inputs.referral.principal
     if not isinstance(shares, Sequence) or isinstance(shares, (str, bytes)) or not shares:
         raise PointsFundingPlanError('缺少已核实的陪玩收益份额')
     total_base = total_income = 0
@@ -74,25 +104,25 @@ def plan_service_funding(*, deal_units, point_discount_units, shares, inviter_ra
             raise PointsFundingPlanError('陪玩抽成快照与收益不一致')
         total_base += base
         total_income += income
-    if total_base != provider_basis or total_income > deal:
-        raise PointsFundingPlanError('陪玩成交份额与订单成交额不一致')
-    customer_coin = deal - discount
-    gift = _integer(gift_units, '赠送余额支付')
-    compensation = _integer(compensation_units, '赔付余额支付')
-    principal = customer_coin - gift - compensation if principal_units is None else _integer(principal_units, '本金支付')
-    if (principal < 0 or any(value % 10 for value in (principal, gift, compensation))
-            or principal + gift + compensation != customer_coin):
-        raise PointsFundingPlanError('订单支付来源与实付金额不一致')
+    if total_base != basis or total_income > basis:
+        raise PointsFundingPlanError('陪玩份额与原付款分成基数不一致')
     gross_margin = deal - total_income
     net_margin = gross_margin - discount
-    inviter_base = customer_coin
-    inviter_income = historical_referral(inviter_base, rate)
-    cash = distribute(principal=principal, income=total_income, referral=inviter_income)
+    inviter_base, inviter_income = inputs.referral.split(total_income)
+    cash = distribute(principal=available, income=total_income, referral=inviter_income)
     store_income, required_funding = cash.shop, cash.required
-    if principal + required_funding != total_income + inviter_income + store_income:
+    if available + required_funding != total_income + inviter_income + store_income:
         raise PointsFundingPlanError('资金计算不守恒')
     return PointsFundingPlan(deal, discount, customer_coin, principal, gift, compensation, total_income, gross_margin, net_margin,
                              inviter_base, inviter_income, store_income, required_funding)
+
+
+def plan_service_funding(*, deal_units, point_discount_units, shares, inviter_rate=None, order=None,
+                         principal_units=None, gift_units=0, compensation_units=0, provider_basis_units=None, addon_collected=0):
+    inputs = load_service_inputs(deal_units=deal_units, point_discount_units=point_discount_units,
+        inviter_rate=inviter_rate, order=order, principal_units=principal_units, gift_units=gift_units,
+        compensation_units=compensation_units, provider_basis_units=provider_basis_units, addon_collected=addon_collected)
+    return calculate_funding(inputs, shares)
 
 
 def plan_points_funding(**kwargs):
@@ -118,7 +148,8 @@ def plan_verified_order(order_id, *, allow_finalized=False):
     from .team_rules import required_team_size
     if not transaction.get_connection().in_atomic_block:
         raise PointsFundingPlanError('补资测算必须在门店事务内执行')
-    order = Order.objects.select_for_update().filter(pk=order_id).first()
+    from .points_receipt_usage import locked_order
+    order = locked_order(order_id)
     try:
         maturing_waiver = (
             order and any(permits(order, phase=phase, kind='service') for phase in ('report', 'settlement'))
@@ -176,7 +207,6 @@ def plan_verified_order(order_id, *, allow_finalized=False):
             raise PointsFundingPlanError('陪玩收益快照不一致')
     if not maturing_waiver:
         receipt = OrderPointsRedemption.objects.get(order=order)
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     from django.db.models import Sum
     sources = {row['kind']: row['total'] for row in order.funding_allocations.values('kind').annotate(total=Sum('amount'))}
     from .points_service_payment import uses_native_payment, verify_native_split
@@ -187,10 +217,13 @@ def plan_verified_order(order_id, *, allow_finalized=False):
                    for kind, amount in sources.items()}
     ordered_shares = [shares[segment.provider_account_id] for segment in segments]
     plan = plan_points_funding(deal_units=receipt.deal_units, point_discount_units=receipt.discount_units,
-                               shares=ordered_shares, inviter_rate=rate,
+                               shares=ordered_shares, order=order,
                                principal_units=sources.get('PREPAID', 0), gift_units=sources.get('GIFT', 0),
                                compensation_units=sources.get('COMPENSATION', 0),
                                provider_basis_units=order.original_amount if native else None)
+    from .referral import terms
+    if terms(order, payment=receipt.payment) and order.inviter_commission != plan.inviter_income_units:
+        raise PointsFundingPlanError('积分推荐佣金与原付款不一致')
     if native:
         split = verify_native_split(order, receipt, assignments[0], ordered_shares[0].provider_income)
         if maturing_waiver and maturing_waiver['refund_amount']:

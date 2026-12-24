@@ -1,11 +1,12 @@
 """Read-only verification of committed voluntary add-on handovers."""
 from rest_framework.exceptions import ValidationError
 
+from orders import addon_handover_evidence as handover_facts
+
 
 def verify_history(payment, *, boundary):
     """Verify real parties, shares and saved funding events without taking write locks."""
-    from console.models import AdminAuditLog
-    from orders.addon_handover import current_responsibilities, _income
+    from orders.addon_handover import current_responsibilities
     from orders.addon_intents import _commission
     from orders.addon_offers import AddonSelectionError
     from orders.ordinary_transfer_pre_main_addon import verify_handover_at
@@ -73,40 +74,18 @@ def verify_history(payment, *, boundary):
                 or not event.transferred_basis or event.retained_basis + event.transferred_basis != active[0]['basis']
                 or not event.remaining_work or (event.retained_basis and not event.completed_work)):
             raise ValidationError('自愿接替履约事实异常')
-        decisions = list(event.decisions.order_by('account_id').values_list('account_id', 'role', 'accepted', 'decided_at'))
-        required = {(payment.intent.buyer_id, 'BOSS', True), (source.provider_account_id, 'PROVIDER', True),
-                    (target.provider_account_id, 'PROVIDER', True)}
-        if (len(decisions) != 3 or {(a, role, yes) for a, role, yes, _ in decisions} != required
-                or any(not at or at < event.created_at for _, _, _, at in decisions)
-                or max(at for _, _, _, at in decisions) != event.accepted_at):
+        decisions = handover_facts.approvals(payment, event)
+        if not decisions:
             raise ValidationError('自愿接替三方确认异常')
         try:
             commission = _commission(target, lock=False)
         except AddonSelectionError as exc:
             raise ValidationError('自愿接替抽成快照异常') from exc
-        source_part = active[0]
-        expected = [row for row in shares if not row['is_current']]
-        if event.retained_basis:
-            original = _income(source_part['basis'], source_part['commission_snapshot'])
-            retained = (_income(event.retained_basis, source_part['commission_snapshot'])
-                        if source_part['income'] == original else
-                        source_part['income'] * event.retained_basis // source_part['basis'])
-            expected.append({**source_part, 'basis': event.retained_basis, 'income': retained, 'is_current': False})
-        expected.append({'segment_id': target.pk, 'basis': event.transferred_basis,
-            'income': _income(event.transferred_basis, commission), 'commission_snapshot': commission, 'is_current': True})
+        expected = handover_facts.split(event, active[0], commission, shares)
         rows = list(event.shares.order_by('position'))
-        if ([row.position for row in rows] != list(range(len(rows))) or
-                [(r.segment_id, r.basis, r.income, r.commission_snapshot, r.is_current) for r in rows] !=
-                [(r['segment_id'], r['basis'], r['income'], r['commission_snapshot'], r['is_current']) for r in expected]):
+        if not handover_facts.matches(rows, expected):
             raise ValidationError('自愿接替逐段份额异常')
-        path = f'/api/admin/orders/{payment.intent.order_id}/addons/payments/{payment.pk}/handovers/'
-        audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(event.pk),
-            path=path, method='POST', status_code=200))
-        body = {'order_id': payment.intent.order_id, 'payment_id': payment.pk,
-                'source_provider': source.provider_account_id, 'target_provider': target.provider_account_id,
-                'retained_basis': event.retained_basis, 'completed_work': event.completed_work,
-                'remaining_work': event.remaining_work}
-        if len(audits) != 1 or audits[0].operator_account_id != event.created_by_id or audits[0].request_body != body:
+        if not handover_facts.matches_audit(payment, event):
             raise ValidationError('自愿接替客服审计异常')
         run = OrderAddonFundingReleaseRun.objects.filter(handover=event).first()
         if not run or not isinstance(run.refunded_main_snapshot, dict) or not isinstance(run.allocation_snapshot, list):

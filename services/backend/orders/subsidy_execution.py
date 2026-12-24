@@ -1,13 +1,13 @@
 """Execute an accepted free safety-box termination without moving funds."""
 from copy import copy
 
-from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 
 from common.canonical_json import digest
+from .financial_lock import lock_payroll_if_enabled
 from .models import Order, OrderPlatformSubsidyShare, SubsidyAgreementExecution
 
 
@@ -203,9 +203,7 @@ def execute(case_id, proposal_id, *, operator, legacy_operator, request_id):
         raise ValidationError('当前账号不能执行安全箱协商')
     if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64 or request_id.strip() != request_id:
         raise ValidationError('请提供有效操作凭证')
-    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-        from console.payroll_event_barrier import lock_payment_refund_events
-        lock_payment_refund_events()
+    lock_payroll_if_enabled()
     order, case = _lock_case(case_id)
     lock_order_money()
     existing = SubsidyAgreementExecution.objects.select_for_update().filter(order=order).first()

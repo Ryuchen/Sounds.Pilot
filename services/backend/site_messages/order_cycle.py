@@ -2,15 +2,33 @@
 
 
 def recipient_cycle(order, account_id):
-    if not account_id:
-        return None
-    if account_id == order.customer_account_id:
-        return order.business_cycle or None
+    return recipient_cycles(order, [account_id]).get(account_id)
+
+
+def recipient_cycles(order, account_ids):
+    """一次读取指定账号在本单的全部席位和履约段，任一缺失或冲突均不向该账号推送。"""
     from orders.models import OrderParticipationSegment, OrderProvider
-    cycles = list(OrderProvider.objects.filter(order=order, provider_account_id=account_id)
-                  .values_list('provider_business_cycle', flat=True))
-    cycles += list(OrderParticipationSegment.objects.filter(attribution__order=order,
-        provider_account_id=account_id).values_list('provider_business_cycle', flat=True))
+
+    ids = {pk for pk in account_ids if pk}
+    result = {}
+    if order.customer_account_id in ids:
+        ids.remove(order.customer_account_id)
+        result[order.customer_account_id] = order.business_cycle or None
+    if not ids:
+        return result
+    by_account = {pk: [] for pk in ids}
+    fields = ('provider_account_id', 'provider_business_cycle')
+    seats = OrderProvider.objects.filter(order=order, provider_account_id__in=ids).order_by().values_list(*fields)
+    segments = OrderParticipationSegment.objects.filter(attribution__order=order,
+        provider_account_id__in=ids).order_by().values_list(*fields)
+    for pk, cycle in seats.union(segments, all=True):
+        by_account[pk].append(cycle)
+    for pk, cycles in by_account.items():
+        result[pk] = _resolve(order, pk, cycles)
+    return result
+
+
+def _resolve(order, account_id, cycles):
     if order.is_gift_snapshot and account_id == order.provider_account_id:
         from orders.gift_wallet_evidence import gift_recipient_cycle
         cycles.append(gift_recipient_cycle(order))

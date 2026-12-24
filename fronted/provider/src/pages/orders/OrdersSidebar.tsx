@@ -5,7 +5,7 @@ import {
   ShieldCheck,
 } from "lucide-react"
 import { Link } from "react-router"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { Notice } from "@/components/provider-ui"
 import { date } from "@/lib/provider"
 import type { Reservation } from "./order-types"

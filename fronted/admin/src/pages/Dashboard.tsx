@@ -6,7 +6,6 @@ import {
   ArrowUpRight,
   ArrowRight,
   Medal,
-  Check,
   BanknoteArrowDown, CircleMinus, ClipboardCheck, ClipboardPlus, CreditCard,
   Gamepad2, Gift, HandCoins, Hourglass, LockKeyhole, ReceiptText,
   RotateCcw, ShieldCheck, Wallet, type LucideIcon,
@@ -21,7 +20,6 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@pilot/shared/ui"
 import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@pilot/shared/ui"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
 import { BarChart, Bar, CartesianGrid, XAxis, YAxis } from "recharts"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
@@ -207,28 +205,259 @@ export default function DashboardPage() {
       </PageHeader>
       <Feedback variant="inline" message={result.error} retry={result.reload} />
       {<>
-        <Card className="overflow-hidden">
-          <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b pb-4"><div><CardTitle className="text-base">待处理事项</CardTitle><CardDescription className="mt-1">操作前请核对最新状态</CardDescription></div><label htmlFor="admin-pending-only" className="flex min-h-11 items-center gap-2 text-sm">仅看有待办<Switch id="admin-pending-only" checked={pendingOnly} onCheckedChange={setPendingOnly} /></label></CardHeader>
-          <div className="grid grid-cols-3 divide-x">{queues.map(group => {
-            const permitted = group.items.filter(item => hasPerm(item.permission)), known = permitted.filter(item => typeof data[item.field] === "number"), items = known.filter(item => !pendingOnly || data[item.field] > 0)
-            return <section key={group.title} className="min-w-0 p-4"><div className="mb-3 flex items-center justify-between"><h2 className="flex items-center gap-2 text-sm font-semibold"><span className="grid size-8 place-items-center rounded-lg border bg-muted/50"><group.icon className="size-4 text-muted-foreground" /></span>{group.title}</h2><Badge variant="outline" className={items.length ? "border-primary/20 bg-primary/5 text-primary" : "text-muted-foreground"}>{items.length ? "有待办" : !permitted.length ? "暂无权限" : known.length ? "暂无待办" : "待核对"}</Badge></div>
-              <div className="space-y-2">{items.map(item => <button type="button" key={item.field} className="group flex min-h-[60px] w-full items-center gap-2 rounded-lg border bg-card px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-accent/50" onClick={() => navigate(item.path)}><span className="min-w-0 flex-1"><span className="block text-[13px] font-medium">{item.label}</span>{item.detail && <span className="mt-1 block truncate text-xs text-muted-foreground" title={item.detail(data)}>{item.detail(data)}</span>}</span><strong className={"whitespace-nowrap text-base tabular-nums " + (data[item.field] > 0 ? "text-primary" : "text-muted-foreground")}>{numberText(data[item.field])}<small className="ml-1 text-xs font-normal">{item.field.includes("withdraw") ? "笔" : /report|claim|evaluation|chat/.test(item.field) ? "条" : "单"}</small></strong><ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" /></button>)}</div>
-              {!items.length && <div className="flex min-h-[172px] flex-col items-center justify-center rounded-lg border border-dashed text-center"><span className="grid size-8 place-items-center rounded-full bg-muted text-muted-foreground"><Check className="size-4" /></span><p className="mt-3 text-sm font-medium">{!permitted.length ? "暂无查看权限" : known.length ? "暂无待处理事项" : "待办暂未获取"}</p><p className="mt-1 text-xs text-muted-foreground">{known.length ? "可关闭筛选查看全部队列" : "请刷新数据核对"}</p></div>}
-            </section>
-          })}</div>
+        <section aria-labelledby="dashboard-pending-heading" className="overflow-hidden rounded-lg border bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+            <div>
+              <h2 id="dashboard-pending-heading" className="text-base font-semibold">待处理事项</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">操作前请核对最新状态</p>
+            </div>
+            <label htmlFor="admin-pending-only" className="flex min-h-11 items-center gap-2 text-sm">仅看有待办<Switch id="admin-pending-only" checked={pendingOnly} onCheckedChange={setPendingOnly} /></label>
+          </div>
+          <div className="grid grid-cols-3 divide-x">
+            {queues.map(group => {
+              const permitted = group.items.filter(item => hasPerm(item.permission))
+              const entries = permitted.map(item => {
+                const raw = data[item.field]
+                const value = typeof raw === "number" && Number.isFinite(raw) ? raw : null
+                return { ...item, value }
+              })
+              const visible = entries.filter(entry => !pendingOnly || entry.value === null || entry.value > 0)
+              const pendingCount = entries.filter(entry => entry.value !== null && entry.value > 0).length
+              const unknownCount = entries.filter(entry => entry.value === null).length
+              const badgeText = !entries.length
+                ? "暂无权限"
+                : pendingCount > 0
+                  ? unknownCount > 0 ? `有待办 · ${unknownCount} 项待核对` : "有待办"
+                  : unknownCount > 0 ? "待核对" : "暂无待办"
+              const badgeClass = pendingCount > 0
+                ? "border-primary/20 bg-primary/5 text-primary"
+                : unknownCount > 0
+                  ? "border-warning/30 bg-warning/5 text-warning-foreground dark:text-warning"
+                  : "text-muted-foreground"
+              return <section key={group.title} className="min-w-0 px-4 py-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold">
+                    <group.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    {group.title}
+                  </h3>
+                  <Badge variant="outline" className={badgeClass}>{badgeText}</Badge>
+                </div>
+                {visible.length > 0 ? (
+                  <div className="-mx-2 divide-y">
+                    {visible.map(entry => {
+                      const unit = entry.field.includes("withdraw") ? "笔" : /report|claim|evaluation|chat/.test(entry.field) ? "条" : "单"
+                      const detail = entry.detail?.(data)
+                      return <button
+                        type="button"
+                        key={entry.field}
+                        className="group flex w-full items-center gap-2 px-2 py-2 text-left transition-colors duration-[160ms] hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring motion-reduce:transition-none"
+                        onClick={() => navigate(entry.path)}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-medium leading-5">{entry.label}</span>
+                          {detail && <span className="mt-0.5 block truncate text-xs leading-5 text-muted-foreground" title={detail}>{detail}</span>}
+                        </span>
+                        {entry.value === null && (
+                          <span className="shrink-0 text-xs text-muted-foreground">{result.loading ? "读取中" : "待核对"}</span>
+                        )}
+                        <strong className={"shrink-0 whitespace-nowrap text-base tabular-nums " + (entry.value !== null && entry.value > 0 ? "text-primary" : "text-muted-foreground")}>
+                          <DataValue known={entry.value !== null} loading={result.loading}>{numberText(entry.value)}</DataValue>
+                          {entry.value !== null && <small className="ml-1 text-xs font-normal">{unit}</small>}
+                        </strong>
+                        <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-[160ms] group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:transform-none" aria-hidden="true" />
+                      </button>
+                    })}
+                  </div>
+                ) : (
+                  <p className="py-2 text-xs leading-5 text-muted-foreground">
+                    {!entries.length ? "暂无查看权限" : pendingOnly ? "暂无待处理事项，可关闭筛选查看全部队列" : "暂无待处理事项"}
+                  </p>
+                )}
+              </section>
+            })}
+          </div>
           <div className="border-t px-4 py-2 text-xs text-muted-foreground">各队列独立展示，数量不可直接相加</div>
-        </Card>
-        <section aria-label="经营指标"><div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold">经营指标</h2><p className="mt-1 text-xs text-muted-foreground">订单统计不含直接支付测试单</p></div><div className="flex rounded-lg border bg-card p-1">{([["all","管理员视角"],...(supportView ? [["support","客服视角"]] : []),...(financeView ? [["finance","财务视角"]] : [])] as Array<[typeof view,string]>).map(([value,label]) => <Button key={value} variant={view === value ? "secondary" : "ghost"} size="sm" className="h-8 px-3 text-xs" aria-pressed={view === value} onClick={() => setView(value)}>{label}</Button>)}</div></div>
-          <div className="grid grid-cols-4 gap-3">{metrics.map((metric,index) => {const Icon=metric.icon;return <Card key={metric.label} className={"min-w-0 gap-3 py-4 " + (index === 0 ? "border-[#10285b] bg-[#10285b] text-white" : "")}><CardContent className="flex h-full flex-col"><div className="flex items-center justify-between gap-2"><span className={"text-xs font-medium " + (index === 0 ? "text-blue-100" : "text-muted-foreground")}>{metric.label}</span><Icon className={"size-4 " + (index === 0 ? "text-sky-300" : "text-muted-foreground")} /></div><p className="mt-4 text-[26px] leading-8 font-semibold tracking-[-0.03em] tabular-nums"><DataValue>{metric.value}</DataValue><small className={"ml-2 text-xs font-normal " + (index === 0 ? "text-blue-100" : "text-muted-foreground")}>{metric.unit}</small></p><p className={"mt-2 text-xs leading-5 " + (index === 0 ? "text-blue-100/75" : "text-muted-foreground")}>{metric.note}</p>{metric.path && hasPerm(metric.permission) && <button type="button" className={"mt-auto flex min-h-8 items-center gap-1 self-start pt-2 text-xs font-medium " + (index === 0 ? "text-sky-200" : "text-primary")} onClick={() => navigate(metric.path)}>查看明细<ArrowRight className="size-3" /></button>}</CardContent></Card>})}</div>
         </section>
-        <Card><CardContent className="flex flex-wrap items-center gap-4 py-4"><div className="min-w-40 flex-1"><h2 className="flex items-center gap-2 text-base font-semibold"><UsersRound className="size-4 text-primary" />账号规模</h2><p className="mt-1 text-xs text-muted-foreground">仅{store.name}账号数量</p></div><dl className="grid min-w-[320px] flex-[3] grid-cols-3 gap-4">{[["user_total","全部账号"],["customer_total","老板"],["provider_total","陪玩"]].map(([field = "",label = ""]) => <div key={field} className="border-l pl-4"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 text-xl font-semibold tabular-nums"><DataValue>{numberText(data[field])}</DataValue></dd></div>)}</dl></CardContent></Card>
-        <div className="grid min-w-0 grid-cols-[1.45fr_1fr] gap-4">
-          <Card className="min-w-0"><CardHeader><CardTitle className="text-base">近七日下单趋势</CardTitle><CardDescription>订单数含未支付和取消 · 净额已扣当前退款，非当日收入</CardDescription></CardHeader><CardContent>{days.length ? <><ChartContainer config={{count:{label:"新增订单",color:"var(--primary)"}}} className="h-[220px] w-full"><BarChart data={days} margin={{top:12,right:8,left:-16,bottom:0}}><CartesianGrid vertical={false} strokeDasharray="4 4" /><XAxis dataKey="date" tickFormatter={value => String(value).slice(5)} tickLine={false} axisLine={false} /><YAxis allowDecimals={false} tickLine={false} axisLine={false} /><ChartTooltip content={<ChartTooltipContent />} /><Bar dataKey="count" fill="var(--color-count)" radius={[5,5,0,0]} maxBarSize={34} /></BarChart></ChartContainer><div className="mt-2 grid grid-cols-7 gap-1">{days.map((day:Row) => <button type="button" key={day.date} disabled={!hasPerm("order:view")} onClick={() => navigate(`/orders?created_day=${day.date}&exclude_direct_test=1`)} className="min-w-0 rounded-md border px-1 py-2 text-center hover:border-primary/40 disabled:opacity-50"><span className="block text-xs text-muted-foreground">{String(day.date).slice(5)}</span><strong className="mt-1 block text-xs">{day.count} 单</strong><span className="mt-1 block truncate text-xs text-muted-foreground" title={`${money(day.net_amount, data.order_coin_units_per_coin)} ${coinUnit()}`}>{money(day.net_amount, data.order_coin_units_per_coin)} {coinUnit()}</span></button>)}</div></> : <div className="grid h-[220px] place-items-center text-sm text-muted-foreground">{result.data ? "暂无趋势数据" : <Status readState={result.loading ? "loading" : result.error ? "error" : "unread"} />}</div>}</CardContent></Card>
-          <Card><CardHeader><CardTitle className="text-base">当前订单状态</CardTitle><CardDescription>全部历史订单的当前状态快照</CardDescription></CardHeader><CardContent className="space-y-4">{(Object.keys(ORDER_STATES) as OrderStatus[]).map((status) => {const known=!!data.order_status,count=known ? Number(data.order_status[status] ?? 0) : null,pct=statusTotal && count != null ? count/statusTotal*100 : 0;return <button type="button" key={status} disabled={!hasPerm("order:view")} onClick={() => navigate(`/orders?order_status=${status}&exclude_direct_test=1`)} className="grid min-h-8 w-full grid-cols-[72px_minmax(60px,1fr)_36px_42px] items-center gap-2 text-left disabled:opacity-50"><Status value={status} label={orderStatusText(status, "admin")} /><span className="h-2 overflow-hidden rounded-full bg-muted"><span className={"block h-full rounded-full " + (status === "COMPLETED" ? "bg-success" : status === "PENDING" ? "bg-warning" : status === "IN_SERVICE" ? "bg-primary" : "bg-muted-foreground/40")} style={{width:`${pct}%`}} /></span><strong className="text-right text-xs tabular-nums">{numberText(count)}</strong><span className="text-right text-xs text-muted-foreground"><DataValue known={known}>{Math.round(pct)}%</DataValue></span></button>})}</CardContent></Card>
+        <section aria-label="经营指标" className="overflow-hidden rounded-lg border bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div>
+              <h2 className="text-base font-semibold">经营指标</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">订单统计不含直接支付测试单</p>
+            </div>
+            <div className="flex rounded-lg border bg-background p-0.5" role="group" aria-label="经营指标视角">
+              {([
+                ["all", "管理员视角"],
+                ...(supportView ? [["support", "客服视角"]] : []),
+                ...(financeView ? [["finance", "财务视角"]] : []),
+              ] as Array<[typeof view, string]>).map(([value, label]) => (
+                <Button key={value} type="button" variant={view === value ? "secondary" : "ghost"} size="sm" className="h-8 px-3 text-xs" aria-pressed={view === value} onClick={() => setView(value)}>
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <dl className="grid grid-cols-4 divide-x border-t">
+            {metrics.map((metric) => {
+              const Icon = metric.icon
+              return <div key={metric.label} className="flex min-w-0 flex-col px-4 py-3">
+                <dt className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                  <span>{metric.label}</span>
+                  <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </dt>
+                <dd className="mt-2 flex flex-wrap items-baseline gap-1">
+                  <span className="text-2xl leading-8 font-semibold tracking-[-0.02em] tabular-nums">
+                    <DataValue>{metric.value}</DataValue>
+                  </span>
+                  <span className="text-xs text-muted-foreground">{metric.unit}</span>
+                </dd>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">{metric.note}</p>
+                {metric.path && hasPerm(metric.permission) && (
+                  <button type="button" className="mt-auto inline-flex min-h-8 items-center gap-1 self-start pt-2 text-xs font-medium text-primary transition-colors duration-[160ms] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none" onClick={() => navigate(metric.path)}>
+                    查看明细<ArrowRight className="size-3" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            })}
+          </dl>
+        </section>
+        <section className="rounded-lg border bg-card px-4 py-3">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="min-w-40 flex-1">
+              <h2 className="flex items-center gap-2 text-base font-semibold">
+                <UsersRound className="size-4 text-muted-foreground" aria-hidden="true" />
+                账号规模
+              </h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">仅{store.name}账号数量</p>
+            </div>
+            <dl className="grid min-w-[320px] flex-[3] grid-cols-3 divide-x">
+              {([["user_total", "全部账号"], ["customer_total", "老板"], ["provider_total", "陪玩"]] as const).map(([field, label]) => (
+                <div key={field} className="min-w-0 px-4">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="mt-1 text-xl font-semibold tabular-nums"><DataValue>{numberText(data[field])}</DataValue></dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+        <div className="grid min-w-0 grid-cols-[1.45fr_1fr] overflow-hidden rounded-lg border bg-card">
+          <section className="min-w-0 p-4">
+            <div className="mb-3">
+              <h2 className="text-base font-semibold">近七日下单趋势</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">订单数含未支付和取消 · 净额已扣当前退款，非当日收入</p>
+            </div>
+            {days.length ? (
+              <>
+                <ChartContainer config={{ count: { label: "新增订单", color: "var(--primary)" } }} className="h-[220px] w-full">
+                  <BarChart data={days} margin={{ top: 12, right: 8, left: -16, bottom: 0 }}>
+                    <CartesianGrid vertical={false} strokeDasharray="4 4" />
+                    <XAxis dataKey="date" tickFormatter={value => String(value).slice(5)} tickLine={false} axisLine={false} />
+                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} />
+                    <ChartTooltip content={<ChartTooltipContent />} />
+                    <Bar dataKey="count" fill="var(--color-count)" radius={[5, 5, 0, 0]} maxBarSize={34} />
+                  </BarChart>
+                </ChartContainer>
+                <div className="mt-2 grid grid-cols-7 gap-1">
+                  {days.map((day: Row) => (
+                    <button
+                      type="button"
+                      key={day.date}
+                      disabled={!hasPerm("order:view")}
+                      onClick={() => navigate(`/orders?created_day=${day.date}&exclude_direct_test=1`)}
+                      className="min-w-0 rounded-md border px-1 py-2 text-center transition-colors duration-[160ms] hover:border-primary/40 disabled:opacity-50 motion-reduce:transition-none"
+                    >
+                      <span className="block text-xs text-muted-foreground">{String(day.date).slice(5)}</span>
+                      <strong className="mt-1 block text-xs">{day.count} 单</strong>
+                      <span className="mt-1 block truncate text-xs text-muted-foreground" title={`${money(day.net_amount, data.order_coin_units_per_coin)} ${coinUnit()}`}>{money(day.net_amount, data.order_coin_units_per_coin)} {coinUnit()}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="grid h-[220px] place-items-center text-sm text-muted-foreground">
+                {result.data ? "暂无趋势数据" : <Status readState={result.loading ? "loading" : result.error ? "error" : "unread"} />}
+              </div>
+            )}
+          </section>
+          <section className="min-w-0 border-l p-4">
+            <div className="mb-3">
+              <h2 className="text-base font-semibold">当前订单状态</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">全部历史订单的当前状态快照</p>
+            </div>
+            <div className="space-y-3">
+              {(Object.keys(ORDER_STATES) as OrderStatus[]).map((status) => {
+                const known = !!data.order_status
+                const count = known ? Number(data.order_status[status] ?? 0) : null
+                const pct = statusTotal && count != null ? count / statusTotal * 100 : 0
+                return <button
+                  type="button"
+                  key={status}
+                  disabled={!hasPerm("order:view")}
+                  onClick={() => navigate(`/orders?order_status=${status}&exclude_direct_test=1`)}
+                  className="grid min-h-8 w-full grid-cols-[72px_minmax(60px,1fr)_36px_42px] items-center gap-2 text-left transition-colors duration-[160ms] hover:text-foreground disabled:opacity-50 motion-reduce:transition-none"
+                >
+                  <Status value={status} label={orderStatusText(status, "admin")} />
+                  <span className="h-2 overflow-hidden rounded-full bg-muted">
+                    <span className={"block h-full rounded-full " + (status === "COMPLETED" ? "bg-success" : status === "PENDING" ? "bg-warning" : status === "IN_SERVICE" ? "bg-primary" : "bg-muted-foreground/40")} style={{ width: `${pct}%` }} />
+                  </span>
+                  <strong className="text-right text-xs tabular-nums">{numberText(count)}</strong>
+                  <span className="text-right text-xs text-muted-foreground"><DataValue known={known}>{Math.round(pct)}%</DataValue></span>
+                </button>
+              })}
+            </div>
+          </section>
         </div>
-        <Card className="min-w-0 overflow-hidden"><CardHeader className="flex-row items-center justify-between space-y-0"><div><CardTitle className="text-base">最近创建的订单</CardTitle><CardDescription className="mt-1">最近 <DataValue known={Array.isArray(data.recent_orders)}>{Math.min(data.recent_orders?.length || 0,4)}</DataValue> 笔 · 订单金额已计优惠，未扣退款</CardDescription></div>{hasPerm("order:view") && <Button variant="outline" size="sm" onClick={() => navigate("/orders")}>查看全部<ChevronRight className="size-3.5" /></Button>}</CardHeader>
-          <div className="overflow-x-auto border-t"><Table className="min-w-[900px]"><TableHeader><TableRow><TableHead>订单号</TableHead><TableHead>老板</TableHead><TableHead>陪玩</TableHead><TableHead>服务</TableHead><TableHead className="text-right">订单金额</TableHead><TableHead>订单状态</TableHead><TableHead>支付状态</TableHead><TableHead>下单时间</TableHead></TableRow></TableHeader><TableBody>{recentOrders.map((row:Row) => <TableRow key={row.id}><TableCell className="min-w-60"><button type="button" disabled={!hasPerm("order:view")} className="text-xs whitespace-nowrap text-primary hover:underline disabled:text-muted-foreground" onClick={() => navigate(`/orders?detail=${row.id}`)}>{row.entity_no || row.order_no}</button></TableCell><TableCell>{row.customer_name}</TableCell><TableCell>{providerNames(row)}</TableCell><TableCell className="max-w-52 truncate" title={row.service_name_snapshot}>{row.service_name_snapshot}</TableCell><TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{amountToPilotCoin(row.amount, row.coin_units_per_coin)} {coinUnit()}</TableCell><TableCell><Status value={row.status} label={row.status_display} /></TableCell><TableCell><Status value={row.payment_status} /></TableCell><TableCell className="whitespace-nowrap text-muted-foreground">{formatDateTime(row.created_at)}</TableCell></TableRow>)}{!recentOrders.length && <TableRow><TableCell colSpan={8} className="h-40 text-center text-muted-foreground"><DataRegion label="最近订单" loading={result.loading} hasSnapshot={!!result.data} error={result.error} retry={result.reload}><span>暂无最近订单</span></DataRegion></TableCell></TableRow>}</TableBody></Table></div>
-        </Card>
+        <section className="min-w-0 overflow-hidden rounded-lg border bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div>
+              <h2 className="text-base font-semibold">最近创建的订单</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                最近 <DataValue known={Array.isArray(data.recent_orders)}>{Math.min(data.recent_orders?.length || 0, 4)}</DataValue> 笔 · 订单金额已计优惠，未扣退款
+              </p>
+            </div>
+            {hasPerm("order:view") && <Button variant="outline" size="sm" onClick={() => navigate("/orders")}>查看全部<ChevronRight className="size-3.5" /></Button>}
+          </div>
+          <div className="overflow-x-auto border-t">
+            <Table className="min-w-[900px]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>订单号</TableHead>
+                  <TableHead>老板</TableHead>
+                  <TableHead>陪玩</TableHead>
+                  <TableHead>服务</TableHead>
+                  <TableHead className="text-right">订单金额</TableHead>
+                  <TableHead>订单状态</TableHead>
+                  <TableHead>支付状态</TableHead>
+                  <TableHead>下单时间</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {recentOrders.map((row: Row) => (
+                  <TableRow key={row.id}>
+                    <TableCell className="min-w-60">
+                      <button type="button" disabled={!hasPerm("order:view")} className="text-xs whitespace-nowrap text-primary hover:underline disabled:text-muted-foreground" onClick={() => navigate(`/orders?detail=${row.id}`)}>{row.entity_no || row.order_no}</button>
+                    </TableCell>
+                    <TableCell>{row.customer_name}</TableCell>
+                    <TableCell>{providerNames(row)}</TableCell>
+                    <TableCell className="max-w-52 truncate" title={row.service_name_snapshot}>{row.service_name_snapshot}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{amountToPilotCoin(row.amount, row.coin_units_per_coin)} {coinUnit()}</TableCell>
+                    <TableCell><Status value={row.status} label={row.status_display} /></TableCell>
+                    <TableCell><Status value={row.payment_status} /></TableCell>
+                    <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">{formatDateTime(row.created_at)}</TableCell>
+                  </TableRow>
+                ))}
+                {!recentOrders.length && (
+                  <TableRow>
+                    <TableCell colSpan={8} className="h-40 text-center text-muted-foreground">
+                      <DataRegion label="最近订单" loading={result.loading} hasSnapshot={!!result.data} error={result.error} retry={result.reload}>
+                        <span>暂无最近订单</span>
+                      </DataRegion>
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </section>
       </>}
     </div>
   </DataPageState>
@@ -244,21 +473,39 @@ export function PlayerDashboardPage() {
   )
   useLiveReload(result.reload)
   const data = result.data || {}
-  const metric = (pairs: [string, string, LucideIcon][], source: Row) => (
-    <div className="grid grid-cols-4 gap-3">
-      {pairs.map(([key, label, Icon]) => (
-        <div key={key} className="rounded-xl border bg-card p-4">
-          <p className="flex items-center justify-between gap-2 text-xs text-muted-foreground">{label}<Icon size={16} className="shrink-0 text-primary" /></p>
-          <p className="mt-3 text-xl font-semibold tabular-nums">
-            <DataValue known={source?.[key] != null} loading={result.loading}>
-              {amountToPilotCoin(source?.[key], source?.coin_units_per_coin)}
-            </DataValue>
-            <small className="ml-1 text-xs font-normal">{coinUnit()}</small>
-          </p>
-        </div>
-      ))}
-    </div>
-  )
+  const metric = (
+    pairs: [string, string, LucideIcon][],
+    source: Row,
+    title?: string
+  ) => {
+    const rows: [string, string, LucideIcon][][] = []
+    for (let index = 0; index < pairs.length; index += 4) {
+      rows.push(pairs.slice(index, index + 4))
+    }
+    return (
+      <section className="overflow-hidden rounded-lg border bg-card">
+        {title && <h2 className="border-b px-4 py-3 text-base font-semibold">{title}</h2>}
+        {rows.map((row, rowIndex) => (
+          <dl key={rowIndex} className={"grid grid-cols-4 divide-x" + (rowIndex > 0 ? " border-t" : "")}>
+            {row.map(([key, label, Icon]) => (
+              <div key={key} className="min-w-0 px-4 py-3">
+                <dt className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>{label}</span>
+                  <Icon size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                </dt>
+                <dd className="mt-1.5 text-xl font-semibold tabular-nums">
+                  <DataValue known={source?.[key] != null} loading={result.loading}>
+                    {amountToPilotCoin(source?.[key], source?.coin_units_per_coin)}
+                  </DataValue>
+                  <small className="ml-1 text-xs font-normal text-muted-foreground">{coinUnit()}</small>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ))}
+      </section>
+    )
+  }
   return (
     <DataPageState
       loading={result.loading}
@@ -268,7 +515,7 @@ export function PlayerDashboardPage() {
       skeleton="player-dashboard"
     >
       {
-        <div className="space-y-6">
+        <div className="space-y-4">
           <PageHeader
             title="陪玩业绩"
             description="订单按创建日期统计，退款与净额以当前快照为准。"
@@ -347,7 +594,7 @@ export function PlayerDashboardPage() {
                   ],
                   data.kpi
                 )}
-                <div className="grid grid-cols-3 gap-4">
+                <div className="grid grid-cols-3 divide-x overflow-hidden rounded-lg border bg-card">
                   <ShareChart
                     title="订单净额占比" known={!!data.kpi} loading={result.loading} error={result.error} retry={result.reload}
                     first={data.kpi?.game_amount}
@@ -421,7 +668,6 @@ export function PlayerDashboardPage() {
                     </div>
                   ))}
                 </div>
-                <h2 className="text-lg font-semibold">账户与提现</h2>
                 {metric(
                   [
                     ["total_deposit", "押金总数", ShieldCheck],
@@ -431,7 +677,8 @@ export function PlayerDashboardPage() {
                     ["frozen_amount", "冻结金额", LockKeyhole],
                     ["settled_salary", "已通过提现申请额", BanknoteArrowDown],
                   ],
-                  data.secondary
+                  data.secondary,
+                  "账户与提现"
                 )}
               </>
           )}
@@ -469,9 +716,11 @@ function ShareChart({
   const hasData = Number.isFinite(total) && a >= 0 && b >= 0 && total > 0
   const ratio = hasData ? (a / total) * 100 : 0
   return (
-    <section className="space-y-4 rounded-xl border bg-card p-4">
-      <h2 className="font-semibold">{title}</h2>
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    <section className="min-w-0 space-y-3 px-4 py-3">
+      <div>
+        <h2 className="text-base font-semibold">{title}</h2>
+        {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
+      </div>
       <DataRegion label={title} loading={loading} hasSnapshot={known} error={error} retry={retry}>{hasData ? (
         <>
           <div

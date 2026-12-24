@@ -1,6 +1,4 @@
 """Fulfillment receipts replay only the same account, action and evidence."""
-import os
-from unittest import skipUnless
 import asyncio
 import io
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +12,7 @@ from django.test import override_settings
 from PIL import Image
 from rest_framework.test import APIClient, APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.tokens import issue_account_tokens
 from orders.tests import test_release_flow as flow
 from orders.tests import test_team_invitation_detail as invitation_flow
@@ -86,12 +85,11 @@ class FulfillmentReceiptTest(APITransactionTestCase):
         self.assertEqual(self.post_evidence(order.pk, 'complete', 'complete-one', color='red').status_code, 409)
         self.assertNotEqual(self.post_evidence(order.pk, 'complete', 'complete-again').data['code'], 0)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪履约回执报名须本人试音录音属正式契约深水区（18-盘点 试音/抢单池待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_both_team_members_replay_before_and_after_stage_changes(self):
         self.invite()
         self.login(self.partner)
-        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         self.login(self.boss)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/applications/{self.application.pk}/select/', {}, format='json'))
         drain = self.observe()

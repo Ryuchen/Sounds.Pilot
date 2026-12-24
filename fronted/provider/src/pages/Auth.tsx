@@ -14,10 +14,10 @@ import {
   WalletCards,
 } from "lucide-react"
 import { persistSession, useSession, getSession, formatRmb, SkipLink, type CoinUnitsPerCoin } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Input } from "@pilot/shared/ui/input"
+import { Textarea } from "@pilot/shared/ui/textarea"
+import { Badge } from "@pilot/shared/ui/badge"
 import {
   Dialog,
   DialogContent,
@@ -36,6 +36,7 @@ import {
   UploadField,
   Status,
   DetailGrid,
+  selectClass,
 } from "@/components/provider-ui"
 import {
   anonymous,
@@ -43,8 +44,15 @@ import {
   useLoad,
   date,
   message,
+  requestId,
+  uncertain,
   useViewGuard,
 } from "@/lib/provider"
+import {
+  recruitmentAssessmentText,
+  recruitmentPositionTitle,
+  recruitmentResultText,
+} from "@/lib/provider-registration"
 import { RecruitmentReentry, recruitmentProgressRoute } from "./RecruitmentReentry"
 
 type LoginData = {
@@ -395,6 +403,19 @@ export function LoginPage() {
   )
 }
 
+type RecruitmentPosition = {
+  code: string
+  title: string
+  version: number
+}
+type RecruitmentSummary = {
+  position_code: string
+  version: number
+}
+type RecruitmentProgress = {
+  training: { passed: boolean } | null
+  assessment: { passed: boolean; valid_until: string | null } | null
+}
 type Rules = {
   cash_target: number
   earnings_target: number
@@ -403,15 +424,19 @@ type Rules = {
   deposit_percent: number
   settlement_percent: number
   hold_hours: number
+  recruitment_positions: RecruitmentPosition[]
 }
 type RegistrationResult = {
   status: string
   status_display: string
+  username?: string
   display_name: string
   review_note: string
   deposit_mode: "CASH" | "EARNINGS"
   deposit_required?: number
   level_name?: string
+  recruitment?: RecruitmentSummary
+  recruitment_progress?: RecruitmentProgress
 }
 type RegistrationForm = {
   username: string
@@ -421,6 +446,35 @@ type RegistrationForm = {
   id_number: string
   display_name: string
   deposit_mode: "CASH" | "EARNINGS"
+}
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+function registrationFields(cause: unknown): Record<string, string[]> | null {
+  if (!isRecord(cause)) return null
+  const data = cause.data
+  if (!isRecord(data)) return null
+  const fields = data.fields
+  if (!isRecord(fields)) return null
+  const entries: [string, string[]][] = []
+  for (const [key, value] of Object.entries(fields)) {
+    if (!Array.isArray(value)) continue
+    const messages = value.filter((item): item is string => typeof item === "string")
+    if (messages.length) entries.push([key, messages])
+  }
+  return Object.fromEntries(entries)
+}
+function failureStatus(cause: unknown) {
+  if (!isRecord(cause)) return 0
+  return typeof cause.status === "number" ? cause.status : 0
+}
+function failureConflict(cause: unknown) {
+  if (!isRecord(cause)) return false
+  return (
+    cause.status === 409 ||
+    cause.code === 409 ||
+    cause.errorCode === "CONFLICT"
+  )
 }
 export function RegisterPage() {
   const session = useSession("provider")
@@ -441,9 +495,12 @@ export function RegisterPage() {
 }
 
 function InitialRegistrationPage() {
-  const rules = useLoad(() =>
-      anonymous<Rules>("/provider-registration/rules/")
-    ),
+  const rules = useLoad(async () => {
+      const data = await anonymous<Rules>("/provider-registration/rules/")
+      if (!Array.isArray(data.recruitment_positions))
+        throw new Error("暂时无法核对本店开放岗位，请刷新重试")
+      return data
+    }),
     [mode, setMode] = useState<"apply" | "status">("apply"),
     [form, setForm] = useState<RegistrationForm>({
       username: "",
@@ -454,13 +511,37 @@ function InitialRegistrationPage() {
       display_name: "",
       deposit_mode: "CASH",
     }),
+    [positionCode, setPositionCode] = useState(""),
     [confirmation, setConfirmation] = useState(""),
     [photos, setPhotos] = useState<Record<string, File>>({}),
     [errors, setErrors] = useState<Record<string, string>>({}),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [result, setResult] = useState<RegistrationResult | null>(null),
-    [resubmit, setResubmit] = useState(false)
+    [resubmit, setResubmit] = useState(false),
+    [needsCheck, setNeedsCheck] = useState(false)
+  const attempt = useRef<{ revision: number; id: string } | null>(null)
+  const submissionRevision = useRef(0)
+  const [photoReset, setPhotoReset] = useState(0)
+  const positions = rules.data?.recruitment_positions ?? []
+  const selectedPosition = positions.find(({ code }) => code === positionCode)
+  const positionError =
+    errors.position_code ||
+    errors.expected_position_version ||
+    errors.client_request_id ||
+    ""
+  const resultRecruitment = result?.recruitment ?? null
+  const resultProgress = result?.recruitment_progress ?? null
+  const recruitmentTitle = resultRecruitment
+    ? recruitmentPositionTitle(positions, resultRecruitment)
+    : ""
+  const pendingKind: "recruitment" | "application" | "resubmit" | null = needsCheck
+    ? resubmit
+      ? "resubmit"
+      : positionCode
+        ? "recruitment"
+        : "application"
+    : null
   const requiredPhotos =
     form.deposit_mode === "CASH"
       ? ["id_front", "id_back", "deposit_proof"]
@@ -471,11 +552,45 @@ function InitialRegistrationPage() {
     deposit_proof: "押金交付凭证",
   }
   function field(key: keyof RegistrationForm, value: string) {
+    if (busy || needsCheck || form[key] === value) return
+    submissionRevision.current += 1
     setForm((old) => ({ ...old, [key]: value }))
     if (key === "username" || key === "password") {
       setResult(null)
       if (mode === "status") setResubmit(false)
     }
+  }
+  function changePosition(code: string) {
+    if (busy || needsCheck || positionCode === code) return
+    submissionRevision.current += 1
+    setPositionCode(code)
+    setError("")
+    setErrors((old) => ({
+      ...old,
+      position_code: "",
+      expected_position_version: "",
+      client_request_id: "",
+    }))
+  }
+  function clearDraft() {
+    submissionRevision.current += 1
+    setPhotos({})
+    setPhotoReset((value) => value + 1)
+    setForm((old) => ({
+      username: old.username,
+      password: old.password,
+      phone: "",
+      real_name: "",
+      id_number: "",
+      display_name: "",
+      deposit_mode: "CASH",
+    }))
+    setConfirmation("")
+    setPositionCode("")
+    setErrors({})
+    setResubmit(false)
+    setNeedsCheck(false)
+    attempt.current = null
   }
   function valid() {
     const errors: Record<string, string> = {}
@@ -500,59 +615,128 @@ function InitialRegistrationPage() {
   }
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy || !valid() || (mode === "apply" && !rules.data)) return
+    if (busy || !valid() || (mode === "apply" && (!rules.data || needsCheck))) return
     setBusy(true)
     setError("")
     try {
       let next: RegistrationResult
-      if (mode === "status")
+      if (mode === "status") {
         next = await anonymous("/provider-registration/status/", {
           username: form.username.trim(),
           password: form.password,
         })
-      else {
-        const data = new FormData()
-        Object.entries(form).forEach(([key, value]) =>
-          data.append(key, key === "password" ? value : value.trim())
-        )
-        requiredPhotos.forEach((key) => {
-          const file = photos[key]
-          if (file) data.append(key, file)
-        })
-        next = await anonymous(
-          resubmit
-            ? "/provider-registration/resubmit/"
-            : "/provider-registration/",
-          data
-        )
-        setPhotos({})
-        setForm((old) => ({
-          username: old.username,
-          password: old.password,
-          phone: "",
-          real_name: "",
-          id_number: "",
-          display_name: "",
-          deposit_mode: "CASH",
-        }))
-        setConfirmation("")
-        setMode("status")
-        setResubmit(false)
+        if (needsCheck) {
+          const sameAccount =
+            typeof next.username === "string" &&
+            next.username.toLowerCase() === form.username.trim().toLowerCase()
+          if (!sameAccount) {
+            setError("查询结果与待核对账号不一致，请使用原账号和密码查询。")
+            return
+          }
+          if (pendingKind === "resubmit" && next.status === "REJECTED") {
+            setNeedsCheck(false)
+            setResult(next)
+            return
+          }
+          clearDraft()
+        }
+        setResult(next)
+        return
       }
+      let position: RecruitmentPosition | null = null
+      if (!resubmit && positionCode) {
+        let fresh: Rules | null = null
+        try {
+          fresh = (await rules.reload()) ?? null
+        } catch {
+          setError(
+            "暂时无法核对本店招聘岗位，未提交申请，请保留填写内容稍后重试。"
+          )
+          return
+        }
+        if (!fresh || !Array.isArray(fresh.recruitment_positions)) {
+          setError(
+            "暂时无法核对本店招聘岗位，未提交申请，请保留填写内容稍后重试。"
+          )
+          return
+        }
+        const latest = fresh.recruitment_positions.find(
+          ({ code }) => code === positionCode
+        )
+        if (!latest) {
+          setError(
+            "所选招聘岗位已停止报名，未提交申请，请重新选择岗位或普通入驻。"
+          )
+          return
+        }
+        const previous = rules.data?.recruitment_positions.find(
+          ({ code }) => code === positionCode
+        )
+        if (previous && previous.version !== latest.version) {
+          submissionRevision.current += 1
+          setError(
+            `招聘岗位规则已更新为 v${latest.version}，请核对后重新提交。`
+          )
+          return
+        }
+        position = latest
+      }
+      const data = new FormData()
+      Object.entries(form).forEach(([key, value]) =>
+        data.append(key, key === "password" ? value : value.trim())
+      )
+      requiredPhotos.forEach((key) => {
+        const file = photos[key]
+        if (file) data.append(key, file)
+      })
+      if (!resubmit && position) {
+        let currentAttempt = attempt.current
+        if (
+          !currentAttempt ||
+          currentAttempt.revision !== submissionRevision.current
+        ) {
+          currentAttempt = {
+            revision: submissionRevision.current,
+            id: requestId("registration"),
+          }
+          attempt.current = currentAttempt
+        }
+        data.append("position_code", position.code)
+        data.append("expected_position_version", String(position.version))
+        data.append("client_request_id", currentAttempt.id)
+      }
+      next = await anonymous(
+        resubmit
+          ? "/provider-registration/resubmit/"
+          : "/provider-registration/",
+        data
+      )
+      clearDraft()
+      setMode("status")
       setResult(next)
     } catch (cause) {
-      setError(message(cause))
-      const fields = (cause as { data?: { fields?: Record<string, string[]> } })
-        .data?.fields
-      if (fields)
-        setErrors(
-          Object.fromEntries(
-            Object.entries(fields).map(([key, value]) => [
-              key,
-              value.join("；"),
-            ])
+      if (mode === "status" && needsCheck && failureStatus(cause) === 400) {
+        setNeedsCheck(false)
+        setError("未查询到原申请，已保留填写内容，可按原内容重新提交。")
+      } else {
+        setError(message(cause))
+        const fields = registrationFields(cause)
+        if (fields)
+          setErrors(
+            Object.fromEntries(
+              Object.entries(fields).map(([key, value]) => [
+                key,
+                value.join("；"),
+              ])
+            )
           )
-        )
+        if (mode === "apply") {
+          const conflict = failureConflict(cause)
+          if (!resubmit && positionCode && conflict)
+            void rules.reload().catch(() => {})
+          if (!conflict && uncertain(cause)) setNeedsCheck(true)
+        }
+      }
     } finally {
       setBusy(false)
     }
@@ -577,6 +761,11 @@ function InitialRegistrationPage() {
                 ? "使用申请时设置的账号与密码，查询本店审核结果。"
                 : "提交真实资料与审核材料，审核进度可随时查询。"}
             </p>
+            {mode === "apply" && resubmit && resultRecruitment && (
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                {`补交资料沿用原招聘岗位（${recruitmentTitle} · 规则版本 ${resultRecruitment.version}），不能更换岗位。`}
+              </p>
+            )}
             {mode === "status" && (
               <Button className="mt-2 h-11 px-0" variant="link" asChild>
                 <Link to={recruitmentProgressRoute}>已重新入店？查看本期招聘进度</Link>
@@ -603,7 +792,35 @@ function InitialRegistrationPage() {
             setError("")
           }}
         />
-        <div className="mt-4"><Notice error>{error}</Notice></div>
+        <div className="mt-4">
+          <Notice error>{error}</Notice>
+          {needsCheck && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs leading-5 text-muted-foreground">
+              <span>
+                {pendingKind === "resubmit"
+                  ? "补交结果尚未确认，请先用原账号和密码核对申请状态，再决定是否重新补交。"
+                  : pendingKind === "recruitment"
+                    ? "招聘申请结果尚未确认，请先用原账号和密码核对申请状态；查到原申请后即可查看结果，查不到时可按原内容重新提交。"
+                    : "申请结果尚未确认，请先用原账号和密码核对申请状态；查不到申请时再重新提交。"}
+              </span>
+              {mode === "apply" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-11 rounded-[8px]"
+                  onClick={() => {
+                    setMode("status")
+                    setErrors({})
+                    setError("")
+                  }}
+                >
+                  核对申请状态
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
         <form onSubmit={submit} className="mt-4 grid gap-4">
           <FormSection
             title="登录信息"
@@ -628,7 +845,9 @@ function InitialRegistrationPage() {
                     }
                     value={form[key]}
                     disabled={
-                      busy || (key === "username" && resubmit && mode === "apply")
+                      busy ||
+                      needsCheck ||
+                      (key === "username" && resubmit && mode === "apply")
                     }
                     onChange={(e) => field(key, e.target.value)}
                   />
@@ -643,6 +862,7 @@ function InitialRegistrationPage() {
                       type="password"
                       placeholder="再次输入登录密码…"
                       value={confirmation}
+                      disabled={busy || needsCheck}
                       onChange={(e) => setConfirmation(e.target.value)}
                       autoComplete="new-password"
                     />
@@ -657,6 +877,7 @@ function InitialRegistrationPage() {
                       placeholder="例如 13800138000…"
                       autoComplete="tel"
                       value={form.phone}
+                      disabled={busy || needsCheck}
                       onChange={(e) => field("phone", e.target.value)}
                     />
                     <span className="text-xs text-destructive">
@@ -667,6 +888,59 @@ function InitialRegistrationPage() {
               )}
             </div>
           </FormSection>
+          {mode === "apply" &&
+            !resubmit &&
+            rules.data &&
+            (positions.length > 0 || positionCode !== "") && (
+              <FormSection
+                title="招聘岗位"
+                description="可选本店当前开放的招聘岗位；不选择则按普通入驻审核。"
+              >
+                <div className="grid gap-3">
+                  <Field label="招聘岗位">
+                    <select
+                      className={selectClass}
+                      value={positionCode}
+                      disabled={busy || needsCheck || rules.loading}
+                      aria-describedby={
+                        positionError ? "registration-position-error" : undefined
+                      }
+                      onChange={(event) => changePosition(event.target.value)}
+                    >
+                      <option value="">普通入驻（不选择招聘岗位）</option>
+                      {!selectedPosition && positionCode && (
+                        <option value={positionCode} disabled>
+                          所选岗位已停止报名
+                        </option>
+                      )}
+                      {positions.map(({ code, title }) => (
+                        <option key={code} value={code}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  {selectedPosition && (
+                    <p className="text-xs leading-5 text-muted-foreground">
+                      {`按「${selectedPosition.title}」招聘流程审核（规则版本 v${selectedPosition.version}），提交前重新核对岗位与版本。`}
+                    </p>
+                  )}
+                  {!selectedPosition && positionCode && (
+                    <Notice tone="warning">
+                      所选招聘岗位已停止报名，请重新选择岗位或改选普通入驻。
+                    </Notice>
+                  )}
+                  {positionError && (
+                    <span
+                      id="registration-position-error"
+                      className="text-xs text-destructive"
+                    >
+                      {positionError}
+                    </span>
+                  )}
+                </div>
+              </FormSection>
+            )}
           {mode === "apply" && (
             <>
               <FormSection title="实名资料" description="请填写本人真实信息，结单昵称将用于订单与结算记录。">
@@ -683,6 +957,7 @@ function InitialRegistrationPage() {
                         className="h-11 rounded-[8px]"
                         placeholder={placeholder}
                         value={form[key]}
+                        disabled={busy || needsCheck}
                         onChange={(e) => field(key, e.target.value)}
                       />
                       <span className="text-xs text-destructive">
@@ -726,7 +1001,7 @@ function InitialRegistrationPage() {
                               type="button"
                               role="radio"
                               aria-checked={selected}
-                              disabled={busy}
+                              disabled={busy || needsCheck}
                               onClick={() => field("deposit_mode", option.value)}
                               className={`rounded-[8px] border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? "border-primary bg-primary/5 ring-1 ring-primary" : "bg-background hover:border-primary/40 hover:bg-accent/20"}`}
                             >
@@ -757,10 +1032,12 @@ function InitialRegistrationPage() {
                   {requiredPhotos.map((key) => (
                     <Field key={key} label={labels[key] ?? key}>
                       <UploadField
+                        key={photoReset}
                         className="min-h-32 flex-col justify-center gap-2 text-center"
                         accept="image/jpeg,image/png,image/webp"
-                        disabled={busy}
+                        disabled={busy || needsCheck}
                         onChange={(e) => {
+                          if (busy || needsCheck) return
                           const file = e.target.files?.[0]
                           if (!file) return
                           if (
@@ -774,6 +1051,16 @@ function InitialRegistrationPage() {
                               [key]: "请选择5MB以内的 JPG、PNG 或 WebP",
                             }))
                             return
+                          }
+                          const previousFile = photos[key]
+                          if (
+                            !previousFile ||
+                            previousFile.name !== file.name ||
+                            previousFile.size !== file.size ||
+                            previousFile.lastModified !== file.lastModified ||
+                            previousFile.type !== file.type
+                          ) {
+                            submissionRevision.current += 1
                           }
                           setPhotos((old) => ({ ...old, [key]: file }))
                           setErrors((old) => ({ ...old, [key]: "" }))
@@ -794,7 +1081,10 @@ function InitialRegistrationPage() {
           <Button
             type="submit"
             className="h-12 w-full rounded-[8px]"
-            disabled={busy || (mode === "apply" && !rules.data)}
+            disabled={
+              busy ||
+              (mode === "apply" && (needsCheck || !rules.data))
+            }
           >
             {busy
               ? "提交中…"
@@ -835,6 +1125,36 @@ function InitialRegistrationPage() {
                   <dd className="mt-1 font-medium">{result.level_name}</dd>
                 </div>
               )}
+              {resultRecruitment && (
+                <div>
+                  <dt className="text-xs text-muted-foreground">招聘岗位</dt>
+                  <dd className="mt-1 font-medium break-words">
+                    {recruitmentTitle} · 规则版本 {resultRecruitment.version}
+                  </dd>
+                </div>
+              )}
+              {resultProgress && (
+                <>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">本期培训</dt>
+                    <dd className="mt-1 font-medium">
+                      {recruitmentResultText(resultProgress.training)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">本期考核</dt>
+                    <dd className="mt-1 font-medium">
+                      {recruitmentAssessmentText(resultProgress.assessment)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted-foreground">考核有效期至</dt>
+                    <dd className="mt-1 font-medium">
+                      {date(resultProgress.assessment?.valid_until)}
+                    </dd>
+                  </div>
+                </>
+              )}
               <div className="sm:col-span-2">
                 <dt className="text-xs text-muted-foreground">审核意见</dt>
                 <dd className="mt-1 leading-6">{result.review_note || "请留意审核进度。"}</dd>
@@ -842,8 +1162,10 @@ function InitialRegistrationPage() {
             </dl>
             {result.status === "REJECTED" && (
               <Button
+                disabled={busy || needsCheck}
                 className="h-11 w-full rounded-[8px] sm:w-auto"
                 onClick={() => {
+                  submissionRevision.current += 1
                   setResubmit(true)
                   setMode("apply")
                   setForm((old) => ({
@@ -923,23 +1245,6 @@ export function AuditionPage() {
       )
       if (!valid()) return
       setInfo(data)
-      if (!getSession("provider").token) {
-        const revision = getSession("provider").revision
-        try {
-          const exchanged = await anonymous<LoginData>("/audition/exchange", {
-            token,
-            role: "provider",
-          })
-          if (
-            valid() &&
-            !getSession("provider").token &&
-            getSession("provider").revision === revision
-          )
-            persistSession("provider", exchanged)
-        } catch {
-          /* 普通邀请需要登录 */
-        }
-      }
       if (valid() && getSession("provider").token) {
         const signups = await api<Signup[]>("/audition/my-signups")
         if (valid()) setRows(signups)

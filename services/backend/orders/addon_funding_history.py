@@ -1,22 +1,36 @@
 """Reconstruct paid add-on cash and obligations at a locked transfer boundary."""
 from collections import defaultdict
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 
 from rest_framework.exceptions import ValidationError
 
-from .addon_payment import verify_receipt
-from .models import OrderAddonPayment
+from .addon_payment import verified_receipt_rows
 from .points_funding_plan import PointsFundingPlanError
 
 
-def combined_at(order, main, boundary, *, segment_shares=None, exclude_payment_id=None, include_refund_id=None):
+def combined_at(order, main, boundary, *, segment_shares=None, exclude_payment_id=None,
+                include_refund_id=None, exclude_refund_id=None):
+    evidence = load_addons_at(order, boundary, exclude_payment_id=exclude_payment_id,
+                              include_refund_id=include_refund_id, exclude_refund_id=exclude_refund_id)
+    return combine(main, segment_shares, evidence)
+
+
+@dataclass(frozen=True)
+class AddonEvidence:
+    margin: int
+    facts: list
+    deductions: dict
+    segments: dict | None
+
+
+def load_addons_at(order, boundary, *, exclude_payment_id=None, include_refund_id=None, exclude_refund_id=None):
     """Use only events committed before the transfer; do not post funds."""
-    payments = list(OrderAddonPayment.objects.filter(intent__order=order, buyer_transaction__created_at__lte=boundary)
-                    .exclude(pk=exclude_payment_id) if exclude_payment_id is not None else
-                    OrderAddonPayment.objects.filter(intent__order=order, buyer_transaction__created_at__lte=boundary))
-    payments = sorted(payments, key=lambda item: item.pk)
+    from .points_receipt_usage import addon_payments
+
+    payments = [row for row in addon_payments(order)
+                if row.pk != exclude_payment_id and row.buyer_transaction.created_at <= boundary]
     if not payments:
-        return asdict(main)
+        return None
     principal = provider = inviter = recovery = 0
     main_deductions = defaultdict(int)
     facts = []
@@ -24,17 +38,18 @@ def combined_at(order, main, boundary, *, segment_shares=None, exclude_payment_i
         if payment.buyer_transaction.created_at == boundary:
             raise PointsFundingPlanError('加购与转单时序无法区分')
         try:
-            verify_receipt(payment)
+            allocations, refunds = verified_receipt_rows(payment)
         except ValidationError as exc:
             raise PointsFundingPlanError('加购付款或退款凭证待核对') from exc
-        rows = {item.pk: item for item in payment.allocations.all()}
+        rows = {item.pk: item for item in allocations}
         all_refunded = defaultdict(int)
         prior_refunded = defaultdict(int)
-        refunds = list(payment.refund_records.select_related('proposal').order_by('pk'))
+        refunds.sort(key=lambda item: item.pk)
         prior = []
         payment_main_deductions = defaultdict(int)
         for refund in refunds:
-            if refund.created_at == boundary and refund.pk != include_refund_id:
+            if (refund.created_at == boundary and refund.pk != include_refund_id
+                    and refund.pk != exclude_refund_id):
                 raise PointsFundingPlanError('加购退款与转单时序无法区分')
             included = refund.created_at < boundary or (refund.created_at == boundary and refund.pk == include_refund_id)
             entries = refund.proposal.source_plan
@@ -50,7 +65,7 @@ def combined_at(order, main, boundary, *, segment_shares=None, exclude_payment_i
                     prior_refunded[source.pk] += amount
             if included:
                 if refund.main_pending_deduction:
-                    participants = list(refund.proposal.participants.filter(main_pending_deduction__gt=0))
+                    participants = [person for person in refund.proposal.receipt_people if person.main_pending_deduction > 0]
                     if sum(person.main_pending_deduction for person in participants) != refund.main_pending_deduction:
                         raise PointsFundingPlanError('加购退款的主单扣减凭证待核对')
                     for person in participants:
@@ -99,16 +114,36 @@ def combined_at(order, main, boundary, *, segment_shares=None, exclude_payment_i
             raise PointsFundingPlanError('加购历史收益与付款来源不一致')
         addon_inviter = 0  # Referral commission is charged on the main service order only.
         external = sum(item.wallet_deduction + item.deposit_deduction for item in prior)
-        principal += sources['PREPAID']
+        from .compensation import collected
+        backed = collected(order, sources['COMPENSATION'], payment=payment)
+        principal += sources['PREPAID'] + backed
         provider += income
         inviter += addon_inviter
         recovery += external
         facts.append({'payment_id': payment.pk, 'handover_id': handover.pk if handover else None,
                       'refund_ids': [item.pk for item in prior], 'paid_units': net_coin,
+                      **({'collected_units': backed} if backed else {}),
                       'principal_units': sources['PREPAID'], 'gift_units': sources['GIFT'],
                       'compensation_units': sources['COMPENSATION'], 'provider_units': income,
                       'main_deductions': [list(item) for item in sorted(payment_main_deductions.items())],
                       'inviter_units': addon_inviter, 'recovery_units': external})
+    used = None
+    if main_deductions:
+        # The deduction was committed against a particular service segment;
+        # another stint of the same account cannot silently absorb it.
+        from .models import OrderOriginalShareTransfer
+        if OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order,
+                                                      created_at__lte=boundary).exists():
+            from .addon_main_segment_deduction import verified_deductions
+            used = verified_deductions(order, before=boundary, include_refund_id=include_refund_id)
+    margin = principal + recovery - provider - inviter + sum(main_deductions.values())
+    return AddonEvidence(margin, facts, dict(main_deductions), used)
+
+
+def combine(main, segment_shares, evidence):
+    if evidence is None:
+        return asdict(main)
+    main_deductions, used = evidence.deductions, evidence.segments
     if main_deductions:
         if segment_shares is None:
             raise PointsFundingPlanError('转单时主单收益份额缺失')
@@ -117,14 +152,8 @@ def combined_at(order, main, boundary, *, segment_shares=None, exclude_payment_i
             incomes[account_id] += income
         if any(amount > incomes[account_id] for account_id, amount in main_deductions.items()):
             raise PointsFundingPlanError('转单后原陪玩保留收益不足以承担已确认退款')
-        # The deduction was committed against a particular service segment;
-        # another stint of the same account cannot silently absorb it.
-        from .models import OrderOriginalShareTransfer
-        if OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order,
-                                                      created_at__lte=boundary).exists():
-            from .addon_main_segment_deduction import verified_deductions
+        if used is not None:
             segment_income = {segment_id: income for segment_id, _, _, _, income in segment_shares}
-            used = verified_deductions(order, before=boundary, include_refund_id=include_refund_id)
             if (sum(used.values()) != sum(main_deductions.values())
                     or any(amount > segment_income.get(segment_id, 0) for segment_id, amount in used.items())):
                 raise PointsFundingPlanError('转单后已占用的履约段收益不足')
@@ -135,11 +164,11 @@ def combined_at(order, main, boundary, *, segment_shares=None, exclude_payment_i
     from .points_negotiation_preview import RefundedFunding
     main_required = (main.required_units if isinstance(main, RefundedFunding)
                      else main.additional_store_funding_units)
-    margin = (main.store_income_units - main_required + principal + recovery
-              - provider - inviter + sum(main_deductions.values()))
+    margin = main.store_income_units - main_required + evidence.margin
     result = asdict(main)
     reserved = getattr(main, 'rounding_reserved_units', 0)
-    funding = max(reserved - margin, 0)
-    result.update(additional_store_funding_units=funding, store_income_units=margin + funding,
-                  addon_history=facts, main_deductions=[list(item) for item in sorted(main_deductions.items())])
+    from .payment_calculation import funding
+    cash = funding(margin, reserved=reserved)
+    result.update(additional_store_funding_units=cash.required, store_income_units=cash.shop,
+                  addon_history=evidence.facts, main_deductions=[list(item) for item in sorted(main_deductions.items())])
     return result

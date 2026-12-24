@@ -4,7 +4,7 @@ import logging
 from django.conf import settings
 from django.utils import timezone
 
-from .delivery import DeliveryDecision, account_matches_cycle, deliver_intent, record_intent
+from .delivery import DeliveryDecision, account_matches_cycle, deliver_order_event, record_intent
 
 log = logging.getLogger(__name__)
 
@@ -34,20 +34,8 @@ def record(application, account_id, kind, *, title, preview, action_url='', assi
 
 
 def deliver(intent_id):
-    from club_accounts.models import ClubAccount
-    from orders.models import Order, OrderApplication
+    from orders.models import Order
     from .models import OrderApplicationNotice
-
-    def lock_targets(initial):
-        account = ClubAccount.objects.select_for_update().filter(pk=initial['account_id']).first()
-        # Lifecycle account first, then order and application, matching the business lock order.
-        order_id = OrderApplication.objects.filter(pk=initial['application_id']).values_list('order_id', flat=True).first()
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        application = OrderApplication.objects.select_for_update().filter(
-            pk=initial['application_id'], order=order).first() if order else None
-        intent = OrderApplicationNotice.objects.select_for_update().filter(
-            pk=intent_id, account_id=initial['account_id'], application_id=initial['application_id']).first()
-        return intent, (account, order, application)
 
     def evaluate(intent, ctx):
         account, order, application = ctx
@@ -104,21 +92,8 @@ def deliver(intent_id):
             valid = False
         if not valid:
             return DeliveryDecision.skip('报名来源不可核验、状态已变化或账号已重入')
-        return DeliveryDecision.send(
-            account=account,
-            business_cycle=cycle,
-            msg_type='ORDER',
-            title=intent.title,
-            preview=intent.preview,
+        return DeliveryDecision.order_notice(intent, account, order,
             action_url=intent.action_url,
-            related_order_id=order.pk,
-            assignment_alert=intent.assignment_alert,
-        )
+            assignment_alert=intent.assignment_alert)
 
-    deliver_intent(
-        intent_id,
-        model=OrderApplicationNotice,
-        initial_fields=('account_id', 'application_id'),
-        lock_targets=lock_targets,
-        evaluate=evaluate,
-    )
+    deliver_order_event(intent_id, OrderApplicationNotice, 'application', evaluate)

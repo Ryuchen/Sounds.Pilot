@@ -84,16 +84,29 @@ def _notify_order_update(order, *, refresh_providers=False, refresh_pool=False):
     # converts during HTTP rendering. The channel transport and consumer also
     # need that conversion; otherwise a completed order's aftersale deadline
     # breaks Redis serialization or disconnects an already-open socket.
+    # 只共用同一通知里的订单凭证。身份、周期和每人的可见字段仍逐人判断。
+    from django.db.models import prefetch_related_objects
+    from wallet.settlement_display import prepare_order_settlement_display
+    from .models import OrderProvider
+
+    display = copy(order)
+    display._prefetched_objects_cache = {}
+    prefetch_related_objects([display], 'refund_records', 'aftersales')
+    prepare_order_settlement_display([display])
+    assignments = list(OrderProvider.objects.filter(order=order))
+    display.active_participants = [row for row in assignments if row.released_at is None]
+    avatars = {}
+
     def rendered(request=None):
-        instance = order
+        instance = copy(display)
         if request is not None:
-            instance = copy(order)
             # Do not reuse another HTTP caller's requester-specific prefetch.
-            instance.requester_assignments = [row for row in order.providers.all()
+            instance.requester_assignments = [row for row in assignments
                 if row.provider_account_id == request.account.pk or (
                     row.provider_account_id is None and request.legacy_user is not None
                     and row.provider_id == request.legacy_user.pk)]
         context = {'request': request} if request is not None else {'_staff_order_view': True}
+        context['_provider_avatar_map'] = avatars
         return json.loads(JSONRenderer().render(OrderSerializer(instance, context=context).data))
 
     def send(group, data, *, recipient_id=None, recipient_cycle=None):
@@ -115,7 +128,7 @@ def _notify_order_update(order, *, refresh_providers=False, refresh_pool=False):
     # shared team aggregate. Explicit account relations win over legacy maps.
     owners = [(order.customer_account_id, order.customer_id),
               (order.provider_account_id, order.provider_id)]
-    owners.extend(order.providers.values_list('provider_account_id', 'provider_id'))
+    owners.extend((row.provider_account_id, row.provider_id) for row in assignments)
     missing_users = {user_id for account_id, user_id in owners if not account_id and user_id}
     mapped = dict(LegacyAccountMap.objects.filter(
         legacy_user_id__in=missing_users,
@@ -127,9 +140,10 @@ def _notify_order_update(order, *, refresh_providers=False, refresh_pool=False):
         account_id__in=personal_ids,
     ).values_list('account_id', 'legacy_user_id'))
     users = get_user_model().objects.in_bulk(legacy_ids.values())
-    from site_messages.order_cycle import recipient_cycle
+    from site_messages.order_cycle import recipient_cycles
+    recipients = recipient_cycles(order, personal_ids)
     for account in accounts:
-        cycle = recipient_cycle(order, account.pk)
+        cycle = recipients.get(account.pk)
         if (type(cycle) is not int or cycle != account.business_cycle
                 or not account.license_membership_active):
             continue

@@ -1,6 +1,6 @@
 import { Link } from "react-router"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import { Progress } from "@pilot/shared/ui"
 import { Info, label, Panel, rows, type Row } from "../ui"
 import { balanceAwardText } from "./community-shared"

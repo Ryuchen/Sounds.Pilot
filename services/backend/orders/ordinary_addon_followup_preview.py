@@ -112,6 +112,21 @@ def preview_case_locked(case_id, *, refund_units):
     return estimate
 
 
+def followup_cash(order, sources, returned, history, *, retained, provider, recovered, rounding, allocated):
+    """按同一份主单累计退回和逐笔加购凭证复算预览、入账与历史核销。"""
+    from .compensation import collected
+    from .payment_calculation import distribute
+    from .referral import after_refund
+
+    principal = sum(r.amount - returned[r.pk] for r in sources if r.kind == 'PREPAID')
+    compensation = sum(r.amount - returned[r.pk] for r in sources if r.kind == 'COMPENSATION')
+    main_cash = principal + collected(order, compensation)
+    inviter = after_refund(order, sum(returned.values()), principal=main_cash, retained=retained)
+    addon_cash = sum(row['principal_units'] + row.get('collected_units', 0) for row in history)
+    return inviter, distribute(principal=main_cash + addon_cash, income=provider, referral=inviter,
+                               recovered=recovered, reserved=rounding, allocated=allocated)
+
+
 def preview_locked(order_id, *, account_id, refund_units):
     """Reconcile a proposed B refund without changing paid A or moving funds."""
     from .ordinary_followup_capability import require_access, stage_enabled
@@ -196,23 +211,17 @@ def preview_locked(order_id, *, account_id, refund_units):
     insufficient = external - wallet_part - deposit_part
 
     combined = plan.combined
-    principal = combined.net_principal_units - returned['PREPAID']
     provider_income = combined.provider_income_units - pending
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    inviter_income = (plan.main.net_coin_units - refund_units) * rate // 100
-    # Insufficient amounts are not actual funds; the estimate shows the
-    # funding state only if the provider supplies the missing recovery.
-    margin = principal + combined.planned_provider_external_units + external - provider_income - inviter_income
     from .models import NegotiationExecution
     previous_execution = NegotiationExecution.objects.select_for_update().get(pk=facts['execution_id'])
     rounding = previous_execution.rounding_to_store_units + sum(
         order.addon_refunds.values_list('rounding_surplus', flat=True))
-    # Preserve the prior refund's separately payable rounding surplus even
-    # when promotional balances make the order require additional funding.
-    required = max(0, rounding - margin)
-    store = margin + required
+    cumulative = {r.pk: r.refunded_amount + deltas[r.pk] for r in allocations}
+    inviter_income, cash = followup_cash(order, allocations, cumulative, facts['addon_history'],
+        retained=plan.main.provider_income_units - plan.main.planned_provider_external_units - burden,
+        provider=provider_income, recovered=combined.planned_provider_external_units + external,
+        rounding=rounding, allocated=plan.allocated)
     return FollowupFundingPreview(account_id, previous['account_id'], len(paid), refund_units,
         returned['PREPAID'], returned['GIFT'], returned['COMPENSATION'], pending,
         wallet_part, deposit_part, insufficient, target['main_income'] - pending,
-        provider_income, inviter_income, store, required, plan.allocated,
-        max(plan.allocated - required, 0), max(required - plan.allocated, 0))
+        provider_income, inviter_income, cash.shop, cash.required, plan.allocated, cash.release, cash.remaining)

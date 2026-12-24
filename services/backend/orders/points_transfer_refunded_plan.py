@@ -8,9 +8,10 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
-from .models import Order, OrderSegmentReport
+from .models import Order
 from .points_funding_plan import PointsFundingPlanError
-from .segment_settlement_plan import PersonAmount, SegmentAmount, SegmentSettlementPlan
+from .segment_settlement_plan import (PersonAmount, SegmentAmount, SegmentSettlementPlan,
+                                      approved_report_submissions, report_freeze_until)
 from .settlement import SettlementError
 
 
@@ -49,11 +50,11 @@ def build_refunded_plan(order, *, now=None, allow_in_service=False, basis=None):
     from .points_transfer_refund_access import permits, verification_scope
     if any(permits(order, phase=phase) for phase in ('report', 'settlement')):
         with verification_scope(order):
-            return _build_refunded_plan(order, now=now, allow_in_service=allow_in_service, basis=basis)
-    return _build_refunded_plan(order, now=now, allow_in_service=allow_in_service, basis=basis)
+            return refunded_plan_with_history(order, now=now, allow_in_service=allow_in_service, basis=basis)[:2]
+    return refunded_plan_with_history(order, now=now, allow_in_service=allow_in_service, basis=basis)[:2]
 
 
-def _build_refunded_plan(order, *, now=None, allow_in_service=False, basis=None):
+def refunded_plan_with_history(order, *, now=None, allow_in_service=False, basis=None):
     from .points_transfer_refund_access import permits, require_refund_or_isolated
     try:
         require_refund_or_isolated()
@@ -83,22 +84,41 @@ def _build_refunded_plan(order, *, now=None, allow_in_service=False, basis=None)
                 refund_id=posting.points_refund.refund_id, through_transfer_id=facts['transfers'][-1]['id'])
     except (ValidationError, PointsFundingPlanError) as exc:
         raise SettlementError('转单退款后的履约或资金凭证待核对') from exc
-    plan_funding = funding
     addon_history = basis.addon_history
     if basis.latest_addon_run and not isinstance(addon_history, list):
         raise SettlementError('退款后的加购资金版本缺少加购明细')
-    if addon_history:
-        addon_income = sum(item['provider_units'] for item in addon_history)
-        if addon_income > funding.provider_income_units:
-            raise SettlementError('加购收益超过整单收益')
-        plan_funding = replace(funding, provider_income_units=funding.provider_income_units - addon_income)
-    plan, _ = build_from_verified_evidence(order, facts, history, [posting], plan_funding, now=now,
-                                           first_refund_basis=basis)
-    return plan, funding
+    plan, _ = build_from_verified_evidence(order, facts, history, [posting], funding, now=now,
+        first_refund_basis=basis, addon_history=addon_history)
+    return plan, funding, facts, history
 
 
-def build_from_verified_evidence(order, facts, history, postings, funding, *, now=None, first_refund_basis=None):
+def remaining_addon_income(history, deductions):
+    """同一付款的多笔扣减可相加，不得用另一笔加购的收益抵消超扣。"""
+    remaining = {}
+    for item in history or ():
+        payment = item.get('payment_id') if isinstance(item, dict) else None
+        if type(payment) is not int or payment <= 0 or payment in remaining:
+            raise SettlementError('积分转单加购付款历史不完整')
+        units = item.get('provider_units')
+        if type(units) is not int or units < 0:
+            raise SettlementError('加购收益金额异常')
+        remaining[payment] = units
+    for payment, amount in deductions:
+        if type(payment) is not int or payment not in remaining or type(amount) is not int or amount < 0:
+            raise SettlementError('加购扣减缺少原付款或金额异常')
+        remaining[payment] -= amount
+    if any(amount < 0 for amount in remaining.values()):
+        raise SettlementError('加购扣减超过原付款收益')
+    return remaining
+
+
+def build_from_verified_evidence(order, facts, history, postings, funding, *, now=None, first_refund_basis=None,
+                                 addon_history=None, deductions=()):
     """Build readiness only after the caller has verified all refund evidence."""
+    addon_income = remaining_addon_income(addon_history, deductions)
+    addon_total = sum(addon_income.values())
+    if addon_total > funding.provider_income_units:
+        raise SettlementError('加购收益超过整单收益')
     now = now or timezone.now()
     segments = {row['id']: row for row in facts['segments']}
     outgoing = {row['previous_segment_id'] for row in facts['transfers']}
@@ -184,16 +204,15 @@ def build_from_verified_evidence(order, facts, history, postings, funding, *, no
     if not grouped:
         raise SettlementError('转单退款后没有可核验履约人员')
     shares = defaultdict(list)
-    starts = {}
-    for posting in postings:
-        for row in posting.shares.all():
-            shares[row.account_id].append(row)
-            if posting.termination_in_service:
-                starts[row.account_id] = posting.accepted_at
+    from django.db.models import Sum
+    from .negotiation_models import PointsNegotiationPostingShare
+    rows = PointsNegotiationPostingShare.objects.filter(posting__in=postings).select_related(
+        'posting__proposal__points_terms').annotate(addon_amount=Sum('addon_deductions__amount'))
+    for row in rows:
+        shares[row.account_id].append(row)
     if not set(shares).issubset(grouped):
         raise SettlementError('转单退款承担人与履约范围不一致')
-    reports = {row.segment_id: row for row in OrderSegmentReport.objects.filter(
-        segment_id__in=[pk for ids in grouped.values() for pk in ids]).select_related('segment')}
+    submissions = approved_report_submissions([pk for ids in grouped.values() for pk in ids])
     cases = list(order.aftersales.filter(status='OPEN'))
     from .aftersale_scope import applies_to
     from .addon_main_segment_deduction import verified_deductions
@@ -262,24 +281,7 @@ def build_from_verified_evidence(order, facts, history, postings, funding, *, no
             blockers.append('售后等待期尚未结束')
         if any(applies_to(case, account_id) for case in cases):
             blockers.append('本人相关售后尚未结束')
-        submitted = []
-        for pk in ids:
-            report = reports.get(pk)
-            submission = report.submissions.order_by('-version').first() if report else None
-            segment = report.segment if report else None
-            if (not report or report.status != 'APPROVED' or not submission or submission.status != 'APPROVED'
-                    or submission.version != report.version or not submission.submitted_at or not submission.reviewed_at
-                    or submission.submitted_at > now or submission.reviewed_at > now
-                    or submission.reviewed_at < submission.submitted_at or not submission.reviewer_id
-                    or not submission.entry_image or not submission.completion_image or not submission.result_images.exists()
-                    or submission.entry_image.name != segment.entry_image.name
-                    or submission.completion_image.name != segment.completion_image.name):
-                blockers.append('本人履约报单未全部通过审核')
-                break
-            submitted.append(submission.submitted_at)
-        freeze_until = max(submitted) + timedelta(hours=order.service_freeze_hours) if len(submitted) == len(ids) else None
-        if freeze_until and now < freeze_until:
-            blockers.append('本人报单冻结期尚未结束')
+        freeze_until = report_freeze_until(order, ids, submissions, now, blockers)
         income = sum(line[4] - prior_addon.get(line[0], 0)
                      for line in history.segment_shares if line[1] == account_id)
         if account_id in shares:
@@ -288,7 +290,7 @@ def build_from_verified_evidence(order, facts, history, postings, funding, *, no
                 # Those amounts are paid through add-on settlement, not the
                 # service segment, and must not be deducted twice.
                 terms = getattr(row.posting.proposal, 'points_terms', None)
-                addon = (sum(row.addon_deductions.values_list('amount', flat=True))
+                addon = ((row.addon_amount or 0)
                          if terms and terms.addon_pending_plan is not None else 0)
                 if addon > row.pending_deduction:
                     raise SettlementError('加购承担超过本人待结收益扣减')
@@ -296,9 +298,9 @@ def build_from_verified_evidence(order, facts, history, postings, funding, *, no
         if income < 0:
             raise SettlementError('已占履约段收益超过本人剩余收益')
         people.append(PersonAmount(account_id, tuple(ids), income, freeze_until, tuple(blockers)))
-    if sum(person.income for person in people) != funding.provider_income_units:
+    if sum(person.income for person in people) + addon_total != funding.provider_income_units:
         raise SettlementError('退款后逐人收益与资金依据不一致')
     lines = tuple(SegmentAmount(*line) for line in history.segment_shares)
     shortfall = sum(item['fixed_fee_store_shortfall'] or 0 for item in facts['transfers'])
     return SegmentSettlementPlan(facts['deal_amount'], lines, tuple(people), funding.inviter_income_units,
-                                 funding.store_income_units, shortfall), funding
+                                 funding.store_income_units, shortfall), addon_income

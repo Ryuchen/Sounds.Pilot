@@ -1,6 +1,4 @@
 """Two providers' actual report reviews gate one order's confirmation and settlement."""
-import os
-from unittest import skipUnless
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -8,6 +6,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from engagement.confirmation import process_order
 from orders.models import Order
@@ -25,8 +24,7 @@ class TeamReviewRejectJourneyTest(APITransactionTestCase):
     ok = flow.ReleaseFlowTest.ok
     recharge = flow.ReleaseFlowTest.recharge
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '团队报单拒绝旅程被陪玩押金能力闸门拦截属正式契约深水区（18-盘点 押金/结算待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_one_rejection_blocks_both_income_and_boss_confirmation_until_corrected(self):
         second = make_provider(display_name='待补证队友')
         self.accounts[second.pk] = get_or_create_account_for_legacy_user(second)

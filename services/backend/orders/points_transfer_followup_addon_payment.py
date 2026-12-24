@@ -5,7 +5,7 @@ from rest_framework.exceptions import ValidationError as RestValidationError
 
 def facts(payment, revision, *, receipt_id=None):
     from users.receipt_usage_sources import _require_current_unlocked_reads
-    from .addon_payment import _verify_intent, verify_receipt
+    from .addon_payment import _verify_intent, verified_receipt_rows
     from .models import OrderOriginalShareTransfer, PointsNegotiationPosting
     _require_current_unlocked_reads()
     order, intent, tx = payment.intent.order, payment.intent, payment.buyer_transaction
@@ -32,10 +32,9 @@ def facts(payment, revision, *, receipt_id=None):
             raise ValidationError('已终止履约段不能承接新加购')
     try:
         _verify_intent(intent, order)
-        verify_receipt(payment)
+        allocations, _ = verified_receipt_rows(payment)
     except RestValidationError as exc:
         raise ValidationError('转单双次退款后加购付款凭证异常') from exc
-    allocations = list(payment.allocations.select_related('lot').order_by('pk'))
     return {'version': 1, 'order_id': order.pk, 'payment_id': payment.pk,
             'second_posting_id': second.pk, 'followup_revision_id': revision.pk,
             'intent_id': intent.pk, 'buyer_id': intent.buyer_id, 'provider_id': intent.provider_id,

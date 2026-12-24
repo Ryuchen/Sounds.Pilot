@@ -45,8 +45,8 @@ def post_deferred_earnings_deposit(hold, source, profile, wallet, repaid):
         balance_before=platform.balance, balance_after=platform.balance + amount,
         remark='订单净收益抵扣押金', **same_facts)
     if hold.deferred_deposit_debit.created_at < source.created_at:
-        Transaction.objects.filter(pk__in=(hold.deferred_deposit_debit_id, hold.deferred_deposit_credit_id)).update(
-            created_at=max(source.created_at, hold.deferred_deposit_credit.created_at))
+        Transaction.stamp_posting(max(source.created_at, hold.deferred_deposit_credit.created_at),
+                                  hold.deferred_deposit_debit, hold.deferred_deposit_credit)
     wallet.balance -= amount
     wallet.save(update_fields=['balance'])
     platform.balance += amount

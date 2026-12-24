@@ -243,7 +243,7 @@ def verified_initial_person(order, assignment):
                                OrderSegmentFinancialSnapshot)
     from orders.addon_main_deduction import deductions_at
     from orders.points_service_payment import uses_native_payment, verify_native_split
-    from orders.points_settlement_test import _verify_person
+    from orders.points_settlement import _verify_person
     from orders.settlement import SettlementError
 
     settlement = OrderPointsSettlement.objects.filter(order=order).first()

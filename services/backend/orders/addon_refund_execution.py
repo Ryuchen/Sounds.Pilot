@@ -7,11 +7,10 @@ from stores.db import transaction
 
 from engagement.models import PointFundingLot
 from users.models import EscortProfile
-from wallet.models import Transaction
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, coin_amount_limit, convert_coin_units
 from wallet.services import get_wallet
 from .addon_refund import _locked, _source_plan
-from .financial_lock import lock_order_money
+from .financial_lock import lock_order_money, lock_payroll_if_enabled
 from .models import (Order, OrderAddonPayment, OrderAddonRefund, OrderAddonRefundEarningDeduction, OrderAddonSettlement,
                      OrderSegmentAddonSettlement, OrderAddonRefundProposal, OrderOriginalShareTransfer)
 
@@ -403,9 +402,7 @@ def execute(order_id, payment_id, proposal_id, *, operator, legacy_operator):
         from .points_business_access import service_order, transferred_refunded_addon
         if _has_transfer_addon_refund_receipt(order, payment_id, proposal_id):
             return _replay_transfer_addon_refund(order_id, payment_id, proposal_id, operator)
-        if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-            from console.payroll_event_barrier import lock_payment_refund_events
-            lock_payment_refund_events()
+        lock_payroll_if_enabled()
         order = Order.objects.select_for_update().filter(pk=order_id).first()
         if not order:
             raise ValidationError('订单不存在')
@@ -456,12 +453,120 @@ def verify_precise_execution(refund):
     return refund
 
 
+def _verify_release_receipts(run, *, after_main=False):
+    from users.receipt_usage_sources import verify_allocations_locked
+    from .addon_funding_release import verify_run
+    from .models import OrderPointsFundingAllocation
+
+    verify_run(run)
+    receipt_ids = OrderPointsFundingAllocation.objects.filter(
+        pk__in=[row[0] for row in run.allocation_snapshot], receipt__usage_version__isnull=False
+    ).order_by('receipt_id').values_list('receipt_id', flat=True).distinct()
+    for receipt_id in receipt_ids:
+        if after_main:
+            from .ordinary_after_main_addon_receipt import verified_release
+            verified_release(run, receipt_id)
+        verify_allocations_locked(receipt_id)
+
+
+def _verify_transferred_refund(order, previous):
+    from .models import OrderAddonFundingReleaseRun
+    from .addon_payment import verify_receipt
+    from .addon_refund_share_allocation import verify as verify_share_allocations
+    from django.core.exceptions import ValidationError as DjangoValidationError
+    from .models import OrdinaryPostRefundTransferRevision, OrderPointsFundingAllocation
+    verify_receipt(previous.payment)
+    try:
+        verify_share_allocations(previous)
+    except DjangoValidationError as exc:
+        raise ValidationError('已执行加购退款的逐份额凭证异常') from exc
+    run = OrderAddonFundingReleaseRun.objects.filter(refund=previous).first()
+    revision = OrdinaryPostRefundTransferRevision.objects.filter(order=order,
+        source_kind='ADDON_REFUND', source_id=previous.pk).first()
+    if revision:
+        from .ordinary_post_refund_transfer import verify_locked as verify_revision
+        verify_revision(revision)
+        if run:
+            raise ValidationError('加购退款存在重复资金版本')
+        run = OrderAddonFundingReleaseRun.objects.filter(ordinary_transfer_revision=revision).first()
+    funded_at_refund = OrderPointsFundingAllocation.objects.filter(service_order=order,
+        created_at__lte=previous.created_at).exists()
+    if funded_at_refund and not run:
+        raise ValidationError('已执行转单加购退款的资金版本缺失')
+    if run:
+        _verify_release_receipts(run)
+    from .models import OrdinaryPaidAddonRefundEvidence
+    paid_evidence = OrdinaryPaidAddonRefundEvidence.objects.filter(refund=previous).first()
+    if paid_evidence:
+        from .ordinary_paid_addon_refund import verify_locked as verify_paid
+        verify_paid(paid_evidence)
+    return previous
+
+
+def _replay_locked(order, previous, *, transferred_addon, production_addon, require_receipt):
+    from .models import OrderAddonFundingReleaseRun, OrdinaryAddonPaidRefundEvidence
+    evidence = OrdinaryAddonPaidRefundEvidence.objects.select_related(
+        'settlement', 'refund__proposal', 'run').filter(refund=previous).first()
+    if evidence:
+        from .ordinary_addon_paid_refund import verify_recorded
+        verify_recorded(evidence)
+    from .points_service_payment import needs_integrated_processing
+    if needs_integrated_processing(order) and order.refund_records.count() >= 3:
+        from .models import PointsThirdAddonFundingRevision
+        version = PointsThirdAddonFundingRevision.objects.select_related('run').filter(
+            order=order, refund=previous).first()
+        if not version:
+            raise ValidationError('已执行退款缺少第三轮后的实际资金版本')
+        from .points_third_addon_receipt_usage import verify_run_locked
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        try:
+            verify_run_locked(version.run)
+        except DjangoValidationError as exc:
+            raise ValidationError('已执行退款的实际资金凭证待核对') from exc
+        return previous
+    if transferred_addon:
+        return _verify_transferred_refund(order, previous)
+    team_prior = OrderAddonFundingReleaseRun.objects.filter(handover__payment_id=previous.payment_id,
+        points_handover_snapshot__kind='SAME_TEAM_V1').exists()
+    run = OrderAddonFundingReleaseRun.objects.filter(refund=previous).first()
+    ordinary_receipt = bool(run and production_addon and run.ordinary_prestart_snapshot
+                            and run.ordinary_prestart_hash)
+    ordinary_after_main = bool(run and production_addon
+        and isinstance(run.ordinary_refund_snapshot, dict)
+        and run.ordinary_refund_snapshot.get('kind') == 'ordinary_addon_after_main_refund_v1'
+        and run.ordinary_refund_hash)
+    if production_addon and not run and order.refund_records.count() == 1:
+        from .models import NegotiationExecution, OrderPointsFundingAllocation
+        main = NegotiationExecution.objects.filter(refund__order=order,
+            termination_processed_at__isnull=False).select_related('refund').first()
+        if (main and previous.created_at < main.created_at
+                and not OrderPointsFundingAllocation.objects.filter(service_order=order,
+                    created_at__lte=previous.created_at).exists()):
+            from .ordinary_addon_prior_refund import verify_locked as verify_prior
+            verify_prior(order, boundary=main.created_at)
+            return previous
+    if require_receipt or team_prior or ordinary_receipt or ordinary_after_main:
+        from .addon_funding_release import verify_run
+        if not run or not (run.points_addon_snapshot or run.points_followup_snapshot
+                           or ordinary_receipt or ordinary_after_main):
+            raise ValidationError('加购退款到账凭证缺失')
+        if ordinary_receipt or ordinary_after_main:
+            _verify_release_receipts(run, after_main=ordinary_after_main)
+        else:
+            verify_run(run)
+        if ordinary_after_main:
+            from .models import OrdinaryRefundedAddonPaidRevision
+            revision = OrdinaryRefundedAddonPaidRevision.objects.filter(refund=previous, run=run).first()
+            if revision:
+                from .ordinary_refunded_addon_paid_receipt import verify as verify_refunded_paid
+                verify_refunded_paid(run)
+    return previous
+
+
 def _execute(order_id, payment_id, proposal_id, *, operator, legacy_operator, replay_only=False):
     from .points_service_payment import uses_native_payment
 
-    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-        from console.payroll_event_barrier import lock_payment_refund_events
-        lock_payment_refund_events()
+    lock_payroll_if_enabled()
     _require_refund_operator(operator)
     order = Order.objects.select_for_update().filter(pk=order_id).first()
     if not order:
@@ -510,14 +615,14 @@ def _execute(order_id, payment_id, proposal_id, *, operator, legacy_operator, re
         except (PointsFundingPlanError, SettlementError) as exc:
             raise ValidationError('客服双陪主单原补资待核对') from exc
     from .points_addon_receipt_usage import prelock as prelock_addon_receipts
-    usage_receipts = not (funded_addon or staff_addon) and prelock_addon_receipts(order, payment_id=payment_id)
+    usage_receipts = not (funded_addon or staff_addon) and prelock_addon_receipts(
+        order, payment_id=payment_id, proposal_id=proposal_id)
     from .ordinary_addon_production import eligible as ordinary_addon_eligible
     production_addon = ordinary_addon_eligible(order, allow_open=True)
-    native = OrderAddonPayment.objects.select_related('intent').filter(pk=payment_id, intent__order=order,
-        intent__confirmation_coin_units_per_coin=COIN_HUNDREDTHS).first()
+    native = target and target.intent.confirmation_coin_units_per_coin == COIN_HUNDREDTHS
     if native:
         from .precise_addon import refundable
-        if not refundable(order, native):
+        if not refundable(order, target):
             raise ValidationError('百分位加购原付款或未结算收益待核对')
         production_addon = True
     from .ordinary_transfer_capability import permits as ordinary_transfer_permits
@@ -530,109 +635,8 @@ def _execute(order_id, payment_id, proposal_id, *, operator, legacy_operator, re
     if replay_only and not previous:
         raise ValidationError('原加购退款凭证缺失')
     if previous:
-        from .models import OrderAddonFundingReleaseRun
-        from .models import OrdinaryAddonPaidRefundEvidence
-        evidence = OrdinaryAddonPaidRefundEvidence.objects.select_related(
-            'settlement', 'refund__proposal', 'run').filter(refund=previous).first()
-        if evidence:
-            from .ordinary_addon_paid_refund import verify_recorded
-            verify_recorded(evidence)
-        from .points_service_payment import needs_integrated_processing
-        if needs_integrated_processing(order) and order.refund_records.count() >= 3:
-            from .models import PointsThirdAddonFundingRevision
-            version = PointsThirdAddonFundingRevision.objects.select_related('run').filter(
-                order=order, refund=previous).first()
-            if not version:
-                raise ValidationError('已执行退款缺少第三轮后的实际资金版本')
-            from .points_third_addon_receipt_usage import verify_run_locked
-            from django.core.exceptions import ValidationError as DjangoValidationError
-            try:
-                verify_run_locked(version.run)
-            except DjangoValidationError as exc:
-                raise ValidationError('已执行退款的实际资金凭证待核对') from exc
-            return previous
-        if transferred_addon:
-            from .addon_payment import verify_receipt
-            from .addon_refund_share_allocation import verify as verify_share_allocations
-            from django.core.exceptions import ValidationError as DjangoValidationError
-            from .models import OrdinaryPostRefundTransferRevision, OrderPointsFundingAllocation
-            verify_receipt(previous.payment)
-            try:
-                verify_share_allocations(previous)
-            except DjangoValidationError as exc:
-                raise ValidationError('已执行加购退款的逐份额凭证异常') from exc
-            run = OrderAddonFundingReleaseRun.objects.filter(refund=previous).first()
-            revision = OrdinaryPostRefundTransferRevision.objects.filter(order=order,
-                source_kind='ADDON_REFUND', source_id=previous.pk).first()
-            if revision:
-                from .ordinary_post_refund_transfer import verify_locked as verify_revision
-                verify_revision(revision)
-                if run:
-                    raise ValidationError('加购退款存在重复资金版本')
-                run = OrderAddonFundingReleaseRun.objects.filter(ordinary_transfer_revision=revision).first()
-            funded_at_refund = OrderPointsFundingAllocation.objects.filter(service_order=order,
-                created_at__lte=previous.created_at).exists()
-            if funded_at_refund and not run:
-                raise ValidationError('已执行转单加购退款的资金版本缺失')
-            if run:
-                from .addon_funding_release import verify_run
-                from users.receipt_usage_sources import verify_allocations_locked
-                verify_run(run)
-                receipt_ids = OrderPointsFundingAllocation.objects.filter(
-                    pk__in=[item[0] for item in run.allocation_snapshot], receipt__usage_version__isnull=False
-                    ).order_by('receipt_id').values_list('receipt_id', flat=True).distinct()
-                for receipt_id in receipt_ids:
-                    verify_allocations_locked(receipt_id)
-            from .models import OrdinaryPaidAddonRefundEvidence
-            paid_evidence = OrdinaryPaidAddonRefundEvidence.objects.filter(refund=previous).first()
-            if paid_evidence:
-                from .ordinary_paid_addon_refund import verify_locked as verify_paid
-                verify_paid(paid_evidence)
-            return previous
-        team_prior = OrderAddonFundingReleaseRun.objects.filter(handover__payment_id=payment_id,
-            points_handover_snapshot__kind='SAME_TEAM_V1').exists()
-        run = OrderAddonFundingReleaseRun.objects.filter(refund=previous).first()
-        ordinary_receipt = bool(run and production_addon and run.ordinary_prestart_snapshot
-                                and run.ordinary_prestart_hash)
-        ordinary_after_main = bool(run and production_addon
-            and isinstance(run.ordinary_refund_snapshot, dict)
-            and run.ordinary_refund_snapshot.get('kind') == 'ordinary_addon_after_main_refund_v1'
-            and run.ordinary_refund_hash)
-        if production_addon and not run and order.refund_records.count() == 1:
-            from .models import NegotiationExecution, OrderPointsFundingAllocation
-            main = NegotiationExecution.objects.filter(refund__order=order,
-                termination_processed_at__isnull=False).select_related('refund').first()
-            if (main and previous.created_at < main.created_at
-                    and not OrderPointsFundingAllocation.objects.filter(service_order=order,
-                        created_at__lte=previous.created_at).exists()):
-                from .ordinary_addon_prior_refund import verify_locked as verify_prior
-                verify_prior(order, boundary=main.created_at)
-                return previous
-        if usage_receipts or replay_only or team_prior or ordinary_receipt or ordinary_after_main:
-            from .addon_funding_release import verify_run
-            if not run or not (run.points_addon_snapshot or run.points_followup_snapshot
-                               or ordinary_receipt or ordinary_after_main):
-                raise ValidationError('加购退款到账凭证缺失')
-            verify_run(run)
-            if ordinary_receipt or ordinary_after_main:
-                from .models import OrderPointsFundingAllocation
-                from users.receipt_usage_sources import verify_allocations_locked
-                allocation_ids = [item[0] for item in run.allocation_snapshot]
-                receipt_ids = set(OrderPointsFundingAllocation.objects.filter(pk__in=allocation_ids,
-                                  receipt__usage_version__isnull=False)
-                                  .values_list('receipt_id', flat=True))
-                for receipt_id in sorted(receipt_ids):
-                    if ordinary_after_main:
-                        from .ordinary_after_main_addon_receipt import verified_release
-                        verified_release(run, receipt_id)
-                    verify_allocations_locked(receipt_id)
-            if ordinary_after_main:
-                from .models import OrdinaryRefundedAddonPaidRevision
-                revision = OrdinaryRefundedAddonPaidRevision.objects.filter(refund=previous, run=run).first()
-                if revision:
-                    from .ordinary_refunded_addon_paid_receipt import verify as verify_refunded_paid
-                    verify_refunded_paid(run)
-        return previous
+        return _replay_locked(order, previous, transferred_addon=transferred_addon,
+            production_addon=production_addon, require_receipt=usage_receipts or replay_only)
     from .points_service_payment import needs_integrated_processing
     if (needs_integrated_processing(order)
             and OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
@@ -1154,42 +1158,25 @@ def _execute(order_id, payment_id, proposal_id, *, operator, legacy_operator, re
     from engagement.refunds import lock_refund_vip_operation
     vip_operation = lock_refund_vip_operation()
     allocations = {row.pk: row for row in payment.allocations.select_for_update().order_by('pk')}
-    lots = {row.pk: row for row in PointFundingLot.objects.select_for_update().filter(
-        pk__in={item.lot_id for item in allocations.values()}, account_id=payment.intent.buyer_id).order_by('pk')}
-    if len(lots) != len({item.lot_id for item in allocations.values()}):
-        raise ValidationError('原付款资金来源不存在')
-    from engagement.services import funding_lot_in_units
+    from engagement.funding_wallet import lock_refund_lots, restore_source_locked
+    lots = lock_refund_lots(payment.intent.buyer_id, {row.lot_id for row in allocations.values()},
+                            '原付款资金来源不存在')
     for part in proposal.source_plan:
         allocation = allocations[part['allocation_id']]
         lot, amount = lots[allocation.lot_id], part['amount_raw']
         if buyer_units != LEGACY_COIN_UNITS and lot.kind == PointFundingLot.Kind.RECHARGE and lot.gift_remaining is None:
             raise ValidationError('原充值批次赠送余额待核对')
-        fields = {'remaining', *funding_lot_in_units(lot, buyer_units)}
-        restored = convert_coin_units(amount, source_units, buyer_units)
-        lot.remaining += restored
-        if lot.kind == PointFundingLot.Kind.RECHARGE and allocation.kind == 'GIFT':
-            lot.gift_remaining += restored
-            fields.add('gift_remaining')
-        lot.save(update_fields=fields)
-        allocation.refunded_amount += amount
-        allocation.save(update_fields=['refunded_amount'])
-    before = buyer.balance
-    buyer.balance += wallet_amount
-    buyer.save(update_fields=['balance', 'updated_at'])
-    buyer_tx = Transaction.objects.create(wallet=buyer, amount=wallet_amount, tx_type='REFUND', coin_units_per_coin=buyer_units,
-        balance_before=before, balance_after=buyer.balance, operator=legacy_operator, operator_account=operator,
-        remark=f'订单 {order.order_no} 加购退款')
+        restore_source_locked(allocation, lot, amount, source_units, buyer_units)
+    from .refunds import post_refund_locked
+    buyer_tx = post_refund_locked(buyer, wallet_amount, buyer_units, order=None, operator=legacy_operator,
+        operator_account=operator, remark=f'订单 {order.order_no} 加购退款')
     for person, profile, provider_wallet, deductions, main_pending, wallet_deduction, deposit_deduction in plans:
         provider_tx = None
         seller_debit = precise_wallet_due if precise_shortfall else wallet_deduction
         if seller_debit:
-            before = provider_wallet.balance
-            provider_wallet.balance -= seller_debit
-            provider_wallet.save(update_fields=['balance', 'updated_at'])
-            provider_tx = Transaction.objects.create(wallet=provider_wallet, amount=-seller_debit, tx_type='REFUND',
-                coin_units_per_coin=COIN_HUNDREDTHS if precise_wallet_due else LEGACY_COIN_UNITS,
-                balance_before=before, balance_after=provider_wallet.balance, operator=legacy_operator,
-                operator_account=operator, remark=f'订单 {order.order_no} 加购退款承担')
+            debit_units = COIN_HUNDREDTHS if precise_wallet_due else LEGACY_COIN_UNITS
+            provider_tx = post_refund_locked(provider_wallet, -seller_debit, debit_units, order=None,
+                operator=legacy_operator, operator_account=operator, remark=f'订单 {order.order_no} 加购退款承担')
         if grouped_cross:
             person.addon_pending_deduction = proposal.amount - main_pending - wallet_deduction - deposit_deduction
         else:

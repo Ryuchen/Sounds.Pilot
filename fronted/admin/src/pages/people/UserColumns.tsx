@@ -15,14 +15,28 @@ export function buildUserColumns({
     {
       key: "nickname",
       label: "老板",
-      render: (row) => (
-        <>
-          <p className="font-medium">{row.nickname || row.username}</p>
-          <p className="text-xs text-muted-foreground">
-            {row.entity_no || row.boss_no} · {row.username}
-          </p>
-        </>
-      ),
+      render: (row) => {
+        const displayName = String(row.nickname || row.username || "—")
+        const identityMeta = [row.entity_no || row.boss_no, row.username]
+          .filter((value) => value != null && value !== "")
+          .join(" · ")
+        return (
+          <>
+            <p
+              className="max-w-[190px] truncate font-medium"
+              title={displayName}
+            >
+              {displayName}
+            </p>
+            <p
+              className="max-w-[190px] truncate text-xs text-muted-foreground"
+              title={identityMeta || "—"}
+            >
+              {identityMeta || "—"}
+            </p>
+          </>
+        )
+      },
     },
     {
       key: "real_name",
@@ -42,8 +56,10 @@ export function buildUserColumns({
       label: "钱包余额",
       render: (row) => (
         <DataValue known={row.wallet_balance != null}>
-          {amountToPilotCoin(row.wallet_balance, row.coin_units_per_coin)}{" "}
-          {coinUnit()}
+          <span className="whitespace-nowrap tabular-nums">
+            {amountToPilotCoin(row.wallet_balance, row.coin_units_per_coin)}{" "}
+            {coinUnit()}
+          </span>
         </DataValue>
       ),
     },
@@ -65,7 +81,7 @@ export function buildUserColumns({
       key: "state",
       label: "账户 / 登录",
       render: (row) => (
-        <div className="space-y-1">
+        <div className="min-w-[96px] space-y-1">
           <Status
             value={
               row.is_active == null

@@ -6,8 +6,8 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 
 from orders.settlement import SettlementError
-from orders.subsidies import settle_platform_subsidy_share
 from orders.tests.test_safebox_settlement_clocks import SafeBoxSettlementFixture
+from stores.db import transaction
 from wallet.models import ProviderReport, SettlementClockEvidence, Transaction
 from wallet.services import get_wallet
 from wallet.settlement_clocks import ClockConflict, ClockUnavailable
@@ -109,8 +109,6 @@ class DirectSubsidyClockEvidenceTest(SafeBoxSettlementFixture, TestCase):
 
         later = deadline + timedelta(seconds=1)
         self.assertEqual(self.settle(later), [])
-        with patch('django.utils.timezone.now', return_value=later):
-            self.assertTrue(settle_platform_subsidy_share(self.shares[0].pk))
         self.assertEqual(Transaction.objects.filter(order=self.order, tx_type='INCOME').count(), 2)
         self.assertEqual(Transaction.objects.filter(order=self.order, tx_type='SUBSIDY_EXPENSE').count(), 2)
         self.assertEqual(SettlementClockEvidence.objects.filter(order=self.order).count(), 4)
@@ -183,7 +181,10 @@ class DirectSubsidyClockEvidenceTest(SafeBoxSettlementFixture, TestCase):
         self.assertEqual(SettlementClockEvidence.objects.filter(order=self.order).count(), 4)
 
     def test_missing_original_payment_fact_blocks_even_a_ready_share(self):
-        Transaction.objects.filter(order=self.order, tx_type='PAY').delete()
+        with transaction.atomic():
+            changed = Transaction.objects.filter(order=self.order, tx_type='PAY').update(
+                status=Transaction.Status.FAILED)
+            self.assertEqual(changed, 1)
         with self.assertRaisesMessage(SettlementError, '原付款'):
             self.settle(self.completed + timedelta(hours=72))
         self.assert_no_payout()

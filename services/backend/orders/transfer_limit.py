@@ -28,13 +28,18 @@ def _terminated_team_seats(order, rows, closed):
 
     error = '协商终止席位与原履约记录不一致，请先核对'
     segments = OrderParticipationSegment.objects.filter(attribution__order=order)
-    original = list(segments.filter(accepted_at__lt=closed.released_at).order_by('slot'))
+    from .points_transfer_refund_access import permits
+    points = permits(order, phase='transfer') and order.refund_records.count() >= 3
+    originals = segments.filter(accepted_at__lt=closed.released_at)
+    if points:
+        originals = originals.filter(original_transfer_in__isnull=True)
+    original = list(originals.order_by('slot'))
     active = list(segments.filter(released_at__isnull=True))
     if (len(rows) != 1 or len(active) != 1 or [segment.slot for segment in original] != [1, 2]
             or active[0].provider_account_id != rows[0].provider_account_id):
         raise IllegalTransitionError(error)
     surviving = active[0]
-    if (closed not in original or {closed.slot, surviving.slot} != {1, 2}
+    if ((not points and closed not in original) or {closed.slot, surviving.slot} != {1, 2}
             or list(order.work_stints.filter(released_at__isnull=True).values_list('account_id', 'started_at'))
                 != [(surviving.provider_account_id, surviving.started_at)]):
         raise IllegalTransitionError(error)
@@ -43,7 +48,7 @@ def _terminated_team_seats(order, rows, closed):
     changes = OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order)
     history = list(changes.order_by('created_at', 'pk').values_list(
         'previous_segment__slot', 'previous_segment__provider_account_id', 'next_segment__provider_account_id'))
-    if any(slot != surviving.slot for slot, _, _ in history):
+    if not points and any(slot != surviving.slot for slot, _, _ in history):
         raise IllegalTransitionError(error)
     return initial_accounts, current_accounts, history
 

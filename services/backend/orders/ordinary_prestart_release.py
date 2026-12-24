@@ -124,7 +124,7 @@ def capture(run):
     shares_plan = [ProviderShare(row.settlement_base, row.commission_type, row.commission_rate,
                    row.commission_fixed, row.provider_income) for row in assignments]
     main = plan_service_funding(deal_units=order.amount, point_discount_units=0, shares=shares_plan,
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+        order=order,
         principal_units=sum(row.amount for row in sources if row.kind == 'PREPAID'),
         gift_units=sum(row.amount for row in sources if row.kind == 'GIFT'),
         compensation_units=sum(row.amount for row in sources if row.kind == 'COMPENSATION'))

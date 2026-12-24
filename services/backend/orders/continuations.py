@@ -342,7 +342,7 @@ def award_one(claim_id):
                 if not funding.fully_funded:
                     raise ValueError('续单补资待核对')
                 if has_addons:
-                    from .points_settlement_test import verified_order_settlement_display
+                    from .points_settlement import verified_order_settlement_display
                     if verified_order_settlement_display(order) != 'SETTLED':
                         raise ValueError('续单加购结算凭证待核对')
             deal = receipt.deal_units
@@ -379,7 +379,7 @@ def award_one(claim_id):
                     raise ValueError('百分位续单原付款或分账待核对') from exc
             deal = order.amount
             if has_addons:
-                from .points_settlement_test import verified_order_settlement_display
+                from .points_settlement import verified_order_settlement_display
                 if verified_order_settlement_display(order) != 'SETTLED':
                     raise ValueError('续单加购结算凭证待核对')
         if deal <= 18800:

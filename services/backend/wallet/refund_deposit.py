@@ -565,7 +565,7 @@ def _charge_refund_deposit(*, refund, profile, amount, operator, operator_accoun
     if points_refund and not native_posting:
         from rest_framework.exceptions import ValidationError as RestValidationError
         from orders.models import PointsNegotiationPosting
-        from orders.points_checkout_test import require_isolated_checkout
+        from orders.points_checkout import require_isolated_checkout
         from orders.points_negotiation_preview import provider_burden_base, verified_asset_terms
         from orders.points_service_refund import verify_refund_history_locked
         from orders.points_business_access import permits
@@ -810,11 +810,15 @@ def _post_precise_cash_deposit(refund, profile, wallet, platform, amount, operat
         remaining_coin_units_per_coin=units, source_store_transaction=debit, source_kind='DIRECT', direct_key=key)
 
 
-def _verify_application(application, *, source, profile, lock=True):
+def repayment_rows():
+    return RefundDepositRepayment.objects.select_related('provider_transaction', 'store_transaction__wallet__user', 'deficit')
+
+
+def _verify_application(application, *, source, profile, lock=True, repayments=None):
     if (application.profile_id != profile.pk or application.account_id != profile.account_id
             or application.available_amount != source.amount):
         raise ValueError('收益补押金记录与原流水不一致')
-    rows = list(application.repayments.select_related('provider_transaction', 'store_transaction__wallet__user', 'deficit'))
+    rows = list(repayment_rows().filter(application=application)) if repayments is None else repayments
     if sum(row.amount for row in rows) != application.applied_amount:
         raise ValueError('收益补押金汇总与明细不一致')
     platform = None
@@ -832,11 +836,7 @@ def _verify_application(application, *, source, profile, lock=True):
     return application.applied_amount
 
 
-def apply_released_income(*, source, profile, wallet, hold=None, now=None):
-    """Apply this freshly released service/gift income to oldest deficits first."""
-    _atomic()
-    if not enabled():
-        return 0
+def validate_income_source(source, profile, wallet, *, reversed_source):
     units = source.coin_units_per_coin
     if (units != wallet.coin_units_per_coin or units not in (LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
             or (units == LEGACY_COIN_UNITS and profile and profile.deposit_paid_tail_hundredths)):
@@ -846,13 +846,22 @@ def apply_released_income(*, source, profile, wallet, hold=None, now=None):
             or source.status != Transaction.Status.SUCCESS or source.amount <= 0
             or source.tx_type not in ('INCOME', 'GIFT', 'EARNINGS_RELEASE')
             or source.balance_after != source.balance_before + source.amount or source.reversal_of_id
-            or source.reversals.exists()):
+            or reversed_source):
         raise ValueError('可释放收益与陪玩钱包不匹配')
     if source.tx_type == 'INCOME' and not source.remark.startswith('订单收入：'):
         raise ValueError('非服务订单收入不能自动补退款押金')
     if source.tx_type == 'INCOME' and (not source.order_id or source.order.is_gift_snapshot
             or source.order.status != source.order.Status.COMPLETED):
         raise ValueError('服务收益尚未满足整单完成条件')
+
+
+def apply_released_income(*, source, profile, wallet, hold=None, now=None):
+    """Apply this freshly released service/gift income to oldest deficits first."""
+    _atomic()
+    if not enabled():
+        return 0
+    units = source.coin_units_per_coin
+    validate_income_source(source, profile, wallet, reversed_source=source.reversals.exists())
     if source.tx_type == 'GIFT':
         gift = source.order if source.order_id else None
         if (not gift or not gift.is_gift_snapshot or gift.gift_aftersale_hours is None or gift.gift_freeze_hours is None
@@ -942,11 +951,12 @@ def apply_released_income(*, source, profile, wallet, hold=None, now=None):
         repayment = RefundDepositRepayment.objects.create(application=application, deficit=deficit, amount=amount,
             provider_transaction=provider_tx, store_transaction=store_tx)
         if posting_at is not None:
-            Transaction.objects.filter(pk__in=(provider_tx.pk, store_tx.pk)).update(created_at=posting_at)
+            Transaction.stamp_posting(posting_at, provider_tx, store_tx)
             RefundDepositRepayment.objects.filter(pk=repayment.pk).update(created_at=posting_at)
         remaining -= amount
-    application.applied_amount = source.amount - remaining
-    application.save(update_fields=['applied_amount'])
+    if remaining != source.amount:
+        application.applied_amount = source.amount - remaining
+        application.save(update_fields=['applied_amount'])
     from .refund_recovery_order import close_for_income
     close_for_income(profile, application, now=clock or now)
     return application.applied_amount

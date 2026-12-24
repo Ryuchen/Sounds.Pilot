@@ -1,10 +1,9 @@
-import os
-from unittest import skipUnless
 from datetime import timedelta
 
 from django.test import override_settings
 from rest_framework.test import APITransactionTestCase
 
+from common import integration_gates
 from orders.models import (OrderParticipationSegment, OrderSegmentReport,
                            OrderSegmentReportSubmission)
 from orders.tests import test_prestart_handoff as fixture
@@ -13,7 +12,8 @@ from wallet.models import Transaction
 
 
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                   SEGMENT_REPORT_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
+                   SEGMENT_REPORT_ENABLED=True, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
+                   PRESTART_SCOPE_SNAPSHOT_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
@@ -57,8 +57,7 @@ class SegmentReportsTest(APITransactionTestCase):
         return self.client.post(f'/api/admin/orders/{order.pk}/segments/{segment.pk}/report-review/',
                                 {'action':action, 'version':version, **data}, format='json')
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_reject_resubmit_keeps_prior_evidence_and_resets_freeze_start(self):
         order, replacement, old = self.prepare()
         self.ok(self.act(order, old, 'open', 'open-old'))
@@ -93,8 +92,7 @@ class SegmentReportsTest(APITransactionTestCase):
         report.refresh_from_db(); self.assertEqual(report.status, 'APPROVED')
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_owner_and_review_permissions_and_evidence_requirements(self):
         order, replacement, old = self.prepare()
         self.login(replacement)
@@ -121,8 +119,7 @@ class SegmentReportsTest(APITransactionTestCase):
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(OrderSegmentReport.objects.get(segment=old).status, 'PENDING')
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_withdraw_and_replay_preserve_first_submission_version(self):
         order, replacement, old = self.prepare()
         self.ok(self.act(order, old, 'open', 'open-withdraw'))
@@ -142,8 +139,7 @@ class SegmentReportsTest(APITransactionTestCase):
         self.assertEqual(report.submissions.count(), 2)
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_returned_provider_segments_share_last_valid_submission_clock(self):
         order, replacement, old = self.prepare()
         self.login(replacement)

@@ -41,7 +41,9 @@ import {
 import { Feedback, LoadingPanel, useLoad } from "@/components/business"
 import { request } from "@/api/request"
 import { useAdminAuth } from "@/lib/auth"
-import { navigationDomains } from "@/lib/navigation"
+import { buildNavigation, type NavigationDomain } from "@/lib/navigation"
+import { canReadStoreOrderExportAudit } from "@/lib/order-export-audit"
+import { canUseStoreCardFunding } from "@/lib/store-card-funding"
 import { operationPages } from "@/lib/operation-navigation"
 import LoginPage from "@/pages/DualLogin"
 import PlatformHome from "@/pages/PlatformConsole"
@@ -93,6 +95,8 @@ import {
 import OperatingCostsPage from "@/pages/OperatingCosts"
 import RoiPage from "@/pages/Roi"
 import H5PagesPage from "@/pages/H5Pages"
+import OrderExportAuditPage from "@/pages/OrderExportAudit"
+import StoreCardFundingPage from "@/pages/StoreCardFunding"
 import PendingReviews from "@/components/PendingReviews"
 import Notifications from "@/components/Notifications"
 import { Toaster } from "@/components/ui/sonner"
@@ -148,6 +152,8 @@ const pages: Record<string, ComponentType> = {
   payroll: PayrollPage,
   "operating-costs": OperatingCostsPage,
   "operating-roi": RoiPage,
+  "order-export-audit": OrderExportAuditPage,
+  "store-card-funding": StoreCardFundingPage,
   ...Object.fromEntries(
     Object.entries(resourceSpecs).map(([path, spec]) => [
       path,
@@ -202,6 +208,7 @@ const permissions: Record<string, string | string[]> = {
   admins: "admin:view",
   roles: "role:view",
   "audit-logs": "audit:view",
+  "order-export-audit": "order_export_audit:view",
   dictionaries: ["dictionary:view", "dictionary:edit"],
   "salary-plans": "salary:view",
   "salary-assignments": "salary:view",
@@ -216,6 +223,10 @@ function AdminApplication() {
   const canAccess = (path: string) =>
     store.status === "CONFIGURING" && !["dictionaries", "deposit-rules", "workspace", "modules"].includes(path)
       ? false
+      : path === "store-card-funding"
+      ? canUseStoreCardFunding(auth.user)
+      : path === "order-export-audit"
+      ? canReadStoreOrderExportAudit(auth.user)
       : path === "stores"
       ? store.can_manage_stores === true
       : auth.hasPerm(permissions[path])
@@ -236,9 +247,10 @@ function AdminApplication() {
   const [sidebarExpanded, setSidebarExpanded] = useState(() => {
     if (sidebarLocked) return true
     try {
-      return (
-        sessionStorage.getItem("pilot:fronted:admin:sidebar:expanded") === "true"
+      const stored = sessionStorage.getItem(
+        "pilot:fronted:admin:sidebar:expanded"
       )
+      return stored === null || stored === "true"
     } catch {
       return false
     }
@@ -328,21 +340,11 @@ function AdminApplication() {
         </Button>
       </main>
     )
-  const domains = navigationDomains
-    .map((domain) => ({
-      ...domain,
-      centers: domain.centers
-        .map((center) => ({
-          ...center,
-          features: center.features.filter(
-            (feature) => pages[feature.path] && canAccess(feature.path) &&
-              (feature.path !== "user-groups" || (groupAccess.data === true && !groupAccess.error))
-          ),
-        }))
-        .filter((center) => center.features.length),
-    }))
-    .filter((domain) => domain.centers.length)
-  const featuresFor = (domain: (typeof navigationDomains)[number]) =>
+  const domains = buildNavigation(
+    (path) => !!pages[path] && canAccess(path) &&
+      (path !== "user-groups" || (groupAccess.data === true && !groupAccess.error))
+  )
+  const featuresFor = (domain: NavigationDomain) =>
     domain.centers.flatMap((center) => center.features)
   const allFeatures = domains.flatMap(featuresFor)
   const firstAllowed = allFeatures[0]?.path
@@ -357,7 +359,7 @@ function AdminApplication() {
   )
   const workspaceDomains = domains.filter((domain) => domain.id === "overview")
   const platformAdmin = store.can_manage_stores === true
-  const brandName = platformAdmin ? "电竞管理系统" : store.name
+  const brandName = platformAdmin ? "领航 · 平台管理" : store.name
   const openQuickDispatch = () => {
     const params = new URLSearchParams(location.search)
     params.set("dispatch", "quick")
@@ -401,7 +403,7 @@ function AdminApplication() {
             </span>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <Notifications />
+            {store.status !== "CONFIGURING" && <Notifications />}
             <Button
               variant="ghost"
               size="icon"
@@ -425,7 +427,7 @@ function AdminApplication() {
                       "管"
                     ).slice(0, 1)}
                   </span>
-                  <span className="hidden truncate text-sm 2xl:inline">
+                  <span className="truncate text-sm">
                     {auth.profile?.nickname ||
                       auth.profile?.username ||
                       "后台成员"}
@@ -473,7 +475,7 @@ function AdminApplication() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="admin-content min-w-0 p-4 md:p-6"
+          className="admin-content min-w-0 p-6"
           data-store-scope={store.slug}
           data-store-page={current?.path || "403"}
         >
@@ -487,18 +489,23 @@ function AdminApplication() {
             <Route
               path="/403"
               element={
-                <div className="mx-auto my-16 flex min-h-80 max-w-xl flex-col items-center justify-center space-y-4 rounded-xl border bg-card p-8 text-center">
-                  <ShieldCheck className="size-10 text-muted-foreground" />
-                  <h1 className="text-2xl font-semibold">暂无访问权限</h1>
-                  <p className="text-sm text-muted-foreground">
-                    请联系管理员开通对应权限，或返回可访问的工作区。
-                  </p>
+                <section className="space-y-3" aria-labelledby="forbidden-heading">
+                  <div className="space-y-1">
+                    <h1 id="forbidden-heading" className="text-xl font-semibold">暂无访问权限</h1>
+                    <p className="text-sm text-muted-foreground">
+                      {store.status === "CONFIGURING"
+                        ? "门店尚在筹备中，当前仅可使用已授权的开店功能。"
+                        : firstAllowed
+                          ? "请联系管理员开通对应权限，或返回可访问的工作区。"
+                          : "请联系管理员开通对应权限。"}
+                    </p>
+                  </div>
                   {firstAllowed && (
                     <Button onClick={() => navigate(`/${firstAllowed}`)}>
                       返回工作区
                     </Button>
                   )}
-                </div>
+                </section>
               }
             />
             {Object.entries(pages).map(([path, Page]) => (

@@ -63,14 +63,7 @@ def deliver(intent_id):
                                 and order.customer_account_id == intent.account_id and order.business_cycle == cycle)
         if not source_valid or not account_matches_cycle(account, cycle, account_type=intent.account_type):
             return DeliveryDecision.skip('结单来源不可核验或收件账号周期已变化')
-        return DeliveryDecision.send(
-            account=account,
-            business_cycle=cycle,
-            msg_type='ORDER',
-            title=intent.title,
-            preview=intent.preview,
-            related_order_id=order.pk,
-        )
+        return DeliveryDecision.order_notice(intent, account, order)
 
     deliver_intent(
         intent_id,

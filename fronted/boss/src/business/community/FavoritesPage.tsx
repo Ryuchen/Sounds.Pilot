@@ -2,8 +2,8 @@ import { coinText } from "@pilot/shared"
 import { ChevronRight, Heart } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import {
   api,
   BackLink,

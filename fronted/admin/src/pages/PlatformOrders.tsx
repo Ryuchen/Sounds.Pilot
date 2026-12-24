@@ -1,5 +1,6 @@
 import { AdminFilters } from "@/components/AdminFilters"
 import { DataRegion } from "@/components/page-data-state"
+import OrderExportAuditPanel from "@/components/OrderExportAuditPanel"
 import {
   DataTable,
   Feedback,
@@ -11,6 +12,7 @@ import {
 } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Sheet,
   SheetClose,
@@ -19,6 +21,15 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import {
+  buildPlatformOrderExportAuditSearch,
+  canReadPlatformOrderExportAudit,
+  loadPlatformOrderExportAudit,
+  parsePlatformOrderExportAuditSearch,
+  platformOrderExportAuditScope,
+  type OrderExportAuditFilters,
+  type OrderExportAuditQuery,
+} from "@/lib/order-export-audit"
 import {
   PLATFORM_AFTERSALE_STATUS_LABELS,
   PLATFORM_DISPATCH_ROUTE_LABELS,
@@ -45,7 +56,11 @@ import {
   type PlatformOrder,
   type PlatformOrderFilters,
 } from "@/lib/platform-orders"
-import { platformRequest, type PlatformProfile } from "@/lib/platform-session"
+import {
+  platformRequest,
+  platformSession,
+  type PlatformProfile,
+} from "@/lib/platform-session"
 import { formatDateTime } from "@pilot/shared"
 import { X } from "lucide-react"
 import {
@@ -73,6 +88,11 @@ const EMPTY_FILTERS: PlatformOrderFilters = {
   payment: "",
   keyword: "",
 }
+const EMPTY_AUDIT_QUERY: OrderExportAuditQuery = {
+  export_id: "",
+  store_slug: "",
+  page: 1,
+}
 
 export default function PlatformOrders({
   profile,
@@ -87,7 +107,10 @@ export default function PlatformOrders({
   storesError?: string
   storesRetry: () => void
 }) {
-  if (!hasPlatformOrderRole(profile)) {
+  const ordersRole = hasPlatformOrderRole(profile)
+  const ordersRead = hasPlatformOrderReadAccess(profile)
+  const auditAccess = canReadPlatformOrderExportAudit(profile)
+  if (!ordersRole && !auditAccess) {
     return (
       <OrderGate
         title="暂无访问权限"
@@ -95,22 +118,96 @@ export default function PlatformOrders({
       />
     )
   }
-  if (!hasPlatformOrderReadAccess(profile)) {
+  if (!ordersRead && !auditAccess) {
     return (
       <OrderGate
         title="统一订单服务暂未开放"
-        description="当前账号尚未获得 PLATFORM_ORDERS_V1 能力，未发起订单读取。"
+        description="当前账号尚未开通统一订单读取权限，未读取订单数据。"
       />
     )
   }
   return (
-    <PlatformOrdersView
+    <PlatformOrdersShell
       profile={profile}
       stores={stores}
       storesLoading={storesLoading}
       storesError={storesError}
       storesRetry={storesRetry}
+      ordersRead={ordersRead}
+      auditAccess={auditAccess}
     />
+  )
+}
+
+function PlatformOrdersShell({
+  profile,
+  stores,
+  storesLoading,
+  storesError,
+  storesRetry,
+  ordersRead,
+  auditAccess,
+}: {
+  profile: PlatformProfile
+  stores: Club[]
+  storesLoading: boolean
+  storesError?: string
+  storesRetry: () => void
+  ordersRead: boolean
+  auditAccess: boolean
+}) {
+  const [params, setParams] = useSearchParams()
+  const rawTab = params.get("tab")
+  const activeTab: "orders" | "audit" = !ordersRead
+    ? "audit"
+    : rawTab === "audit" && auditAccess
+      ? "audit"
+      : "orders"
+  function changeTab(value: string) {
+    if (value === "audit" && auditAccess) {
+      setParams({ tab: "audit" })
+    } else if (value === "orders" && ordersRead) {
+      setParams({})
+    }
+  }
+  return (
+    <div className="platform-orders-page max-w-full min-w-0 space-y-5">
+      <PageHeader
+        title="统一订单"
+        description={
+          activeTab === "audit"
+            ? "核对订单导出凭证、操作人与服务器脱敏筛选摘要。"
+            : "只读核对授权门店的订单、支付与履约状态。隐藏金额、联系方式和内部备注。"
+        }
+        tag="只读"
+      />
+      {auditAccess && (
+        <Tabs value={activeTab} onValueChange={changeTab}>
+          <TabsList aria-label="统一订单视图">
+            {ordersRead && <TabsTrigger value="orders">订单列表</TabsTrigger>}
+            <TabsTrigger value="audit">导出审计</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )}
+      {activeTab === "orders" ? (
+        <PlatformOrdersView
+          profile={profile}
+          stores={stores}
+          storesLoading={storesLoading}
+          storesError={storesError}
+          storesRetry={storesRetry}
+          embedded
+        />
+      ) : (
+        <PlatformOrderExportAuditView
+          profile={profile}
+          stores={stores}
+          storesLoading={storesLoading}
+          storesError={storesError}
+          storesRetry={storesRetry}
+        />
+      )}
+    </div>
   )
 }
 
@@ -141,12 +238,14 @@ function PlatformOrdersView({
   storesLoading,
   storesError,
   storesRetry,
+  embedded = false,
 }: {
   profile: PlatformProfile
   stores: Club[]
   storesLoading: boolean
   storesError?: string
   storesRetry: () => void
+  embedded?: boolean
 }) {
   const [params, setParams] = useSearchParams()
   const searchKey = params.toString()
@@ -166,38 +265,18 @@ function PlatformOrdersView({
   const filters = parsed.value?.filters ?? EMPTY_FILTERS
   const page = parsed.value?.page ?? 1
   const queryKey = parsed.value ? buildPlatformOrderQuery(filters, page) : ""
-  // 筛选草稿、表单错误和详情面板都按地址栏参数（searchKey）区分来源：参数变化后
-  // 自动回落到新的默认值，清空详情，不再用 effect 回写状态。
-  const [draftSource, setDraftSource] = useState(searchKey)
+  // 筛选草稿、表单错误和详情面板随地址栏参数变化在渲染时重置为当前解析结果，
+  // 不保留旧地址下的状态，也不用 effect 回写导致额外请求或焦点丢失。
+  const [prevSearchKey, setPrevSearchKey] = useState(searchKey)
   const [draft, setDraft] = useState<PlatformOrderFilters>(filters)
-  const shownDraft = draftSource === searchKey ? draft : filters
-  const changeDraft = useCallback(
-    (next: PlatformOrderFilters) => {
-      setDraftSource(searchKey)
-      setDraft(next)
-    },
-    [searchKey]
-  )
-  const [errorSource, setErrorSource] = useState(searchKey)
   const [formError, setFormError] = useState("")
-  const shownFormError = errorSource === searchKey ? formError : ""
-  const changeFormError = useCallback(
-    (next: string) => {
-      setErrorSource(searchKey)
-      setFormError(next)
-    },
-    [searchKey]
-  )
-  const [detailSource, setDetailSource] = useState(searchKey)
   const [detailTarget, setDetailTarget] = useState<PlatformOrder | null>(null)
-  const shownDetail = detailSource === searchKey ? detailTarget : null
-  const changeDetail = useCallback(
-    (order: PlatformOrder | null) => {
-      setDetailSource(searchKey)
-      setDetailTarget(order)
-    },
-    [searchKey]
-  )
+  if (prevSearchKey !== searchKey) {
+    setPrevSearchKey(searchKey)
+    setDraft(filters)
+    setFormError("")
+    setDetailTarget(null)
+  }
   const returnFocus = useRef<HTMLElement | null>(null)
   const filterId = useId()
 
@@ -226,37 +305,36 @@ function PlatformOrdersView({
     canReadPlatformOrderStore(profile, store.slug)
   )
   const directoryError = storesError || directory.error
-  const activeCount = Object.values(shownDraft).filter(Boolean).length
+  const activeCount = Object.values(draft).filter(Boolean).length
+  const hasActiveFilters = Object.values(filters).some((value) => value !== "")
 
-  const closeDetail = useCallback(() => {
-    changeDetail(null)
-  }, [changeDetail])
+  const closeDetail = useCallback(() => setDetailTarget(null), [])
 
   function openDetail(order: PlatformOrder) {
     returnFocus.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null
-    changeDetail(order)
+    setDetailTarget(order)
   }
 
   function applyFilters(event: FormEvent) {
     event.preventDefault()
     try {
-      const next = platformOrderSearchWithFilters(searchKey, shownDraft)
-      changeFormError("")
+      const next = platformOrderSearchWithFilters(searchKey, draft)
+      setFormError("")
       if (next !== searchKey) setParams(next)
       else retry()
     } catch (cause) {
-      changeFormError(
+      setFormError(
         cause instanceof Error ? cause.message : "筛选条件无效，请检查后重试。"
       )
     }
   }
 
   function clearFilters() {
-    changeDraft(EMPTY_FILTERS)
-    changeFormError("")
+    setDraft(EMPTY_FILTERS)
+    setFormError("")
     setParams({})
   }
 
@@ -277,11 +355,11 @@ function PlatformOrdersView({
               订单号或老板昵称
               <Input
                 id={`${filterId}-keyword`}
-                value={shownDraft.keyword}
+                value={draft.keyword}
                 maxLength={100}
                 placeholder="输入订单号或老板昵称"
                 onChange={(event) =>
-                  changeDraft({ ...shownDraft, keyword: event.target.value })
+                  setDraft({ ...draft, keyword: event.target.value })
                 }
               />
             </label>
@@ -290,11 +368,11 @@ function PlatformOrdersView({
               <select
                 id={`${filterId}-store`}
                 className="saas-select"
-                value={shownDraft.store}
+                value={draft.store}
                 disabled={storesLoading || !!directoryError}
                 aria-describedby={`${filterId}-store-state`}
                 onChange={(event) =>
-                  changeDraft({ ...shownDraft, store: event.target.value })
+                  setDraft({ ...draft, store: event.target.value })
                 }
               >
                 <option value="">全部授权门店</option>
@@ -321,10 +399,10 @@ function PlatformOrdersView({
           <select
             id={`${filterId}-source`}
             className="saas-select"
-            value={shownDraft.source}
+            value={draft.source}
             onChange={(event) =>
-              changeDraft({
-                ...shownDraft,
+              setDraft({
+                ...draft,
                 source: event.target.value as PlatformOrderFilters["source"],
               })
             }
@@ -344,10 +422,10 @@ function PlatformOrdersView({
           <select
             id={`${filterId}-status`}
             className="saas-select"
-            value={shownDraft.status}
+            value={draft.status}
             onChange={(event) =>
-              changeDraft({
-                ...shownDraft,
+              setDraft({
+                ...draft,
                 status: event.target.value as PlatformOrderFilters["status"],
               })
             }
@@ -367,10 +445,10 @@ function PlatformOrdersView({
           <select
             id={`${filterId}-payment`}
             className="saas-select"
-            value={shownDraft.payment}
+            value={draft.payment}
             onChange={(event) =>
-              changeDraft({
-                ...shownDraft,
+              setDraft({
+                ...draft,
                 payment: event.target.value as PlatformOrderFilters["payment"],
               })
             }
@@ -386,9 +464,9 @@ function PlatformOrdersView({
           </select>
         </label>
       </AdminFilters>
-      {shownFormError && (
+      {formError && (
         <p role="alert" className="mt-3 text-sm text-destructive">
-          {shownFormError}
+          {formError}
         </p>
       )}
       <p
@@ -531,12 +609,20 @@ function PlatformOrdersView({
           : ""
 
   return (
-    <div className="platform-orders-page max-w-full min-w-0 space-y-5">
-      <PageHeader
-        title="统一订单"
-        description="按授权俱乐部只读核对订单、支付和履约状态；不提供派单、编辑、代单或资金处理。"
-        tag="只读"
-      />
+    <div
+      className={
+        embedded
+          ? "min-w-0 space-y-5"
+          : "platform-orders-page max-w-full min-w-0 space-y-5"
+      }
+    >
+      {!embedded && (
+        <PageHeader
+          title="统一订单"
+          description="只读核对授权门店的订单、支付和履约状态。隐藏金额、联系方式和内部备注。"
+          tag="只读"
+        />
+      )}
       <p
         className="sr-only"
         role="status"
@@ -545,12 +631,6 @@ function PlatformOrdersView({
       >
         {announcement}
       </p>
-      <div className="pilot-role-scope">
-        <strong>平台只读视图</strong>
-        <span>
-          门店范围由服务端授权；列表与详情仅展示安全投影，不包含金额、联系方式和内部备注。
-        </span>
-      </div>
       {directoryError && (
         <Feedback message={directoryError} retry={storesRetry} />
       )}
@@ -573,7 +653,7 @@ function PlatformOrdersView({
         description={
           current
             ? `读取于 ${formatDateTime(current.generated_at)}；每页 ${PLATFORM_ORDER_PAGE_SIZE} 条。`
-            : "仅展示后端安全投影。"
+            : undefined
         }
         rows={rows}
         columns={columns}
@@ -582,12 +662,11 @@ function PlatformOrdersView({
         error={readError}
         retry={parsed.error ? clearFilters : retry}
         snapshotAvailable={platformOrderListAvailable(current)}
-        empty="没有匹配的订单"
-        emptyDescription="请调整门店、来源、状态或关键词后重新查询。"
-        emptyAction={
-          <Button type="button" variant="outline" onClick={clearFilters}>
-            清除筛选
-          </Button>
+        empty={hasActiveFilters ? "没有匹配的订单" : "暂无订单"}
+        emptyDescription={
+          hasActiveFilters
+            ? "请调整门店、来源、状态、支付或关键词后重新查询。"
+            : ""
         }
         toolbar={filterForm}
         tableClassName="table-fixed"
@@ -617,14 +696,91 @@ function PlatformOrdersView({
           onChange={changePage}
         />
       </div>
-      {shownDetail && (
+      {detailTarget && (
         <PlatformOrderDetailDrawer
-          target={shownDetail}
+          target={detailTarget}
           returnFocus={returnFocus}
           onClose={closeDetail}
         />
       )}
     </div>
+  )
+}
+
+function PlatformOrderExportAuditView({
+  profile,
+  stores,
+  storesLoading,
+  storesError,
+  storesRetry,
+}: {
+  profile: PlatformProfile
+  stores: Club[]
+  storesLoading: boolean
+  storesError?: string
+  storesRetry: () => void
+}) {
+  const [params, setParams] = useSearchParams()
+  const searchKey = params.toString()
+  const parsed = useMemo(() => {
+    try {
+      return {
+        value: parsePlatformOrderExportAuditSearch(searchKey),
+        error: "",
+      }
+    } catch (cause) {
+      return {
+        value: null,
+        error:
+          cause instanceof Error
+            ? cause.message
+            : "筛选参数无效，请清除后重试。",
+      }
+    }
+  }, [searchKey])
+  const query = parsed.value ?? EMPTY_AUDIT_QUERY
+  const directory = useMemo<{ data: Club[]; error: string }>(() => {
+    try {
+      return { data: parsePlatformStoreOptions(stores), error: "" }
+    } catch (cause) {
+      return {
+        data: [],
+        error:
+          cause instanceof Error ? cause.message : "门店目录格式异常。",
+      }
+    }
+  }, [stores])
+  const loadPage = useCallback(
+    (
+      filters: OrderExportAuditFilters,
+      page: number,
+      pageSize: number,
+    ) => loadPlatformOrderExportAudit(filters, page, pageSize),
+    [],
+  )
+  const changeQuery = useCallback(
+    (next: OrderExportAuditQuery) => {
+      setParams(buildPlatformOrderExportAuditSearch(next))
+    },
+    [setParams],
+  )
+  const scopeKey = platformOrderExportAuditScope(
+    profile,
+    platformSession()?.sessionId ?? "",
+  )
+  return (
+    <OrderExportAuditPanel
+      source="platform"
+      query={query}
+      queryError={parsed.error}
+      scopeKey={scopeKey}
+      onQueryChange={changeQuery}
+      loadPage={loadPage}
+      stores={directory.data}
+      storesLoading={storesLoading}
+      storesError={storesError || directory.error}
+      storesRetry={storesRetry}
+    />
   )
 }
 
@@ -682,7 +838,7 @@ function PlatformOrderDetailDrawer({
             {target.store_name} · {target.order_no}
           </SheetTitle>
           <SheetDescription>
-            只读安全投影；状态事件仅包含时间、动作和操作人。
+            状态事件仅包含时间、动作和操作人。
           </SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto p-6">

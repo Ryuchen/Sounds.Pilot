@@ -8,6 +8,8 @@ from contextvars import ContextVar
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 
+from . import addon_handover_evidence as handover_facts
+
 _refunded_reproposal = ContextVar('points_refunded_addon_reproposal', default=None)
 
 
@@ -227,11 +229,10 @@ def _verify_invalidation(record, second_at, *, receipt_id=None):
 
 def _verify_rejected(payment, handover, *, before=None, pending=False):
     """Verify an unaccepted attempt without treating it as a transfer."""
-    from .addon_handover import current_responsibilities, _income
+    from .addon_handover import current_responsibilities
     from .addon_intents import _commission
     from .addon_offers import AddonSelectionError
     from .models import OrderAddonFundingReleaseRun
-    from console.models import AdminAuditLog
     order, source, target = payment.intent.order, handover.source_segment, handover.target_segment
     if (handover.payment_id != payment.pk or handover.status != ('PENDING' if pending else 'REJECTED') or handover.accepted_at
             or not handover.created_at or source.attribution.order_id != order.pk
@@ -263,28 +264,11 @@ def _verify_rejected(payment, handover, *, before=None, pending=False):
         target_snapshot = _commission(target, lock=False)
     except AddonSelectionError as exc:
         raise ValidationError('已拒绝接替的抽成快照异常') from exc
-    expected = [(row['segment_id'], row['basis'], row['income'], row['commission_snapshot'], False)
-                for row in shares if not row['is_current']]
-    original = active[0]
-    if handover.retained_basis:
-        full = _income(original['basis'], original['commission_snapshot'])
-        retained = (_income(handover.retained_basis, original['commission_snapshot'])
-                    if original['income'] == full else
-                    original['income'] * handover.retained_basis // original['basis'])
-        expected.append((source.pk, handover.retained_basis, retained, original['commission_snapshot'], False))
-    expected.append((target.pk, handover.transferred_basis,
-                     _income(handover.transferred_basis, target_snapshot), target_snapshot, True))
+    expected = handover_facts.split(handover, active[0], target_snapshot, shares)
     rows = list(handover.shares.order_by('position'))
-    if ([row.position for row in rows] != list(range(len(rows))) or
-            [(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in rows] != expected):
+    if not handover_facts.matches(rows, expected):
         raise ValidationError('已拒绝接替的份额快照异常')
-    path = f'/api/admin/orders/{order.pk}/addons/payments/{payment.pk}/handovers/'
-    audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(handover.pk),
-                                               path=path, method='POST', status_code=200))
-    body = {'order_id': order.pk, 'payment_id': payment.pk, 'source_provider': source.provider_account_id,
-            'target_provider': target.provider_account_id, 'retained_basis': handover.retained_basis,
-            'completed_work': handover.completed_work, 'remaining_work': handover.remaining_work}
-    if len(audits) != 1 or audits[0].operator_account_id != handover.created_by_id or audits[0].request_body != body:
+    if not handover_facts.matches_audit(payment, handover):
         raise ValidationError('已拒绝接替的客服审计异常')
 
 
@@ -340,12 +324,11 @@ def verify_event(payment, handover, *, before=None, receipt_id=None):
 
 
 def _verify_event_one(payment, handover, *, before=None):
-    from .addon_handover import current_responsibilities, _income
+    from .addon_handover import current_responsibilities
     from .addon_intents import _commission
     from .addon_offers import AddonSelectionError
     from .addon_payment import verify_receipt
     from .models import OrderProvider, OrderProviderCompletionFact
-    from console.models import AdminAuditLog
     order, accepted = payment.intent.order, handover.accepted_at
     source, target = handover.source_segment, handover.target_segment
     if (handover.payment_id != payment.pk or handover.status != 'ACCEPTED'
@@ -405,38 +388,16 @@ def _verify_event_one(payment, handover, *, before=None):
                 or OrderProviderCompletionFact.objects.filter(order=order, provider_account_id=source.provider_account_id,
                     segment_id=source.pk, completed_at__lte=accepted).exists()))):
         raise ValidationError('接替人当时未在本单继续履约')
-    expected = {(payment.intent.buyer_id, 'BOSS', True), (source.provider_account_id, 'PROVIDER', True),
-                (target.provider_account_id, 'PROVIDER', True)}
-    decisions = list(handover.decisions.values_list('account_id', 'role', 'accepted', 'decided_at'))
-    if (len(decisions) != 3 or {(row[0], row[1], row[2]) for row in decisions} != expected
-            or any(not row[3] or row[3] < handover.created_at for row in decisions)
-            or max(row[3] for row in decisions) != accepted):
+    if not handover_facts.approvals(payment, handover):
         raise ValidationError('加购接替缺少三方确认')
     try:
         target_commission = _commission(target, lock=False)
     except AddonSelectionError as exc:
         raise ValidationError('接替人抽成快照异常') from exc
-    source_share = active[0]
-    expected_rows = [(row['segment_id'], row['basis'], row['income'], row['commission_snapshot'], False)
-                     for row in shares if not row['is_current']]
-    if handover.retained_basis:
-        full = _income(source_share['basis'], source_share['commission_snapshot'])
-        retained = (_income(handover.retained_basis, source_share['commission_snapshot'])
-                    if source_share['income'] == full else
-                    source_share['income'] * handover.retained_basis // source_share['basis'])
-        expected_rows.append((source.pk, handover.retained_basis, retained, source_share['commission_snapshot'], False))
-    expected_rows.append((target.pk, handover.transferred_basis,
-                          _income(handover.transferred_basis, target_commission), target_commission, True))
+    expected = handover_facts.split(handover, active[0], target_commission, shares)
     rows = list(handover.shares.order_by('position'))
-    if ([(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in rows]
-            != expected_rows or [row.position for row in rows] != list(range(len(rows)))):
+    if not handover_facts.matches(rows, expected):
         raise ValidationError('加购接替的逐段收益快照异常')
-    path = f'/api/admin/orders/{order.pk}/addons/payments/{payment.pk}/handovers/'
-    audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(handover.pk),
-                                               path=path, method='POST', status_code=200))
-    body = {'order_id': order.pk, 'payment_id': payment.pk, 'source_provider': source.provider_account_id,
-            'target_provider': target.provider_account_id, 'retained_basis': handover.retained_basis,
-            'completed_work': handover.completed_work, 'remaining_work': handover.remaining_work}
-    if len(audits) != 1 or audits[0].operator_account_id != handover.created_by_id or audits[0].request_body != body:
+    if not handover_facts.matches_audit(payment, handover):
         raise ValidationError('加购接替客服审计异常')
     return rows

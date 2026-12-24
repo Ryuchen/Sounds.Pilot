@@ -5,8 +5,8 @@ import {
   type PendingFundRequest,
 } from "@pilot/shared"
 import { useId, useRef, useState } from "react"
-import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
+import { Button } from "@pilot/shared/ui/button"
+import { Textarea } from "@pilot/shared/ui/textarea"
 import { Notice, Pager } from "@/components/provider-ui"
 import { api, date, message, useLoad, useViewGuard } from "@/lib/provider"
 

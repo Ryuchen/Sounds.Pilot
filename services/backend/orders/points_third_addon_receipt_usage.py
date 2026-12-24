@@ -1,24 +1,15 @@
 """Receipt-local proof of sequential add-on payments after a third refund."""
 from dataclasses import asdict, replace
-from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
-from django.db.models import Q, Sum
 from stores.db import transaction
 from common.canonical_json import digest as compute_digest
 
+from . import addon_handover_evidence as handover_facts
+
 
 def _verify(run, *, witness_receipt_id=None, order_locked=False):
-    from .models import (PointsThirdAddonFundingRevision, OrderAddonPayment, OrderAddonRefund,
-        OrderAddonHandover, OrderAddonFundingRelease,
-        OrderPointsFundingAllocation, OrderPointsFundingRelease, OrderPointsTransferFundingRelease,
-        PointsPostRefundTransferRelease, PointsFollowupTransferRelease, PointsThirdTransferRelease)
-    from .points_refund_round_evidence import _digest as third_digest
-    from .points_negotiation_preview import RefundedFunding
-    from .points_funding_allocation import plan_release, PointsFundingAllocationError
-    from .addon_payment import verify_receipt
-    from rest_framework.exceptions import ValidationError as RestValidationError
-
+    from .models import PointsThirdAddonFundingRevision
     if not transaction.get_connection().in_atomic_block:
         raise ValidationError('第三轮后加购核验须在门店事务内执行')
     from stores.context import current_store
@@ -26,11 +17,92 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
     if (not store or store.database_alias != transaction.get_connection().alias
             or run._state.db != transaction.get_connection().alias):
         raise ValidationError('第三轮后加购不属于当前门店')
-    revision = PointsThirdAddonFundingRevision.objects.select_related(
-        'order', 'third__posting', 'third__transfer_revision', 'payment__intent',
-        'payment__buyer_transaction__wallet').filter(run=run).first()
+    from .points_addon_receipt_usage import history_reads, locked_proofs
+    from copy import deepcopy
+    scope = history_reads.get()
+    shared = locked_proofs(scope.order_id, receipt_id=witness_receipt_id) if scope else None
+    query = PointsThirdAddonFundingRevision.objects.select_related(
+        'order', 'third__posting__proposal__points_terms', 'third__posting__proposal__case',
+        'third__posting__points_refund__redemption__payment', 'third__posting__points_refund__coin_transaction',
+        'third__posting__points_refund__points_ledger', 'third__posting__points_refund__refund',
+        'third__transfer_revision', 'payment__intent__order__precise_settlement', 'previous', 'refund__payment__intent__order__precise_settlement',
+        'refund__payment__buyer_transaction__wallet', 'refund__proposal', 'handover__payment__intent__order',
+        'payment__buyer_transaction__wallet')
+    revision = None
+    if shared is not None:
+        if _verify not in shared:
+            shared[_verify] = {item.run_id: item for item in query.filter(order_id=scope.order_id)}
+        revision = deepcopy(shared[_verify].get(run.pk))
+    if revision is None:
+        revision = query.filter(run=run).first()
     if not revision or not isinstance(revision.snapshot, dict):
         raise ValidationError('第三轮后加购资金版本缺失')
+    from .points_funding_evidence import historical_allocations
+    allocations, witness_receipt_id = historical_allocations(
+        revision.order, run.created_at, receipt_id=witness_receipt_id, order_locked=order_locked)
+    proofs = locked_proofs(revision.order_id, receipt_id=witness_receipt_id)
+    if (proofs is None or (witness_receipt_id is None and not order_locked)
+            or not isinstance(run.allocation_snapshot, list)):
+        return _verify_event(run, revision, allocations, witness_receipt_id, order_locked)
+    key = (_verify, run.pk, revision.pk, revision.evidence_hash, witness_receipt_id,
+           run.payment_id, run.refund_id, run.handover_id, run.created_at, run.required_amount,
+           run.allocated_before, run.released_amount, compute_digest(run.allocation_snapshot))
+    if key not in proofs:
+        from .points_receipt_usage import local_event
+        with local_event(proofs, key):
+            _, releases = _verify_event(run, revision, allocations, witness_receipt_id, order_locked)
+        proofs[key] = tuple(map(tuple, releases))
+    return revision, [list(part) for part in proofs[key]]
+
+
+def _verified_sources(payment, witness):
+    """同一加购的付款、接替和退款均核对当前累计实退，历史时点另由各事件核对。"""
+    from rest_framework.exceptions import ValidationError as RestValidationError
+    from .addon_payment import verified_receipt_rows
+    from .points_addon_receipt_usage import locked_proofs
+
+    proofs = locked_proofs(payment.intent.order_id, receipt_id=witness)
+    key = (_verified_sources, witness, payment.pk, payment.buyer_transaction_id)
+    if proofs is not None and key in proofs:
+        return proofs[key]
+    try:
+        sources, posted_refunds = verified_receipt_rows(payment)
+    except RestValidationError as exc:
+        raise ValidationError('第三轮后加购付款或退款凭据异常') from exc
+    # Each posted refund must still point to the actual original payment lots.
+    # The allocation counter is cumulative, so compare it with every posted
+    # refund rather than treating today's counter as the historical balance.
+    by_source = {row.pk: row for row in sources}
+    refunded = {row.pk: 0 for row in sources}
+    for posted in posted_refunds:
+        parts = posted.proposal.source_plan
+        if not isinstance(parts, list) or not parts:
+            raise ValidationError('加购退款原付款来源缺失')
+        seen = set()
+        for part in parts:
+            if (not isinstance(part, dict) or set(part) != {'allocation_id', 'kind', 'amount_raw'}
+                    or type(part['allocation_id']) is not int or part['allocation_id'] <= 0
+                    or part['allocation_id'] not in by_source or part['allocation_id'] in seen
+                    or part['kind'] != by_source[part['allocation_id']].kind
+                    or type(part['amount_raw']) is not int or part['amount_raw'] <= 0):
+                raise ValidationError('加购退款原付款来源异常')
+            seen.add(part['allocation_id'])
+            refunded[part['allocation_id']] += part['amount_raw']
+        if sum(part['amount_raw'] for part in parts) != posted.amount:
+            raise ValidationError('加购退款原付款来源不守恒')
+    if any(refunded[row.pk] != row.refunded_amount or refunded[row.pk] > row.amount for row in sources):
+        raise ValidationError('加购退款与原付款余额不一致')
+    if proofs is not None:
+        proofs[key] = tuple(sources)
+    return sources
+
+
+def _verify_event(run, revision, allocations, witness_receipt_id, order_locked):
+    from .points_refund_round_evidence import _digest as third_digest
+    from .points_negotiation_preview import RefundedFunding
+    from .points_funding_allocation import plan_round_change, PointsFundingAllocationError
+    from rest_framework.exceptions import ValidationError as RestValidationError
+
     snap, third, order = revision.snapshot, revision.third, revision.order
     payment, refund, handover = revision.payment, revision.refund, getattr(revision, 'handover', None)
     is_refund, is_handover = refund is not None, handover is not None
@@ -66,26 +138,20 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
             or not third.posting.termination_processed_at < event_time <= run.created_at
             or revision.created_at < run.created_at):
         raise ValidationError('第三轮后加购资金版本或时序异常')
-    events = [(t, 'payment', pk) for pk, t in OrderAddonPayment.objects.filter(
-        intent__order=order, buyer_transaction__created_at__gt=third.posting.termination_processed_at,
-        buyer_transaction__created_at__lte=event_time).values_list('pk', 'buyer_transaction__created_at')]
-    events += [(t, 'refund', pk) for pk, t in OrderAddonRefund.objects.filter(
-        order=order, created_at__gt=third.posting.termination_processed_at,
-        created_at__lte=event_time).values_list('pk', 'created_at')]
-    events += [(t, 'handover', pk) for pk, t in OrderAddonHandover.objects.filter(
-        payment__intent__order=order, status='ACCEPTED', accepted_at__gt=third.posting.termination_processed_at,
-        accepted_at__lte=event_time).values_list('pk', 'accepted_at')]
-    events.sort()
+    from .points_receipt_usage import addon_timeline
+    timeline = addon_timeline(order, witness=witness_receipt_id)
+    events = [(at, kind, pk) for at, kind, pk in timeline
+              if kind in ('payment', 'refund', 'handover') and third.posting.termination_processed_at < at <= event_time]
     target = ('refund', refund.pk) if is_refund else ('handover', handover.pk) if is_handover else ('payment', payment.pk)
     if (not events or (events[-1][1], events[-1][2]) != target
             or any(a[0] == b[0] for a, b in zip(events, events[1:]))):
         raise ValidationError('第三轮后加购事件时序无法区分')
     previous = revision.previous
     prior_round = revision.previous_round
-    from .models import PointsRefundRoundEvidence
-    actual_round = PointsRefundRoundEvidence.objects.filter(order=order, previous__isnull=False,
-        created_at__lt=event_time).order_by('-created_at', '-pk').first()
-    if (actual_round.pk if actual_round else None) != revision.previous_round_id:
+    def previous_id(kind):
+        return next((pk for at, category, pk in reversed(timeline) if category == kind and at < event_time), None)
+
+    if previous_id('round') != revision.previous_round_id:
         raise ValidationError('第三轮后加购退款轮次前版缺失或不一致')
     if prior_round and (prior_round.order_id != order.pk
             or snap.get('previous_round_id') != prior_round.pk
@@ -93,10 +159,7 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
             or prior_round.created_at >= event_time):
         raise ValidationError('多轮退款后加购接替前版异常')
     prior_transfer = revision.previous_transfer
-    from .models import PointsThirdTransferRevision
-    actual_transfer = PointsThirdTransferRevision.objects.filter(order=order,
-        created_at__lt=event_time).order_by('-created_at', '-pk').first()
-    if (actual_transfer.pk if actual_transfer else None) != revision.previous_transfer_id:
+    if previous_id('transfer') != revision.previous_transfer_id:
         raise ValidationError('第三轮后加购转单前版缺失或不一致')
     if prior_transfer and (prior_transfer.order_id != order.pk or prior_transfer.third_id != third.pk
             or snap.get('previous_transfer_id') != prior_transfer.pk
@@ -125,33 +188,7 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
             item = item.previous
         if list(reversed(chain)) != [(kind, pk) for _, kind, pk in events[:-1]]:
             raise ValidationError('第三轮后加购与真实前驱链不一致')
-    try:
-        verify_receipt(payment)
-    except RestValidationError as exc:
-        raise ValidationError('第三轮后加购付款或退款凭据异常') from exc
-    sources = list(payment.allocations.select_related('lot').order_by('pk'))
-    # Each posted refund must still point to the actual original payment lots.
-    # The allocation counter is cumulative, so compare it with every posted
-    # refund rather than treating today's counter as the historical balance.
-    by_source = {row.pk: row for row in sources}
-    refunded = {row.pk: 0 for row in sources}
-    for posted in payment.refund_records.select_related('proposal'):
-        parts = posted.proposal.source_plan
-        if not isinstance(parts, list) or not parts:
-            raise ValidationError('加购退款原付款来源缺失')
-        seen = set()
-        for part in parts:
-            if (not isinstance(part, dict) or set(part) != {'allocation_id', 'kind', 'amount_raw'}
-                    or part['allocation_id'] not in by_source or part['allocation_id'] in seen
-                    or part['kind'] != by_source[part['allocation_id']].kind
-                    or not isinstance(part['amount_raw'], int) or part['amount_raw'] <= 0):
-                raise ValidationError('加购退款原付款来源异常')
-            seen.add(part['allocation_id'])
-            refunded[part['allocation_id']] += part['amount_raw']
-        if sum(part['amount_raw'] for part in parts) != posted.amount:
-            raise ValidationError('加购退款原付款来源不守恒')
-    if any(refunded[row.pk] != row.refunded_amount or refunded[row.pk] > row.amount for row in sources):
-        raise ValidationError('加购退款与原付款余额不一致')
+    sources = _verified_sources(payment, witness_receipt_id)
     if is_handover:
         from .points_third_addon_responsibilities import current as responsibilities_at
         try:
@@ -193,19 +230,16 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
                 or handover.retained_basis + handover.transferred_basis != active[0][3]
                 or handover.transferred_basis <= 0):
             raise ValidationError('加购接替前负责人或份额异常')
-        from .addon_handover import _income
         expected_shares = [row[1:] for row in before_shares if not row[6]]
         source = active[0]
         if handover.retained_basis:
-            full = _income(source[3], source[5])
-            retained = (_income(handover.retained_basis, source[5]) if source[4] == full
-                        else source[4] * handover.retained_basis // source[3])
+            retained = handover_facts.retained_income(source[3], source[4], source[5], handover.retained_basis)
             expected_shares.append([source[1], source[2], handover.retained_basis, retained, source[5], False])
         if not after_shares:
             raise ValidationError('加购接替后份额缺失')
         target_terms = after_shares[-1][5]
         expected_shares.append([handover.target_segment_id, handover.target_segment.provider_account_id,
-                                handover.transferred_basis, _income(handover.transferred_basis, target_terms),
+                                handover.transferred_basis, handover_facts.income(handover.transferred_basis, target_terms),
                                 target_terms, True])
         if [row[1:] for row in after_shares] != expected_shares:
             raise ValidationError('加购接替后份额与原确认不一致')
@@ -217,29 +251,9 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
                 or (snap['rounding_transaction_id'] is None and refund.rounding_transaction_id
                     and refund.rounding_transaction.created_at <= revision.created_at)):
             raise ValidationError('加购退款方案与快照不一致')
-        by_id = {row.pk: row for row in sources}
+        from .points_third_addon_refund import refund_facts
         source_plan = snap['source_plan']
-        if not isinstance(source_plan, list) or any(
-                not isinstance(entry, dict) or set(entry) != {'allocation_id', 'kind', 'amount_raw'}
-                or entry['allocation_id'] not in by_id or by_id[entry['allocation_id']].kind != entry['kind']
-                or not isinstance(entry['amount_raw'], int) or entry['amount_raw'] <= 0 for entry in source_plan):
-            raise ValidationError('加购退款原付款来源异常')
-        if ([e['allocation_id'] for e in source_plan] != sorted(set(e['allocation_id'] for e in source_plan))
-                or sum(e['amount_raw'] for e in source_plan) != refund.amount):
-            raise ValidationError('加购退款原付款来源不守恒')
-        amounts = {kind: sum(e['amount_raw'] for e in source_plan if e['kind'] == kind)
-                   for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
-        participants = []
-        for person in refund.proposal.participants.order_by('account_id'):
-            participants.append({'id': person.pk, 'account_id': person.account_id, 'basis': person.basis,
-                'burden': person.burden, 'share_plan': person.share_plan,
-                'addon_pending': person.addon_pending_deduction, 'main_pending': person.main_pending_deduction,
-                'wallet': person.wallet_deduction, 'deposit': person.deposit_deduction,
-                'provider_transaction_id': person.provider_transaction_id,
-                'earning_deductions': [list(x) for x in person.earning_deductions.filter(refund=refund).order_by('pk').values_list('pk','payment_id','segment_id','amount')],
-                'main_deductions': [list(x) for x in person.main_segment_deductions.order_by('pk').values_list('pk','segment_id','amount')],
-                'share_allocations': [list(x) for x in refund.share_allocations.filter(participant=person).order_by('pk').values_list('pk','payment_id','share_id','refund_basis','earning_deduction')],
-                'deposit_deficit_ids': list(refund.deposit_deficits.filter(account_id=person.account_id).order_by('pk').values_list('pk',flat=True))})
+        amounts, participants, people, deductions = refund_facts(refund, source_plan, sources, ValidationError)
         if snap['participants'] != participants:
             raise ValidationError('加购退款个人承担与快照不一致')
         from .models import PointsHandoverRefundInvalidation
@@ -268,7 +282,7 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
         from .addon_refund_cross_plan import verify_posted
         try:
             verify_posted(refund)
-            affected = {payment.pk} | set(refund.earning_deductions.values_list('payment_id', flat=True))
+            affected = {payment.pk} | {row.payment_id for group in deductions.values() for row in group}
             from .models import OrderAddonPayment
             payments = OrderAddonPayment.objects.filter(pk__in=affected, intent__order=order).select_related('intent')
             available = {}
@@ -280,14 +294,14 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
                     prior = available.setdefault(key, [0, 0])
                     prior[0] += row['basis']
                     prior[1] += row['income']
-            for person in refund.proposal.participants.all():
+            for person in people:
                 for part in person.share_plan:
                     key = (payment.pk, person.account_id, part['segment_id'])
                     balance = available.get(key, [0, 0])
                     if part['refund_basis'] > balance[0]:
                         raise ValidationError('加购退款超过本人原时点份额')
                     balance[0] -= part['refund_basis']
-                for deduction in person.earning_deductions.filter(refund=refund):
+                for deduction in deductions.get(person.pk, ()):
                     key = (deduction.payment_id, person.account_id, deduction.segment_id)
                     balance = available.get(key, [0, 0])
                     if deduction.amount > balance[1]:
@@ -309,8 +323,6 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
     if not isinstance(source, list) or len(source) != 2 or source[0] != 'current' or not isinstance(source[1], dict):
         raise ValidationError('第三轮退款释放来源异常')
     current = source[1]
-    allocations = list(OrderPointsFundingAllocation.objects.filter(
-        Q(redemption__order=order) | Q(service_order=order), created_at__lt=run.created_at).order_by('pk'))
     if witness_receipt_id is not None:
         from users.receipt_usage_ledger import _locked_receipt
         from users.receipt_usage_sources import _require_current_unlocked_reads
@@ -318,29 +330,16 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
         _require_current_unlocked_reads()
     if prior_round is not None:
         from .points_round_receipt_usage import _verify as verify_round
-        verify_round(prior_round, receipt_id=(witness_receipt_id or
-            (allocations[0].receipt_id if allocations else None)), order_locked=order_locked)
+        verify_round(prior_round, receipt_id=witness_receipt_id, order_locked=order_locked)
     if prior_transfer is not None:
-        _verify_third_transfer(prior_transfer, witness_receipt_id=(witness_receipt_id or
-            (allocations[0].receipt_id if allocations else None)), order_locked=order_locked)
+        _verify_third_transfer(prior_transfer, witness_receipt_id=witness_receipt_id, order_locked=order_locked)
     if previous is not None:
         # Replaying the predecessor uses the receipt already held by the
         # caller; it never locks the predecessor's order or another receipt.
-        _verify(previous.run, witness_receipt_id=(witness_receipt_id or
-            (allocations[0].receipt_id if allocations else None)), order_locked=order_locked)
-    elif allocations:
-        from .points_third_refund_receipt_usage import facts as third_facts
-        released = third.posting.funding_releases.select_related('allocation__receipt').order_by('pk').first()
-        witness = released or SimpleNamespace(posting=third.posting, allocation=allocations[0], pk=0, amount=0)
-        third_facts(witness, read_receipt_id=witness_receipt_id or witness.allocation.receipt_id)
+        _verify(previous.run, witness_receipt_id=witness_receipt_id, order_locked=order_locked)
     elif witness_receipt_id is not None:
-        from .points_third_refund_receipt_usage import facts as third_facts
-        witness = OrderPointsFundingAllocation.objects.filter(
-            Q(redemption__order=order) | Q(service_order=order), receipt_id=witness_receipt_id).first()
-        if not witness:
-            raise ValidationError('第三轮后到账见证不属于本单')
-        third_facts(SimpleNamespace(posting=third.posting, allocation=witness, pk=0, amount=0),
-                    read_receipt_id=witness_receipt_id)
+        from .points_third_refund_receipt_usage import verify_predecessor
+        verify_predecessor(order, third, witness_receipt_id)
     elif order_locked:
         from .points_third_refund_no_receipt import verify_locked
         try:
@@ -349,33 +348,26 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
             raise ValidationError('第三轮无到账退款来源异常') from exc
     else:
         raise ValidationError('无到账时须在订单资金事务中核验')
-    before_rows = []
-    for item in allocations:
-        prior = sum(model.objects.filter(allocation=item, **{field + '__lt': run.created_at})
-                    .aggregate(total=Sum('amount'))['total'] or 0 for model, field in (
-            (OrderPointsFundingRelease, 'created_at'), (OrderPointsTransferFundingRelease, 'created_at'),
-            (PointsPostRefundTransferRelease, 'revision__created_at'),
-            (PointsFollowupTransferRelease, 'revision__created_at'),
-            (OrderAddonFundingRelease, 'run__created_at'), (PointsThirdTransferRelease, 'revision__created_at')))
-        if prior > item.amount:
-            raise ValidationError('第三轮后付款的历史释放超过分配')
-        before_rows.append([item.pk, item.amount, prior])
+    from .points_funding_evidence import allocation_balances
+    before_rows = allocation_balances(allocations, before=run.created_at)
+    if any(released > amount for _, amount, released in before_rows):
+        raise ValidationError('第三轮后付款的历史释放超过分配')
     if snap['allocations'] != before_rows or run.allocation_snapshot != before_rows:
         raise ValidationError('第三轮后付款的到账与历史释放不一致')
     try:
         latest = max([x for x in (previous, prior_transfer, prior_round) if x is not None],
                      key=lambda x: x.created_at, default=None)
         if latest is None:
-            base = RefundedFunding(**current['funding'])
+            base = RefundedFunding.from_snapshot(current['funding'])
             earlier_ids = {item[0] for item in current['allocations']}
             boundary = third.posting.created_at
         else:
             if latest is prior_round:
                 round_source = latest.snapshot['rounds'][-1]['release_source'][1]
-                base = RefundedFunding(**round_source['funding'])
+                base = RefundedFunding.from_snapshot(round_source['funding'])
                 earlier_ids = {item[0] for item in round_source['allocations']}
             else:
-                base = RefundedFunding(**latest.snapshot['after'])
+                base = RefundedFunding.from_snapshot(latest.snapshot['after'])
                 earlier_ids = {item[0] for item in latest.snapshot['allocations']}
             boundary = latest.created_at
         later = [item for item in allocations if item.pk not in earlier_ids]
@@ -397,25 +389,27 @@ def _verify(run, *, witness_receipt_id=None, order_locked=False):
                         if is_refund else payment.provider_income)
             external = before['planned_provider_external_units'] + (refund.wallet_deduction + refund.deposit_deduction if is_refund else 0)
             rounding = before['rounding_reserved_units'] + (refund.rounding_surplus if is_refund else 0)
-        margin = principal + external - provider - before['inviter_income_units']
-        required = max(rounding - margin, 0)
-        release = max(available - required, 0)
-        after = dict(before, net_coin_units=before['net_coin_units'] + (0 if is_handover else sign * (refund.amount if is_refund else payment.intent.amount)),
-            net_principal_units=principal, net_gift_units=before['net_gift_units'] + (0 if is_handover else sign * amounts['GIFT']),
-            net_compensation_units=before['net_compensation_units'] + (0 if is_handover else sign * amounts['COMPENSATION']),
-            provider_income_units=provider, planned_provider_external_units=external, rounding_reserved_units=rounding,
-            store_income_units=margin + required, required_units=required,
-            allocated_units=available, release_units=release, remaining_units=max(required - available, 0))
-        if min(after['net_coin_units'], principal, after['net_gift_units'], after['net_compensation_units'], provider) < 0:
-            raise ValidationError('第三轮后加购事件超过真实剩余资金')
-        planned = sorted([[p.allocation_id, p.amount] for p in plan_release(allocations=before_rows, amount=release)])
+        from .compensation import collected, returned_addon_collection
+        delta = {}
+        if not is_handover:
+            delta = dict(coin_delta=sign * (refund.amount if is_refund else payment.intent.amount),
+                principal_delta=sign * amounts['PREPAID'], gift_delta=sign * amounts['GIFT'],
+                compensation_delta=sign * amounts['COMPENSATION'],
+                collected_delta=-returned_addon_collection(payment, source_plan) if is_refund else
+                    collected(payment.intent.order, amounts['COMPENSATION'], payment=payment))
+        after, parts = plan_round_change(before, before_rows,
+            provider_delta=provider - before['provider_income_units'],
+            external_delta=external - before['planned_provider_external_units'],
+            rounding_delta=rounding - before['rounding_reserved_units'], **delta)
+        required, release = after['required_units'], after['release_units']
+        planned = sorted([[part.allocation_id, part.amount] for part in parts])
     except (KeyError, TypeError, ValueError, PointsFundingAllocationError) as exc:
         raise ValidationError('第三轮后加购资金回放异常') from exc
     actual = sorted([list(row) for row in run.releases.values_list('allocation_id', 'amount')])
     if (snap['after'] != after or snap['releases'] != planned or actual != planned
             or (run.required_amount, run.allocated_before, run.released_amount) != (required, available, release)
             or after['net_coin_units'] != principal + after['net_gift_units'] + after['net_compensation_units']
-            or principal + after['planned_provider_external_units'] + required !=
+            or principal + after.get('collected_units', 0) + after['planned_provider_external_units'] + required !=
                provider + after['inviter_income_units'] + after['store_income_units']):
         raise ValidationError('第三轮后付款释放或资金不守恒')
     return revision, planned
@@ -438,14 +432,12 @@ def _verify_third_transfer(version, *, witness_receipt_id=None, order_locked=Fal
     """Replay a real transfer without locking an order in receipt context."""
     from datetime import timedelta
     from .models import (PointsThirdAddonFundingRevision, PointsThirdTransferRevision,
-        PointsThirdTransferRelease, OrderAddonPayment, OrderAddonFundingRelease,
-        OrderPointsFundingAllocation, OrderPointsFundingRelease, OrderPointsTransferFundingRelease,
-        PointsPostRefundTransferRelease, PointsFollowupTransferRelease)
+        OrderAddonPayment)
     from .points_refund_round_evidence import _digest as third_digest
     from .points_transfer_segment_math import segment_lines
     from .points_transfer_refund_evidence import _facts_current_read, _facts_without_receipt_locked, _matches_history
     from .points_third_addon_responsibilities import current as responsibilities_at
-    from .points_funding_allocation import plan_release, PointsFundingAllocationError
+    from .points_funding_allocation import plan_round_change, PointsFundingAllocationError
     from .points_negotiation_preview import RefundedFunding
     from rest_framework.exceptions import ValidationError as RestValidationError
     from stores.context import current_store
@@ -496,9 +488,9 @@ def _verify_third_transfer(version, *, witness_receipt_id=None, order_locked=Fal
             or snap['previous_addon_hash'] != (before_addon.evidence_hash if before_addon else None)
             or snap['previous_transfer_hash'] != (before_transfer.evidence_hash if before_transfer else None)):
         raise ValidationError('第三轮后转单前驱版本异常')
-    allocations = list(OrderPointsFundingAllocation.objects.filter(
-        Q(redemption__order=order) | Q(service_order=order), created_at__lt=version.created_at).order_by('pk'))
-    witness = witness_receipt_id or (allocations[0].receipt_id if allocations and order_locked else None)
+    from .points_funding_evidence import historical_allocations
+    allocations, witness = historical_allocations(
+        order, version.created_at, receipt_id=witness_receipt_id, order_locked=order_locked)
     try:
         if witness is not None:
             facts = _facts_current_read(order, witness)
@@ -559,28 +551,17 @@ def _verify_third_transfer(version, *, witness_receipt_id=None, order_locked=Fal
         if not before_addon and not before_transfer and not prior_round:
             current = third.snapshot['rounds'][-1]['release_source'][1]
             if witness is not None:
-                from .points_third_refund_receipt_usage import facts as third_facts
-                allocation = OrderPointsFundingAllocation.objects.filter(
-                    Q(redemption__order=order) | Q(service_order=order), receipt_id=witness).first()
-                if not allocation:
-                    raise ValidationError('到账见证不属于原订单')
-                third_facts(SimpleNamespace(posting=third.posting, allocation=allocation, pk=0, amount=0), read_receipt_id=witness)
+                from .points_third_refund_receipt_usage import verify_predecessor
+                verify_predecessor(order, third, witness)
             elif order_locked:
                 from .points_third_refund_no_receipt import verify_locked
                 verify_locked(order, third.posting, third.transfer_revision, current)
             else:
                 raise ValidationError('无到账时须在订单资金事务中核验')
-        rows = []
-        for allocation in allocations:
-            prior = sum(model.objects.filter(allocation=allocation, **{field + '__lt': version.created_at})
-                .aggregate(total=Sum('amount'))['total'] or 0 for model, field in (
-                    (OrderPointsFundingRelease, 'created_at'), (OrderPointsTransferFundingRelease, 'created_at'),
-                    (PointsPostRefundTransferRelease, 'revision__created_at'),
-                    (PointsFollowupTransferRelease, 'revision__created_at'),
-                    (OrderAddonFundingRelease, 'run__created_at'), (PointsThirdTransferRelease, 'revision__created_at')))
-            if prior > allocation.amount:
-                raise ValidationError('转单前累计释放超过分配')
-            rows.append([allocation.pk, allocation.amount, prior])
+        from .points_funding_evidence import allocation_balances
+        rows = allocation_balances(allocations, before=version.created_at)
+        if any(released > amount for _, amount, released in rows):
+            raise ValidationError('转单前累计释放超过分配')
         if snap['allocations'] != rows:
             raise ValidationError('转单前到账分配或释放异常')
         predecessors = [x for x in (before_addon, before_transfer, prior_round) if x]
@@ -590,14 +571,14 @@ def _verify_third_transfer(version, *, witness_receipt_id=None, order_locked=Fal
         if latest:
             if latest is prior_round:
                 round_source = latest.snapshot['rounds'][-1]['release_source'][1]
-                base = RefundedFunding(**round_source['funding'])
+                base = RefundedFunding.from_snapshot(round_source['funding'])
                 old_ids = {x[0] for x in round_source['allocations']}
             else:
-                base = RefundedFunding(**latest.snapshot['after'])
+                base = RefundedFunding.from_snapshot(latest.snapshot['after'])
                 old_ids = {x[0] for x in latest.snapshot['allocations']}
             boundary = latest.created_at
         else:
-            base = RefundedFunding(**third.snapshot['rounds'][-1]['release_source'][1]['funding'])
+            base = RefundedFunding.from_snapshot(third.snapshot['rounds'][-1]['release_source'][1]['funding'])
             old_ids = {x[0] for x in third.snapshot['rounds'][-1]['release_source'][1]['allocations']}
             boundary = third.posting.created_at
         added = [x for x in allocations if x.pk not in old_ids]
@@ -609,14 +590,9 @@ def _verify_third_transfer(version, *, witness_receipt_id=None, order_locked=Fal
         if snap['before'] != before or available != sum(amount - released for _, amount, released in rows):
             raise ValidationError('转单前资金来源异常')
         provider = before['provider_income_units'] + sum(x[4] for x in now) - snap['before_income']
-        margin = before['net_principal_units'] + before['planned_provider_external_units'] - provider - before['inviter_income_units']
-        required = max(before['rounding_reserved_units'] - margin, 0)
-        release = max(available - required, 0)
-        after = dict(before, provider_income_units=provider, store_income_units=margin + required,
-            required_units=required, allocated_units=available, release_units=release,
-            remaining_units=max(required - available, 0))
-        planned = sorted([[x.allocation_id, x.amount] for x in plan_release(allocations=rows, amount=release)])
-        actual = sorted([list(x) for x in version.releases.values_list('allocation_id','amount')])
+        after, parts = plan_round_change(before, rows, provider_delta=provider - before['provider_income_units'])
+        planned = sorted([[part.allocation_id, part.amount] for part in parts])
+        actual = sorted([list(x) for x in version.releases.values_list('allocation_id', 'amount')])
         if provider < 0 or snap['after'] != after or snap['releases'] != planned or planned != actual:
             raise ValidationError('转单实际收益或到账释放异常')
     except (RestValidationError, KeyError, TypeError, ValueError, PointsFundingAllocationError) as exc:
@@ -661,6 +637,8 @@ def verify_run_locked(run):
     revision, releases = _verify(run, order_locked=True)
     if not any(permits(revision.order, phase=phase) for phase in ('payment', 'refund', 'settlement')):
         raise ValidationError('第三轮后加购与订单上下文不一致')
+    if not releases:
+        return revision
     for row in run.releases.select_related('allocation__receipt').order_by('allocation__receipt_id', 'pk'):
         facts(row)
     return revision

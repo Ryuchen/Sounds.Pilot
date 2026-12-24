@@ -8,7 +8,8 @@ from django.utils import timezone
 
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from engagement.confirmation import process_order
-from engagement.models import ConsumptionConfirmation, PointFundingLot
+from engagement.models import (ConsumptionConfirmation, DefaultPaymentSource, LicenseRefundVipDecision,
+                               PointFundingLot, PointLedger)
 from engagement.services import allocate_order_points
 from orders.models import AfterSale, Order, OrderProvider
 from orders.direct_payment_models import DirectPaymentIntent
@@ -59,21 +60,22 @@ class ConfirmationRealtimeTest(TransactionTestCase):
         self.service = make_service(price=1000)
         self.now = timezone.now()
 
-    def order(self, *, report_age=74):
+    def order(self, *, report_age=74, wallet_payment=True):
         order = make_order(
             self.boss, self.service, self.provider, customer_account=self.boss_account,
             provider_account=self.provider_account, amount=1000, provider_income=800,
             shop_income=200, commission_rate=20, status='COMPLETED', payment_status='PAID',
             completed_at=self.now-timedelta(hours=73), settlement_mode='REPORT_APPROVAL',
         )
-        self.customer_wallet.refresh_from_db()
-        before = self.customer_wallet.balance
-        self.customer_wallet.balance -= 1000
-        self.customer_wallet.save(update_fields=['balance'])
-        Transaction.objects.create(wallet=self.customer_wallet, order=order, tx_type='PAY', amount=-1000,
-                                   balance_before=before, balance_after=self.customer_wallet.balance)
-        with transaction.atomic():
-            allocate_order_points(order, self.customer_wallet, before)
+        if wallet_payment:
+            self.customer_wallet.refresh_from_db()
+            before = self.customer_wallet.balance
+            self.customer_wallet.balance -= 1000
+            self.customer_wallet.save(update_fields=['balance'])
+            Transaction.objects.create(wallet=self.customer_wallet, order=order, tx_type='PAY', amount=-1000,
+                                       balance_before=before, balance_after=self.customer_wallet.balance)
+            with transaction.atomic():
+                allocate_order_points(order, self.customer_wallet, before)
         report = ProviderReport.objects.create(provider=self.provider, provider_account=self.provider_account,
                                       order=order, amount=1000, payout_amount=800, game_name='本地确认样例',
                                       entry_image='test/entry.png', completion_image='test/completion.png',
@@ -110,8 +112,12 @@ class ConfirmationRealtimeTest(TransactionTestCase):
             saved = Order.objects.get(pk=changed.pk)
             self.assertIsNotNone(saved.settled_at)
             self.assertIsNotNone(saved.consumption_confirmed_at)
+        from django.test.utils import CaptureQueriesContext
         with patch('engagement.confirmation.notify_order_update', side_effect=publish) as notify:
-            self.assertTrue(process_order(order.pk))
+            with CaptureQueriesContext(connection) as queries:
+                self.assertTrue(process_order(order.pk))
+            table = connection.ops.quote_name(DefaultPaymentSource._meta.db_table)
+            self.assertEqual(sum(f'FROM {table}' in q['sql'] for q in queries), 1)
             self.assertFalse(process_order(order.pk))
             notify.assert_called_once()
 
@@ -204,8 +210,8 @@ class ConfirmationRealtimeTest(TransactionTestCase):
     def test_direct_completion_never_confirms_consumption_before_supported_settlement(self):
         for index, (status, settled) in enumerate((('PAID', False), ('REVIEW', False), ('PAID', True))):
             with self.subTest(status=status, settled=settled):
-                order = self.order()
-                order.transactions.filter(tx_type='PAY').delete()
+                order = self.order(wallet_payment=False)
+                self.assertFalse(order.transactions.filter(tx_type='PAY').exists())
                 Order.objects.filter(pk=order.pk).update(settlement_mode='COMPLETION',
                     settled_at=self.now if settled else None)
                 DirectPaymentIntent.objects.create(order=order, account=self.boss_account,
@@ -215,7 +221,7 @@ class ConfirmationRealtimeTest(TransactionTestCase):
                     transaction_id=f'tx-realtime-{index}', paid_at=self.now,
                     payer_total_fen=order.amount, payer_currency='CNY')
                 with patch('engagement.confirmation.notify_order_update') as notify, \
-                     patch('engagement.confirmation.refresh_report_clock') as clock, \
+                     patch('engagement.confirmation._effective_reports') as clock, \
                      patch('engagement.services.update_vip') as vip, \
                      patch('coupons.benefits.grant_periodic') as benefits:
                     self.assertFalse(process_order(order.pk))
@@ -265,6 +271,11 @@ class ConfirmationRealtimeTest(TransactionTestCase):
         self.assertIsNone(order.settled_at)
         self.assertIsNone(order.consumption_confirmed_at)
         self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
+        self.assertFalse(LicenseRefundVipDecision.objects.filter(order=order).exists())
+        self.assertFalse(PointLedger.objects.filter(order=order).exists())
+        self.assertTrue(process_order(order.pk))
+        self.assertFalse(process_order(order.pk))
+        self.assertEqual(PointLedger.objects.get(order=order, kind='CONSUMPTION').amount, 1000)
 
     def test_channel_failure_does_not_fail_committed_processing(self):
         order = self.order()

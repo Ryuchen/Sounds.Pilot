@@ -3,14 +3,29 @@ from copy import copy
 
 from django.core.exceptions import ValidationError
 from rest_framework.exceptions import ValidationError as RestValidationError
-from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
+from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
 
 from .models import OrderPointsFundingAllocation, OrderPointsFundingRelease
 from .points_transfer_wallet_refund import MARKER
 
 
 def facts(row):
+    from .points_addon_receipt_usage import release_facts_once
     from users.receipt_usage_sources import _digest
+    allocation = row.allocation
+    # 有原分配且无已付快照时，历史见证和实际释放共用来源，行号和金额仍逐行签入摘要。
+    evidence = getattr(row.posting, 'funding_release_evidence', None)
+    participants = row.posting.participants
+    frozen = participants.get('facts') if isinstance(participants, dict) else None
+    common = bool(evidence and evidence.allocations and isinstance(frozen, dict)
+                  and frozen.get('prior_settlement') is None)
+    payload = release_facts_once(_facts, row, row.posting, common_posting=common)
+    return ('RELEASE', f'order:{allocation.pk}', f'points-transfer-refund-release:{row.pk}', row.amount,
+        _digest(['points-transfer-refund', row.pk, row.amount, allocation.pk, allocation.receipt_id] + payload))
+
+
+def _facts(row):
+    from .points_receipt_usage import verify_returns, payment_sources, addon_payments_at, posting_shares
     from .points_transfer_refund_evidence import current_read_matches_history, digest as transfer_digest
     from .points_negotiation_execution import participant_digest
     from .points_negotiation_preview import asset_digest, funding_after_refund
@@ -39,8 +54,7 @@ def facts(row):
                                              or allocation.service_order_id is not None))
             or proof.redemption.order_id != order.pk
             or refund.order_id != order.pk or refund.amount != proof.coin_units
-            or refund.operator_account_id != posting.operator_id or proof.equivalent_units != proposal.refund_units
-            or order.refund_records.filter(pk__lte=refund.pk).count() != 1):
+            or refund.operator_account_id != posting.operator_id or proof.equivalent_units != proposal.refund_units):
         raise ValidationError('转单退款原付款或补资凭证异常')
     frozen = participants['facts']
     prior_settlement = frozen.get('prior_settlement')
@@ -78,10 +92,8 @@ def facts(row):
     if any(count > 2 for count in slots.values()):
         raise ValidationError('同一席位转单次数超过上限')
     from .models import OrderAddonFundingRelease, OrderPointsTransferFundingRelease
-    from .models import OrderAddonPayment
-    addons = list(OrderAddonPayment.objects.filter(intent__order=order,
-        buyer_transaction__created_at__lt=posting.created_at).select_related('intent', 'buyer_transaction__wallet'))
-    if (OrderAddonPayment.objects.filter(intent__order=order, buyer_transaction__created_at=posting.created_at).exists()
+    addons, simultaneous = addon_payments_at(order, posting.created_at)
+    if (simultaneous
             or any(item.refund_records.filter(created_at=posting.created_at).exists() for item in addons)):
         raise ValidationError('转单退款前的加购退款时序或次数异常')
     if bool(addons) != (evidence.addon_funding_snapshot is not None):
@@ -154,7 +166,7 @@ def facts(row):
                     and part.run.refund.created_at < posting.created_at)):
             raise ValidationError('转单退款前加购释放来源异常')
         _addon_release_facts(part, witness_receipt_id=getattr(row, 'read_receipt_id', allocation.receipt_id))
-    shares = list(posting.shares.select_related('assignment').order_by('account_id'))
+    shares = sorted(posting_shares(order, posting), key=lambda row: row.account_id)
     if not 1 <= len(shares) <= 2 or len({item.account_id for item in shares}) != len(shares):
         raise ValidationError('转单退款参与人范围异常')
     share = shares[0]
@@ -229,7 +241,7 @@ def facts(row):
             or original.coin_units_per_coin != LEGACY_COIN_UNITS
             or original.tx_type != 'PAY' or original.status != 'SUCCESS' or original.amount != -proof.redemption.paid_units
             or original.balance_after != original.balance_before + original.amount or original.reversal_of_id
-            or original.reversals.exists() or spent.order_id != order.pk or spent.account_id != order.customer_account_id
+            or spent.order_id != order.pk or spent.account_id != order.customer_account_id
             or spent.kind != 'ORDER_POINTS_REDEEM' or spent.amount != -proof.redemption.points_hundredths
             or spent.event_key != f'order:{order.pk}:points-redemption'):
         raise ValidationError('转单退款原付款或积分流水异常')
@@ -242,20 +254,8 @@ def facts(row):
             or cutover.get('payment_id') != original.pk or cutover.get('points_ledger_id') != spent.pk):
         raise ValidationError('转单退款的百分位流水凭证异常')
     units = COIN_HUNDREDTHS if cutover is not None else LEGACY_COIN_UNITS
-    if proof.coin_units and (not coin or coin.order_id != order.pk or coin.wallet_id != original.wallet_id
-            or coin.tx_type != 'REFUND' or coin.status != 'SUCCESS' or coin.coin_units_per_coin != units
-            or coin.amount != convert_coin_units(proof.coin_units, LEGACY_COIN_UNITS, units)
-            or coin.balance_after != coin.balance_before + coin.amount or coin.reversal_of_id or coin.reversals.exists()
-            or coin.operator_account_id != posting.operator_id or coin.operator_id != refund.operator_id):
-        raise ValidationError('转单退款店币流水异常')
-    if proof.points_hundredths and (not points or points.order_id != order.pk
-            or points.account_id != order.customer_account_id or points.kind != 'ORDER_POINTS_RETURN'
-            or points.amount != proof.points_hundredths or points.operator_id != posting.operator_id
-            or points.event_key != f'order:{order.pk}:points-return:{refund.pk}'):
-        raise ValidationError('转单退款积分流水异常')
-    if (not proof.coin_units and coin) or (not proof.points_hundredths and points):
-        raise ValidationError('转单退款存在多余资产流水')
-    sources = list(order.funding_allocations.order_by('pk'))
+    all_proofs = verify_returns(order, posting, 1, units=units)
+    sources = payment_sources(order)
     from engagement.funding_wallet import validate_order_funding_sources
     try:
         validate_order_funding_sources(order, sources)
@@ -264,9 +264,7 @@ def facts(row):
     paid = {kind: sum(item.amount for item in sources if item.kind == kind)
             for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
     returned = {kind: sum(item.refunded_amount for item in sources if item.kind == kind) for kind in paid}
-    all_proofs = list(proof.redemption.refunds.order_by('refund_id'))
-    if (set(order.refund_records.values_list('pk', flat=True)) != {item.refund_id for item in all_proofs}
-            or sum(paid.values()) != proof.redemption.paid_units or returned != {
+    if (sum(paid.values()) != proof.redemption.paid_units or returned != {
                 'PREPAID': sum(item.prepaid_units for item in all_proofs),
                 'GIFT': sum(item.gift_units for item in all_proofs),
                 'COMPENSATION': sum(item.compensation_units for item in all_proofs)}):
@@ -297,7 +295,7 @@ def facts(row):
             outgoing_event = outgoing.get(item['id'])
             ended = outgoing_event is not None
             basis = outgoing_event['retained_basis'] if ended else 0 if item['pre_service_released'] else item['incoming_basis']
-            fee = ((item['fixed_rule_total'] * basis // frozen['deal_amount']) if ended else
+            fee = ((item['fixed_rule_total'] * basis // frozen.get('provider_basis', frozen['deal_amount'])) if ended else
                    0 if item['pre_service_released'] else item['commission_fixed']) if item['commission_type'] == 'FIXED' \
                   else basis * item['commission_rate'] // 100
             if fee > basis:
@@ -310,9 +308,8 @@ def facts(row):
             from .points_transfer_followup_revision import _verify_manifest_terms
             _verify_manifest_terms(prior_settlement, posting, SimpleNamespace(segment_shares=tuple(lines)),
                                    frozen, cutoff=posting.created_at)
-        rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
         original_plan = plan_service_funding(deal_units=proof.redemption.deal_units,
-            point_discount_units=proof.redemption.discount_units, shares=segment_shares, inviter_rate=rate,
+            point_discount_units=proof.redemption.discount_units, shares=segment_shares, order=order,
             principal_units=paid['PREPAID'], gift_units=paid['GIFT'], compensation_units=paid['COMPENSATION'])
         by_segment = {item['id']: item for item in frozen['segments']}
         selected = set(proposal.affected_segment_ids or [])
@@ -365,13 +362,13 @@ def facts(row):
         if not transfer_time:
             raise ValidationError('积分转单时间缺失')
         net = sum(item[1] - item[3] for item in items)
-        after = funding_after_refund(principal_units=paid['PREPAID'], gift_units=paid['GIFT'],
+        after = funding_after_refund(through=proof, principal_units=paid['PREPAID'], gift_units=paid['GIFT'],
             compensation_units=paid['COMPENSATION'], returned_prepaid_units=proof.prepaid_units,
             returned_gift_units=proof.gift_units, returned_compensation_units=proof.compensation_units,
             provider_income_units=original_plan.provider_income_units,
             pending_deduction_units=sum(person.pending_deduction for person in shares),
             provider_external_units=sum(person.wallet_deduction + person.deposit_deduction for person in shares),
-            inviter_rate=rate, allocated_units=net, rounding_reserved_units=posting.rounding_to_store_units)
+            order=order, allocated_units=net, rounding_reserved_units=posting.rounding_to_store_units)
         if addons:
             from collections import defaultdict
             from .addon_funding_history import combined_at
@@ -403,9 +400,7 @@ def facts(row):
             or not first_release_hash_matches(evidence, posting)
             or actual != [(part.allocation_id, part.amount) for part in plan]):
         raise ValidationError('转单退款 RELEASE 与实际资金不一致')
-    return ('RELEASE', f'order:{allocation.pk}', f'points-transfer-refund-release:{row.pk}', row.amount,
-        _digest(['points-transfer-refund', row.pk, row.amount, allocation.pk, allocation.receipt_id,
-            posting.pk, posting.terms_hash, posting.participants_hash, participants['digest'], terms.evidence_hash,
+    return ([posting.pk, posting.terms_hash, posting.participants_hash, participants['digest'], terms.evidence_hash,
             evidence.pk, evidence.evidence_hash, proposal.case_opened_at.isoformat(), proposal.case_request_id,
             proposal.accepted_at.isoformat(), proposal.provider_terms, proposal.explanation,
             [[a, b, c, d.isoformat()] for a, b, c, d in decisions],
@@ -432,4 +427,4 @@ def facts(row):
                     if wallet else None,
                     [gap.pk, gap.profile_id, gap.amount, gap.direct_key, gap.source_store_transaction_id]
                     if gap else None] for person, (wallet, gap) in zip(shares, provider_evidence_rows)]]
-                if len(shares) > 1 else [])))
+                if len(shares) > 1 else []))

@@ -69,7 +69,7 @@ def main_order_original_net(order, *, as_of):
     from orders.models import OrderPointsRedemption
 
     if (not isinstance(as_of, datetime) or as_of.utcoffset() is None or not order.pk
-            or order.is_gift_snapshot or order.payment_status not in ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')
+            or order.is_gift_snapshot or order.payment_status not in order.PAYMENT_HISTORY_STATES
             or type(order.original_amount) is not int or order.original_amount <= 0
             or order.original_amount < order.amount):
         return None

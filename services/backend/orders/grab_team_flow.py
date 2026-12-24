@@ -1,32 +1,25 @@
 """Double-player automatic grab: team submissions and round allocation."""
 import logging
-from contextlib import ExitStack
 from datetime import timedelta
 
 from django.conf import settings
-from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from stores.db import transaction
-from wallet.book_write_gate import WalletBookGateUnavailable, WalletBookWritePaused
 
 from club_accounts.permissions import IsClubAccountAuthenticated
 from common.api_envelope import error_response, error_from_status
 from .grab_customer_review import PendingGrabCancellationReview
-from .grab_round_facts import (GrabRoundReviewRequired, admit_pending_grab_wallet, latest_round_state,
-                               locked_latest_round_id, pool_exists)
+from .grab_round_facts import latest_round_state, pool_exists
 from .models import (Order, OrderGrabReceiptProbe, OrderGrabRound, OrderGrabTeamDraft,
-                     OrderGrabTeamRoundState, OrderStatusLog)
+                     OrderGrabTeamRoundState)
 
 logger = logging.getLogger(__name__)
 
 
 def enabled():
-    from .grab_clock_contract import production_enabled
-    return bool(getattr(settings, 'GRAB_TEAM_WINDOW_ENABLED', False)
-                and ((getattr(settings, 'GRAB_POOL_ENTRY_SNAPSHOT_ENABLED', False)
-                      and getattr(settings, 'GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY', False))
-                     or production_enabled()))
+    from .grab_clock_contract import grab_window_available
+    return grab_window_available(2)
 
 
 def applies(order_id):
@@ -301,7 +294,7 @@ def _assign(order, state, team):
     from .models import OrderProvider
     from .points_service_payment import needs_integrated_processing
     if needs_integrated_processing(order):
-        from .points_checkout_test import assignment_enabled
+        from .points_checkout import assignment_enabled
         if not assignment_enabled():
             raise ValueError('积分订单的双陪收益尚未接通')
     if team.status == 'WITHDRAWN':
@@ -329,8 +322,7 @@ def _assign(order, state, team):
         if specs is None:
             specs = [{'commission_rate': order.commission_rate} for _ in people]
         shares = build_provider_shares(order.amount, specs)
-        split = aggregate_order_split(order.amount, shares,
-            order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0)
+        split = aggregate_order_split(order.amount, shares, order=order)
 
     def assign(current):
         seat_shares, order_split = assign_levels(current, people) if level_order else (shares, split)
@@ -343,13 +335,8 @@ def _assign(order, state, team):
             current.commission_allocation_pending = False
             current.game_commission_snapshot = personal_evidence[0]
         for index, (profile, share) in enumerate(zip(people, seat_shares, strict=True)):
-            OrderProvider.objects.create(order=current, provider=profile.user, provider_account=profile.account,
-                provider_business_cycle=profile.account.business_cycle,
-                provider_name_snapshot=profile.display_name, settlement_base=share.settlement_base,
-                commission_type=share.commission_type, commission_rate=share.commission_rate,
-                commission_fixed=share.commission_fixed, provider_income=share.provider_income,
-                game_commission_snapshot=(personal_evidence[index] if personal_evidence is not None
-                                          else current.game_commission_snapshot))
+            OrderProvider.create_from_share(current, profile.user, profile.account, share,
+                name=profile.display_name, snapshots=personal_evidence, index=index)
         from .precise_settlement import capture_grab_winner
         capture_grab_winner(current, state.round)
         current.requires_boss_selection = True
@@ -365,23 +352,6 @@ def _assign(order, state, team):
     state.status, state.winner = 'ASSIGNED', team
     state.save(update_fields=['status', 'winner', 'updated_at'])
     return assigned
-
-
-def _reopen(order, state, now):
-    from datetime import timedelta
-    previous = state.round
-    deadline = now + timedelta(seconds=previous.pool.window_seconds)
-    total = max(previous.total_deadline, deadline)
-    round_ = OrderGrabRound.objects.create(pool=previous.pool, number=previous.number + 1,
-        opened_at=now, deadline=deadline, total_deadline=total, simultaneous_visibility=True)
-    from .grab_round_opening import stage
-    stage(round_)
-    OrderGrabTeamRoundState.objects.create(round=round_)
-    state.status = 'REOPENED'
-    state.save(update_fields=['status', 'updated_at'])
-    order.auto_cancel_at = total
-    order.save(update_fields=['auto_cancel_at', 'updated_at'])
-    transaction.on_commit(lambda: enqueue(order.pk, eta=deadline))
 
 
 def _notify_result(order, state, teams, *, winner=None, reopened=False):
@@ -415,357 +385,190 @@ def _notify_result(order, state, teams, *, winner=None, reopened=False):
     if recovery and intents:
         state.notification_intents = intents
         state.save(update_fields=['notification_intents'])
-        from site_messages.grab_team_result_notice import schedule as schedule_recovery
-        schedule_recovery(state.pk)
-
-
-def _cancel_order(order, state, *, receipt=None):
-    """Return the original wallet and points assets in the order transition."""
-    from .services import refund_to_customer
-    from .staff_grab_funding import marked
-    from .state_machine import transition
-    reason = (receipt.payload.get('reason') if receipt else '') or ('客户取消' if receipt else '超时未接单自动取消')
-    refund_fact = {}
-
-    def refund(locked):
-        from .points_service_payment import needs_integrated_processing
-        if needs_integrated_processing(locked):
-            from .points_service_timeout import refund_customer_cancel_locked, refund_expired_locked
-            if receipt:
-                refund_fact['refund'] = refund_customer_cancel_locked(locked, operator_account=receipt.actor,
-                    grab_team_state=state, grab_cancel_probe=receipt)
-            else:
-                refund_fact['refund'] = refund_expired_locked(locked, grab_team_state=state)
-        else:
-            refund_fact['refund'] = refund_to_customer(locked, reason=reason,
-                operator_account=receipt.actor if receipt else None,
-                staff_grab_round_state=state if marked(locked) else None)
-        locked.cancel_reason = reason
-
-    cancelled = transition(order.pk, Order.Status.CANCELLED,
-        operator_account=receipt.actor if receipt else None,
-        action=OrderStatusLog.Action.CANCEL if receipt else OrderStatusLog.Action.AUTO_CANCEL,
-        reason=reason, side_effect=refund, update_fields=['cancel_reason', 'payment_status', 'refunded_at'])
-    state.status = 'CANCELLED'
-    state.save(update_fields=['status', 'updated_at'])
-    from .grab_customer_wallet_refund import record_wallet_refund
-    record_wallet_refund(cancelled, state, receipt, refund_fact.get('refund'))
-    if marked(cancelled):
-        from .platform_service_fee_cancellation import record_full_cancellation
-        record_full_cancellation(cancelled)
-    if not receipt:
-        from .timeout import record_timeout_notice
-        record_timeout_notice(cancelled, refund=refund_fact.get('refund'))
-    else:
-        from rest_framework.exceptions import ValidationError
-        from .points_service_refund import TEAM_GRAB_CUTOVER_KEY, verify_refund_history_locked
-        from .settlement import SettlementError
-        posted = refund_fact.get('refund')
-        if posted and isinstance(posted.benefit_effects, dict) and TEAM_GRAB_CUTOVER_KEY in posted.benefit_effects:
-            try:
-                verify_refund_history_locked(posted.pk)
-            except ValidationError as exc:
-                raise SettlementError('双陪原取消退款凭证待核对') from exc
-        from site_messages.order_customer_cancel_notice import prepare
-        prepare(cancelled, refund=refund_fact.get('refund'), receipt=receipt)
-    from .models import OrderGrabReviewCancellation
-    OrderGrabReviewCancellation.objects.filter(order=order, status='PENDING').update(
-        status='CANCELLED', completed_at=timezone.now())
-    return cancelled
+        from site_messages.grab_result_notice import schedule as schedule_recovery
+        schedule_recovery(state.pk, team=True)
 
 
 def resolve(order_id, *, _cancel_only=False, expected_round_id=None):
-    if not enabled():
-        return 'DISABLED'
+    from .grab_round_resolution import resolve_round
+    return resolve_round(order_id, team=True, _cancel_only=_cancel_only, expected_round_id=expected_round_id)
+
+
+def apply_withdrawals(state, ready):
+    from .grab_team_draft import withdraw_with_receipt
+    for row in ready:
+        if row.kind != 'WITHDRAW':
+            continue
+        team_id = row.payload.get('team_id')
+        if OrderGrabTeamDraft.objects.filter(pk=team_id, round=state.round,
+                                             withdrawal_receipt=row, status='WITHDRAWN').exists():
+            continue
+        try:
+            withdraw_with_receipt(state.round_id, team_id, row.pk)
+        except ValueError:
+            return False
+    return True
+
+
+def allocate_locked(order, state, receipts, window):
     from .grab_receipt_probe import _db_clock, _effective_state, compare_candidate_bounds
     from .grab_bound_ranking import preview
     from .grab_admission import GrabAdmissionError
+    from .grab_round_resolution import cancel_round, disqualified_winner
     from .notifier import notify_order_update
-    from .grab_cutoff_watermark import enabled as watermark_enabled
-    lifecycle = getattr(settings, 'PROVIDER_LIFECYCLE_INTEGRATION_ENABLED', False)
-    watermark = watermark_enabled()
-    snapshot = None
-    if (lifecycle or watermark) and not _cancel_only:
-        if transaction.get_connection().in_atomic_block:
-            raise RuntimeError('抢单分配必须使用独立的最外层事务')
-        outcome = resolve(order_id, _cancel_only=True, expected_round_id=expected_round_id)
-        if outcome != 'NO_CANCELLATION':
-            return outcome
-    if watermark and not _cancel_only:
-        from .grab_cutoff_watermark import seal
-        try:
-            sealed = seal(order_id, team=True, expected_round_id=expected_round_id)
-            if sealed == 'STALE_ROUND':
-                return sealed
-            if sealed == 'REVIEW':
-                return 'WAIT_WATERMARK_REVIEW'
-        except ValueError:
-            return 'WAIT_WATERMARK_REVIEW'
-    if lifecycle and not _cancel_only:
-        from .grab_allocation_lifecycle import capture
-        snapshot = capture(order_id, team=True)
-    with transaction.atomic(), ExitStack() as stack:
-        try:
-            book_admitted = admit_pending_grab_wallet(order_id)
-        except WalletBookWritePaused:
-            return 'WALLET_BOOK_WRITE_PAUSED'
-        except WalletBookGateUnavailable:
-            return 'WALLET_BOOK_GATE_UNAVAILABLE'
-        if lifecycle and not _cancel_only:
-            from club_accounts.provider_lifecycle import ProviderLifecycleError
-            from .grab_allocation_lifecycle import lock
-            try:
-                lock(snapshot)
-            except ProviderLifecycleError:
-                return 'WAIT_LIFECYCLE_RETRY'
-        if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-            from console.payroll_event_barrier import lock_payment_refund_events
-            lock_payment_refund_events()
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        if not order:
-            return 'NOT_FOUND'
-        if expected_round_id is not None and locked_latest_round_id(order.pk) != expected_round_id:
-            return 'STALE_ROUND'
-        if order.status == Order.Status.PENDING:
-            if settings.WALLET_BOOK_WRITE_GATE_ENABLED and not book_admitted:
-                return 'WALLET_BOOK_GATE_UNAVAILABLE'
-            from .applications import ApplicationError, _enter_assignment_scope
-            try:
-                _enter_assignment_scope(stack, order)
-            except ApplicationError:
-                return 'WAIT_POINTS_FUNDING_REVIEW'
-        if order.required_provider_count != 2:
-            return 'WAIT_ROUND_REVIEW'
-        try:
-            state = latest_round_state(order.pk, seats=2, lock=True)
-        except GrabRoundReviewRequired as exc:
-            from .grab_review import report_invalid_round
-            report_invalid_round(order, exc)
-            return 'WAIT_ROUND_REVIEW'
-        if not state or state.status not in ('OPEN', 'PARKED') or order.status != Order.Status.PENDING:
-            return state.status if state else 'NOT_FOUND'
-        now, precision, _ = _db_clock()
-        from .grab_clock_contract import production_enabled
-        if production_enabled():
-            try:
-                from .grab_round_opening import cutoff_bounds
-                window_upper = cutoff_bounds(state.round, 'OPEN')[1]
-                total_lower, total_upper = cutoff_bounds(state.round, 'PARKED')
-            except ValueError:
-                return 'WAIT_OPENING_REVIEW'
-        else:
-            window_upper = state.round.deadline
-            total_lower = total_upper = state.round.total_deadline
-        query = OrderGrabReceiptProbe.objects.select_for_update().filter(round=state.round).order_by('pk')
-        if not _cancel_only:
-            query = query.select_related('actor', 'round__pool__order', 'pass_evidence')
-        receipts = list(query)
-        relevant = [row for row in receipts if row.round_phase == state.status
-                    or (state.status == 'OPEN' and row.round_phase == 'PARKED'
-                        and row.kind in ('BOSS_CANCEL', 'WITHDRAW'))]
-        classified = {row.pk: _effective_state(row, getattr(row, 'pass_evidence', None)) for row in relevant}
-        cancellation = next((row for row in relevant if row.kind == 'BOSS_CANCEL' and classified[row.pk] == 'BEFORE'), None)
-        if cancellation:
-            cancelled = _cancel_order(order, state, receipt=cancellation)
-            transaction.on_commit(lambda: notify_order_update(cancelled))
-            return 'CANCELLED'
-        from .models import OrderGrabReviewCancellation
-        if OrderGrabReviewCancellation.objects.filter(order=order, status='PENDING').exists():
-            return 'WAIT_REVIEW'
-        if any(value in ('PENDING', 'REVIEW') for value in classified.values()):
-            if _cancel_only and watermark:
-                return 'NO_CANCELLATION'
-            return 'WAIT_REVIEW'
-        if _cancel_only:
-            return 'NO_CANCELLATION'
-        if watermark_enabled() and (state.status == 'PARKED'
-                                    or now - timedelta(microseconds=precision) > window_upper):
-            from .grab_cutoff_watermark import verify
-            try:
-                if not verify(state.round, receipts, observed_at=now, precision_us=precision):
-                    return 'WAIT_WATERMARK_REVIEW'
-            except ValueError:
-                return 'WAIT_WATERMARK_REVIEW'
-        if lifecycle:
-            from .grab_allocation_lifecycle import accounts_unchanged, matches
-            if not matches(snapshot, state, team=True) or not accounts_unchanged(snapshot):
-                return 'WAIT_LIFECYCLE_RETRY'
-        for row in relevant:
-            if row.kind == 'WITHDRAW' and classified[row.pk] == 'BEFORE':
-                if not OrderGrabTeamDraft.objects.filter(pk=row.payload.get('team_id'), round=state.round,
-                                                          withdrawal_receipt=row, status='WITHDRAWN').exists():
-                    from .grab_team_draft import withdraw_with_receipt
-                    try:
-                        withdraw_with_receipt(state.round_id, row.payload.get('team_id'), row.pk)
-                    except ValueError:
-                        # Do not guess which team or earlier confirmation this
-                        # receipt applies to; retain it for a real review.
-                        return 'WAIT_APPLY'
-        if state.status == 'OPEN' and now - timedelta(microseconds=precision) <= window_upper:
-            return 'WAIT'
-        from django.db.models import Prefetch, Q
-        from .models import OrderGrabTeamDraftMember, OrderGrabReceiptPassEvidence
-        team_status = Q(status='UNVERIFIED')
-        if state.status == 'OPEN':
-            team_status |= Q(status='WITHDRAWN', withdrawal_receipt__round_phase='PARKED')
-        # Prefetches are separate SELECTs; make each a current read as well,
-        # under the already held order and receipt locks.
-        current_evidence = OrderGrabReceiptPassEvidence.objects.select_for_update().select_related('receipt')
-        current_members = OrderGrabTeamDraftMember.objects.select_for_update().prefetch_related(
-            Prefetch('receipt_pass_evidence', queryset=current_evidence))
-        teams = list(OrderGrabTeamDraft.objects.select_for_update().filter(team_status, round=state.round)
-                     .prefetch_related(Prefetch('members', queryset=current_members)).order_by('pk'))
-        eligible = []
-        for team in teams:
-            members = {member.account_id: member for member in team.members.all()}
-            if set(members) != {team.captain_id, team.partner_id}:
-                if lifecycle:
-                    return 'WAIT_LIFECYCLE_FACTS'
+
+    lifecycle = window.lifecycle
+    from django.db.models import Prefetch, Q
+    from .models import OrderGrabTeamDraftMember, OrderGrabReceiptPassEvidence
+    team_status = Q(status='UNVERIFIED')
+    if state.status == 'OPEN':
+        team_status |= Q(status='WITHDRAWN', withdrawal_receipt__round_phase='PARKED')
+    # Prefetches are separate SELECTs; make each a current read as well,
+    # under the already held order and receipt locks.
+    current_evidence = OrderGrabReceiptPassEvidence.objects.select_for_update().select_related('receipt')
+    current_members = OrderGrabTeamDraftMember.objects.select_for_update().prefetch_related(
+        Prefetch('receipt_pass_evidence', queryset=current_evidence))
+    teams = list(OrderGrabTeamDraft.objects.select_for_update().filter(team_status, round=state.round)
+                 .prefetch_related(Prefetch('members', queryset=current_members)).order_by('pk'))
+    eligible = []
+    for team in teams:
+        members = {member.account_id: member for member in team.members.all()}
+        if set(members) != {team.captain_id, team.partner_id}:
+            if lifecycle:
+                return 'WAIT_LIFECYCLE_FACTS'
+            continue
+        evidence = [members[pk].receipt_pass_evidence for pk in (team.captain_id, team.partner_id)]
+        if not all(evidence):
+            # An incomplete invitation may have been withdrawn after the
+            # OPEN seal; it never became a first-window candidate.
+            if team.status == 'WITHDRAWN':
                 continue
-            evidence = [members[pk].receipt_pass_evidence for pk in (team.captain_id, team.partner_id)]
-            if not all(evidence):
-                # An incomplete invitation may have been withdrawn after the
-                # OPEN seal; it never became a first-window candidate.
-                if team.status == 'WITHDRAWN':
-                    continue
-                if lifecycle:
-                    return 'WAIT_LIFECYCLE_FACTS'
-                continue
-            first, second = [item.receipt for item in evidence]
-            if (second.round_phase == state.status and _effective_state(first, evidence[0]) == 'BEFORE'
-                    and _effective_state(second, evidence[1]) == 'BEFORE'):
-                eligible.append((team, second))
-        if not eligible:
-            if state.status == 'OPEN' and any(
-                    row.round_phase == 'PARKED' and row.kind == 'CONFIRM'
-                    and _effective_state(row, getattr(row, 'pass_evidence', None)) in ('BEFORE', 'PENDING', 'REVIEW')
-                    for row in receipts):
-                state.status = 'PARKED'
-                state.save(update_fields=['status', 'updated_at'])
-                transaction.on_commit(lambda: enqueue(order.pk), robust=True)
-                return 'PARKED'
-            if now - timedelta(microseconds=precision) >= total_upper:
-                cancelled = _cancel_order(order, state)
-                transaction.on_commit(lambda: notify_order_update(cancelled))
-                return 'CANCELLED'
-            if state.status == 'OPEN':
-                state.status = 'PARKED'
-                state.save(update_fields=['status', 'updated_at'])
+            if lifecycle:
+                return 'WAIT_LIFECYCLE_FACTS'
+            continue
+        first, second = [item.receipt for item in evidence]
+        if (second.round_phase == state.status and _effective_state(first, evidence[0]) == 'BEFORE'
+                and _effective_state(second, evidence[1]) == 'BEFORE'):
+            eligible.append((team, second))
+    if not eligible:
+        if state.status == 'OPEN' and any(
+                row.round_phase == 'PARKED' and row.kind == 'CONFIRM'
+                and _effective_state(row, getattr(row, 'pass_evidence', None)) in ('BEFORE', 'PENDING', 'REVIEW')
+                for row in receipts):
+            state.status = 'PARKED'
+            state.save(update_fields=['status', 'updated_at'])
+            transaction.on_commit(lambda: enqueue(order.pk), robust=True)
             return 'PARKED'
-        if lifecycle:
-            from .grab_receipt_probe import actor_membership_evidence_present, locked_actor_membership_matches
-            eligible_membership = {}
-            for team, _ in eligible:
-                valid_membership = True
-                for member in team.members.all():
-                    evidence = member.receipt_pass_evidence
-                    receipt = evidence.receipt if evidence else None
-                    expected_kind = 'INVITE' if member.account_id == team.captain_id else 'CONFIRM'
-                    expected_payload = ({'partner_id': team.partner_id} if expected_kind == 'INVITE'
-                                        else {'team_id': team.pk})
-                    if (not receipt or receipt.actor_id != member.account_id or receipt.round_id != state.round_id
-                            or receipt.kind != expected_kind or receipt.payload != expected_payload
-                            or not actor_membership_evidence_present(receipt)):
-                        return 'WAIT_LIFECYCLE_FACTS'
-                    valid_membership = locked_actor_membership_matches(receipt) and valid_membership
-                eligible_membership[team.pk] = valid_membership
+        if window.earliest >= window.total_upper:
+            return cancel_round(order, state)
         if state.status == 'OPEN':
-            from .grab_metric_snapshot import MetricSnapshotUnavailable
-            from .grab_bound_ranking import snapshot_data
+            state.status = 'PARKED'
+            state.save(update_fields=['status', 'updated_at'])
+        return 'PARKED'
+    if lifecycle:
+        from .grab_receipt_probe import actor_membership_evidence_present, locked_actor_membership_matches
+        eligible_membership = {}
+        for team, _ in eligible:
+            valid_membership = True
+            for member in team.members.all():
+                evidence = member.receipt_pass_evidence
+                receipt = evidence.receipt if evidence else None
+                expected_kind = 'INVITE' if member.account_id == team.captain_id else 'CONFIRM'
+                expected_payload = ({'partner_id': team.partner_id} if expected_kind == 'INVITE'
+                                    else {'team_id': team.pk})
+                if (not receipt or receipt.actor_id != member.account_id or receipt.round_id != state.round_id
+                        or receipt.kind != expected_kind or receipt.payload != expected_payload
+                        or not actor_membership_evidence_present(receipt)):
+                    return 'WAIT_LIFECYCLE_FACTS'
+                valid_membership = locked_actor_membership_matches(receipt) and valid_membership
+            eligible_membership[team.pk] = valid_membership
+    if state.status == 'OPEN':
+        from .grab_metric_snapshot import MetricSnapshotUnavailable
+        from .grab_bound_ranking import snapshot_data
+        try:
+            result = preview(state.round_id, [team.pk for team, _ in eligible])
+        except MetricSnapshotUnavailable:
+            return 'WAIT_METRIC_SNAPSHOT_RETRY'
+        if result.status != 'POTENTIAL_WINNER':
+            from .grab_review import mark_round_review
+            mark_round_review(state, '候选排序时间或指标待核对')
+            return 'REVIEW'
+        chosen = next(team for team, _ in eligible if team.pk == result.winner_id)
+        state.ranking_snapshot = snapshot_data(result)
+        state.save(update_fields=['ranking_snapshot', 'updated_at'])
+        try:
+            if lifecycle and not eligible_membership[chosen.pk]:
+                raise GrabAdmissionError('陪玩门店成员身份已变化')
+            assigned = _assign(order, state, chosen)
+        except GrabAdmissionError:
+            outcome = disqualified_winner(order, state, window)
+            if outcome == 'REOPENED':
+                _notify_result(order, state, [team for team, _ in eligible], reopened=True)
+            return outcome
+        except ValueError as exc:
+            from .grab_review import mark_round_review
+            mark_round_review(state, str(exc)[:255])
+            return 'REVIEW'
+    else:
+        from .services import lock_provider_dispatch
+        from .grab_parked_eligibility import reason as parked_ineligibility
+        from users.models import EscortProfile
+        ids = sorted({account_id for team, _ in eligible for account_id in (team.captain_id, team.partner_id)})
+        lock_provider_dispatch(ids)
+        profiles = {profile.account_id: profile for profile in
+                    EscortProfile.objects.select_for_update().select_related('account', 'user')
+                    .filter(account_id__in=ids).order_by('account_id', 'pk')}
+        for candidate in list(eligible):
+            team, _ = candidate
+            if any(account_id not in profiles for account_id in (team.captain_id, team.partner_id)):
+                continue  # Missing facts remain for the existing review path.
             try:
-                result = preview(state.round_id, [team.pk for team, _ in eligible])
-            except MetricSnapshotUnavailable:
-                return 'WAIT_METRIC_SNAPSHOT_RETRY'
-            if result.status != 'POTENTIAL_WINNER':
+                why = next((value for account_id in sorted((team.captain_id, team.partner_id))
+                            if (value := parked_ineligibility(profiles[account_id], membership_valid=(
+                                eligible_membership[team.pk] if lifecycle else True)))), '')
+            except ValueError as exc:
                 from .grab_review import mark_round_review
-                mark_round_review(state, '候选排序时间或指标待核对')
+                mark_round_review(state, str(exc))
                 return 'REVIEW'
-            chosen = next(team for team, _ in eligible if team.pk == result.winner_id)
-            state.ranking_snapshot = snapshot_data(result)
-            state.save(update_fields=['ranking_snapshot', 'updated_at'])
+            if why:
+                team.occupied_seats.all().delete()
+                team.status, team.disqualification_reason = 'DISQUALIFIED', why[:255]
+                team.save(update_fields=['status', 'disqualification_reason', 'updated_at'])
+                eligible.remove(candidate)
+                from site_messages.grab_disqualification_notice import record_team
+                record_team(order, team)
+        while eligible:
+            winner = eligible[0]
+            for candidate in eligible[1:]:
+                comparison = compare_candidate_bounds(winner[1].pk, candidate[1].pk)
+                if comparison == 'REVIEW':
+                    from .grab_review import mark_round_review
+                    mark_round_review(state, '留池队伍提交时间待核对')
+                    return 'REVIEW'
+                if comparison == 'SECOND_EARLIER':
+                    winner = candidate
+            chosen = winner[0]
             try:
                 if lifecycle and not eligible_membership[chosen.pk]:
                     raise GrabAdmissionError('陪玩门店成员身份已变化')
                 assigned = _assign(order, state, chosen)
-            except GrabAdmissionError:
-                now, precision, _ = _db_clock()
-                if now - timedelta(microseconds=precision) >= total_upper:
-                    cancelled = _cancel_order(order, state)
-                    transaction.on_commit(lambda: notify_order_update(cancelled))
-                    return 'CANCELLED'
-                if now + timedelta(microseconds=precision) >= total_lower:
-                    from .grab_review import mark_round_review
-                    mark_round_review(state, '首名失格时总等待截止区间尚不能确定')
-                    return 'REVIEW'
-                _reopen(order, state, now)
-                _notify_result(order, state, [team for team, _ in eligible], reopened=True)
-                return 'REOPENED'
+                break
+            except GrabAdmissionError as exc:
+                chosen.occupied_seats.all().delete()
+                chosen.status, chosen.disqualification_reason = 'DISQUALIFIED', str(exc)[:255]
+                chosen.save(update_fields=['status', 'disqualification_reason', 'updated_at'])
+                from site_messages.grab_disqualification_notice import record_team
+                record_team(order, chosen)
+                eligible.remove(winner)
             except ValueError as exc:
                 from .grab_review import mark_round_review
                 mark_round_review(state, str(exc)[:255])
                 return 'REVIEW'
         else:
-            from .services import lock_provider_dispatch
-            from .grab_parked_eligibility import reason as parked_ineligibility
-            from users.models import EscortProfile
-            ids = sorted({account_id for team, _ in eligible for account_id in (team.captain_id, team.partner_id)})
-            lock_provider_dispatch(ids)
-            profiles = {profile.account_id: profile for profile in
-                        EscortProfile.objects.select_for_update().select_related('account', 'user')
-                        .filter(account_id__in=ids).order_by('account_id', 'pk')}
-            for candidate in list(eligible):
-                team, _ = candidate
-                if any(account_id not in profiles for account_id in (team.captain_id, team.partner_id)):
-                    continue  # Missing facts remain for the existing review path.
-                try:
-                    why = next((value for account_id in sorted((team.captain_id, team.partner_id))
-                                if (value := parked_ineligibility(profiles[account_id], membership_valid=(
-                                    eligible_membership[team.pk] if lifecycle else True)))), '')
-                except ValueError as exc:
-                    from .grab_review import mark_round_review
-                    mark_round_review(state, str(exc))
-                    return 'REVIEW'
-                if why:
-                    team.occupied_seats.all().delete()
-                    team.status, team.disqualification_reason = 'DISQUALIFIED', why[:255]
-                    team.save(update_fields=['status', 'disqualification_reason', 'updated_at'])
-                    eligible.remove(candidate)
-                    from site_messages.grab_disqualification_notice import record_team
-                    record_team(order, team)
-            while eligible:
-                winner = eligible[0]
-                for candidate in eligible[1:]:
-                    comparison = compare_candidate_bounds(winner[1].pk, candidate[1].pk)
-                    if comparison == 'REVIEW':
-                        from .grab_review import mark_round_review
-                        mark_round_review(state, '留池队伍提交时间待核对')
-                        return 'REVIEW'
-                    if comparison == 'SECOND_EARLIER':
-                        winner = candidate
-                chosen = winner[0]
-                try:
-                    if lifecycle and not eligible_membership[chosen.pk]:
-                        raise GrabAdmissionError('陪玩门店成员身份已变化')
-                    assigned = _assign(order, state, chosen)
-                    break
-                except GrabAdmissionError as exc:
-                    chosen.occupied_seats.all().delete()
-                    chosen.status, chosen.disqualification_reason = 'DISQUALIFIED', str(exc)[:255]
-                    chosen.save(update_fields=['status', 'disqualification_reason', 'updated_at'])
-                    from site_messages.grab_disqualification_notice import record_team
-                    record_team(order, chosen)
-                    eligible.remove(winner)
-                except ValueError as exc:
-                    from .grab_review import mark_round_review
-                    mark_round_review(state, str(exc)[:255])
-                    return 'REVIEW'
-            else:
-                now, precision, _ = _db_clock()
-                if now - timedelta(microseconds=precision) < total_upper:
-                    return 'PARKED'
-                cancelled = _cancel_order(order, state)
-                transaction.on_commit(lambda: notify_order_update(cancelled))
-                return 'CANCELLED'
-        _notify_result(order, state, [team for team, _ in eligible], winner=chosen)
-        transaction.on_commit(lambda: notify_order_update(assigned))
-        return 'ASSIGNED'
+            now, precision, _ = _db_clock()
+            if now - timedelta(microseconds=precision) < window.total_upper:
+                return 'PARKED'
+            return cancel_round(order, state)
+    _notify_result(order, state, [team for team, _ in eligible], winner=chosen)
+    transaction.on_commit(lambda: notify_order_update(assigned))
+    return 'ASSIGNED'

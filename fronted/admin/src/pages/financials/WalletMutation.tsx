@@ -156,8 +156,13 @@ export function WalletMutation({
       : kind === "adjust"
         ? "钱包调账"
         : "登记平台线下补入"
+  const confirmationText =
+    kind === "adjust"
+      ? "已核对账户身份、变动金额和调账原因"
+      : "已核对账户身份、金额、收款凭据与备注"
   return (
     <MutationDialog
+      contentClassName="fin-dialog sm:max-w-2xl"
       title={title}
       readOnly={locked}
       description={
@@ -402,13 +407,13 @@ export function WalletMutation({
       )}
       <label className="flex items-start gap-2 text-sm">
         <Checkbox
-          name="已核对账户身份、金额、收款凭据与备注"
+          name={confirmationText}
           className="mt-1 shrink-0"
           checked={confirmed}
           disabled={!!pendingWrite}
           onCheckedChange={(checked) => setConfirmed(checked === true)}
         />
-        已核对账户身份、金额、收款凭据与备注
+        {confirmationText}
       </label>
       {(unknown || pendingWrite) && (
         <PendingResult>

@@ -47,6 +47,19 @@ from wallet.settlement_clocks import CONFIG_KEY
 from wallet import test_wallet_precision_audit
 
 
+TEAM_NEGOTIATION_SETTINGS = dict(
+    GRAB_TEAM_WINDOW_ENABLED=True,
+    NEGOTIATION_PROPOSAL_ENABLED=True,
+    NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+    NEGOTIATION_FOLLOWUP_ENABLED=True,
+)
+
+TEAM_DEPOSIT_RECOVERY_SETTINGS = dict(
+    **TEAM_NEGOTIATION_SETTINGS,
+    REFUND_DEPOSIT_DEFICIT_ENABLED=True,
+)
+
+
 @override_settings(ALLOWED_HOSTS=['*'], PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
                    RECEIPT_USAGE_LEDGER_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=True,
                    ORDINARY_SERVICE_FUNDING_ENABLED=True, PRECISE_DISCOUNT_STORE_FUNDING_ENABLED=True,
@@ -2604,22 +2617,17 @@ class PreciseDiscountStoreFundingTests(TransactionTestCase):
         self._exercise_staff_grab_funding(seats=2, team_refund='partial-overage', team_prefund=True,
                                           team_promo=True, team_recovery=True)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
-                       NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_DEPOSIT_RECOVERY_SETTINGS)
     def test_staff_mixed_team_second_partial_refund_can_release_rest_of_funding(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds-overage', team_prefund=True,
                                           team_promo=True, team_recovery=True)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
-                       NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_DEPOSIT_RECOVERY_SETTINGS)
     def test_staff_mixed_team_second_refund_after_remaining_seat_completes(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds-overage', team_prefund=True,
                                           team_promo=True, team_recovery=True, team_complete_in_case=True)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_NEGOTIATION_SETTINGS)
     def test_staff_mixed_team_second_refund_preserves_the_first_round_payout(self):
         with store_context(self.first):
             before = (Order.objects.count(), OrderRefund.objects.count(), Transaction.objects.count())
@@ -2628,23 +2636,17 @@ class PreciseDiscountStoreFundingTests(TransactionTestCase):
         with store_context(self.first):
             self.assertEqual((Order.objects.count(), OrderRefund.objects.count(), Transaction.objects.count()), before)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
-                       NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_DEPOSIT_RECOVERY_SETTINGS)
     def test_staff_mixed_team_can_use_second_seat_cash_deposit_after_first_seat_is_paid(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds-overage', team_prefund=True,
             team_promo='principal-first', team_recovery=True, team_complete_in_case=True, team_pay_before_followup=True)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
-                       NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_DEPOSIT_RECOVERY_SETTINGS)
     def test_staff_mixed_team_can_refund_the_full_remainder_in_the_second_round(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds-full', team_prefund=True,
                                           team_promo=True, team_recovery=True)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
-                       NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_DEPOSIT_RECOVERY_SETTINGS)
     def test_staff_mixed_team_two_rounds_keep_cash_deposit_and_confirmed_store_funding_separate(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds', team_recovery=True, team_prefund=True)
 
@@ -2653,33 +2655,27 @@ class PreciseDiscountStoreFundingTests(TransactionTestCase):
     def test_staff_mixed_team_refund_records_each_burden_and_rounding(self):
         self._exercise_staff_grab_funding(seats=2, sufficient=True, team_refund='both')
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_NEGOTIATION_SETTINGS)
     def test_staff_mixed_team_refund_reconciles_two_original_seats_in_separate_rounds(self):
         self._exercise_staff_grab_funding(seats=2, sufficient=True, team_refund='rounds')
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_NEGOTIATION_SETTINGS)
     def test_staff_mixed_team_refund_requires_confirmed_funding_before_any_income(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds')
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_NEGOTIATION_SETTINGS)
     def test_staff_mixed_team_retains_confirmed_reservation_through_two_rounds(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds', team_prefund=True)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_NEGOTIATION_SETTINGS)
     def test_staff_mixed_team_releases_reservation_when_two_refunds_return_promo_sources(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds', team_prefund=True, team_promo=True)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_NEGOTIATION_SETTINGS)
     def test_staff_team_paid_addon_releases_each_main_refund_for_another_order(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='paid-addon', team_promo=True)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_NEGOTIATION_SETTINGS)
     def test_staff_team_two_paid_addons_release_each_main_refund_for_another_order(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='two-paid-addons', team_promo=True)
 
@@ -2697,14 +2693,12 @@ class PreciseDiscountStoreFundingTests(TransactionTestCase):
     def test_staff_team_paid_addon_settles_without_main_refunds(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='paid-addon-settlement', team_promo=True)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_NEGOTIATION_SETTINGS)
     def test_staff_mixed_team_can_fund_remaining_gap_after_two_promo_refunds(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds', team_prefund=True,
                                           team_promo=True, reserved_amount=150)
 
-    @override_settings(GRAB_TEAM_WINDOW_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True, NEGOTIATION_FOLLOWUP_ENABLED=True)
+    @override_settings(**TEAM_NEGOTIATION_SETTINGS)
     def test_staff_mixed_team_promo_release_verifies_prior_principal_only_refund(self):
         self._exercise_staff_grab_funding(seats=2, team_refund='rounds', team_prefund=True,
                                           team_promo='principal-first')

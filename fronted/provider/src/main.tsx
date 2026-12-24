@@ -1,7 +1,7 @@
 import { StoreGate } from "@pilot/shared"
 import { StrictMode, lazy, Suspense } from "react"
 import { createRoot } from "react-dom/client"
-import { TooltipProvider } from "@/components/ui/tooltip"
+import { TooltipProvider } from "@pilot/shared/ui/tooltip"
 import "./index.css"
 import "@pilot/shared/theme.css"
 const App = lazy(() => import("./App"))

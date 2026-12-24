@@ -1,11 +1,10 @@
 """The claim centre uses real account and coupon state at a bounded query cost."""
-import os
-from unittest import skipUnless
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient, APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
 from coupons.models import Coupon
@@ -27,8 +26,7 @@ class CouponClaimListWorkflowTest(APITransactionTestCase):
         self.assertEqual(response.data['code'], 0, response.data)
         return {row['id']: row for row in response.data['data']}
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '券领取列表N+1查询数约束属正式性能契约深水区（18-盘点 券列表查询优化待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_ordinary_coupon_count_does_not_add_one_query_per_coupon(self):
         first = Coupon.objects.create(name='首张真实优惠券', discount_type='DIRECT', amount=1000)
         claimed = self.client.post(f'/api/coupons/{first.pk}/claim/')

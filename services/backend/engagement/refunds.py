@@ -38,8 +38,7 @@ def reverse_refund_benefits(order, refund, operator, *, vip_operation=None):
                'consumed_coupon_ids':[],'delivered_claim_ids':[],'deactivated_tag_ids':[],
                'consumed_benefits_policy':'已用券和已完成交付保留原历史并列明；不向其他订单追债'}
     confirmation = ConsumptionConfirmation.objects.select_for_update().filter(order=order).first()
-    from orders.refunds import refunded_amount
-    cumulative = refunded_amount(order)
+    cumulative = order.refunded_amount()
     full = cumulative >= order.amount
     if confirmation and not confirmation.reversed_at:
         confirmation.refunded_amount = min(confirmation.amount,cumulative)

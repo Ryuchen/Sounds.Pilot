@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import close_old_connections
 from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
+from stores.db import transaction
 
 from coupons import test_coupon_availability_workflow as coupon_workflow
 from orders.models import Order, OrderParticipationSegment, OrderSegmentSettlementManifest
@@ -17,7 +18,7 @@ from orders.tests import test_safebox_transfer_negotiation_preview as preview_fi
 from orders.tests import test_safebox_transfer_agreement_evidence as evidence_fixture
 from orders.tests import test_safebox_transfer_agreement_plan as plan_fixture
 from orders.tests import test_safebox_transfer_agreement_execution as execution_fixture
-from orders.tests.test_release_flow import screenshot
+from orders.tests.test_release_flow import screenshot, settlement_time
 from wallet.models import Transaction, get_platform_wallet
 from wallet.services import get_wallet
 
@@ -74,9 +75,18 @@ class SafeBoxTransferAgreementSettlementTest(TestCase):
         self.assertEqual((line['original_income'], line['income'], line['negotiated_reduction']), (3200, 1200, 2000))
         self.assertEqual(manifest.plan['agreement']['proposal_id'], proposal.pk)
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 2)
+        from engagement.models import ConsumptionConfirmation, PointLedger
         from unittest.mock import patch
         with patch('django.utils.timezone.now', return_value=now):
-            self.assertTrue(process_order(order.pk))
+            self.assertFalse(process_order(order.pk))
+            self.assertFalse(process_order(order.pk))
+        order.refresh_from_db()
+        self.assertIsNotNone(order.settled_at)
+        self.assertIsNone(order.consumption_confirmed_at)
+        self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
+        self.assertFalse(PointLedger.objects.filter(order=order).exists())
+        self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 2)
+        self.assertEqual([get_wallet(account=account).balance for account in players], [4400, 1600])
 
     def test_current_completion_evidence_is_only_available_to_its_provider(self):
         order, players, current, proposal = self.accepted()
@@ -182,18 +192,23 @@ class SafeBoxTransferAgreementSettlementRaceTest(TransactionTestCase):
     ready=SafeBoxTransferAgreementSettlementTest.ready
 
     def test_concurrent_settlement_pays_each_person_once(self):
-        from unittest.mock import patch
+        from common.mysql_test_support import mysql_session_time
+        from orders.services import settle_order
+        from stores.context import resolve_store, store_context
         order,players,_,_=self.ready()
         platform=get_platform_wallet(); platform.balance=6000; platform.save(update_fields=['balance'])
-        barrier=Barrier(2); now=timezone.now()+timedelta(hours=73)
+        store=resolve_store()
+        barrier=Barrier(2); deadline=timezone.now()+timedelta(hours=73)
         def run(_):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
-                return self.settle(order,now)
+                with store_context(store), mysql_session_time(deadline), transaction.atomic():
+                    locked=Order.objects.select_for_update().get(pk=order.pk)
+                    return settle_order(locked)
             finally:
                 close_old_connections()
-        with patch('django.utils.timezone.now',return_value=now),ThreadPoolExecutor(max_workers=2) as pool:
+        with settlement_time(deadline), ThreadPoolExecutor(max_workers=2) as pool:
             result=list(pool.map(run,(0,1)))
         self.assertEqual(sorted(map(len,result)),[0,2])
         self.assertEqual([get_wallet(account=player).balance for player in players],[4400,1600])

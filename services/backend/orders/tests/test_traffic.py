@@ -1,5 +1,3 @@
-import os
-from unittest import skipUnless
 from datetime import datetime, timezone as dt_timezone
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
@@ -8,6 +6,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APITestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from orders.models import Order, OrderTrafficConfig
 from orders.traffic import atomic_count, current_mode, CONFIG_KEY
@@ -61,8 +60,7 @@ class OrderTrafficTest(APITestCase):
         return self.client.post('/api/orders/create/', {'service_id': self.service.pk, 'expected_amount': 1000,
             'game_region': '微信', 'game_nickname': '老板', 'client_request_id': ident, 'dispatch_mode': mode}, format='json')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '限流测试与付款资金批次夹具交互（多账号/多笔下单资金匹配）属正式契约深水区（18-盘点 下单资金/限流待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_rate_limit_returns_wait_and_never_charges_blocked_request(self):
         self.assertEqual(self.create('a').data['code'], 0)
         self.assertEqual(self.create('b').data['code'], 0)
@@ -76,8 +74,7 @@ class OrderTrafficTest(APITestCase):
         # 取消不受下单流量闸门影响。
         self.assertEqual(self.client.post(f'/api/orders/orders/{Order.objects.first().pk}/cancel/').data['code'], 0)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '限流测试与付款资金批次夹具交互（多账号/多笔下单资金匹配）属正式契约深水区（18-盘点 下单资金/限流待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_different_accounts_same_ip_have_independent_quota_and_quote_is_independent(self):
         self.create('a'); self.create('b')
         self.assertEqual(self.client.post('/api/orders/quote/', {'service_id': self.service.pk}, format='json').data['code'], 0)

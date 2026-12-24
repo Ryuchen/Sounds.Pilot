@@ -8,6 +8,7 @@ import {
   orderLifecycle,
   paymentStatusLabel,
   providerOrderPresentation,
+  SingleEarlyCompletion,
   useCurrentStore,
   useSession,
 } from "@pilot/shared"
@@ -17,9 +18,10 @@ import {
   RefreshCw,
   UsersRound,
 } from "lucide-react"
+import { Link } from "react-router"
 import { RoomCompletionPanel } from "@/components/RoomCompletionPanel"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import {
   Dialog,
   DialogClose,
@@ -38,6 +40,8 @@ import {
   formatApplicationMembers,
   getApplicationStatusLabel,
   getOrderDepartureNotice,
+  getOrderReportRecordDestination,
+  getOrderVisibleNumber,
 } from "./order-helpers"
 import type { Order } from "./order-types"
 import { RefundSummary } from "./RefundSummary"
@@ -53,7 +57,7 @@ export function ProviderOrderDetail({
   orderId: number
   onClose: () => void
   onComplete: (order: Order) => void
-  onChanged: () => void
+  onChanged: () => Promise<unknown>
   addonPaymentId?: number | null
   addonProposalId?: number | null
 }) {
@@ -66,6 +70,28 @@ export function ProviderOrderDetail({
   const order = detail.data
   const presentation = order ? providerOrderPresentation(order) : null
   const departureNotice = order ? getOrderDepartureNotice(order) : null
+  const reportRecordDestination = order
+    ? getOrderReportRecordDestination(order, session.user?.id)
+    : ""
+  const showSingleEarlyCompletion =
+    !!order &&
+    order.status !== "PENDING" &&
+    order.status !== "CANCELLED" &&
+    order.my_assignment_released !== true &&
+    order.escort_mode !== "DOUBLE" &&
+    !order.is_gift_snapshot &&
+    !order.source_order
+  const reloadWithList = async () => {
+    const results = await Promise.allSettled([
+      detail.reload(),
+      onChanged(),
+    ])
+    const failed = results.find(
+      (result): result is PromiseRejectedResult =>
+        result.status === "rejected",
+    )
+    if (failed) throw failed.reason
+  }
 
   return (
     <Dialog
@@ -83,7 +109,7 @@ export function ProviderOrderDetail({
             <DialogTitle className="text-left text-xl">订单详情</DialogTitle>
             <DialogDescription className="text-left leading-6">
               {order
-                ? `订单 ${order.order_no}`
+                ? `订单 ${getOrderVisibleNumber(order)}`
                 : detail.loading
                   ? "正在读取订单详情"
                   : "订单详情暂不可用"}
@@ -281,12 +307,25 @@ export function ProviderOrderDetail({
               />
             )}
             {order.report_entry && (
-              <p className="text-xs leading-5 text-muted-foreground">
-                报单：
-                {order.report_entry.available
-                  ? "可查看或创建报单"
-                  : order.report_entry.reason || "当前不可创建报单"}
-              </p>
+              <div className="space-y-2">
+                <p className="text-xs leading-5 text-muted-foreground">
+                  报单：
+                  {order.report_entry.available
+                    ? "可查看或创建报单"
+                    : order.report_entry.reason || "当前不可创建报单"}
+                </p>
+                {reportRecordDestination && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="rounded-[6px]"
+                    asChild
+                  >
+                    <Link to={reportRecordDestination}>查看报单记录</Link>
+                  </Button>
+                )}
+              </div>
             )}
             <DualHourlyCompletion
               role="provider"
@@ -294,10 +333,21 @@ export function ProviderOrderDetail({
               Button={Button}
               onChanged={() => {
                 void detail.reload().catch(() => {})
-                onChanged()
+                void onChanged().catch(() => {})
               }}
               onComplete={() => onComplete(order)}
             />
+            {showSingleEarlyCompletion && (
+              <SingleEarlyCompletion
+                role="provider"
+                order={order}
+                Button={Button}
+                onChanged={() => {
+                  void detail.reload().catch(() => {})
+                  void onChanged().catch(() => {})
+                }}
+              />
+            )}
             {order.room_required_snapshot === true && (
               <RoomCompletionPanel
                 orderId={order.id}
@@ -309,7 +359,7 @@ export function ProviderOrderDetail({
               <OrderParticipationSegmentsSection
                 orderId={order.id}
                 segments={order.my_participation_segments}
-                onSaved={detail.reload}
+                onSaved={reloadWithList}
               />
             )}
             {!!order.my_applications?.length && (

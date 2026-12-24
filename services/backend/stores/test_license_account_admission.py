@@ -1,5 +1,3 @@
-import os
-from unittest import skipUnless
 from datetime import timedelta
 
 from django.test import TestCase, override_settings
@@ -7,6 +5,7 @@ from django.utils import timezone
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken
 
+from common import integration_gates
 from club_accounts.license_quota import LicenseAdmissionError
 from club_accounts.models import ClubAccount
 from club_accounts.tokens import account_for_claims, issue_account_tokens
@@ -80,8 +79,7 @@ class LicenseAccountAdmissionTests(TestCase):
                 ClubAccount.objects.create_account(username='extra-provider', account_type='PROVIDER')
             ClubAccount.objects.create_account(username='boss-during-grace', account_type='BOSS')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_retirement_releases_slot_reentry_checks_quota_and_old_token_stays_invalid(self):
         with store_context(self.second):
             account = ClubAccount.objects.create_account(username='returning-boss', account_type='BOSS')

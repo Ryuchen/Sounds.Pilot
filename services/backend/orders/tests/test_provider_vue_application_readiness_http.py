@@ -36,7 +36,10 @@ class ProviderVueApplicationReadinessHTTPTest(LiveServerTestCase):
             self.skipTest('requires current React source')
         self.invite()
         self.login(self.partner)
-        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(self.action, {
+            'action': 'CONFIRM_TEAM',
+            'recording_id': self.partner_recording_id,
+        }, format='json'))
         self.login((self.provider, self.partner)[offline_index])
         self.ok(self.client.post('/api/users/escorts/status/', {'status': 'OFFLINE'}, format='json'))
         self.login(self.boss)
@@ -81,7 +84,10 @@ class ProviderVueApplicationReadinessHTTPTest(LiveServerTestCase):
         self.assertFalse(detail['can_confirm'])
         self.assertIn('队友当前暂不符合接单条件', detail['confirm_reason'])
         self.assertNotIn('离线', detail['confirm_reason'])
-        rejected = self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json')
+        rejected = self.client.post(self.action, {
+            'action': 'CONFIRM_TEAM',
+            'recording_id': self.partner_recording_id,
+        }, format='json')
         self.assertNotEqual(rejected.data['code'], 0)
         self.assertIn('队友当前暂不符合接单条件', rejected.data['msg'])
         self.assertNotIn('离线', rejected.data['msg'])
@@ -106,11 +112,14 @@ class ProviderVueApplicationReadinessHTTPTest(LiveServerTestCase):
         self.ok(self.client.post(self.action, {'action': 'WITHDRAW'}, format='json'))
         check(self.provider, self.order, self.application, 'withdrawn')
         service = make_service(price=200, billing_provider_count=1)
+        self.ok(self.recharge(trade_no='vue-application-single-pool-recharge', request_id='vue-application-single-pool-recharge'))
         self.login(self.boss)
         order_id = self.ok(self.client.post('/api/orders/create/', {'service_id': service.pk,
             'dispatch_mode': 'BOSS_SELECT', 'support_contact_id': self.card.pk,
             'client_request_id': 'single-pool-entry'}, format='json'))['id']
         self.login(self.provider)
-        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {'team_size': 1}, format='json'))
+        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {
+            'team_size': 1, 'recording_id': self.applicant_recording_id,
+        }, format='json'))
         application = OrderApplication.objects.select_related('order').get(order_id=order_id)
         check(self.provider, application.order, application, 'single')

@@ -15,6 +15,7 @@ from orders.tests.factories import (
     make_user, make_wallet,
 )
 from users.models import EscortProfile
+from wallet.withdraw_rules import withdraw_rule_snapshot
 from wallet.models import (
     COMMISSION_RATE_KEY,
     MIN_WITHDRAW_AMOUNT_KEY,
@@ -24,7 +25,6 @@ from wallet.models import (
     Wallet,
     WithdrawRequest,
     get_commission_rate,
-    get_min_withdraw_amount,
     get_platform_wallet,
 )
 
@@ -279,16 +279,12 @@ class CommissionRateConfigTest(TestCase):
 
 
 class MinWithdrawConfigTest(TestCase):
-    def test_default_when_unconfigured(self):
-        self.assertEqual(get_min_withdraw_amount(), 10000)
-
-    def test_reads_configured_value(self):
-        SystemConfig.objects.create(key=MIN_WITHDRAW_AMOUNT_KEY, value='5000')
-        self.assertEqual(get_min_withdraw_amount(), 5000)
-
-    def test_falls_back_on_negative(self):
-        SystemConfig.objects.create(key=MIN_WITHDRAW_AMOUNT_KEY, value='-1')
-        self.assertEqual(get_min_withdraw_amount(), 10000)
+    def test_minimum_uses_config_or_default(self):
+        self.assertEqual(withdraw_rule_snapshot()['min_amount'], 10000)
+        for value, expected in [('5000', 5000), ('-1', 10000)]:
+            with self.subTest(value=value):
+                SystemConfig.objects.update_or_create(key=MIN_WITHDRAW_AMOUNT_KEY, defaults={'value': value})
+                self.assertEqual(withdraw_rule_snapshot()['min_amount'], expected)
 
 
 class WithdrawApplyTest(APITestCase):

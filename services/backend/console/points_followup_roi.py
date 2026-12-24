@@ -195,10 +195,13 @@ def costs(order_id, start, end):
                 for kind in ('prepaid', 'gift', 'compensation'):
                     if sum(row.refunded_amount for row in sources if row.kind == kind.upper()) != refunds_by_kind[kind]:
                         return None
-                rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-                if type(rate) is not int or not 0 <= rate <= 100:
-                    return None
-                original_referral = order.amount * rate // 100
+                from orders.referral import history as referral_history
+                income = sum(item['income_at_entry'] for item in verified[0].participants)
+                burdens = [sum(post.shares.values_list('burden', flat=True)) for post in verified]
+                commissions = referral_history(order, sources, income, (
+                    (post.points_refund.refund.amount, post.points_refund.prepaid_units, burden)
+                    for post, burden in zip(verified, burdens)))
+                original_referral = commissions[0]
                 if order.inviter_commission != original_referral:
                     return None
                 credits = paid_referral_credits(order, list(order.transactions.filter(status='SUCCESS',
@@ -206,7 +209,7 @@ def costs(order_id, start, end):
                 remaining = order.amount - sum(refund.amount for refund in refunds)
                 if remaining < 0 or any(tx.reversals.exists() for tx in credits):
                     return None
-                expected_referral = remaining * rate // 100
+                expected_referral = commissions[-1]
                 from .roi_period import points_refund_event_time
                 settlement = None
                 partial_evidence = None
@@ -292,18 +295,13 @@ def costs(order_id, start, end):
                     return None
                 addon_costs['provider'] += handover_delta
                 paid = start <= payment.created_at < end
-                provider = sum(item['income_at_entry'] for item in verified[0].participants) if paid else 0
+                provider = income if paid else 0
                 referral_cost = original_referral if paid else 0
                 gift = sum(row.amount for row in sources if row.kind in ('GIFT', 'COMPENSATION')) if paid else 0
-                running_paid = order.amount
-                for posting in verified:
-                    refund = posting.points_refund.refund
-                    if refund.amount > running_paid:
-                        return None
-                    referral_delta = running_paid * rate // 100 - (running_paid - refund.amount) * rate // 100
-                    running_paid -= refund.amount
+                for i, posting in enumerate(verified):
+                    referral_delta = commissions[i] - commissions[i + 1]
                     if start <= points_refund_event_time(posting.points_refund) < end:
-                        provider -= sum(posting.shares.values_list('burden', flat=True))
+                        provider -= burdens[i]
                         referral_cost -= referral_delta
                         gift -= posting.points_refund.gift_units + posting.points_refund.compensation_units
                 result = {'provider': provider + addon_costs['provider'], 'referral': referral_cost,

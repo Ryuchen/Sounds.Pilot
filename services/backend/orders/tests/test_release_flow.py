@@ -74,11 +74,11 @@ class ReleaseFlowTest(APITestCase):
         self.assertEqual(response.data['code'], 0, response.data)
         return response.data.get('data')
 
-    def recharge(self, trade_no='receipt-1', request_id='recharge-1', account=None):
+    def recharge(self, trade_no='receipt-1', request_id='recharge-1', account=None, *, gift_amount=1000):
         self.login(self.admin)
         return self.client.post('/api/admin/wallets/recharge/', {
             'account_id': (account or self.accounts[self.boss.pk]).pk,
-            'amount': 20000, 'gift_amount': 1000, 'trade_no': trade_no,
+            'amount': 20000, 'gift_amount': gift_amount, 'trade_no': trade_no,
             'proof_image': screenshot(), 'client_request_id': request_id,
         }, format='multipart')
 
@@ -272,6 +272,28 @@ class ReleaseFlowTest(APITestCase):
             resolved = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
             self.assertEqual(resolved['aftersale_status'], 'RESOLVED')
             self.assertIsNotNone(resolved['consumption_confirmed_at'])
+
+    def test_unpaid_order_never_offers_or_accepts_provider_evidence(self):
+        order = self.new_order()
+        self.login(self.provider)
+        url = f'/api/orders/orders/{order.pk}/'
+        for state, action, field in (('GRABBED', 'start', 'entry_image'), ('IN_SERVICE', 'complete', 'completion_image')):
+            with self.subTest(action=action):
+                Order.objects.filter(pk=order.pk).update(status=state, payment_status='UNPAID')
+                detail = self.ok(self.client.get(url))
+                result = self.client.post(url + action + '/', {field: screenshot()}, format='multipart')
+                self.assertEqual(result.status_code, 400, result.data)
+                self.assertIn('未支付', result.data['msg'])
+                self.assertNotIn(action.upper(), detail['allowed_actions'])
+                self.assertFalse(detail['can_operate'])
+                self.login(self.admin)
+                denied = self.client.post(f'/api/admin/orders/{order.pk}/{action}/', {}, format='json')
+                self.assertEqual(denied.status_code, 400, denied.data)
+                self.assertIn('未支付', denied.data['msg'])
+                self.login(self.provider)
+                order.refresh_from_db()
+                self.assertEqual(order.status, state)
+                self.assertFalse(order.provider_reports.exists())
 
     def test_invalid_start_and_completion_images_do_not_advance_order(self):
         get_wallet(account=self.accounts[self.boss.pk], user=self.boss)

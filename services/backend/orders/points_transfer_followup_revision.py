@@ -5,23 +5,22 @@ does not close an aftersale or permit a subsequent provider settlement.
 """
 import json
 from dataclasses import asdict
-from datetime import timedelta
-from types import SimpleNamespace
 
 from django.conf import settings
-from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
+from .points_receipt_usage import verified_shares
+from .points_receipt_usage import funding_savepoint
 from wallet.models import Transaction
 from common.canonical_json import digest
 from .models import (OrderPointsFundingAllocation, OrderPointsFundingRelease,
                      OrderPointsTransferFollowupFundingRevision)
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_funding_allocation import PointsFundingAllocationError
 from .points_funding_plan import PointsFundingPlanError
 from .points_funding_revision import plan_funding_revision, plan_unpaid_funding_revision
-from .points_negotiation_preview import funding_after_refund
+from .points_negotiation_preview import posted_funding
 
 
 def _guard():
@@ -53,7 +52,6 @@ def _digest(posting, first_id, manifest, allocations, releases, funding, revisio
 def _verify_paid_manifest(order, snapshot, *, cutoff, allow_later=False):
     if snapshot is None:
         return
-    from django.utils.dateparse import parse_datetime
     from .models import OrderSegmentPersonSettlement, OrderSegmentSettlementManifest
     from .segment_settlement import _hash, _validate_records
     from .settlement import SettlementError
@@ -62,15 +60,11 @@ def _verify_paid_manifest(order, snapshot, *, cutoff, allow_later=False):
         if (not isinstance(snapshot['plan'], dict) or snapshot['plan_hash'] != _hash(snapshot['plan'])
                 or not isinstance(manifest.plan, dict) or manifest.plan_hash != _hash(manifest.plan)):
             raise ValueError('settlement snapshot hash mismatch')
-        terms = {item['account_id']: item for item in snapshot['plan']['people']}
-        if len(terms) != len(snapshot['plan']['people']):
-            raise ValueError('duplicate people')
-        people = []
+        from .segment_settlement_plan import paid_snapshot_plan
+        plan = paid_snapshot_plan(order, snapshot['plan'], snapshot['people'])
         records = {row.pk: row for row in OrderSegmentPersonSettlement.objects.select_for_update().filter(
             manifest=manifest).select_related('income_transaction', 'deposit_debit', 'deposit_credit')}
         for paid in snapshot['people']:
-            person = terms[paid['account_id']]
-            times = [parse_datetime(item['submitted_at']) for item in paid['report_versions']]
             record = records[paid['id']]
             transactions = [tx for tx in (record.income_transaction, record.deposit_debit, record.deposit_credit) if tx]
             actual = {'id': record.pk, 'account_id': record.account_id, 'amount': record.amount,
@@ -78,15 +72,11 @@ def _verify_paid_manifest(order, snapshot, *, cutoff, allow_later=False):
                 'income_transaction_id': record.income_transaction_id, 'deposit_debit_id': record.deposit_debit_id,
                 'deposit_credit_id': record.deposit_credit_id,
                 'settled_at': record.settled_at.isoformat() if record.settled_at else None}
-            if (actual != paid or not times or any(value is None for value in times)
-                    or paid['amount'] != person['income'] or paid['segment_ids'] != person['segment_ids']
-                    or not record.settled_at or record.settled_at > cutoff
+            if (actual != paid or not record.settled_at or record.settled_at > cutoff
                     or any(not tx.created_at or tx.created_at > record.settled_at for tx in transactions)):
                 raise ValueError('paid share mismatch')
-            people.append(SimpleNamespace(account_id=paid['account_id'], segment_ids=tuple(paid['segment_ids']),
-                income=paid['amount'], freeze_until=max(times) + timedelta(hours=order.service_freeze_hours)))
         snapshot_ids = [paid['id'] for paid in snapshot['people']] if allow_later else None
-        _validate_records(order, manifest, SimpleNamespace(persons=people), snapshot_ids=snapshot_ids,
+        _validate_records(order, manifest, plan, snapshot_ids=snapshot_ids,
                           paid_addon_snapshot=snapshot if snapshot.get('addon_people') is not None else None,
                           paid_addon_cutoff=cutoff)
         from .points_transfer_paid_addons import verify as verify_paid_addons
@@ -169,9 +159,11 @@ def verify_locked(row):
     from .points_negotiation_termination import verify_termination_locked
     row = OrderPointsTransferFollowupFundingRevision.objects.select_for_update().select_related(
         'posting__proposal__case__order', 'posting__points_refund__refund', 'first_posting__points_refund__refund').get(pk=row.pk)
-    second = verify_posting_locked(row.posting)
-    first = verify_termination_locked(row.first_posting, allow_verified_later_final=True)
-    return _verify_funding_from_verified_postings(row, first, second)
+    from .points_receipt_usage import transfer_history_locked
+    with transfer_history_locked(row.posting.proposal.case.order):
+        second = verify_posting_locked(row.posting)
+        first = verify_termination_locked(row.first_posting, allow_verified_later_final=True)
+        return _verify_funding_from_verified_postings(row, first, second)
 
 
 def _verify_funding_from_verified_postings(row, first, second, *, facts_only=False):
@@ -184,7 +176,7 @@ def _verify_funding_from_verified_postings(row, first, second, *, facts_only=Fal
     from .points_transfer_refund_evidence import (_prior_settlement, reconstruct_funding_locked,
         verify_transfer_revisions_after_refund_locked, _verify_facts_locked, _reconstruct_from_verified_facts,
         _verify_revisions_from_verified_facts)
-    from .points_transfer_revision import _verify_allocation
+    from .points_transfer_revision import _verify_allocation, transfer_allocations
     order, proof = second.proposal.case.order, second.points_refund
     addon_history = None
     from .points_transfer_refund_access import has_paid_addon_before
@@ -254,14 +246,12 @@ def _verify_funding_from_verified_postings(row, first, second, *, facts_only=Fal
             or len({item[0] for item in row.allocations}) != len(row.allocations)):
         raise ValidationError('转单追加退款原补资快照异常')
     ids = [item[0] for item in row.allocations]
-    owner = Q(redemption__order=order) | Q(service_order=order)
-    all_allocations = list(OrderPointsFundingAllocation.objects.select_for_update().filter(owner)
-                           .select_related('receipt', 'redemption').order_by('pk'))
+    all_allocations = transfer_allocations(order, lock=True)
     allocations = [item for item in all_allocations if item.pk in ids]
     extra = [item for item in all_allocations if item.pk not in ids]
     if ([item.pk for item in allocations] != ids or any(
-            item.created_at < row.created_at or (ids and item.pk <= max(ids))
-            or OrderPointsFundingRelease.objects.filter(allocation=item).exists() for item in extra)):
+            item.created_at < row.created_at or (ids and item.pk <= ids[-1]) for item in extra)
+            or OrderPointsFundingRelease.objects.filter(allocation__in=extra).exists()):
         raise ValidationError('转单追加退款原分配或后续补资时序异常')
     try:
         for allocation in allocations:
@@ -288,56 +278,42 @@ def _verify_funding_from_verified_postings(row, first, second, *, facts_only=Fal
     except (PointsFundingPlanError, KeyError, IndexError) as exc:
         raise ValidationError('转单追加退款的历史补资依据异常') from exc
     _verify_manifest_terms(row.prior_manifest, first, history, facts, cutoff=second.created_at)
-    actual_allocations = []
+    from .models import OrderAddonFundingReleaseRun
+    from .addon_funding_release import verify_run as verify_addon_release
+    from .points_funding_evidence import allocation_events
+    timeline = allocation_events(allocations)
+    actual_allocations, runs = [], set()
     for item in allocations:
-        first_releases = list(OrderPointsFundingRelease.objects.filter(allocation=item, posting=first))
-        if OrderPointsFundingRelease.objects.filter(allocation=item).exclude(posting__in=(first, second)).exists():
-            raise ValidationError('存在无法归属的补资释放')
-        from .models import PointsPostRefundTransferRelease
-        post_releases = PointsPostRefundTransferRelease.objects.filter(allocation=item,
-            revision__created_at__lt=second.created_at)
-        from .models import OrderAddonFundingRelease
-        from .addon_funding_release import verify_run as verify_addon_release
-        addon_releases = list(OrderAddonFundingRelease.objects.filter(allocation=item,
-            run__created_at__lt=second.created_at).select_related('run').order_by('pk'))
-        for part in addon_releases:
-            snapshot = addon_history
-            prestart = bool(part.run.prestart_handoff_id and part.run.prestart_handoff.order_id == order.pk
-                            and part.run.created_at < first.created_at)
-            if not prestart and (not snapshot or not any(part.run.payment_id == entry['payment_id']
-                    or (part.run.refund_id in entry['refund_ids'] and part.run.refund.payment_id == entry['payment_id'])
-                    or (part.run.handover_id and part.run.handover.payment_id == entry['payment_id'])
-                    for entry in snapshot)
-                    or (part.run.created_at >= first.created_at and not part.run.refunded_main_snapshot)):
-                raise ValidationError('转单追加退款加购释放范围异常')
-            verify_addon_release(part.run, _skip_usage=True)
-        used = (transfer_releases.get(item.pk, 0) + sum(part.amount for part in first_releases)
-                + sum(post_releases.values_list('amount', flat=True))
-                + sum(part.amount for part in addon_releases))
+        used = transfer_releases.get(item.pk, 0)
+        for event in timeline[item.pk]:
+            if event.kind == 'refund':
+                if event.source_id not in (first.pk, second.pk):
+                    raise ValidationError('存在无法归属的补资释放')
+                if event.source_id == first.pk:
+                    used += event.amount
+            elif event.kind in ('post', 'addon') and event.at < second.created_at:
+                used += event.amount
+                if event.kind == 'addon':
+                    runs.add(event.source_id)
         actual_allocations.append([item.pk, item.receipt_id, item.amount, used])
+    addons = OrderAddonFundingReleaseRun.objects.select_related('prestart_handoff', 'refund', 'handover').in_bulk(runs)
+    if runs != addons.keys():
+        raise ValidationError('转单追加退款加购释放凭证缺失')
+    from .points_transfer_followup_scope import prior_addon_release
+    for run in addons.values():
+        prior_addon_release(order, first, run, addon_history)
+        verify_addon_release(run, _skip_usage=True)
     if actual_allocations != row.allocations:
         raise ValidationError('转单追加退款的原补资记录已变化')
     initial = history.funding
-    first_shares, second_shares = list(first.shares.all()), list(second.shares.all())
+    first_shares, second_shares = verified_shares(first), verified_shares(second)
     second_accounts = [item.account_id for item in second_shares]
     if (not first_shares or not second_shares or len(second_accounts) != len(set(second_accounts))
             or set(second_accounts) != set(second.proposal.affected_accounts)):
         raise ValidationError('转单追加退款的陪玩承担不完整')
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    common = dict(principal_units=initial.principal_units, gift_units=initial.gift_units,
-        compensation_units=initial.compensation_units, provider_income_units=initial.provider_income_units,
-        inviter_rate=rate, allocated_units=sum(item[2] - item[3] for item in row.allocations))
-    prior = funding_after_refund(**common, returned_prepaid_units=first_proof.prepaid_units,
-        returned_gift_units=first_proof.gift_units, returned_compensation_units=first_proof.compensation_units,
-        pending_deduction_units=sum(item.pending_deduction for item in first_shares),
-        provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in first_shares),
-        rounding_reserved_units=first.rounding_to_store_units)
-    actual = funding_after_refund(**common, returned_prepaid_units=first_proof.prepaid_units + proof.prepaid_units,
-        returned_gift_units=first_proof.gift_units + proof.gift_units,
-        returned_compensation_units=first_proof.compensation_units + proof.compensation_units,
-        pending_deduction_units=sum(item.pending_deduction for item in first_shares + second_shares),
-        provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in first_shares + second_shares),
-        rounding_reserved_units=first.rounding_to_store_units + second.rounding_to_store_units)
+    allocated = sum(item[2] - item[3] for item in row.allocations)
+    prior = posted_funding(order, initial, [first], first_shares, allocated=allocated)
+    actual = posted_funding(order, initial, [first, second], first_shares + second_shares, allocated=allocated)
     if had_addons:
         from .points_transfer_followup_scope import combine_addon
         if not addon_history:
@@ -414,7 +390,7 @@ def record_locked(posting, first, calculation, prior_manifest):
     funding = _json(calculation['conditional_funding'])
     allocations, releases = revision['allocations'], revision['releases']
     prior_required = calculation['current_required_units']
-    with transaction.atomic():
+    with funding_savepoint():
         from .points_transfer_followup_pending import capture_locked
         pending_snapshot = capture_locked(posting)
         row = OrderPointsTransferFollowupFundingRevision.objects.create(posting=posting, first_posting=first,
@@ -422,23 +398,17 @@ def record_locked(posting, first, calculation, prior_manifest):
             prior_required_units=prior_required, pending_handover_snapshot=pending_snapshot,
             evidence_hash=_digest(posting, first.pk, prior_manifest, allocations, releases, funding, revision,
                                   prior_required, pending_snapshot))
-        OrderPointsFundingRelease.objects.bulk_create([OrderPointsFundingRelease(posting=posting,
-            allocation_id=allocation_id, amount=amount) for allocation_id, _, amount in releases])
+        OrderPointsFundingRelease.record_parts(posting, ((allocation_id, amount) for allocation_id, _, amount in releases))
         from .points_transfer_refund_access import permits
         if permits(posting.proposal.case.order, phase='refund'):
             from types import SimpleNamespace
             from .points_transfer_followup_receipt_usage import facts
-            from users.receipt_usage_sources import record_followup_release_locked, verify_allocations_locked
+            from users.receipt_usage_sources import record_followup_release_locked, record_release_usage_locked
             first_allocation = OrderPointsFundingAllocation.objects.filter(
                 pk__in=[item[0] for item in allocations], receipt__usage_version__isnull=False).first()
             if first_allocation:
                 facts(SimpleNamespace(posting=posting, allocation=first_allocation, pk=0, amount=0))
-                touched = set()
-                for release in posting.funding_releases.select_related('allocation__receipt').order_by('allocation__receipt_id', 'pk'):
-                    if release.allocation.receipt.usage_version is not None:
-                        record_followup_release_locked(release)
-                        touched.add(release.allocation.receipt_id)
-                for receipt_id in sorted(touched):
-                    verify_allocations_locked(receipt_id)
+                record_release_usage_locked(posting.funding_releases, record_followup_release_locked,
+                    versioned_only=True)
         verify_locked(row)
         return row

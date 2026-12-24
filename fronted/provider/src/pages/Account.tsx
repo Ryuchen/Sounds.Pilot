@@ -35,13 +35,13 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { clearSession, isWechatBrowser, updateProfile, useH5Auth, useSession } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Input } from "@/components/ui/input"
+import { Button } from "@pilot/shared/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Input } from "@pilot/shared/ui/input"
 import { SearchField } from "@/components/SearchField"
-import { Textarea } from "@/components/ui/textarea"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@pilot/shared/ui/textarea"
+import { Checkbox } from "@pilot/shared/ui/checkbox"
+import { Switch } from "@pilot/shared/ui/switch"
 import {
   Panel,
   PageHeader,
@@ -54,7 +54,6 @@ import {
   Confirm,
   Field,
   UploadField,
-  PendingFeature,
   DetailGrid,
   Pager,
   selectClass,
@@ -71,6 +70,13 @@ import {
   uncertain,
   useViewGuard,
 } from "@/lib/provider"
+import {
+  FIXED_SCHEDULE_BLOCKS,
+  WEEKDAYS,
+  customScheduleSlots,
+  formatScheduleSlot,
+  type ProviderScheduleSlot,
+} from "@/lib/profile-schedule"
 import { recruitmentProgressRoute } from "./RecruitmentReentry"
 
 type Profile = {
@@ -97,6 +103,7 @@ type Profile = {
   }[]
   status: string
   is_verified: boolean
+  rank_tier?: string
   rating_avg: number
   rating_count: number
   completed_order_count: number
@@ -467,7 +474,6 @@ export function MinePage() {
               <MenuRow
                 icon={Mic2}
                 label="试音报名"
-                note="公开招募待开放"
                 to="/auditions"
               />
             </MenuGroup>
@@ -482,6 +488,7 @@ export function MinePage() {
               <MenuRow icon={Coins} label="我的积分与兑换" to="/points" />
               <MenuRow icon={TicketCheck} label="接单通行证" to="/pass" />
               <MenuRow icon={FileCheck2} label="我的报单" to="/reports" />
+              <MenuRow icon={MessageSquareText} label="我的动态" to="/feed-drafts" />
               <MenuRow icon={Headphones} label="联系客服" to="/support-chat" />
             </MenuGroup>
             <Button
@@ -584,7 +591,7 @@ function MenuRow({
   )
 }
 
-type Slot = { weekday: number; start_minute: number; end_minute: number }
+type Slot = ProviderScheduleSlot
 function WechatBindingCard({ profile, onBound, onAvatarSynced }: { profile: Profile; onBound: () => void; onAvatarSynced: () => void }) {
   const wechat = useH5Auth("provider", onBound)
   const avatar = useH5Auth("provider", onAvatarSynced)
@@ -689,6 +696,13 @@ export function ProfilePage() {
     }
   }
   const profile = data.data?.profile,
+    skillsSummary =
+      profile &&
+      (profile.game_category_ids !== undefined ||
+        profile.service_item_ids !== undefined)
+        ? `已选 ${profile.game_category_ids?.length ?? 0} 款游戏 · ${profile.service_item_ids?.length ?? 0} 项技能`
+        : "查看服务技能",
+    otherSlots = customScheduleSlots(slots),
     assets = [
       {
         key: "avatar",
@@ -833,44 +847,19 @@ export function ProfilePage() {
                   <DetailGrid
                     items={[
                       {
-                        label: "擅长游戏",
+                        label: "擅长游戏与技能",
                         value: (
                           <Link
                             className="inline-flex min-h-11 items-center text-primary underline-offset-4 hover:underline"
                             to="/skills"
                           >
-                            {profile.game_category_ids
-                              ? `已选 ${profile.game_category_ids.length} 款游戏 · 查看技能`
-                              : "查看服务技能"}
+                            {skillsSummary}
                           </Link>
                         ),
                       },
                       {
-                        label: "常用位置",
-                        value: (
-                          <PendingFeature
-                            label="常用位置"
-                            description="按游戏维护常用位置待开放，可先在个人介绍中说明。"
-                          />
-                        ),
-                      },
-                      {
-                        label: "服务等级",
-                        value: (
-                          <PendingFeature
-                            label="服务等级展示"
-                            description="个人等级展示待接入，现有认证资格仍按后台配置显示。"
-                          />
-                        ),
-                      },
-                      {
-                        label: "声音标签",
-                        value: (
-                          <PendingFeature
-                            label="声音标签"
-                            description="结构化声音标签待开放，现有语音卡上传不受影响。"
-                          />
-                        ),
+                        label: "游戏段位",
+                        value: profile.rank_tier?.trim() || "—",
                       },
                     ]}
                   />
@@ -898,7 +887,7 @@ export function ProfilePage() {
             <section className="min-w-0 rounded-[12px] border bg-card p-4 md:p-5">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-semibold">本周接单</h2>
+                  <h2 className="font-semibold">接单状态</h2>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {busy === "status"
                       ? "接单状态更新中…"
@@ -924,59 +913,12 @@ export function ProfilePage() {
                   aria-label="本周接单状态"
                 />
               </div>
-              <div className="mt-4 flex items-center justify-between gap-3">
-                <span className="text-sm font-medium">自由服务时段</span>
-                <PendingFeature
-                  label="自由服务时段"
-                  description="自由服务日和起止时间待开放，现有固定档期继续生效。"
-                />
-              </div>
-              <div className="mt-5">
-                <span className="text-sm font-medium">常规服务日</span>
-                <div className="mt-3 grid grid-cols-4 gap-2">
-                  {["周一", "周二", "周三", "周四", "周五", "周六", "周日"].map(
-                    (day) => (
-                      <button
-                        key={day}
-                        type="button"
-                        disabled
-                        className="min-h-11 rounded-[8px] border text-xs text-muted-foreground opacity-50"
-                      >
-                        {day}
-                      </button>
-                    )
-                  )}
-                </div>
-              </div>
-              <div className="mt-5 grid grid-cols-2 gap-3">
-                <Field label="开始时间">
-                  <Input
-                    type="time"
-                    value=""
-                    readOnly
-                    disabled
-                    aria-label="自由开始时间待开放"
-                  />
-                </Field>
-                <Field label="结束时间">
-                  <Input
-                    type="time"
-                    value=""
-                    readOnly
-                    disabled
-                    aria-label="自由结束时间待开放"
-                  />
-                </Field>
-              </div>
-              <p className="mt-4 rounded-[8px] bg-muted/40 p-3 text-xs leading-5 text-muted-foreground">
-                自由服务日和起止时间尚未生效，现有服务时段仍按下方固定档期安排。
-              </p>
             </section>
             <Panel className="gap-0">
               <div>
                 <h2 className="font-semibold">每周可接单档期</h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  北京时间；选中可提供服务的时间段。
+                  北京时间；未设置档期时默认全天可接单，设置后仅按所选时段接单。
                 </p>
               </div>
               <div className="mt-5 space-y-4">
@@ -990,35 +932,28 @@ export function ProfilePage() {
                     <thead>
                       <tr>
                         <th className="p-2 text-left">时段</th>
-                        {["一", "二", "三", "四", "五", "六", "日"].map(
-                          (day) => (
-                            <th className="p-2" key={day}>
-                              周{day}
-                            </th>
-                          )
-                        )}
+                        {WEEKDAYS.map((day) => (
+                          <th className="p-2" key={day}>
+                            周{day}
+                          </th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
-                      {[
-                        [0, 360, "00–06"],
-                        [360, 720, "06–12"],
-                        [720, 1080, "12–18"],
-                        [1080, 1440, "18–24"],
-                      ].map(([start, end, label]) => (
+                      {FIXED_SCHEDULE_BLOCKS.map(({ start, end, label }) => (
                         <tr key={start}>
                           <th className="border-t p-2 text-left font-normal">
                             {label}
                           </th>
-                          {Array.from({ length: 7 }, (_, day) => {
+                          {WEEKDAYS.map((day, index) => {
                             const value = {
-                                weekday: day,
-                                start_minute: Number(start),
-                                end_minute: Number(end),
+                                weekday: index,
+                                start_minute: start,
+                                end_minute: end,
                               },
                               checked = slots.some(
                                 (row) =>
-                                  row.weekday === day &&
+                                  row.weekday === index &&
                                   row.start_minute === start &&
                                   row.end_minute === end
                               )
@@ -1027,9 +962,9 @@ export function ProfilePage() {
                                 className="border-t p-2 text-center"
                                 key={day}
                               >
-                                <Checkbox name={`周${day + 1} ${label}`}
+                                <Checkbox name={`周${day} ${label}`}
                                   className="mx-auto"
-                                  aria-label={`周${day + 1} ${label}`}
+                                  aria-label={`周${day} ${label}`}
                                   checked={checked}
                                   disabled={!!busy}
                                   onCheckedChange={() =>
@@ -1038,7 +973,7 @@ export function ProfilePage() {
                                         ? old.filter(
                                             (row) =>
                                               !(
-                                                row.weekday === day &&
+                                                row.weekday === index &&
                                                 row.start_minute === start &&
                                                 row.end_minute === end
                                               )
@@ -1055,6 +990,18 @@ export function ProfilePage() {
                     </tbody>
                   </table>
                 </div>
+                {otherSlots.length > 0 && (
+                  <div className="rounded-[8px] border bg-muted/30 p-3 text-xs">
+                    <p className="font-medium">其他已保存时段</p>
+                    <ul className="mt-1 space-y-1 text-muted-foreground">
+                      {otherSlots.map((slot) => (
+                        <li key={`${slot.weekday}-${slot.start_minute}-${slot.end_minute}`}>
+                          {formatScheduleSlot(slot)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div className="flex justify-end border-t pt-4">
                   <Button
                     className="h-11"

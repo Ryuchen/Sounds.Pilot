@@ -47,6 +47,7 @@ from .reservation_services import (
     ReservationConflictError,
     ReservationError,
     ReservationQuoteChanged,
+    _first_error,
     convert_reservation_to_order,
     create_reservation,
     precise_reservation_entitlement,
@@ -97,15 +98,6 @@ def _reservation_notice(reservation, recipient, title, preview, *, exclude_accou
             recipient_id=user_id, recipient_account_id=target_id, title=title, preview=preview,
             msg_type='ORDER', action_url=f'/pages/{page}/index?id={reservation.pk}',
             recipient_business_cycle=cycle, require_cycle=guarded))
-
-
-def _first_error(errors) -> str:
-    """把 DRF 的嵌套错误结构压成一句人话。"""
-    if isinstance(errors, dict):
-        return _first_error(next(iter(errors.values())))
-    if isinstance(errors, list) and errors:
-        return _first_error(errors[0])
-    return str(errors)
 
 
 def _is_staff(account) -> bool:
@@ -853,13 +845,13 @@ class ReservationQuoteView(APIView):
                 points_preview = preview_service_points(account=reservation.customer_account, service=data['service'],
                                                         deal_amount=data['amount'], selected_points=selected)
                 if getattr(settings, 'SERVICE_POINTS_CHECKOUT_TESTING', False) and points_preview.get('selected_groups'):
-                    from .reservation_points_test import quote as points_quote
+                    from .reservation_points import quote as points_quote
                     _, points_preview['checkout_test_token'] = points_quote(reservation.customer_account, reservation, data, selected)
                     points_preview['checkout_test_only'] = True
                 elif (getattr(settings, 'SERVICE_POINTS_MYSQL_ENABLED', False) is True
                         and points_preview.get('selected_groups')):
                     from .points_business_access import checkout, checkout_shape_allowed
-                    from .reservation_points_test import quote as points_quote
+                    from .reservation_points import quote as points_quote
                     if checkout_shape_allowed(data):
                         if data.get('personal_game_snapshots') is not None:
                             from .services import ensure_provider_dispatch_locks

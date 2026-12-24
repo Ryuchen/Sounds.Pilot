@@ -10,15 +10,15 @@ from heapq import merge
 from itertools import islice
 
 from django.db import DatabaseError, InterfaceError
-from django.db.models import Case, CharField, Exists, OuterRef, Q, Subquery, Value, When
+from django.db.models import CharField, OuterRef, Q, Subquery
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 
-from orders.direct_payment_models import DirectPaymentIntent
-from orders.models import AfterSale, Order, OrderStatusLog
+from orders.models import AfterSale, Order
+from orders.order_source import order_source_expression
 from orders.pool_visibility import pending_deadline_expired
 from wallet.settlement_display import order_settlement_status, prepare_order_settlement_display
 
@@ -113,27 +113,10 @@ def parse_list_query(params):
     return ListQuery(page, page_size, store_slug, keyword=keyword, **enum_values)
 
 
-def _order_source():
-    """Derive source from creation facts, never from the dispatch route."""
-    create_logs = OrderStatusLog.objects.filter(order_id=OuterRef('pk'), action=OrderStatusLog.Action.CREATE)
-    staff_created = Exists(create_logs.filter(operator_account__account_type='STAFF'))
-    boss_created = Exists(create_logs.filter(operator_account__account_type='BOSS'))
-    reservation_created = Exists(create_logs.filter(reason__startswith='预约转单：'))
-    direct_created = Exists(DirectPaymentIntent.objects.filter(order_id=OuterRef('pk')))
-    return Case(
-        When(Q(is_gift_snapshot=True) | Q(source_order_id__isnull=False), then=Value('GIFT')),
-        When(Q(reservation__isnull=False) | reservation_created, then=Value('RESERVATION')),
-        When(staff_created, then=Value('STAFF_MANUAL')),
-        When(boss_created | direct_created, then=Value('BOSS_H5')),
-        default=Value(None),
-        output_field=CharField(max_length=16),
-    )
-
-
 def _order_queryset():
     aftersale_status = AfterSale.objects.filter(order_id=OuterRef('pk')).order_by('-created_at', '-pk').values('status')[:1]
     return Order.objects.annotate(
-        _platform_source=_order_source(),
+        _platform_source=order_source_expression(),
         _platform_aftersale_status=Subquery(aftersale_status, output_field=CharField(max_length=24)),
     )
 

@@ -255,7 +255,7 @@ def apply_locked(order, agreement, seat_number, actor, key, *, pause):
     refund_default_sources(order, refund.amount)
     credit = _credit_wallet(order=order, amount=refund.amount, tx_type=Transaction.TxType.REFUND,
         remark=f'{reason}：{order.order_no}', event=REFUND_SCOPE, trace_id=new_trace_id(),
-        user_id=order.customer_id, account_id=order.customer_account_id, log_after_commit=True,
+        user_id=order.customer_id, account_id=order.customer_account_id,
         posting_clock=clock, operator=refund.operator, operator_account=actor)
     refund.customer_transaction = credit
     refund.save(update_fields=['customer_transaction'])

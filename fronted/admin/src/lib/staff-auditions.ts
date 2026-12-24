@@ -33,6 +33,7 @@ export interface StaffAuditionDetail extends StaffAuditionRow {
       payment_method: "WALLET"
     } | null
   } | null
+  execution_request_id?: string | null
 }
 
 export interface StaffAuditionReview {
@@ -49,7 +50,68 @@ export interface StaffAuditionReceipt {
   payment?: { amount: number; coin_units_per_coin: CoinUnitsPerCoin; transaction_id: number }
 }
 
+export interface StaffAuditionExecutionRequestInput {
+  requestId: string
+  payload: Record<string, unknown>
+}
+
+export interface StaffAuditionExecutionRequest {
+  requestId: string
+  confirmationId: number
+}
+
 const positiveId = (id: number) => Number.isSafeInteger(id) && id > 0
+const expiringStatuses: readonly StaffAuditionStatus[] = ["REQUESTED", "OPEN", "CONFIRMED"]
+
+export function isStaffAuditionExpired(row: Pick<StaffAuditionRow, "status" | "expires_at">, now = Date.now()) {
+  if (!expiringStatuses.includes(row.status)) return false
+  const deadline = Date.parse(row.expires_at)
+  return Number.isFinite(deadline) && now >= deadline
+}
+
+export function canOperateStaffAudition(
+  detail: Pick<StaffAuditionDetail, "group_id" | "execution_request_id">,
+  chat: { can_read: boolean; claimed_by: number | null },
+  staffId: number | string,
+) {
+  if (!chat.can_read || chat.claimed_by === null || String(chat.claimed_by) !== String(staffId)) return false
+  return detail.group_id === null || Object.hasOwn(detail, "execution_request_id")
+}
+
+function pendingConfirmationId(payload: Record<string, unknown>) {
+  if (Object.keys(payload).length !== 1 || !Object.hasOwn(payload, "confirmation_id")) return null
+  const value = payload.confirmation_id
+  return typeof value === "number" && positiveId(value) ? value : null
+}
+
+export function parseStaffAuditionExecutionRequests(
+  pending: ReadonlyArray<StaffAuditionExecutionRequestInput>,
+): StaffAuditionExecutionRequest[] {
+  const requests: StaffAuditionExecutionRequest[] = []
+  for (const item of pending) {
+    if (!item.requestId) continue
+    const confirmationId = pendingConfirmationId(item.payload)
+    if (confirmationId !== null) requests.push({ requestId: item.requestId, confirmationId })
+  }
+  return requests
+}
+
+export function staffAuditionPendingExecution<T extends StaffAuditionExecutionRequestInput>(
+  pending: ReadonlyArray<T>,
+  review: StaffAuditionReview | null,
+  status: StaffAuditionStatus | null | undefined,
+  executionRequestId?: string | null,
+): { request: T; requestId: string; replayable: boolean } | null {
+  if (!review || !status) return null
+  const request = pending.find(item =>
+    item.requestId.length > 0 && pendingConfirmationId(item.payload) === review.confirmationId)
+  if (!request) return null
+  if (status === "CONFIRMED") return { request, requestId: request.requestId, replayable: true }
+  if (status === "EXECUTED") {
+    return { request, requestId: request.requestId, replayable: executionRequestId === request.requestId }
+  }
+  return { request, requestId: request.requestId, replayable: false }
+}
 
 export function parseStaffAuditionGroup(groupName: string, memberInput: string) {
   const name = groupName.trim()

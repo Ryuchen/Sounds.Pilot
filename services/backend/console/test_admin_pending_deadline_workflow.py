@@ -42,7 +42,12 @@ class AdminPendingDeadlineWorkflowTest(APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + staff_token)
         queue = self.client.get('/api/admin/orders/', {'actionable_staff': '1'}).data['data']
         row = next(item for item in queue['list'] if item['id'] == order_id)
-        self.assertTrue(row['dispatch_assignment_allowed'])
+        self.assertTrue(row['staff_dispatch_actionable'])
+        for path in (f'/api/admin/orders/{order_id}/assign/', f'/api/orders/orders/{order_id}/assign/'):
+            denied = self.client.post(path, {}, format='json')
+            self.assertEqual(denied.status_code, 409, denied.data)
+        self.assertFalse(row['dispatch_assignment_allowed'])
+        self.assertFalse(Order.objects.get(pk=order_id).providers.exists())
         self.assertTrue(row['auto_cancel_at'])
 
         # The cancellation worker has not run yet; make the real saved deadline

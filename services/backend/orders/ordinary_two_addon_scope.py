@@ -3,7 +3,7 @@ from django.conf import settings
 
 
 def eligible(order, providers, intents, *, allow_unpaid=False, proposal=None, allow_open=False):
-    from .models import (NegotiationExecution, OrderAddonHandover, OrderAddonPayment,
+    from .models import (NegotiationExecution, OrderAddonHandover,
                          OrderPointsFundingAllocation)
     if (getattr(settings, 'RECEIPT_USAGE_LEDGER_ENABLED', False) is not True
             or getattr(settings, 'ORDINARY_SERVICE_FUNDING_ENABLED', False) is not True
@@ -22,15 +22,12 @@ def eligible(order, providers, intents, *, allow_unpaid=False, proposal=None, al
         return False
     payments = []
     for intent in intents:
-        rows = list(OrderAddonPayment.objects.filter(intent=intent).order_by('pk')[:2])
-        if len(rows) > 1:
-            return False
-        if not rows:
+        payment = getattr(intent, 'payment', None)
+        if payment is None:
             if (proposal is not None or (main_refunds and not allow_unpaid)
                     or (not (allow_unpaid or allow_open) and order.aftersales.filter(status='OPEN').exists())):
                 return False
             continue
-        payment = rows[0]
         from .ordinary_refunded_team_handover import permits as team_handover_permits
         from .ordinary_team_pre_main_handover import permits as pre_main_handover_permits
         if (payment.inviter_rate or payment.inviter_income

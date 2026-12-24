@@ -4,6 +4,7 @@ import logging
 from stores.db import transaction
 from django.utils import timezone
 
+from .financial_lock import lock_payroll_if_enabled
 from .models import OrderTimeoutConfig
 
 DEFAULT_TIMEOUT_MINUTES = 30
@@ -85,7 +86,6 @@ def order_timeout_minutes(order):
 
 def cancel_expired_wallet_order(order_id):
     """Cancel an expired order whose funds are handled by the store wallet."""
-    from django.conf import settings
     from wallet.book_write_gate import admit_wallet_write
     from .direct_payment_models import DirectPaymentIntent
     from .grab_round_facts import pool_exists
@@ -119,9 +119,7 @@ def cancel_expired_wallet_order(order_id):
     try:
         with transaction.atomic():
             admit_wallet_write()
-            if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                from console.payroll_event_barrier import lock_payment_refund_events
-                lock_payment_refund_events()
+            lock_payroll_if_enabled()
             order = transition(order_id, Order.Status.CANCELLED, operator=None, action=OrderStatusLog.Action.AUTO_CANCEL,
                 reason='超时未接单', pre_check=pre_check, side_effect=side_effect,
                 update_fields=['cancel_reason', 'payment_status', 'refunded_at'])

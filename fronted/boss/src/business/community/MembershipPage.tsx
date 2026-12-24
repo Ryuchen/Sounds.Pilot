@@ -3,8 +3,8 @@ import { Check, ChevronRight, Crown, Waves } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import { Progress } from "@pilot/shared/ui"
 import {
   api,
@@ -23,24 +23,142 @@ import {
   type Row,
 } from "../ui"
 
+type MemberVip = {
+  id?: number | string
+  name?: string
+  level?: number
+  discount_rate?: number
+  consumption_threshold: number
+  benefits?: unknown
+}
+
+type MemberProfile = {
+  vip?: MemberVip | null
+  boss_type?: { id?: number | string; name?: string; discount_rate?: number } | null
+  next_vip?: MemberVip | null
+  tiers?: MemberVip[]
+  tags?: Row[]
+  selected_tags?: string[]
+  consumption_amount: number
+  pending_consumption_amount: number
+  birthday?: string | null
+  birthday_public?: boolean
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function discountText(value: unknown): string {
+  const rate = Number(value)
+  if (!Number.isFinite(rate) || rate <= 0 || rate > 100) return ""
+  if (rate >= 100) return "原价"
+  return `${rate / 10} 折`
+}
+
+function formatBenefitValue(value: unknown): string {
+  if (typeof value === "string") return value.trim()
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : ""
+  if (typeof value === "boolean") return value ? "是" : "否"
+  if (Array.isArray(value))
+    return value
+      .map(formatBenefitValue)
+      .filter(Boolean)
+      .join("、")
+  return ""
+}
+
+function formatIssuance(value: unknown): string {
+  if (!isRecord(value)) return ""
+  const parts: string[] = []
+  const quantity = Number(value.companion_quantity)
+  if (Number.isFinite(quantity) && quantity > 0) {
+    const variant =
+      typeof value.companion_variant === "string"
+        ? value.companion_variant.trim()
+        : ""
+    parts.push(`陪玩赠券 ${quantity} 张${variant ? `（${variant}）` : ""}`)
+  }
+  if (value.safety_box === true)
+    parts.push(
+      value.safety_box_refresh === true
+        ? "赛季安全箱（可刷新）"
+        : "赛季安全箱"
+    )
+  if (value.birthday === true) {
+    const birthdayDiscount = discountText(value.birthday_discount)
+    parts.push(
+      birthdayDiscount && birthdayDiscount !== "原价"
+        ? `生日折扣 ${birthdayDiscount}`
+        : "生日权益"
+    )
+  }
+  const rewardQuantity = Number(value.birthday_reward_quantity)
+  if (Number.isFinite(rewardQuantity) && rewardQuantity > 0)
+    parts.push(`生日礼物 ${rewardQuantity} 份`)
+  if (value.highlighted === true) parts.push("高亮标签")
+  return parts.join("、")
+}
+
+function benefitEntries(benefits: unknown): [string, string][] {
+  if (!isRecord(benefits)) return []
+  const entries: [string, string][] = []
+  for (const [name, value] of Object.entries(benefits)) {
+    if (!name || name.startsWith("_")) continue
+    if (isRecord(value)) {
+      if (name === "issuance") {
+        const text = formatIssuance(value)
+        if (text) entries.push(["发放权益", text])
+      }
+      continue
+    }
+    const text = formatBenefitValue(value)
+    if (text) entries.push([name, text])
+  }
+  return entries
+}
+
 export function MembershipPage() {
   const store = useCurrentStore()
-  const load = useLoad(() => api.get<any>("/club/me/")),
+  const load = useLoad(() => api.get<MemberProfile>("/club/me/")),
     // 标签和生日只记用户改过的草稿，未改时直接读服务端值，不再在 effect 里回填。
     [selectedDraft, setSelectedDraft] = useState<string[] | null>(null),
     [birthdayDraft, setBirthdayDraft] = useState(""),
     [tier, setTier] = useState(""),
     { busy, run } = useAction(),
     { confirm, dialog } = useConfirm()
-  const member: Row | undefined = load.data
+  const member = load.data ?? undefined
+  const tiers = rows(member?.tiers)
   const selected: string[] = selectedDraft ?? (member?.selected_tags || [])
   const dirty = selectedDraft !== null
   const birthday = member?.birthday ? String(member.birthday) : birthdayDraft
   const tierValue =
-    tier || String(member?.vip?.id || member?.tiers?.[0]?.id || "")
-  const shownTier = rows(member?.tiers).find((item) => String(item.id) === tierValue),
-    vipLevel = Math.min(6, Math.max(1, Number(member?.vip?.level) || 1)),
-    vipMaterial = ["冰蓝亚克力", "雾银亚克力", "淡金亚克力", "晶铂亚克力", "极光亚克力", "曜黑亚克力"][vipLevel - 1]
+    tier || String(member?.vip?.id || tiers[0]?.id || "")
+  const shownTier = tiers.find((item) => String(item.id) === tierValue)
+  const hasVip = Boolean(member?.vip)
+  const vipLevel = hasVip
+    ? Math.min(6, Math.max(1, Number(member?.vip?.level) || 1))
+    : 0
+  const currentDiscount = discountText(
+    member?.vip?.discount_rate ?? member?.boss_type?.discount_rate
+  )
+  const currentBenefit =
+    currentDiscount && currentDiscount !== "原价"
+      ? `下单 ${currentDiscount}`
+      : "暂无会员折扣"
+  const showGrowth = Boolean(member?.next_vip) || hasVip
+  const shownTierIsCurrent =
+    Boolean(member?.vip) && shownTier?.id === member?.vip?.id
+  const shownTierEntries: [string, string][] = []
+  if (shownTier) {
+    const tierDiscount = discountText(shownTier.discount_rate)
+    if (tierDiscount)
+      shownTierEntries.push([
+        shownTierIsCurrent ? "当前等级折扣" : "预览等级折扣",
+        tierDiscount,
+      ])
+    shownTierEntries.push(...benefitEntries(shownTier.benefits))
+  }
   async function update(payload: Row) {
     await api.patch("/club/me/", payload)
     if ("selected_tags" in payload) setSelectedDraft(null)
@@ -66,63 +184,84 @@ export function MembershipPage() {
       <State {...load}>
         {member && (
           <>
-            <Panel className={`boss-member-summary vip-level-${vipLevel}`}>
-              <span className="boss-member-orbit" aria-hidden="true" /><Waves className="boss-member-waves" size={128} strokeWidth={1} aria-hidden="true" />
-              <span className="boss-member-card-chip" aria-hidden="true" />
-              <span className="boss-member-card-material">{vipMaterial}</span>
+            <Panel
+              className={`boss-member-summary ${hasVip ? `vip-level-${vipLevel}` : "boss-member-plain"}`}
+            >
+              {hasVip && (
+                <>
+                  <span className="boss-member-orbit" aria-hidden="true" />
+                  <Waves
+                    className="boss-member-waves"
+                    size={128}
+                    strokeWidth={1}
+                    aria-hidden="true"
+                  />
+                  <span className="boss-member-card-chip" aria-hidden="true" />
+                </>
+              )}
               <img className="boss-member-brand-mark" src={storeBrandLogo(store, import.meta.env.BASE_URL)} alt="" width={32} height={32} />
-              <div className="boss-member-level"><div><p><Crown size={14} />当前身份</p><h2>{member.vip?.name || member.boss_type?.name || "会员成长"}</h2></div><Badge variant="outline">{!rows(member.tiers).length ? "等级待配置" : member.next_vip ? "成长中" : member.vip ? "当前最高等级" : "等级待确认"}</Badge></div>
-              <div className="boss-member-consumption"><div><p>累计确认实销</p><strong><small>¥</small>{formatRmb(member.consumption_amount)}</strong></div><div><p>待确认实销</p><strong>¥ {formatRmb(member.pending_consumption_amount)}</strong></div></div>
+              <div className="boss-member-level"><div><p><Crown size={14} />当前身份</p><h2>{member.vip?.name || member.boss_type?.name || "普通会员"}</h2></div><Badge variant="outline">{member.vip ? (member.next_vip ? "成长中" : "当前最高等级") : tiers.length ? (member.next_vip ? "成长中" : "暂无等级") : "暂无会员等级"}</Badge></div>
+              <div className="boss-member-consumption"><div><p>累计确认实销</p><strong><small>¥</small>{formatRmb(member.consumption_amount)}</strong></div><div><p>待确认实销</p><strong><small>¥</small>{formatRmb(member.pending_consumption_amount)}</strong></div></div>
               <p className="boss-member-growth-note">已确认实销用于会员成长，待确认金额尚未计入。</p>
-              <div className="boss-member-growth"><div><div><p>{member.next_vip ? "下一等级" : "等级进度"}</p><h3>{member.next_vip?.name || (member.vip ? "已达到当前最高等级" : "暂无可升级等级")}</h3></div>{member.next_vip && <div><p>升级还差</p><strong>¥ {formatRmb(Math.max(0, member.next_vip.consumption_threshold - member.consumption_amount))}</strong></div>}</div>{rows(member.tiers).length > 0 && <Progress className="boss-member-progress" aria-label="会员成长进度" value={member.next_vip ? Math.min(100, Math.max(0, member.consumption_amount / Math.max(1, member.next_vip.consumption_threshold) * 100)) : member.vip ? 100 : 0} />}<div className="boss-member-growth-range"><span>当前 ¥ {formatRmb(member.consumption_amount)}</span><span>{member.next_vip ? "目标 ¥ " + formatRmb(member.next_vip.consumption_threshold) : rows(member.tiers).length ? "继续保持，享受会员权益" : "会员等级暂未配置"}</span></div></div>
-              <div className="boss-member-benefit"><div><p>当前权益</p><strong>下单 {Number(member.vip?.discount_rate || member.boss_type?.discount_rate || 100) / 10} 折</strong></div><Button asChild variant="outline"><Link to="/club-content?kind=RIGHTS&from=membership">预存福利<ChevronRight size={14} /></Link></Button></div>
+              {showGrowth && (
+                <div className="boss-member-growth">
+                  <div>
+                    <div>
+                      <p>{member.next_vip ? "下一等级" : "等级进度"}</p>
+                      <h3>{member.next_vip?.name || (member.vip ? "已达到当前最高等级" : "暂无会员等级")}</h3>
+                    </div>
+                    {member.next_vip && (
+                      <div>
+                        <p>升级还差</p>
+                        <strong><small>¥</small>{formatRmb(Math.max(0, member.next_vip.consumption_threshold - member.consumption_amount))}</strong>
+                      </div>
+                    )}
+                  </div>
+                  {tiers.length > 0 && (
+                    <Progress
+                      className="boss-member-progress"
+                      aria-label="会员成长进度"
+                      value={member.next_vip ? Math.min(100, Math.max(0, member.consumption_amount / Math.max(1, member.next_vip.consumption_threshold) * 100)) : member.vip ? 100 : 0}
+                    />
+                  )}
+                  <div className="boss-member-growth-range">
+                    <span>当前 <small>¥</small>{formatRmb(member.consumption_amount)}</span>
+                    {member.next_vip && (
+                      <span>目标 <small>¥</small>{formatRmb(member.next_vip.consumption_threshold)}</span>
+                    )}
+                  </div>
+                </div>
+              )}
+              <div className="boss-member-benefit"><div><p>当前权益</p><strong>{currentBenefit}</strong></div><Button asChild variant="outline"><Link to="/club-content?kind=RIGHTS&from=membership">预存福利<ChevronRight size={14} /></Link></Button></div>
               <div className="boss-member-related-links"><Button asChild variant="ghost"><Link to="/coupons?tab=mine">我的优惠券<ChevronRight size={14} /></Link></Button><Button asChild variant="ghost"><Link to="/points?tab=claims">会员权益记录<ChevronRight size={14} /></Link></Button></div>
             </Panel>
-            <Panel title="会员权益">
-              <div className="boss-form" style={{ marginTop: 20 }}>
-                {rows(member.tiers).length ? (
+            {tiers.length > 0 && (
+              <Panel title="会员权益">
+                <div className="boss-form" style={{ marginTop: 20 }}>
                   <div className="boss-member-tier">
                     <Choice
                       label="查看等级权益"
                       value={tierValue}
                       onChange={setTier}
-                      options={rows(member.tiers).map((item) => ({
+                      options={tiers.map((item) => ({
                         value: item.id,
                         label: item.name,
                       }))}
                     />
                   </div>
-                ) : (
-                  <p className="boss-muted">会员等级暂未配置</p>
-                )}
-                {shownTier && (
-                  <>
-                    <p className="boss-muted">
-                      {shownTier.id === member.vip?.id
-                        ? "当前等级已生效"
-                        : "正在预览此等级，不影响当前权益"}
-                    </p>
-                    <Info
-                      entries={[
-                        [
-                          "预览等级折扣",
-                          Number(shownTier.discount_rate) / 10 + " 折",
-                        ],
-                        ...Object.entries(shownTier.benefits || {}).map(
-                          ([name, value]) =>
-                            [
-                              name,
-                              Array.isArray(value)
-                                ? value.join("、")
-                                : String(value),
-                            ] as [string, string]
-                        ),
-                      ]}
-                    />
-                  </>
-                )}
-              </div>
-            </Panel>
+                  {shownTier && (
+                    <>
+                      <p className="boss-muted">
+                        {shownTierIsCurrent
+                          ? "当前等级已生效"
+                          : "正在预览此等级，不影响当前权益"}
+                      </p>
+                      <Info entries={shownTierEntries} />
+                    </>
+                  )}
+                </div>
+              </Panel>
+            )}
             <Panel title="展示标签">
               <p className="boss-muted">
                 最多选择 5 个标签。标签是否可用及有效时间由平台核定。

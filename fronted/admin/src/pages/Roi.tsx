@@ -25,6 +25,7 @@ import {
 import { request } from "@/api/request"
 import { beijingDay, rmb } from "@/lib/payroll"
 import { useAdminAuth } from "@/lib/auth"
+import { loadOperatingRead } from "@/lib/operating-access"
 
 export default function RoiPage() {
   const { hasPerm } = useAdminAuth()
@@ -36,17 +37,49 @@ export default function RoiPage() {
   const [query, setQuery] = useState(draft)
   const report = useLoad(
     async () =>
-      (await request<Row>({ url: "/operating-roi/", params: query })).data,
+      loadOperatingRead<Row>(
+        async () =>
+          (await request<Row>({ url: "/operating-roi/", params: query })).data
+      ),
     [query.start_date, query.end_date]
   )
-  const data: Row = report.data || {}
+  const outcome = report.data
+  const denied =
+    outcome?.kind === "denied" && !report.error ? outcome : null
+  if (denied) {
+    return (
+      <DataPageState
+        loading={report.loading}
+        hasSnapshot={false}
+        error={null}
+        retry={report.reload}
+        skeleton="operating-roi"
+      >
+        <div className="fin-page space-y-4">
+          <PageHeader
+            tone="feature"
+            tag="经营核算"
+            title="经营 ROI 与投流投产比"
+            description="人民币核算。投产比与经营 ROI 使用不同订单归属期，分别展示口径和成本完整性。"
+          />
+          <OperatingRestrictedState
+            message={denied.message}
+            checking={report.loading}
+            onRecheck={() => void report.reload()}
+          />
+        </div>
+      </DataPageState>
+    )
+  }
+  const ready = outcome?.kind === "ready" ? outcome.data : null
+  const data: Row = ready || {}
   const operating = data?.operating
   const roas = data?.roas
   const missingSource = report.loading ? "loading" : report.error ? "error" : "unread"
   return (
     <DataPageState
       loading={report.loading}
-      hasSnapshot={!!report.data}
+      hasSnapshot={!!ready}
       error={report.error}
       retry={report.reload}
       skeleton="operating-roi"
@@ -365,5 +398,37 @@ function Metric({ label, value, icon: Icon }: { label: string; value: string; ic
       <dt className="flex items-center justify-between gap-2 text-xs text-muted-foreground">{label}<Icon size={16} className="shrink-0 text-primary" /></dt>
       <dd className="mt-1 font-medium tabular-nums"><DataValue>{value}</DataValue></dd>
     </div>
+  )
+}
+
+function OperatingRestrictedState({
+  message,
+  checking,
+  onRecheck,
+}: {
+  message: string
+  checking: boolean
+  onRecheck: () => void
+}) {
+  return (
+    <section
+      role="alert"
+      data-operating-restricted
+      className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-muted/20 px-4 py-3 text-sm"
+    >
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <Status label="当前受限" tone="warning" />
+        <p className="min-w-0 break-words text-muted-foreground">{message}</p>
+      </div>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={checking}
+        onClick={onRecheck}
+      >
+        {checking ? "正在验证…" : "重新验证"}
+      </Button>
+    </section>
   )
 }

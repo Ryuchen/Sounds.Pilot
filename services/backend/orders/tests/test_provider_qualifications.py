@@ -186,6 +186,9 @@ class ProviderQualificationRulesTest(APITestCase):
         rows=self.client.get('/api/orders/orders/',{'status':'pending'}).data['data'];self.assertEqual([r['id'] for r in rows],[order.pk])
         self.service.platform='MOBILE';self.service.security_level='TOP_SECRET';self.service.provider_grade='LEGEND';self.service.save();other=self.order()
         rows=self.client.get('/api/orders/orders/',{'status':'pending'}).data['data'];self.assertNotIn(other.pk,[r['id'] for r in rows])
+        self.assertEqual(self.client.get(f'/api/orders/orders/{order.pk}/').data['data']['id'], order.pk)
+        self.assertEqual(self.client.get(f'/api/orders/orders/{other.pk}/').status_code, 404)
+
     def test_admin_rejects_duplicate_or_invalid_scope_and_saves_multiple_qualifications(self):
         rows=[{'game_category':self.game.pk,'provider_kind':'GUARD','platform':'PC','security_level':'CONFIDENTIAL','grade':'LEGEND'}, {'game_category':self.game.pk,'provider_kind':'GUARD','platform':'MOBILE','security_level':'TOP_SECRET','grade':'MASTER'}]
         serializer=AdminEscortSerializer(self.profile,data={'qualifications':rows},partial=True);self.assertTrue(serializer.is_valid(),serializer.errors);serializer.save();self.assertEqual(self.profile.qualifications.count(),2)

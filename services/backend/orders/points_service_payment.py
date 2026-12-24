@@ -160,6 +160,9 @@ def verify_payment_source_units(order, payment, sources):
 
 
 def verify_original_payment(order, receipt):
+    from django.db.models import Exists
+    from .referral import provider_basis
+    provider_basis(order, receipt.deal_units, payment=receipt.payment)
     units = COIN_HUNDREDTHS if uses_native_payment(order) else LEGACY_COIN_UNITS
     ledger, debit = receipt.ledger, receipt.payment
     if (ledger.account_id != order.customer_account_id or ledger.order_id != order.pk
@@ -168,12 +171,14 @@ def verify_original_payment(order, receipt):
             or debit.order_id != order.pk or debit.coin_units_per_coin != units
             or debit.amount != -convert_coin_units(receipt.paid_units, LEGACY_COIN_UNITS, units)
             or receipt.paid_units != order.amount or debit.tx_type != Transaction.TxType.PAY
-            or debit.status != Transaction.Status.SUCCESS or debit.wallet.account_id != order.customer_account_id
-            or debit.wallet.user_id != order.customer_id or debit.balance_after != debit.balance_before + debit.amount
-            or debit.reversal_of_id or debit.reversals.exists()
-            or PointLedger.objects.filter(order=order, kind='ORDER_POINTS_REDEEM').exclude(pk=ledger.pk).exists()
-            or Transaction.objects.filter(order=order, tx_type=Transaction.TxType.PAY,
-                status=Transaction.Status.SUCCESS).exclude(pk=debit.pk).exists()):
+            or debit.status != Transaction.Status.SUCCESS
+            or debit.balance_after != debit.balance_before + debit.amount or debit.reversal_of_id
+            or not Wallet.objects.filter(pk=debit.wallet_id, account_id=order.customer_account_id,
+                user_id=order.customer_id).filter(
+                    ~Exists(debit.reversals.all()),
+                    ~Exists(PointLedger.objects.filter(order=order, kind='ORDER_POINTS_REDEEM').exclude(pk=ledger.pk)),
+                    ~Exists(Transaction.objects.filter(order=order, tx_type=Transaction.TxType.PAY,
+                        status=Transaction.Status.SUCCESS).exclude(pk=debit.pk))).exists()):
         raise ValidationError('原积分付款凭据不一致，请先核对')
     return units
 
@@ -199,15 +204,14 @@ def prepare_points_display(orders):
     ids = {order.pk for order in orders if order.pk}
     if not ids:
         return
-    evidence = set(PointLedger.objects.filter(order_id__in=ids, kind='ORDER_POINTS_REDEEM')
-                   .values_list('order_id', flat=True))
+    ledgers = PointLedger.objects.filter(order_id__in=ids, kind='ORDER_POINTS_REDEEM').order_by().values_list('order_id', flat=True)
     try:
         receipt_exists = points_receipt_table_exists()
     except DatabaseError:
-        evidence.update(ids)
-        receipt_exists = False
-    if receipt_exists:
-        evidence.update(OrderPointsRedemption.objects.filter(order_id__in=ids).values_list('order_id', flat=True))
+        evidence = ids
+    else:
+        receipts = OrderPointsRedemption.objects.filter(order_id__in=ids).order_by().values_list('order_id', flat=True)
+        evidence = set(ledgers.union(receipts, all=True) if receipt_exists else ledgers)
     for order in orders:
         order._display_points_evidence = (order.pk in evidence or
             isinstance(order.funding_terms, dict) and MARKER in order.funding_terms)
@@ -229,16 +233,33 @@ def needs_integrated_processing(order):
         return True
     if not order.pk:
         return False
-    terms = Order.objects.filter(pk=order.pk).values_list('funding_terms', flat=True).first()
-    if isinstance(terms, dict) and MARKER in terms:
-        return True
-    if PointLedger.objects.filter(order_id=order.pk, kind='ORDER_POINTS_REDEEM').exists():
-        return True
-    # Older store schemas do not yet have the receipt table. A missing marker
-    # must not turn an existing receipt into an ordinary coin-only refund.
-    if not points_receipt_table_exists():
-        return False
-    return OrderPointsRedemption.objects.filter(order_id=order.pk).exists()
+    from django.db.models import Exists, Value
+
+    ledger = PointLedger.objects.filter(order_id=order.pk, kind='ORDER_POINTS_REDEEM')
+    receipts = OrderPointsRedemption.objects.filter(order_id=order.pk)
+    # 正常店库直接核对三处凭证。仅 MySQL 明确报缺表时再查迁移，不能把其他数据库错误当成旧店。
+    def check(has_table):
+        row = Order.objects.filter(pk=order.pk).values_list(
+            'funding_terms', Exists(ledger), Exists(receipts) if has_table else Value(False)).first()
+        if not row:
+            return ledger.exists() or (has_table and receipts.exists())
+        terms, redeemed, recorded = row
+        return redeemed or recorded or (isinstance(terms, dict) and MARKER in terms)
+
+    if transaction.get_connection().vendor == 'mysql':
+        try:
+            return check(True)
+        except DatabaseError as exc:
+            if not exc.args or exc.args[0] != 1146:
+                raise
+    try:
+        has_table = points_receipt_table_exists()
+    except DatabaseError:
+        terms = Order.objects.filter(pk=order.pk).values_list("funding_terms", flat=True).first()
+        if (isinstance(terms, dict) and MARKER in terms) or ledger.exists():
+            return True
+        raise
+    return check(has_table)
 
 
 def _enabled():

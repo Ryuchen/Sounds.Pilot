@@ -53,11 +53,10 @@ test("unread catalog preserves local entries without inferring remote access", (
 })
 
 test("both menu names find the same authorized shortcut page", () => {
-  const routes = [{ path: "dictionaries", meta: { perm: "dictionary:view" } }]
-  const nav = buildNavigation(routes, permission => permission === "dictionary:view")
+  const nav = buildNavigation(path => path === "dictionaries")
   for (const query of ["统一字典", "快捷配置"])
     assert.deepEqual(searchNavigation(nav, query).map(item => item.title), ["快捷配置"])
-  assert.deepEqual(searchNavigation(buildNavigation(routes, () => false), "快捷配置"), [])
+  assert.deepEqual(searchNavigation(buildNavigation(() => false), "快捷配置"), [])
 })
 
 test("资金规则只对有本店专项权限的营业后台开放", () => {

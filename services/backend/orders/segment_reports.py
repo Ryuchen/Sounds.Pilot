@@ -81,8 +81,8 @@ def supports(order):
                         from .negotiation_zero import verify_zero_execution as verify_zero, verify_zero_termination as verify_zero_end
                         verify_zero(receipt)
                         verify_zero_end(receipt)
-                from .segment_settlement import _post_refund_transfer_version
-                if _post_refund_transfer_version(locked):
+                from .ordinary_transfer_end_scope import post_refund_transfer_version
+                if post_refund_transfer_version(locked):
                     from .ordinary_post_refund_transfer import current_locked
                     current_locked(locked)
             return True
@@ -116,7 +116,7 @@ def supports(order):
             and (verified_transfer or getattr(settings, 'SERVICE_POINTS_TRANSFER_REFUND_REPORT_TESTING', False))):
         if verified_transfer:
             # after_transfer already verified the closure under this order's locks.
-            return 1 <= order.refund_records.count() <= 2
+            return order.refund_records.exists()
         from rest_framework.exceptions import ValidationError
         from .points_transfer_refund_continuation import verify_locked
         try:
@@ -165,9 +165,15 @@ def detail_support(order, *, check_paid_transfer=False):
             or not OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
         return supports(order), False
     try:
-        with transaction.atomic(), after_transfer(order.pk, phase='report', read_only=True) as locked:
-            supported = supports(locked)
-            return supported, supported
+        with transaction.atomic():
+            if (refunded and getattr(settings, 'SERVICE_POINTS_MYSQL_ENABLED', False) is True
+                    and order.refund_records.order_by('pk')[2:3].exists()):
+                locked = Order.objects.select_for_update().get(pk=order.pk)
+                if verified_round_report(locked):
+                    return True, True
+            with after_transfer(order.pk, phase='report', read_only=True) as locked:
+                supported = supports(locked)
+                return supported, supported
     except ValidationError:
         return (False if refunded else supports(order)), False
 
@@ -199,21 +205,38 @@ def enter_points_report_scope(scopes, order, *, include_untransferred=False):
     return order
 
 
+def verified_round_report(order):
+    """仅供报单和履约图片。无补资、结算或退款权限。"""
+    from django.db.models import Exists
+    from .points_business_access import configured
+    from .points_service_payment import needs_integrated_processing
+    from .models import OrderOriginalShareTransfer
+    if (not enabled() or getattr(settings, 'SERVICE_POINTS_MYSQL_ENABLED', False) is not True
+            or order.status not in (Order.Status.IN_SERVICE, Order.Status.COMPLETED)
+            or order.payment_status not in (Order.PaymentStatus.PARTIALLY_REFUNDED, Order.PaymentStatus.REFUNDED)
+            or not configured() or not needs_integrated_processing(order)
+            or not OrderOriginalShareTransfer.objects.filter(
+                Exists(order.refund_records.order_by('pk')[2:3]), previous_segment__attribution__order=order).exists()):
+        return False
+    from .points_round_closed import load_locked
+    load_locked(order)
+    return True
+
+
 def _latest(report):
     return report.submissions.order_by('-version').first() if report else None
 
 
-def _person_freeze_until(segment):
+def _person_freeze_until(segment, order):
     """All of this person's required segments share their last valid submission."""
-    order = segment.attribution.order
     if order.service_clock_version is None or order.service_freeze_hours is None:
         return None
     segments = OrderParticipationSegment.objects.filter(attribution=segment.attribution,
         provider_account_id=segment.provider_account_id, started_at__isnull=False).filter(
-            Q(released_at__isnull=True) | Q(original_share__gt=0))
+            Q(released_at__isnull=True) | Q(original_share__gt=0)).select_related('segment_report')
     timestamps = []
     for part in segments:
-        report = OrderSegmentReport.objects.filter(segment=part).first()
+        report = getattr(part, 'segment_report', None)
         latest = _latest(report)
         if (not report or report.status not in ('PENDING', 'APPROVED') or not latest
                 or latest.version != report.version or latest.status != report.status):
@@ -229,10 +252,10 @@ def _person_freeze_until(segment):
     return max(timestamps) + timedelta(hours=order.service_freeze_hours) if timestamps else None
 
 
-def report_data(segment, request, *, staff=False):
+def report_data(segment, request, *, staff=False, order=None):
     """Return saved submission versions without assigning payout amounts."""
     from common.private_media import private_media_url
-    report = OrderSegmentReport.objects.filter(segment=segment).first()
+    report = getattr(segment, 'segment_report', None)
     if not report:
         return None
     if staff and report.status == 'DRAFT' and not report.version:
@@ -248,7 +271,7 @@ def report_data(segment, request, *, staff=False):
                              for image in item.result_images.order_by('pk')]})
     submission = dict(history[0]) if history else None
     if submission is not None:
-        submission['freeze_until'] = _person_freeze_until(segment) if submission['status'] in ('PENDING','APPROVED') else None
+        submission['freeze_until'] = _person_freeze_until(segment, order or segment.attribution.order) if submission['status'] in ('PENDING','APPROVED') else None
     draft_images = [] if staff else [{'id':image.pk, 'url':private_media_url(request, image.image)}
                                       for image in report.draft_images.filter(active=True).order_by('pk')]
     return {'status':report.status, 'version':report.version, 'submission':submission, 'history':history,
@@ -292,9 +315,10 @@ class SegmentReportActionView(APIView):
             order = Order.objects.select_for_update().filter(pk=order_id).first()
             if not order:
                 return error_from_status(409, '订单当前不支持逐段报单')
-            order = enter_points_report_scope(scopes, order)
-            if not supports(order):
-                return error_from_status(409, '订单当前不支持逐段报单')
+            if not verified_round_report(order):
+                order = enter_points_report_scope(scopes, order)
+                if not supports(order):
+                    return error_from_status(409, '订单当前不支持逐段报单')
             if order.settled_at:
                 return error_from_status(409, '订单已结算，报单不可再修改')
             segment = OrderParticipationSegment.objects.select_for_update().filter(pk=segment_id,
@@ -422,9 +446,10 @@ class SegmentReportReviewView(APIView):
             order = Order.objects.select_for_update().filter(pk=order_id).first()
             if not order:
                 return error_from_status(409, '订单当前不支持逐段审核')
-            order = enter_points_report_scope(scopes, order)
-            if not supports(order):
-                return error_from_status(409, '订单当前不支持逐段审核')
+            if not verified_round_report(order):
+                order = enter_points_report_scope(scopes, order)
+                if not supports(order):
+                    return error_from_status(409, '订单当前不支持逐段审核')
             segment = OrderParticipationSegment.objects.select_for_update().filter(pk=segment_id, attribution__order=order).first()
             if lifecycle_provider and (not segment or segment.provider_account_id != lifecycle_provider.pk
                     or segment.provider_business_cycle != lifecycle_provider.business_cycle

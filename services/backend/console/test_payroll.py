@@ -40,6 +40,7 @@ class PayrollWorkflowTest(APITestCase):
     def setUpTestData(cls):
         from console.test_operating_workflow import seed_payroll_fixture
         seed_payroll_fixture()
+        PayrollEventBarrier.objects.get_or_create(pk=1)
         cls.editor_account, cls.editor_token = cls.create_staff([
             'salary:view', 'salary:edit', 'salary:confirm', 'cost:view', 'cost:edit', 'roi:view'])
         cls.worker_user = make_console_user([])
@@ -95,6 +96,11 @@ class PayrollWorkflowTest(APITestCase):
         log = OrderStatusLog.objects.create(order=order, action='CREATE', operator_account=self.editor_account)
         OrderStatusLog.objects.filter(pk=log.pk).update(created_at=moment(day, hour))
         order.refresh_from_db()
+        return order
+
+    def paid_dispatch(self, **kwargs):
+        order = self.dispatch_order(**kwargs)
+        self.record_roi_payment(order, at=order.created_at)
         return order
 
     def record_roi_payment(self, order, at=None):
@@ -219,7 +225,7 @@ class PayrollWorkflowTest(APITestCase):
 
     def test_night_is_unconfigured_until_explicitly_set_and_real_event_time_is_used(self):
         self.assign()
-        order = self.dispatch_order(hour=23)
+        order = self.paid_dispatch(hour=23)
         self.ok(self.activity(source=order))
         preview = self.preview()
         self.assertFalse(preview['can_confirm'])
@@ -230,13 +236,12 @@ class PayrollWorkflowTest(APITestCase):
         self.assertTrue(preview['can_confirm'])
         self.assertEqual(preview['lines'][0]['dispatch_night_amount_fen'], 10000)
         self.assertEqual(preview['lines'][0]['dispatch_commission_fen'], 150)
-        forged = self.activity(source=self.dispatch_order(day=16), performed_at=moment(hour=23).isoformat())
+        forged = self.activity(source=self.paid_dispatch(day=16), performed_at=moment(hour=23).isoformat())
         self.assertEqual(forged.status_code, 400)
 
     @override_settings(GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
                        GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
     def test_night_end_is_exclusive_and_performance_is_capped(self):
-        PayrollEventBarrier.objects.get_or_create(pk=1)
         ClubOperationConfig.objects.get_or_create(pk=1)
         save_grab_window(30, 0, lambda *args: None)
         dispatcher, token = self.create_staff(['order:view', 'order:dispatch'])
@@ -281,6 +286,8 @@ class PayrollWorkflowTest(APITestCase):
     def test_recharge_is_explicitly_owned_and_gift_credit_is_excluded(self):
         self.assign(self.plan(recharge_bps=100))
         wallet = make_wallet(self.boss_user, 12000)
+        wallet.account = self.boss
+        wallet.save(update_fields=['account'])
         tx = Transaction.objects.create(wallet=wallet, amount=10000, tx_type='TOPUP',
                                         balance_before=0, balance_after=10000)
         record = RechargeRecord.objects.create(user=self.boss_user, account=self.boss, amount=10000, gift_amount=2000,
@@ -311,6 +318,8 @@ class PayrollWorkflowTest(APITestCase):
         self.assign(self.plan(recharge_bps=100))
         for user, account in ((self.boss_user, self.boss), (self.provider_user, self.provider)):
             wallet = make_wallet(user, 10000)
+            wallet.account = account
+            wallet.save(update_fields=['account'])
             tx = Transaction.objects.create(wallet=wallet, amount=10000, tx_type='TOPUP',
                                             balance_before=0, balance_after=10000)
             row = RechargeRecord.objects.create(user=user, account=account, amount=10000,
@@ -400,7 +409,7 @@ class PayrollWorkflowTest(APITestCase):
 
     def test_confirm_freezes_salary_and_attribution_and_replay_is_once(self):
         assigned = self.assign(self.plan(base_fen=3100, dispatch_day_bps=100, dispatch_night_bps=100))
-        event = self.ok(self.activity(source=self.dispatch_order()))
+        event = self.ok(self.activity(source=self.paid_dispatch()))
         preview = self.preview()
         confirmed = self.ok(self.client.post('/api/admin/payroll/confirm/', {'month': '2026-10', 'fingerprint': preview['fingerprint']}, format='json'))
         self.assertEqual(confirmed['status'], 'CONFIRMED')
@@ -409,16 +418,21 @@ class PayrollWorkflowTest(APITestCase):
         self.assertEqual(PayrollRun.objects.count(), 1)
         self.assertEqual(self.client.delete(f'/api/admin/salary-activities/{event["id"]}/').status_code, 409)
         self.assertEqual(self.client.patch(f'/api/admin/salary-assignments/{assigned["id"]}/', {'revision': 1}, format='json').status_code, 409)
-        self.assertEqual(self.activity(source=self.dispatch_order(day=16)).status_code, 409)
+        late_order = self.paid_dispatch(day=16)
+        late = self.ok(self.activity(source=late_order))
+        self.assertEqual(late['source_snapshot']['late_compensation']['original_month'], '2026-10')
+        self.assertGreater(late['recognition_month'], '2026-10-01')
+        self.assertEqual(self.activity(source=late_order).status_code, 409)
+        self.assertEqual(self.preview()['totals'], confirmed['totals'])
         SalaryPlan.objects.filter(pk=assigned['plan']).update(base_fen=9999999)
         self.assertEqual(self.preview()['totals']['base_fen'], 3100)
 
     def test_refund_after_preview_requires_recalculation_before_confirm(self):
         self.assign(self.plan(dispatch_day_bps=100, dispatch_night_bps=100))
-        order = self.dispatch_order()
+        order = self.paid_dispatch()
         self.ok(self.activity(source=order))
         preview = self.preview()
-        OrderRefund.objects.create(order=order, amount=2000, reason='测试退款', operator_account=self.editor_account)
+        self.record_roi_refund(order, 2000)
         Order.objects.filter(pk=order.pk).update(payment_status='PARTIALLY_REFUNDED')
         response = self.client.post('/api/admin/payroll/confirm/', {'month': '2026-10', 'fingerprint': preview['fingerprint']}, format='json')
         self.assertEqual(response.status_code, 409)
@@ -438,7 +452,7 @@ class PayrollWorkflowTest(APITestCase):
 
     def test_activity_cannot_be_mutated_and_void_preserves_retry_protection(self):
         self.assign(self.plan())
-        order = self.dispatch_order()
+        order = self.paid_dispatch()
         event = self.ok(self.activity(source=order, client_request_id='dispatch-proof-1'))
         for method in ('put', 'patch'):
             response = getattr(self.client, method)(f'/api/admin/salary-activities/{event["id"]}/', {'account': self.editor_account.pk}, format='json')

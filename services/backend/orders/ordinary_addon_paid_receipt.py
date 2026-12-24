@@ -38,7 +38,7 @@ def verify_run(run):
                 p.segment.provider_account_id for p in people)):
         raise ValidationError('已付陪玩及其加购收益与历史凭证不一致')
     from .models import OrderSegmentFinancialSnapshot
-    from .points_settlement_test import _verify_person
+    from .points_settlement import _verify_person
     from .settlement import SettlementError
     from wallet.models import Transaction
     order = refund.order
@@ -79,7 +79,8 @@ def verify_run(run):
     try:
         frozen = run.ordinary_prestart_snapshot
         main = PointsFundingPlan(**frozen['main'])
-        before = combined_at(order, main, refund.created_at, segment_shares=frozen['shares'])
+        before = combined_at(order, main, refund.created_at, segment_shares=frozen['shares'],
+                             exclude_refund_id=refund.pk)
         history = before.get('addon_history', [])
         rounding = sum(order.addon_refunds.filter(created_at__lt=refund.created_at)
                        .values_list('rounding_surplus', flat=True))

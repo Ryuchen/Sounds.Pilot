@@ -219,7 +219,7 @@ class PointsMainOrderWaiverTest(waiver.WaiverFixture, APITransactionTestCase):
         from orders.models import OrderPointsFundingAllocation, PointsNegotiationPosting
         from orders.points_main_order_waiver import POINTS_PROOF
         from wallet.settlement_display import precise_report_income
-        from orders.points_settlement_test import verified_order_settlement_display
+        from orders.points_settlement import verified_order_settlement_display
 
         for slug, host, alias in (
                 ('shenglang', 'sl.esports.club', waiver.STORE_ALIAS),
@@ -249,6 +249,10 @@ class PointsMainOrderWaiverTest(waiver.WaiverFixture, APITransactionTestCase):
                                           {'kind': 'RESULT', 'image': flow.screenshot()}, format='multipart'))
                 self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/', {'commission_rate': 0}))
                 self.login(self.admin)
+                from console.serializers_wallet import pending_report_order_block_q
+                pending = order.provider_reports.filter(pk=report.pk, status='PENDING')
+                self.assertTrue(pending.exists())
+                self.assertFalse(pending.filter(pending_report_order_block_q(pending)).exists())
                 self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
                 before = self.books(order)
                 with flow.settlement_time(aftersale_deadline(order) - timedelta(seconds=1)):
@@ -344,7 +348,7 @@ class PointsMainOrderWaiverTest(waiver.WaiverFixture, APITransactionTestCase):
                 'Requires registered native MySQL wallets in two isolated stores')
     def test_t236_other_partial_amounts_use_original_payment_in_both_stores(self):
         from engagement.tasks import confirm_due_consumption
-        from orders.points_settlement_test import verified_order_settlement_display
+        from orders.points_settlement import verified_order_settlement_display
 
         for slug, host, alias, equivalent, returned_coins, points_paid, returned_points in (
                 ('shenglang', 'sl.esports.club', waiver.STORE_ALIAS, 11, 8, 20000, 2178),
@@ -530,7 +534,7 @@ class PointsMainOrderWaiverTest(waiver.WaiverFixture, APITransactionTestCase):
         from engagement.services import locked_profile
         from engagement.tasks import confirm_due_consumption
         from orders.points_main_order_waiver import POINTS_PROOF
-        from orders.points_settlement_test import verified_order_settlement_display
+        from orders.points_settlement import verified_order_settlement_display
         from orders.services import _credit_wallet
         from stores.db import connection
         from wallet.settlement_display import precise_report_income
@@ -741,6 +745,9 @@ class PointsMainOrderWaiverTest(waiver.WaiverFixture, APITransactionTestCase):
                 self.assertEqual((assets.coin_transaction_id, assets.coin_transaction.amount, assets.points_ledger.amount,
                                   source.kind, source.refunded_amount, source.lot.remaining),
                                  (refund.customer_transaction_id, 80 * unit, 20000, 'PREPAID', 80 * unit, 500 * unit))
+                credit = assets.coin_transaction
+                self.assertEqual((credit.created_at, credit.fund_entry.occurred_at, assets.points_ledger.created_at),
+                                 (assets.created_at, assets.created_at, assets.created_at))
                 self.assertEqual((Wallet.objects.get(account=self.buyer).balance,
                                   MemberProfile.objects.get(account=self.buyer).points_balance), (500 * unit, 20000))
                 expected = (70, 6, 4) if rate == 30 else (80, 0, 0)

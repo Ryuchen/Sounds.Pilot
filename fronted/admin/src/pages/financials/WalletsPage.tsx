@@ -288,7 +288,7 @@ export function WalletsPage() {
           )}
           {platform.data?.enabled && (
             <Dialog open={pendingOpen} onOpenChange={setPendingOpen}>
-              <DialogContent className="sm:max-w-4xl">
+              <DialogContent className="fin-dialog sm:max-w-4xl">
                 <DialogHeader>
                   <DialogTitle>待结算订单</DialogTitle>
                   <DialogDescription>
@@ -400,7 +400,7 @@ export function WalletsPage() {
                       </>
                     }
                     actions={
-                      <Button type="submit" size="sm" variant="outline">
+                      <Button type="submit">
                         查询
                       </Button>
                     }

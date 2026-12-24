@@ -13,6 +13,8 @@ from stores.tests_hosts import xinan_store
 from users.models import ProviderRegistration
 from users.recruitment_models import RecruitmentPosition, RecruitmentResult
 
+SYNTHETIC_IDENTITY_HASH = '0123456789abcdef' * 4
+
 
 @override_settings(STORE_DATABASE_ALIASES=('store_b',),
                    PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'])
@@ -30,7 +32,7 @@ class RecruitmentStatusStoreTests(TestCase):
             row = ProviderRegistration.objects.create(
                 username=self.username, password_hash=make_password(password), phone='13900001001',
                 real_name='未公开测试姓名', id_number_ciphertext='private-synthetic-cipher',
-                id_number_hash='private-synthetic-hash', id_number_last4='1234',
+                id_number_hash=SYNTHETIC_IDENTITY_HASH, id_number_last4='1234',
                 id_front='private/test-front.png', id_back='private/test-back.png',
                 display_name=store.name + '测试报名', recruitment_rule=rule, revision=2,
                 status=ProviderRegistration.Status.APPROVED if accepted else ProviderRegistration.Status.PENDING,
@@ -71,10 +73,16 @@ class RecruitmentStatusStoreTests(TestCase):
             self.assertEqual(response.data['data']['display_name'], store.name + '测试报名')
             self.assertEqual(response.data['data']['recruitment'], {'position_code': 'pilot-coach', 'version': 1})
             for private in ('13900001001', '未公开测试姓名', 'private-synthetic', 'private/test-',
-                            'private-training-source', 'private-assessment-source', 'password_hash'):
+                            'private-training-source', 'private-assessment-source', 'password_hash',
+                            SYNTHETIC_IDENTITY_HASH):
                 self.assertNotIn(private, response.content.decode())
         self.assertEqual(first.data['data']['status'], ProviderRegistration.Status.APPROVED)
         self.assertEqual(first.data['data']['recruitment_progress'], {
             'training': {'passed': True}, 'assessment': {'passed': True, 'valid_until': expiry.isoformat()}})
         self.assertEqual(second.data['data']['status'], ProviderRegistration.Status.PENDING)
         self.assertEqual(second.data['data']['recruitment_progress'], {'training': None, 'assessment': None})
+
+    def test_malformed_identity_hash_returns_no_results(self):
+        draft = ProviderRegistration(id_number_hash='private-synthetic-hash')
+        results = RecruitmentResult.for_current_application(draft)
+        self.assertFalse(results.exists())

@@ -1,4 +1,3 @@
-from unittest import skipUnless
 from io import StringIO
 import os
 from unittest.mock import patch
@@ -11,6 +10,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.models import ClubAccount
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
@@ -138,8 +138,7 @@ class StoreMiddlewareTests(TestCase):
         self.b = store_b()
         self.client = APIClient()
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_current_store_and_public_directory_boundary(self):
         self.b.boss_url = 'https://boss.example.com/?campaign=x#/orders'
         self.b.save()
@@ -152,8 +151,7 @@ class StoreMiddlewareTests(TestCase):
         self.assertIsNone(current_store())
         self.assertEqual(self.client.get('/api/stores/current/').data['data']['slug'], 'shenglang')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_unknown_disabled_and_conflicting_store_fail_closed(self):
         self.assertEqual(self.client.get('/api/stores/current/?store=unknown').status_code, 404)
         self.assertEqual(self.client.get('/api/stores/current/?store=branch-b', HTTP_X_STORE_SLUG='shenglang').status_code, 400)
@@ -178,8 +176,7 @@ class StoreMiddlewareTests(TestCase):
             self.assertFalse(may_manage_stores(branch_admin))
 
     @override_settings(STORE_DATABASE_ALIASES=('store_b',))
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_store_registration_stays_unavailable_until_initialized(self):
         # Reserve the configured isolated DB through the real platform endpoint.
         self.b.delete()
@@ -292,8 +289,7 @@ class StoreInitialBrandingTests(TestCase):
 class StoreMaintenanceCommandTests(TestCase):
     databases = {'default', 'store_b'}
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_real_maintenance_command_reads_only_selected_store(self):
         from wallet.models import Wallet
         branch = store_b()

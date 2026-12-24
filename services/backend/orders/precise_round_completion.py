@@ -24,9 +24,13 @@ RECEIPT = 'rounds_completion'
 class Basis:
     assignment: object
     payment: Transaction
-    plan_id: int
-    share_id: int
     stint_id: int
+    plan_id: int | None = None
+    share_id: int | None = None
+
+
+def _payments(order):
+    return list(order.transactions.filter(tx_type=Transaction.TxType.PAY).order_by('pk')[:2])
 
 
 def basis(order, *, returned=0):
@@ -58,33 +62,48 @@ def basis(order, *, returned=0):
             or assignment.commission_rate != order.commission_rate or assignment.settlement_base != order.amount
             or assignment.provider_income != legacy_income):
         raise SettlementError('原局单席位、工时及分账待核对')
-    amount = convert_coin_units(order.amount, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
-    income = compute_provider_income(amount, commission_rate=assignment.commission_rate)
     plan = getattr(order, 'precise_settlement', None)
-    if (not plan or plan.coin_units_per_coin != COIN_HUNDREDTHS or plan.paid_amount != amount
-            or plan.shop_income != amount - income or plan.vip_discount_terms is not None):
-        raise SettlementError('原局单百分位分账待核对')
-    shares = list(plan.shares.all()[:2])
-    if (len(shares) != 1 or shares[0].version or shares[0].handoff_id or shares[0].transfer_event_id
-            or shares[0].commission_type != 'PERCENT' or shares[0].commission_rate != assignment.commission_rate
-            or shares[0].commission_fixed
-            or shares[0].assignment_id != assignment.pk or shares[0].provider_id != assignment.provider_id
-            or shares[0].provider_account_id != assignment.provider_account_id
-            or shares[0].provider_business_cycle != assignment.provider_business_cycle
-            or shares[0].settlement_base != amount or shares[0].provider_income != income):
-        raise SettlementError('原局单百分位席位收益待核对')
-    payment = plan.payment
-    if (not _valid_credit(payment, order_id=order.pk, amount=-amount, kind=Transaction.TxType.PAY, units=COIN_HUNDREDTHS)
-            or (payment.wallet.account_id, payment.wallet.user_id) != (order.customer_account_id, order.customer_id)
-            or payment.created_at > order.in_service_at
-            or order.transactions.filter(tx_type=Transaction.TxType.PAY).exclude(pk=payment.pk).exists()):
-        raise SettlementError('局单原付款、时点或原钱包待核对')
+    payments = _payments(order)
+    if plan is not None or (len(payments) == 1 and payments[0].coin_units_per_coin == COIN_HUNDREDTHS):
+        amount = convert_coin_units(order.amount, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
+        income = compute_provider_income(amount, commission_rate=assignment.commission_rate)
+        if (not plan or plan.coin_units_per_coin != COIN_HUNDREDTHS or plan.paid_amount != amount
+                or plan.shop_income != amount - income or plan.vip_discount_terms is not None):
+            raise SettlementError('原局单百分位分账待核对')
+        shares = list(plan.shares.all()[:2])
+        if (len(shares) != 1 or shares[0].version or shares[0].handoff_id or shares[0].transfer_event_id
+                or shares[0].commission_type != 'PERCENT' or shares[0].commission_rate != assignment.commission_rate
+                or shares[0].commission_fixed
+                or shares[0].assignment_id != assignment.pk or shares[0].provider_id != assignment.provider_id
+                or shares[0].provider_account_id != assignment.provider_account_id
+                or shares[0].provider_business_cycle != assignment.provider_business_cycle
+                or shares[0].settlement_base != amount or shares[0].provider_income != income):
+            raise SettlementError('原局单百分位席位收益待核对')
+        payment = plan.payment
+        if (not _valid_credit(payment, order_id=order.pk, amount=-amount, kind=Transaction.TxType.PAY, units=COIN_HUNDREDTHS)
+                or (payment.wallet.account_id, payment.wallet.user_id) != (order.customer_account_id, order.customer_id)
+                or payment.created_at > order.in_service_at
+                or order.transactions.filter(tx_type=Transaction.TxType.PAY).exclude(pk=payment.pk).exists()):
+            raise SettlementError('局单原付款、时点或原钱包待核对')
+    elif len(payments) == 1 and payments[0].coin_units_per_coin == LEGACY_COIN_UNITS:
+        payment = payments[0]
+        if (not _valid_credit(payment, order_id=order.pk, amount=-order.amount, kind=Transaction.TxType.PAY,
+                             units=LEGACY_COIN_UNITS)
+                or (payment.wallet.account_id, payment.wallet.user_id) != (order.customer_account_id, order.customer_id)
+                or payment.created_at > order.in_service_at
+                or order.transactions.filter(tx_type=Transaction.TxType.PAY).exclude(pk=payment.pk).exists()
+                or payment.wallet.coin_units_per_coin != LEGACY_COIN_UNITS):
+            raise SettlementError('局单原付款、时点或原钱包待核对')
+    else:
+        raise SettlementError('局单原付款待核对')
     try:
         snapshot = verify_default_principal_posting(order, payment.wallet)
         sources = verified_sources(order, snapshot, lock=False)
     except ValidationError as exc:
         raise SettlementError('局单原本金来源待核对') from exc
-    if snapshot.coin_units_per_coin != COIN_HUNDREDTHS:
+    expected_units = COIN_HUNDREDTHS if plan is not None or payment.coin_units_per_coin == COIN_HUNDREDTHS \
+        else LEGACY_COIN_UNITS
+    if snapshot.coin_units_per_coin != expected_units:
         raise SettlementError('局单原本金单位待核对')
     outstanding = returned
     for row in sources:
@@ -94,7 +113,11 @@ def basis(order, *, returned=0):
         outstanding -= expected
     if outstanding:
         raise SettlementError('局单所退原本金不足')
-    return Basis(assignment, payment, plan.pk, shares[0].pk, stints[0].pk)
+    if plan is not None:
+        shares = list(plan.shares.all()[:2])
+        return Basis(assignment=assignment, payment=payment, stint_id=stints[0].pk,
+                     plan_id=plan.pk, share_id=shares[0].pk)
+    return Basis(assignment=assignment, payment=payment, stint_id=stints[0].pk)
 
 
 def _agreed_terms(order, original):
@@ -111,13 +134,23 @@ def _agreed_terms(order, original):
     if (len(confirmations) != 2 or not order.completed_at or any(
             not order.in_service_at <= row.confirmed_at <= order.completed_at for row in confirmations.values())):
         raise SettlementError('提前完成的局数及确认时间待核对')
-    returned = convert_coin_units(order.unit_price_snapshot * (order.game_rounds - completed),
-                                  LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
+    units = original.payment.coin_units_per_coin
+    remaining = order.unit_price_snapshot * (order.game_rounds - completed)
+    returned = remaining if units == LEGACY_COIN_UNITS else convert_coin_units(remaining, LEGACY_COIN_UNITS, units)
     terms = {'version': 1, 'payment_id': original.payment.pk, 'assignment_id': original.assignment.pk,
-        'work_stint_id': original.stint_id, 'plan_id': original.plan_id, 'share_id': original.share_id,
+        'work_stint_id': original.stint_id,
         'purchased_rounds': order.game_rounds, 'completed_rounds': completed,
         'boss_confirmation_id': state['boss_confirmation']['id'], 'provider_confirmation_id': state['provider_confirmation']['id']}
     rate = original.assignment.commission_rate
+    if original.plan_id is None:
+        terms['coin_units_per_coin'] = LEGACY_COIN_UNITS
+        if rate:
+            retained = -original.payment.amount - returned
+            provider = compute_provider_income(retained, commission_rate=rate)
+            terms.update(version=2, commission_rate=rate, retained_coin_units=retained,
+                         provider_coin_units=provider, shop_coin_units=retained - provider)
+        return state, returned, terms
+    terms.update(plan_id=original.plan_id, share_id=original.share_id)
     if rate:
         retained = -original.payment.amount - returned
         provider = compute_provider_income(retained, commission_rate=rate)
@@ -131,15 +164,17 @@ def verify_refund(order, refund):
     returned = tx.amount if tx else 0
     original = basis(order, returned=returned)
     state, expected, terms = _agreed_terms(order, original)
+    units = original.payment.coin_units_per_coin
     payment_status = (Order.PaymentStatus.REFUNDED if expected == -original.payment.amount
                       else Order.PaymentStatus.PARTIALLY_REFUNDED)
-    if (returned <= 0 or returned != expected or refund.amount != convert_coin_units(expected, COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
-            or refund.benefit_effects != {RECEIPT: terms, 'wallet_coin_units_per_coin': COIN_HUNDREDTHS}
+    if (returned <= 0 or returned != expected
+            or refund.amount != convert_coin_units(expected, units, LEGACY_COIN_UNITS)
+            or refund.benefit_effects != {RECEIPT: terms, 'wallet_coin_units_per_coin': units}
             or refund.order_id != order.pk or refund.recovered_amount or refund.negotiated_allocation
             or order.status != Order.Status.COMPLETED or order.payment_status != payment_status
             or refund.created_at != order.completed_at or order.refunded_at != order.completed_at
             or order.refund_records.exclude(pk=refund.pk).exists()
-            or not _valid_credit(tx, order_id=order.pk, amount=returned, kind=Transaction.TxType.REFUND, units=COIN_HUNDREDTHS)
+            or not _valid_credit(tx, order_id=order.pk, amount=returned, kind=Transaction.TxType.REFUND, units=units)
             or tx.wallet_id != original.payment.wallet_id or tx.pk <= original.payment.pk or tx.created_at < refund.created_at
             or (refund.operator_id, refund.operator_account_id) != (original.assignment.provider_id, original.assignment.provider_account_id)
             or (tx.operator_id, tx.operator_account_id) != (refund.operator_id, refund.operator_account_id)
@@ -147,7 +182,7 @@ def verify_refund(order, refund):
                 Q(tx_type=Transaction.TxType.REFUND) | Q(reversal_of__isnull=False)).exclude(pk=tx.pk).exists()):
         raise SettlementError('原局单提前完成及实际退差流水待核对')
     return original, {**state, 'state': 'APPLIED', 'refund_id': refund.pk, 'refund_amount': returned,
-                      'refund_coins': returned // COIN_HUNDREDTHS, 'coin_units_per_coin': COIN_HUNDREDTHS}
+                      'refund_coins': returned // units, 'coin_units_per_coin': units}
 
 
 def posted_return(order):
@@ -155,11 +190,51 @@ def posted_return(order):
     return verify_refund(order, refund) if refund else None
 
 
+def verify_legacy_round_credits(order, *, payment=None):
+    posted = posted_return(order)
+    if not posted:
+        raise SettlementError('原局单提前完成及实际退差流水待核对')
+    original, state = posted
+    if (original.plan_id is not None or original.payment.coin_units_per_coin != LEGACY_COIN_UNITS
+            or state['coin_units_per_coin'] != LEGACY_COIN_UNITS):
+        raise SettlementError('原局单套餐或遗留单位待核对')
+    if payment is not None and (
+            payment.pk != original.payment.pk
+            or not (payment._state.db == original.payment._state.db == order._state.db)):
+        raise SettlementError('指定付款与原付款记录不一致')
+    settled = order.settled_at
+    if not settled or settled != original.assignment.settled_at:
+        raise SettlementError('局单结算时点待核对')
+    refund = order.refund_records.get(pk=state['refund_id'])
+    if refund.customer_transaction_id is None or RECEIPT not in (refund.benefit_effects or {}):
+        raise SettlementError('实际客户退差回执待核对')
+    if original.payment.created_at > settled or refund.customer_transaction.created_at > settled:
+        raise SettlementError('原付款或实际退差流水时点晚于结算')
+    net = -original.payment.amount - state['refund_amount']
+    from .settlement import compute_split
+    income = compute_split(net, order.commission_rate)
+    provider_id = original.assignment.provider_id
+    seen = {}
+    for tx in order.transactions.filter(tx_type__in=[Transaction.TxType.INCOME, Transaction.TxType.SHOP_INCOME]).select_related('wallet__user'):
+        amount = income.provider_income if tx.tx_type == Transaction.TxType.INCOME else income.shop_income
+        if (not _valid_credit(tx, order_id=order.pk, amount=amount, kind=tx.tx_type, units=LEGACY_COIN_UNITS)
+                or tx.created_at != settled
+                or (tx.tx_type == Transaction.TxType.INCOME
+                    and (tx.wallet.user_id != provider_id
+                         or tx.wallet.account_id != original.assignment.provider_account_id))
+                or (tx.tx_type == Transaction.TxType.SHOP_INCOME
+                    and (tx.wallet.account_id is not None
+                         or not tx.wallet.user_id
+                         or tx.wallet.user.username != settings.PLATFORM_SYSTEM_USERNAME))):
+            raise SettlementError('原局单的实际陪玩或门店收益流水待核对')
+        seen[tx.tx_type] = seen.get(tx.tx_type, 0) + 1
+    if (seen.get(Transaction.TxType.INCOME, 0) != (1 if income.provider_income else 0)
+            or seen.get(Transaction.TxType.SHOP_INCOME, 0) != (1 if income.shop_income else 0)):
+        raise SettlementError('原局单缺少或重复实际收益流水')
+
+
 def agreed_precise_rounds(order):
     if not order.early_rounds_confirmations.exists():
-        return False
-    if not (getattr(order, 'precise_settlement', None) or order.transactions.filter(
-            tx_type=Transaction.TxType.PAY, coin_units_per_coin=COIN_HUNDREDTHS).exists()):
         return False
     return _state(order, _assignment(order))['state'] == 'AGREED'
 
@@ -191,15 +266,17 @@ def apply_locked(order, *, operator, actor):
     from .refunds import schedule_refund_notices
     from .services import _credit_wallet
 
+    units = original.payment.coin_units_per_coin
     reason = '局单提前完成退差额'
-    refund = OrderRefund.objects.create(order=order, amount=convert_coin_units(returned, COIN_HUNDREDTHS, LEGACY_COIN_UNITS),
+    refund_amount = convert_coin_units(returned, units, LEGACY_COIN_UNITS)
+    refund = OrderRefund.objects.create(order=order, amount=refund_amount,
         reason=reason, operator=operator, operator_account=actor, created_at=order.completed_at,
-        benefit_effects={RECEIPT: terms, 'wallet_coin_units_per_coin': COIN_HUNDREDTHS})
-    refund_default_sources(order, refund.amount, wallet_units=COIN_HUNDREDTHS)
+        benefit_effects={RECEIPT: terms, 'wallet_coin_units_per_coin': units})
+    refund_default_sources(order, refund.amount, wallet_units=units)
     credit = _credit_wallet(order=order, amount=returned, tx_type=Transaction.TxType.REFUND,
         remark=f'{reason}：{order.order_no}', event='order.refund.round_completion', trace_id=new_trace_id(),
-        user_id=order.customer_id, account_id=order.customer_account_id, coin_units_per_coin=COIN_HUNDREDTHS,
-        log_after_commit=True, operator=operator, operator_account=actor)
+        user_id=order.customer_id, account_id=order.customer_account_id, coin_units_per_coin=units,
+        operator=operator, operator_account=actor)
     refund.customer_transaction = credit
     refund.save(update_fields=['customer_transaction'])
     partial = returned < -original.payment.amount
@@ -208,4 +285,4 @@ def apply_locked(order, *, operator, actor):
     order.save(update_fields=['payment_status', 'refunded_at'])
     verify_refund(order, refund)
     transaction.on_commit(lambda: notify_wallet_update(credit.wallet), robust=True)
-    schedule_refund_notices(order, refund.amount, partial=partial)
+    schedule_refund_notices(order, refund_amount, partial=partial)

@@ -235,7 +235,9 @@ class ProviderFeedEvaluationReviewTests(ReviewAssertions, TestCase):
         blocked = self.data(submit(self.buyer, 'second-text', content='新版拦截样本'))
         self.assertIsNone(allowed['rule_version'])
         self.data(change_grant(self.first))
-        self.assertEqual(decide(self.reviewer, allowed['id']).status_code, 503)
+        response = decide(self.reviewer, allowed['id'])
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('动态评价', response.data['msg'])
         self.assertEqual(self.displayed(self.a, HOST_A), [])
         self.assertEqual(self.data(self.reviewer.get(f'{QUEUE}{allowed["id"]}/'))['status'], 'PENDING_REVIEW')
 

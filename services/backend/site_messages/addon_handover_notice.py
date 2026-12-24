@@ -94,14 +94,7 @@ def deliver(intent_id):
                               and segment.provider_business_cycle == cycle)
         if not own_source or not account_matches_cycle(account, cycle, account_type=intent.role):
             return DeliveryDecision.skip('接替结果不可核验、已变化或账号周期已变化')
-        return DeliveryDecision.send(
-            account=account,
-            business_cycle=cycle,
-            msg_type='ORDER',
-            title=intent.title,
-            preview=intent.preview,
-            related_order_id=order.pk,
-        )
+        return DeliveryDecision.order_notice(intent, account, order)
 
     deliver_intent(
         intent_id,

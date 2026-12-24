@@ -21,6 +21,18 @@ from wallet.models import Transaction
 from wallet.services import get_wallet
 
 
+ADDON_SETTINGS = dict(
+    ADDON_PAYMENT_INTERNAL_TESTING=True,
+    ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
+    ADDON_SETTLEMENT_INTERNAL_TESTING=True,
+    ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
+    SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True,
+    SERVICE_POINTS_CONSUMPTION_TESTING=True,
+    SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True,
+)
+POINTS_ADDON_REFUND_SETTINGS = dict(ADDON_SETTINGS, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True)
+
+
 class RefundFundingCalculationTests(TestCase):
     def test_addon_snapshot_digest_ignores_json_object_key_order(self):
         from orders.points_followup_revision import _digest, revision_hash_matches
@@ -51,6 +63,33 @@ class RefundFundingCalculationTests(TestCase):
                     row.addon_snapshot['addon_history'][0]['provider_units'] = invalid_units
                     self.assertFalse(revision_hash_matches(row, posting, facts[5], addon_snapshot))
                 row.addon_snapshot['addon_history'][0]['provider_units'] = 80
+
+    def test_recovered_compensation_releases_only_verified_excess(self):
+        from dataclasses import asdict, replace
+        from orders.points_negotiation_preview import RefundedFunding
+        from orders.points_funding_revision import plan_unpaid_funding_revision, plan_funding_revision
+        from orders.points_funding_allocation import PointsFundingAllocationError
+
+        base = funding_after_refund(principal_units=100, gift_units=0, compensation_units=50,
+            returned_prepaid_units=20, returned_gift_units=0, returned_compensation_units=0,
+            provider_income_units=120, pending_deduction_units=0, provider_external_units=0,
+            inviter_rate=0, allocated_units=40)
+        self.assertNotIn('collected_units', asdict(base))
+        covered = replace(base.with_collected(25), required_units=15, release_units=25)
+        self.assertEqual(RefundedFunding.from_snapshot(asdict(covered)), covered)
+        from orders.points_followup_addon_version import EffectiveRevision
+        self.assertEqual(EffectiveRevision(base, {'funding': asdict(covered)}).collected_units, 25)
+        self.assertEqual(EffectiveRevision(covered, {'funding': asdict(base)}).collected_units, 0)
+        from orders.points_funding_allocation import plan_round_change
+        after, releases = plan_round_change(asdict(covered), [(1, 40, 0)], provider_delta=5)
+        self.assertEqual((after['required_units'], after['collected_units'], releases[0].amount), (20, 25, 20))
+        args = dict(allocations=[(1, 2, 40, 0)], original_reservation=[(1, 40)], previous_required=40)
+        for fn, extra in ((plan_unpaid_funding_revision, {}), (plan_funding_revision, {'paid_provider_units': 60})):
+            self.assertEqual(fn(**args, **extra, projected=covered).releases, ((1, 2, 25),))
+            with self.assertRaises(PointsFundingAllocationError):
+                fn(**args, **extra, projected=replace(covered, collected_units=24))
+        with self.assertRaises(ValueError):
+            base.with_collected(51)
 
     def test_followup_before_any_payout_keeps_partial_funding_and_release_separate(self):
         from dataclasses import replace
@@ -142,9 +181,9 @@ class RefundFundingCalculationTests(TestCase):
             provider_income_units=16000, pending_deduction_units=5000, provider_external_units=0,
             inviter_rate=10, allocated_units=0)
         self.assertEqual((result.net_coin_units, result.provider_income_units, result.inviter_base_units,
-                          result.inviter_income_units), (12750, 11000, 12750, 1275))
+                          result.inviter_income_units), (12750, 11000, 1750, 175))
 
-    def test_referral_uses_post_refund_net_paid_and_unused_funding_is_released(self):
+    def test_referral_uses_post_refund_margin_and_unused_funding_is_released(self):
         # 1,700 paid, of which 1,100 principal and 600 gift/compensation;
         # the proportional refund returns 420 principal, retained income 1,100.
         plan = funding_after_refund(principal_units=1100, gift_units=400, compensation_units=200,
@@ -152,8 +191,8 @@ class RefundFundingCalculationTests(TestCase):
             provider_income_units=1600, pending_deduction_units=500, provider_external_units=0,
             inviter_rate=10, allocated_units=510)
         self.assertEqual((plan.net_coin_units, plan.net_principal_units, plan.provider_income_units,
-                          plan.inviter_base_units, plan.inviter_income_units), (1280, 680, 1100, 1280, 128))
-        self.assertEqual((plan.required_units, plan.release_units, plan.remaining_units), (548, 0, 38))
+                          plan.inviter_base_units, plan.inviter_income_units), (1280, 680, 1100, 0, 0))
+        self.assertEqual((plan.required_units, plan.release_units, plan.remaining_units), (420, 90, 0))
         self.assertEqual(plan.net_principal_units + plan.planned_provider_external_units + plan.required_units,
                          plan.provider_income_units + plan.inviter_income_units + plan.store_income_units)
 
@@ -163,7 +202,8 @@ class RefundFundingCalculationTests(TestCase):
                       provider_income_units=800, pending_deduction_units=800, provider_external_units=200,
                       inviter_rate=10, allocated_units=0)
         result = funding_after_refund(**kwargs)
-        self.assertEqual((result.net_coin_units, result.provider_income_units, result.store_income_units), (0, 0, 200))
+        self.assertEqual((result.net_coin_units, result.provider_income_units, result.store_income_units), (0, 0, 180))
+        self.assertEqual(result.inviter_income_units, 20)
         for changes in ({'pending_deduction_units': 801}, {'returned_gift_units': 401},
                         {'inviter_rate': 101}, {'provider_external_units': True}, {'returned_prepaid_units': 425}):
             with self.subTest(changes=changes), self.assertRaises(ValidationError):
@@ -236,19 +276,20 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             addon = make_service(name='特殊加购', game_category=game, is_addon=True)
             config = ServiceAddonConfiguration.objects.create(service=self.service, addon=addon, enabled=True,
                 condition_mode='NONE', conditions='', version=1)
-            ServiceAddonPriceOption.objects.create(configuration=config, unit='HOUR', price=1000)
+            # 加购沿用主单 52% 抽成。500 中应付 240，本金付款可抵 260 缺口。
+            ServiceAddonPriceOption.objects.create(configuration=config, unit='HOUR', price=500)
             if addon_refund_first:
                 from engagement.models import PointFundingLot
                 wallet = get_wallet(account=order.customer_account, user_id=order.customer_id)
-                wallet.balance += 1000
+                wallet.balance += 500
                 wallet.save(update_fields=['balance'])
                 PointFundingLot.objects.create(account=order.customer_account, kind='GIFT',
-                                               source_key='addon-first-gift', remaining=1000)
+                                               source_key='addon-first-gift', remaining=500)
             path = f'/api/orders/orders/{order.pk}/addons/intents/'
             intent = boss.post(path, {'addon_id': addon.pk, 'unit': 'HOUR', 'quantity': 1,
                 'configuration_version': 1, 'provider_account_id': assignment.provider_account_id,
-                'request_id': 'main-refund-addon-preview', 'expected_amount': 1000,
-                'gift_balance_amount': 1000 if addon_refund_first else 0, 'compensation_balance_amount': 0}, format='json')
+                'request_id': 'main-refund-addon-preview', 'expected_amount': 500,
+                'gift_balance_amount': 500 if addon_refund_first else 0, 'compensation_balance_amount': 0}, format='json')
             self.assertEqual(intent.status_code, 200, intent.data)
             paid = boss.post(path + f"{intent.data['data']['id']}/pay/", {}, format='json')
             self.assertEqual(paid.status_code, 200, paid.data)
@@ -261,12 +302,12 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 from uuid import uuid4
                 from stores.test_platform_pass_repayment import PlatformPassRepaymentTests
                 registered = PlatformPassRepaymentTests.post(self, 'xinan', {
-                    **self.data, 'request_id': str(uuid4()), 'external_reference': 'ADDON-FIRST', 'amount': 1600})
+                    **self.data, 'request_id': str(uuid4()), 'external_reference': 'ADDON-FIRST', 'amount': 1040})
                 self.assertEqual(registered.status_code, 200, registered.data)
                 self.claim = registered.data['data']['claim_id']
                 self.url = f'/api/admin/platform/pass-refund-repayments/xinan/{self.claim}/points-allocation'
                 self.assertEqual(self.verify().status_code, 200)
-                funded = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 1600})
+                funded = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 1040})
                 self.assertEqual(funded.status_code, 200, funded.data)
                 first_case = admin.post('/api/admin/aftersales/open-negotiation/', {'order_id': order.pk, 'reason': '加购部分退款',
                     'affected_provider_account_ids': [assignment.provider_account_id],
@@ -275,7 +316,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 payment_id = paid.data['data']['payment_id']
                 refund_url = f'/api/admin/orders/{order.pk}/addons/payments/{payment_id}/refund-proposals/'
                 addon_proposal = admin.post(refund_url, {'request_id': 'addon-first',
-                    'amount_raw': 1000 if addon_main_burden else 100,
+                    'amount_raw': 500 if addon_main_burden else 100,
                     'case_id': first_case.data['data']['id'], 'explanation': '加购部分未履行'}, format='json')
                 self.assertEqual(addon_proposal.status_code, 200, addon_proposal.data)
                 addon_id = addon_proposal.data['data']['id']
@@ -285,13 +326,13 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 result = admin.post(refund_url + f'{addon_id}/execute/', {}, format='json')
                 self.assertEqual(result.status_code, 200, result.data)
                 if addon_main_burden:
-                    self.assertEqual(result.data['data']['participants'][0]['main_pending_deduction_raw'], 200)
+                    self.assertEqual(result.data['data']['participants'][0]['main_pending_deduction_raw'], 260)
                 resolved = admin.post(f'/api/admin/aftersales/{first_case.data["data"]["id"]}/resolve/',
                                       {'resolution': '加购退款完成'}, format='json')
                 self.assertEqual(resolved.status_code, 200, resolved.data)
                 from orders.models import OrderAddonFundingReleaseRun
                 self.assertEqual(OrderAddonFundingReleaseRun.objects.get(refund__proposal_id=addon_id).released_amount,
-                                 1000 if addon_main_burden else 100)
+                                 500 if addon_main_burden else 100)
             case = admin.post('/api/admin/aftersales/open-negotiation/', {'order_id': order.pk,
                 'reason': '主单部分退款，保留加购', 'affected_provider_account_ids': [assignment.provider_account_id],
                 'client_request_id': 'main-refund-addon-preview-case'}, format='json')
@@ -303,9 +344,9 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             self.assertEqual((combined['net_coin_units'], combined['net_principal_units'],
                               combined['provider_income_units'], combined['inviter_base_units'],
                               combined['inviter_income_units'], combined['required_units']),
-                             (3340, 3340, 3600, 3340, 0, 260) if addon_main_burden else
-                             (4240, 3340, 4500, 3340, 0, 1160) if addon_refund_first
-                             else (4340, 4340, 4600, 3340, 0, 260))
+                             (3340, 3340, 3540, 0, 0, 200) if addon_main_burden else
+                             (3740, 3340, 3940, 0, 0, 600) if addon_refund_first
+                             else (3840, 3840, 4040, 0, 0, 200))
             self.assertTrue(result.data['data']['read_only_points'])
             case_id = case.data['data']['id']
             if preallocated and not addon_refund_first:
@@ -337,7 +378,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             proposal = admin.post(f'/api/admin/aftersales/{case_id}/negotiation-proposal/', {
                 'request_id': 'main-refund-addon-proposal', 'expected_version': 0, 'refund_units': 1000,
                 'provider_terms': [{'account_id': assignment.provider_account_id,
-                                    'retained_units': 3600 if addon_main_burden else 3800}],
+                                    'retained_units': 3540 if addon_main_burden else 3800}],
                 'explanation': '主单部分退款，加购保留'}, format='json')
             self.assertEqual(proposal.data['code'], 0, proposal.data)
             proposal_id = proposal.data['data']['id']
@@ -382,8 +423,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                     segment = OrderParticipationSegment.objects.get(attribution__order=order,
                         provider_account_id=assignment.provider_account_id, started_at__isnull=False)
                     fact = original_amount_facts([assignment.provider_account_id], as_of=timezone.now())[assignment.provider_account_id]
-                    # The 1,000-equivalent main refund is offset by the paid 1,000 add-on.
-                    self.assertEqual(fact.amount, segment.original_share)
+                    self.assertEqual(fact.amount, segment.original_share - 1000 + 500)
                     with transaction.atomic(), override_settings(SERVICE_POINTS_FOLLOWUP_PREVIEW_TESTING=True):
                         AfterSale.objects.filter(pk=case_id).update(
                             status='OPEN', addon_payment_id=paid.data['data']['payment_id'])
@@ -405,15 +445,15 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 from orders.points_funding_release import verify_release_locked
                 evidence = OrderPointsFundingReleaseEvidence.objects.get(posting__proposal_id=proposal_id)
                 if addon_main_burden:
-                    self.assertEqual(evidence.posting.participants[0]['prior_addon_deduction'], 200)
+                    self.assertEqual(evidence.posting.participants[0]['prior_addon_deduction'], 260)
                     share = evidence.posting.shares.get(account_id=assignment.provider_account_id)
-                    self.assertEqual((share.original_income, share.retained_income), (4600, 3600))
+                    self.assertEqual((share.original_income, share.retained_income), (4540, 3540))
                 self.assertEqual((evidence.expected_release, evidence.addon_funding_snapshot[0]['paid_units']),
-                                 (340 if addon_refund_first else 140 if preallocated else 0,
-                                  0 if addon_main_burden else 900 if addon_refund_first else 1000))
+                                 (340 if addon_refund_first else 200 if preallocated else 0,
+                                  0 if addon_main_burden else 400 if addon_refund_first else 500))
                 if addon_refund_first:
                     self.assertEqual(sum(row[3] for row in evidence.prior_addon_release_snapshot),
-                                     1000 if addon_main_burden else 100)
+                                     500 if addon_main_burden else 100)
                 from console.test_operating_workflow import seed_payroll_fixture
                 from django.utils import timezone
                 seed_payroll_fixture()
@@ -423,13 +463,13 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 operating = roi.data['data']['operating']
                 self.assertEqual((operating['net_consumption_fen'], operating['provider_cost_fen'],
                                   operating['gift_compensation_cost_fen'], operating['referral_cost_fen']),
-                                 (3340, 3600, 0, 0) if addon_main_burden else
-                                 (4240, 4500, 900, 0) if addon_refund_first else (4340, 4600, 0, 0), roi.data)
+                                 (3340, 3540, 0, 0) if addon_main_burden else
+                                 (3740, 3940, 400, 0) if addon_refund_first else (3840, 4040, 0, 0), roi.data)
                 with transaction.atomic():
                     verified = verify_release_locked(evidence)
                 self.assertEqual((verified.required_units, verified.release_units),
-                                 (260, 340) if addon_main_burden else
-                                 (1160, 340) if addon_refund_first else (260, 140 if preallocated else 0))
+                                 (200, 340) if addon_main_burden else
+                                 (600, 340) if addon_refund_first else (200, 200 if preallocated else 0))
                 self.assertEqual(Transaction.objects.filter(order=order, tx_type='REFUND', amount=660).count(), 1)
                 with transaction.atomic():
                     # MySQL may return object keys in another order after a JSON round trip.
@@ -485,7 +525,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                         self.assertFalse(process_order(order.pk))
                     self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
                     funded = self.fund({'request_id': '00000000-0000-4000-8000-000000000120',
-                                        'order_id': order.pk, 'amount': 260})
+                                        'order_id': order.pk, 'amount': 200})
                     self.assertEqual(funded.status_code, 200, funded.data)
                 with patch('django.utils.timezone.now', return_value=report.submitted_at + timedelta(hours=73)):
                     self.assertTrue(process_order(order.pk))
@@ -493,22 +533,22 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 settlement = OrderPointsRefundSettlement.objects.get(posting__proposal_id=proposal_id)
                 self.assertEqual((settlement.paid_units, settlement.provider_units, settlement.addon_paid_units,
                                   settlement.addon_provider_units, settlement.funding_units),
-                                 (3340, 3600, 0, 0, 260) if addon_main_burden else
-                                 (3340, 3800, 900, 700, 1160) if addon_refund_first else (3340, 3800, 1000, 800, 260))
+                                 (3340, 3540, 0, 0, 200) if addon_main_burden else
+                                 (3340, 3800, 400, 140, 600) if addon_refund_first else (3340, 3800, 500, 240, 200))
                 addon_settlement = OrderAddonSettlement.objects.filter(refund_settlement=settlement).first()
                 if addon_main_burden:
                     self.assertIsNone(addon_settlement)
                 else:
                     self.assertEqual((addon_settlement.amount, addon_settlement.income_transaction.amount),
-                                     (700, 700) if addon_refund_first else (800, 800))
+                                     (140, 140) if addon_refund_first else (240, 240))
                 order.refresh_from_db()
                 self.assertEqual((order.settlement_store_funding, order.settlement_addon_contribution),
-                                 (260, 0) if addon_main_burden else (1160, 0) if addon_refund_first else (260, 200))
+                                 (200, 0) if addon_main_burden else (600, 0) if addon_refund_first else (200, 260))
                 self.assertEqual((ConsumptionConfirmation.objects.get(order=order).amount,
                                   ConsumptionConfirmation.objects.get(order=order).refunded_amount), (4000, 660))
                 addon_consumption = OrderAddonConsumption.objects.get(payment_id=paid.data['data']['payment_id'])
                 self.assertEqual((addon_consumption.paid_units, addon_consumption.refunded_units),
-                                 (1000, 1000 if addon_main_burden else 100 if addon_refund_first else 0))
+                                 (500, 500 if addon_main_burden else 100 if addon_refund_first else 0))
 
     def _refund_for_later_funding(self, initial, *, finish_funding=True):
         import tempfile
@@ -676,7 +716,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                                                 operator=operator, operator_account=operator_account)
                 permit = RefundDepositRecoveryPermit.objects.create(profile=profile,
                     account=assignment.provider_account, order=order)
-            from orders.points_settlement_test import verified_person_settlement_display
+            from orders.points_settlement import verified_person_settlement_display
             self.assertEqual(verified_person_settlement_display(report)[0], 'WAITING')
             now = max(order.completed_at, report.submitted_at) + timedelta(hours=73)
             with patch('django.utils.timezone.now', return_value=now), transaction.atomic():
@@ -822,7 +862,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                        SERVICE_POINTS_FUNDING_RELEASE_TESTING=True,
                        SERVICE_POINTS_REFUNDED_FUNDING_TESTING=True,
                        SERVICE_POINTS_REFUNDED_SETTLEMENT_TESTING=True)
-    def test_refund_recomputes_and_credits_unpaid_boss_referral_once(self):
+    def test_refund_keeps_negative_margin_referral_at_zero(self):
         import tempfile
         from datetime import timedelta
         from django.utils import timezone
@@ -844,7 +884,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             buyer_wallet.balance = 8000; buyer_wallet.save(update_fields=['balance'])
             seed_recharge(buyer_wallet)
             MemberProfile.objects.create(account=buyer_account, points_balance=15000)
-            service = make_service(price=10000)
+            service = make_service(price=10000, commission_override=True, commission_rate=52)
             coupon = Coupon.objects.create(name='推荐退款测试券', discount_type='DIRECT', amount=3000)
             UserCoupon.objects.create(account=buyer_account, coupon=coupon)
             boss = APIClient(HTTP_HOST='xa.esports.club',
@@ -910,8 +950,8 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             paid_at, refunded_at = points_refund.redemption.payment.created_at, points_refund.refund.created_at
             prior_cost = points_negotiation_cost(order, paid_at, refunded_at)
             refund_cost = points_negotiation_cost(order, refunded_at, timezone.now() + timedelta(seconds=1))
-            self.assertEqual(prior_cost, {'provider': 4800, 'referral': 400, 'gift_compensation': 0})
-            self.assertEqual(refund_cost, {'provider': -2000, 'referral': -200, 'gift_compensation': 0})
+            self.assertEqual(prior_cost, {'provider': 4800, 'referral': 0, 'gift_compensation': 0})
+            self.assertEqual(refund_cost, {'provider': -2000, 'referral': 0, 'gift_compensation': 0})
             day = timezone.localdate().isoformat()
             params = {'start_date': day, 'end_date': day}
             roi = client.get('/api/admin/operating-roi/', params)
@@ -919,9 +959,9 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             operating = roi.data['data']['operating']
             self.assertEqual((operating['net_consumption_fen'], operating['provider_cost_fen'],
                               operating['referral_cost_fen'], operating['refunded_points_value_fen']),
-                             (2000, 2800, 200, 1000), roi.data)
+                             (2000, 2800, 0, 1000), roi.data)
             self.assertEqual(self.verify().status_code, 200)
-            self._fund_refund_shortfall(order.pk, required=1000, allocated=0)
+            self._fund_refund_shortfall(order.pk, required=800, allocated=0)
             report = ProviderReport.objects.get(order=order, provider_account=provider_account)
             for kind in ('COMPLETION', 'RESULT'):
                 response = player.post(f'/api/wallet/reports/{report.pk}/images/',
@@ -942,15 +982,14 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 self.assertEqual(settle_order(Order.objects.select_for_update().get(pk=order.pk)), [])
                 settlement = OrderPointsRefundSettlement.objects.get(posting__proposal__case_id=case_id)
                 self.assertEqual((settlement.paid_units, settlement.provider_units, settlement.inviter_units,
-                                  settlement.store_units), (2000, 2800, 200, 0))
-                self.assertEqual(settlement.inviter_transaction.wallet.account_id, inviter_account.pk)
-                self.assertEqual(settlement.inviter_transaction.amount, 200)
-                self.assertEqual(PointFundingLot.objects.get(account=inviter_account,
-                    source_key=f'points-refund-settlement-referral:{settlement.pk}').remaining, 200)
-                self.assertEqual(Transaction.objects.filter(order=order, remark=f'推荐分佣：{order.order_no}').count(), 1)
+                                  settlement.store_units), (2000, 2800, 0, 0))
+                self.assertIsNone(settlement.inviter_transaction_id)
+                self.assertFalse(PointFundingLot.objects.filter(account=inviter_account,
+                    source_key=f'points-refund-settlement-referral:{settlement.pk}').exists())
+                self.assertFalse(Transaction.objects.filter(order=order, remark=f'推荐分佣：{order.order_no}').exists())
             roi = client.get('/api/admin/operating-roi/', params)
             self.assertEqual((roi.data['data']['operating']['provider_cost_fen'],
-                              roi.data['data']['operating']['referral_cost_fen']), (2800, 200), roi.data)
+                              roi.data['data']['operating']['referral_cost_fen']), (2800, 0), roi.data)
 
     @override_settings(SERVICE_POINTS_NEGOTIATION_AGREEMENT_TESTING=True,
                        SERVICE_POINTS_NEGOTIATION_EXECUTION_TESTING=True,
@@ -960,7 +999,8 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                        SERVICE_POINTS_REFUNDED_FUNDING_TESTING=True,
                        SERVICE_POINTS_REFUNDED_SETTLEMENT_TESTING=True,
                        SERVICE_POINTS_FOLLOWUP_PREVIEW_TESTING=True)
-    def test_double_order_requires_only_boss_and_affected_provider(self):
+    def _double_order(self, *, addon_options=None, room_continuation=False, unpaid_zero_deposit=False,
+                      preapproval_clock=None, callback=None):
         import tempfile
         from console.points_redemption_config import save_points_terms
         from console.room_confirmation_config import save_room_confirmation
@@ -972,7 +1012,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
         from users.models import EscortLevel, EscortProfile
         with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media), store_context(self.second):
             buyer = make_user(); account = get_or_create_account_for_legacy_user(buyer)
-            account.boss_type = make_boss_type(discount_rate=90); account.save(update_fields=['boss_type'])
+            account.boss_type = make_boss_type(discount_rate=96); account.save(update_fields=['boss_type'])
             admin = make_console_user(['order:view', 'support:edit', 'order:refund', 'order:settle',
                                        'escort:view', 'escort:deposit_topup', 'wallet:recharge'])
             staff = get_or_create_account_for_legacy_user(admin)
@@ -985,9 +1025,10 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             }, format='multipart')
             self.assertEqual(recharge.data['code'], 0, recharge.data)
             MemberProfile.objects.create(account=account, points_balance=15000)
-            service = make_service(price=10000, billing_provider_count=2, fulfillment_provider_count=2)
+            # 每席原价 9375，分成 64% / 56% 得 6000 / 5250。九六折减券后 15000，积分再抵 4000。
+            service = make_service(price=9375, billing_provider_count=2, fulfillment_provider_count=2)
             service.commission_policy = 'REGULAR'
-            if getattr(self, '_exercise_room_continuation', False):
+            if room_continuation:
                 service.room_enabled = True
                 save_room_confirmation(30, room_rules()['version'], lambda *_: None)
             service.save(update_fields=['commission_policy', 'room_enabled'])
@@ -1012,7 +1053,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             from datetime import timedelta
             Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(hours=1))
             accounts, players = [], []
-            for rate in (20, 30):
+            for rate in (36, 44):
                 user = make_provider(deposit_mode='EARNINGS')
                 provider_account = get_or_create_account_for_legacy_user(user)
                 level, _ = EscortLevel.objects.get_or_create(name=f'积分协商-{rate}', defaults={'commission_rate': rate})
@@ -1035,25 +1076,14 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 result = player.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart')
                 self.assertEqual(result.data['code'], 0, result.data)
             preapproved = None
-            if getattr(self, '_exercise_preapproved_unpaid', False):
+            if preapproval_clock is not None:
                 from orders.tests.points_preapproved_unpaid_flow import complete_and_preapprove
-                preapproved = complete_and_preapprove(self, order=order, accounts=accounts, players=players)
-            if getattr(self, '_exercise_double_addon_burden', False):
+                preapproved = complete_and_preapprove(self, preapproval_clock, order=order, accounts=accounts, players=players)
+            if addon_options is not None:
                 from orders.tests.points_double_addon_refund_flow import exercise
                 exercise(self, order=order, service=service, buyer=buyer, account=account,
                          boss=boss, accounts=accounts, players=players, admin=client,
-                         small=getattr(self, '_exercise_double_addon_small', False),
-                         preapproved=getattr(self, '_exercise_double_addon_preapproved', False),
-                         main_first=getattr(self, '_exercise_double_main_first', False),
-                         preallocate=getattr(self, '_exercise_double_addon_preallocate', False),
-                         partially_settled=getattr(self, '_exercise_double_addon_partial_paid', False),
-                         gift=getattr(self, '_exercise_double_addon_gift', False),
-                         split=getattr(self, '_exercise_double_addon_split', False),
-                         two_addons=getattr(self, '_exercise_double_two_addons', False),
-                         late_purchase=getattr(self, '_exercise_double_late_addon', False),
-                         keep_addons=getattr(self, '_exercise_double_keep_addons', False),
-                         late_gift=getattr(self, '_exercise_double_late_gift', False),
-                         only_late=getattr(self, '_exercise_double_only_late', False))
+                         **addon_options)
                 return
             if preapproved is not None:
                 result = boss.post(f'/api/orders/orders/{order.pk}/aftersale/', {
@@ -1117,7 +1147,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 self.assertNotEqual(client.post(execution_url, request, format='json').data.get('code', 400), 0)
             if preapproved is not None:
                 from orders.tests.points_preapproved_unpaid_flow import finish_preapproved_unpaid
-                finish_preapproved_unpaid(self, order=order, case_id=case_id, buyer=buyer, account=account,
+                finish_preapproved_unpaid(self, preapproval_clock, order=order, case_id=case_id, buyer=buyer, account=account,
                     accounts=accounts, players=players, boss=boss, client=client, execution_url=execution_url,
                     reports=preapproved)
                 return
@@ -1135,7 +1165,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             continued = players[1].post(f'/api/orders/orders/{order.pk}/complete/',
                                         {'completion_image': screenshot()}, format='multipart')
             self.assertEqual(continued.data['code'], 0, continued.data)
-            if getattr(self, '_exercise_room_continuation', False):
+            if room_continuation:
                 order.refresh_from_db(); self.assertEqual(order.status, 'IN_SERVICE')
                 room_url = f'/api/orders/orders/{order.pk}/room/completion-requests/'
                 submitted = players[1].post(room_url,
@@ -1181,10 +1211,9 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             self.assertEqual((case.status, case.affected_provider_account_ids), ('OPEN', [accounts[1].pk]))
             self.assertEqual(client.get(execution_url, request).data['data']['execution_id'],
                              executed.data['data']['execution_id'])
-            if (getattr(self, '_exercise_room_continuation', False)
-                    and not getattr(self, '_exercise_unpaid_zero_deposit', False)):
+            if room_continuation and not unpaid_zero_deposit:
                 return
-            if getattr(self, '_exercise_unpaid_zero_deposit', False):
+            if unpaid_zero_deposit:
                 from orders.tests.points_unpaid_zero_flow import exercise_unpaid_zero_deposit
                 exercise_unpaid_zero_deposit(self, order=order, case_id=case_id, buyer=buyer,
                     account=account, accounts=accounts, players=players, boss=boss,
@@ -1399,7 +1428,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                         self.assertEqual(settle_order(Order.objects.select_for_update().get(pk=order.pk)), [])
                         from engagement.models import ConsumptionConfirmation
                         self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
-                        from orders.points_settlement_test import verified_person_settlement_display
+                        from orders.points_settlement import verified_person_settlement_display
                         self.assertEqual([verified_person_settlement_display(row)[0] for row in reports_unpaid],
                                          ['SETTLED', 'WAITING'])
                         with override_settings(SERVICE_POINTS_CONSUMPTION_TESTING=True,
@@ -1416,7 +1445,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                         complete_settlement = verify_followup_settlement_locked(order)
                         self.assertEqual(sorted(complete_settlement.persons.values_list('amount', flat=True)), [5240, 5500])
                         self.assertEqual(settle_order(Order.objects.select_for_update().get(pk=order.pk)), [])
-                        from orders.points_settlement_test import verified_order_settlement_display, verified_person_settlement_display
+                        from orders.points_settlement import verified_order_settlement_display, verified_person_settlement_display
                         self.assertEqual([verified_person_settlement_display(row)[0] for row in reports_unpaid],
                                          ['SETTLED', 'SETTLED'])
                         self.assertEqual(verified_order_settlement_display(order), 'SETTLED')
@@ -1448,7 +1477,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             from datetime import timedelta
             from uuid import uuid4
             from orders.points_funding_evidence import verify_order_funding
-            from orders.points_settlement_test import verified_person_settlement_display
+            from orders.points_settlement import verified_person_settlement_display
             from orders.services import settle_order
             from wallet.models import ProviderReport
             reports = [ProviderReport.objects.get(order=order, provider_account=target) for target in accounts]
@@ -1853,10 +1882,10 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                         funding = verify_followup_funding(order.pk)
                         self.assertEqual((funding.required, funding.allocated, funding.remaining,
                                           funding.fully_funded), (0, 0, 0, True))
-                        from wallet.reporting import report_financial_snapshot
+                        from wallet.reporting import ReportRead
                         self.assertEqual(reports[1].payout_amount, 5250)
                         with override_settings(SERVICE_POINTS_FOLLOWUP_SETTLEMENT_TESTING=True):
-                            self.assertEqual(report_financial_snapshot(reports[1])['expected_income'], 4250)
+                            self.assertEqual(ReportRead(reports[1]).financial['expected_income'], 4250)
                             from wallet.serializers import ReportSerializer
                             self.assertEqual(ReportSerializer(reports[1]).data['payout_amount'], 4250)
                         # Exercise an independent scenario in which B's
@@ -1871,8 +1900,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                                 self.assertEqual(audited_later.data['code'], 0, audited_later.data)
                             reports[1].refresh_from_db()
                             self.assertEqual(reports[1].payout_amount, 4250)
-                            from wallet.reporting import report_financial_snapshot
-                            self.assertEqual(report_financial_snapshot(reports[1])['expected_income'], 4250)
+                            self.assertEqual(ReportRead(reports[1]).financial['expected_income'], 4250)
                             with patch('django.utils.timezone.now', return_value=reports[1].submitted_at + timedelta(hours=73)):
                                 self.assertEqual(settle_order(Order.objects.select_for_update().get(pk=order.pk)),
                                                  [reports[1].provider_id])
@@ -2014,7 +2042,6 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                         from users.models import PassRefundRepaymentReceipt
                         held_receipt = PassRefundRepaymentReceipt.objects.get(pk=revision.allocations[0][1])
                         self.assertEqual(receipt_points_used_locked(held_receipt), 0)
-                        callback = getattr(self, '_shared_followup_callback', None)
                         if callback:
                             callback(posting, revision, held_receipt)
                         # Shared receipts can revisit a revision whose full
@@ -2079,307 +2106,79 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 remark=f'订单收入：{order.order_no}').order_by('wallet__account_id').values_list('amount', flat=True))
             self.assertEqual(amounts, [5500, 5250])
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
-                       SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
+    def test_double_order_requires_only_boss_and_affected_provider(self):
+        self._double_order()
+
+    @override_settings(**ADDON_SETTINGS)
+    def _addon_then_main(self, **options):
+        self._double_order(addon_options=options)
+
+    @override_settings(**POINTS_ADDON_REFUND_SETTINGS)
+    def _main_then_addon(self, **options):
+        self._double_order(addon_options=dict(main_first=True, **options))
+
     def test_double_addon_burden_preserves_other_person_main_refund(self):
-        self._exercise_double_addon_burden = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
+        self._addon_then_main()
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
-                       SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_addon_burden_waits_for_funding_before_either_payout(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_addon_small = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_addon_small
+        self._addon_then_main(small=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_CONSUMPTION_TESTING=True,
-                       SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_addon_burden_preserves_reports_approved_before_main_refund(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_addon_preapproved = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_addon_preapproved
+        self._addon_then_main(preapproved=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_refund_then_other_players_addon_refund_settles(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
+        self._main_then_addon()
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_then_addon_refund_preserves_prior_main_funding_release(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_small = True
-        self._exercise_double_addon_preallocate = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_small
-            del self._exercise_double_addon_preallocate
+        self._main_then_addon(small=True, preallocate=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_then_addon_refund_waits_for_finance(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_small = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_small
+        self._main_then_addon(small=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_then_addon_refund_preserves_already_paid_player(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_partial_paid = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_partial_paid
+        self._main_then_addon(partially_settled=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_then_gift_addon_refund_releases_remaining_funding(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_small = True
-        self._exercise_double_addon_preallocate = True
-        self._exercise_double_addon_gift = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_small
-            del self._exercise_double_addon_preallocate
-            del self._exercise_double_addon_gift
+        self._main_then_addon(small=True, preallocate=True, gift=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_then_split_addon_refund_preserves_paid_player(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_partial_paid = True
-        self._exercise_double_addon_split = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_partial_paid
-            del self._exercise_double_addon_split
+        self._main_then_addon(partially_settled=True, split=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_then_split_gift_addon_refunds_release_funding(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_small = True
-        self._exercise_double_addon_preallocate = True
-        self._exercise_double_addon_gift = True
-        self._exercise_double_addon_split = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_small
-            del self._exercise_double_addon_preallocate
-            del self._exercise_double_addon_gift
-            del self._exercise_double_addon_split
+        self._main_then_addon(small=True, preallocate=True, gift=True, split=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_then_two_addon_refunds_share_other_pending_earnings(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_small = True
-        self._exercise_double_addon_preallocate = True
-        self._exercise_double_addon_partial_paid = True
-        self._exercise_double_two_addons = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_small
-            del self._exercise_double_addon_preallocate
-            del self._exercise_double_addon_partial_paid
-            del self._exercise_double_two_addons
+        self._main_then_addon(small=True, preallocate=True, partially_settled=True, two_addons=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_refund_then_addon_purchase_and_both_addon_refunds(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_small = True
-        self._exercise_double_addon_preallocate = True
-        self._exercise_double_two_addons = True
-        self._exercise_double_late_addon = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_small
-            del self._exercise_double_addon_preallocate
-            del self._exercise_double_two_addons
-            del self._exercise_double_late_addon
+        self._main_then_addon(small=True, preallocate=True, two_addons=True, late_purchase=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_refund_then_addon_purchase_settles_both_addons(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_small = True
-        self._exercise_double_addon_preallocate = True
-        self._exercise_double_two_addons = True
-        self._exercise_double_late_addon = True
-        self._exercise_double_keep_addons = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_small
-            del self._exercise_double_addon_preallocate
-            del self._exercise_double_two_addons
-            del self._exercise_double_late_addon
-            del self._exercise_double_keep_addons
+        self._main_then_addon(small=True, preallocate=True, two_addons=True, late_purchase=True, keep_addons=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_refund_then_gift_addon_waits_for_whole_order_funding(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_small = True
-        self._exercise_double_addon_preallocate = True
-        self._exercise_double_two_addons = True
-        self._exercise_double_late_addon = True
-        self._exercise_double_keep_addons = True
-        self._exercise_double_late_gift = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_small
-            del self._exercise_double_addon_preallocate
-            del self._exercise_double_two_addons
-            del self._exercise_double_late_addon
-            del self._exercise_double_keep_addons
-            del self._exercise_double_late_gift
+        self._main_then_addon(
+            small=True, preallocate=True, two_addons=True, late_purchase=True, keep_addons=True, late_gift=True)
 
-    @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
-                       ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
-                       SERVICE_POINTS_REFUND_ADDON_RELEASE_TESTING=True, SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING=True,
-                       SERVICE_POINTS_CONSUMPTION_TESTING=True, SERVICE_POINTS_REFUNDED_CONSUMPTION_TESTING=True)
     def test_double_main_refund_before_first_addon_purchase_settles(self):
-        self._exercise_double_addon_burden = True
-        self._exercise_double_main_first = True
-        self._exercise_double_addon_small = True
-        self._exercise_double_addon_preallocate = True
-        self._exercise_double_late_addon = True
-        self._exercise_double_keep_addons = True
-        self._exercise_double_only_late = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_double_addon_burden
-            del self._exercise_double_main_first
-            del self._exercise_double_addon_small
-            del self._exercise_double_addon_preallocate
-            del self._exercise_double_late_addon
-            del self._exercise_double_keep_addons
-            del self._exercise_double_only_late
+        self._main_then_addon(small=True, preallocate=True, late_purchase=True, keep_addons=True, only_late=True)
 
     @override_settings(ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
     def test_points_double_scoped_refund_other_player_completes_room(self):
-        self._exercise_room_continuation = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_room_continuation
+        self._double_order(room_continuation=True)
 
     @override_settings(ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
     def test_points_room_followup_refund_uses_wallet_and_deposit(self):
-        self._exercise_room_continuation = True
-        self._exercise_unpaid_zero_deposit = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_room_continuation
-            del self._exercise_unpaid_zero_deposit
+        self._double_order(room_continuation=True, unpaid_zero_deposit=True)
 
     def test_unpaid_double_full_refund_uses_wallet_and_deposit_before_zero_settlement(self):
-        self._exercise_unpaid_zero_deposit = True
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_unpaid_zero_deposit
+        self._double_order(unpaid_zero_deposit=True)
 
     def test_unpaid_double_preserves_reports_approved_before_first_refund(self):
         from django.utils import timezone
         current = [timezone.now()]
-        self._exercise_preapproved_unpaid = current
-        try:
-            with patch('django.utils.timezone.now', side_effect=lambda: current[0]):
-                self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._exercise_preapproved_unpaid
+        with patch('django.utils.timezone.now', side_effect=lambda: current[0]):
+            self._double_order(preapproval_clock=current)
 
     def test_two_followup_refunds_share_one_platform_receipt(self):
         """Both orders use real checkout, approvals, payout and receipt APIs."""
@@ -2405,7 +2204,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                       patch('django.utils.timezone.now',
                             side_effect=lambda: started + timedelta(microseconds=next(ticks)))):
                     with transaction.atomic():
-                        self.test_double_order_requires_only_boss_and_affected_provider.__wrapped__(self)
+                        self._double_order.__wrapped__(self, callback=after_post)
                         transaction.set_rollback(True)
                 return
             self.assertEqual(len(seen), 1)
@@ -2422,11 +2221,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 transaction.set_rollback(True)
             seen.append((posting.pk, revision.pk, receipt.pk))
 
-        self._shared_followup_callback = after_post
-        try:
-            self.test_double_order_requires_only_boss_and_affected_provider()
-        finally:
-            del self._shared_followup_callback
+        self._double_order(callback=after_post)
         self.assertEqual(len(seen), 2)
 
     @override_settings(SERVICE_POINTS_NEGOTIATION_AGREEMENT_TESTING=True)
@@ -2572,6 +2367,10 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                 execution = dict(operator=staff, legacy_operator=admin, request_id='points-only-post')
                 posted = execute_and_terminate(case_id, revised_id, **execution)
                 self.assertEqual((posted.points_refund.coin_units, posted.points_refund.points_hundredths), (0, 16))
+                # 仅退积分也要核验原兑换比例，不能按“没有退币”跳过精度校验。
+                from orders.referral import _before
+                with self.assertRaises(ValidationError):
+                    _before(order, dict(points=True, platform_before=100), order.amount, through=posted.points_refund)
                 self.assertIsNone(posted.points_refund.coin_transaction_id)
                 share = posted.shares.get()
                 self.assertEqual((share.burden, share.pending_deduction, share.wallet_deduction, share.deposit_deduction),
@@ -2779,7 +2578,7 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
             self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
             from datetime import timedelta
             from orders.models import OrderPointsRefundSettlementPerson
-            from orders.points_settlement_test import verified_person_settlement_display
+            from orders.points_settlement import verified_person_settlement_display
             from orders.points_refunded_settlement import SettlementError
             from orders.services import settle_order
             from engagement.tasks import confirm_due_consumption
@@ -2931,13 +2730,14 @@ class PointsNegotiationMixedFundingReleaseTests(TestCase):
     fund = test_points_checkout_integration.PointsFundingPlatformRecoveryTests.fund
 
     def setUp(self):
+        # 原价分成 1100，本金 300，预留 800。退 660 后保留 440，释放 360。
         test_points_checkout_integration.PointsFundingPlatformRecoveryTests.setUp(
-            self, principal=4340, gift=3660, commission_rate=81,
+            self, principal=4300, gift=3700, commission_rate=89,
         )
 
     def payload(self):
         payload = test_points_checkout_integration.PointsFundingPlatformRecoveryTests.payload(self)
-        return {**payload, 'gift_balance_amount': 3660}
+        return {**payload, 'gift_balance_amount': 3700}
 
     @override_settings(SERVICE_POINTS_NEGOTIATION_AGREEMENT_TESTING=True,
                        SERVICE_POINTS_NEGOTIATION_EXECUTION_TESTING=True,
@@ -2989,8 +2789,8 @@ class PointsNegotiationMixedFundingReleaseTests(TestCase):
                 with transaction.atomic():
                     result = preview_locked(case_id, refund_equivalent_units=1000)
                     self.assertEqual((result['conditional_funding_if_recovered'].allocated_units,
-                                      result['conditional_funding_if_recovered'].release_units), (800, 320))
-                    self.assertEqual([part.amount for part in result['conditional_release_parts']], [300, 20])
+                                      result['conditional_funding_if_recovered'].release_units), (800, 360))
+                    self.assertEqual([part.amount for part in result['conditional_release_parts']], [300, 60])
                     first_use = settlement.funding_uses.order_by('pk').first()
                     OrderPointsSettlementFunding.objects.filter(pk=first_use.pk).update(amount=first_use.amount - 1)
                     with self.assertRaises(ValidationError):
@@ -3009,7 +2809,7 @@ class PointsNegotiationMixedFundingReleaseTests(TestCase):
                     HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
                 proposal = client.post(f'/api/admin/aftersales/{case_id}/negotiation-proposal/', {
                     'request_id': 'reserved-funding-refund', 'expected_version': 0, 'refund_units': 1000,
-                    'provider_terms': [{'account_id': assignment.provider_account_id, 'retained_units': 480}],
+                    'provider_terms': [{'account_id': assignment.provider_account_id, 'retained_units': 440}],
                     'explanation': '已预留资金的部分退款'}, format='json')
                 self.assertEqual(proposal.data['code'], 0, proposal.data)
                 proposal_id = proposal.data['data']['id']
@@ -3033,18 +2833,18 @@ class PointsNegotiationMixedFundingReleaseTests(TestCase):
                     self.assertFalse(posting.termination_in_service)
                     self.assertEqual(execute_and_terminate(case_id, proposal_id, operator=staff, legacy_operator=admin,
                                                            request_id='reserved-funding-post').pk, posting.pk)
-                    self.assertEqual(posting.funding_release_evidence.expected_release, 320)
+                    self.assertEqual(posting.funding_release_evidence.expected_release, 360)
                     self.assertEqual(list(posting.funding_releases.order_by('-allocation_id')
-                        .values_list('amount', flat=True)), [300, 20])
+                        .values_list('amount', flat=True)), [300, 60])
                     original_receipt = PassRefundRepaymentReceipt.objects.select_for_update().get(pk=self.receipt_id)
                     latest_receipt = PassRefundRepaymentReceipt.objects.select_for_update().get(
                         pk=extra.data['data']['receipt_id'])
                     self.assertEqual((receipt_points_used_locked(original_receipt),
-                                      receipt_points_used_locked(latest_receipt)), (480, 0))
+                                      receipt_points_used_locked(latest_receipt)), (440, 0))
                     from orders.points_funding_evidence import verify_order_funding
                     funding = verify_order_funding(order.pk)
                     self.assertEqual((funding.required, funding.allocated, funding.remaining, funding.fully_funded),
-                                     (480, 480, 0, True))
+                                     (440, 440, 0, True))
                     with transaction.atomic():
                         posting.funding_releases.order_by('-allocation_id').first().delete()
                         with self.assertRaises(ValidationError):
@@ -3069,7 +2869,7 @@ class PointsNegotiationMixedFundingReleaseTests(TestCase):
             self.assertEqual(report.data['data']['status'], 'OK', report.data)
             receipt_rows = {row['receipt']['id']: row['receipt'] for row in report.data['data']['claims']}
             self.assertEqual((receipt_rows[self.receipt_id]['allocated_amount'],
-                              receipt_rows[self.receipt_id]['unallocated_amount']), (480, 20))
+                              receipt_rows[self.receipt_id]['unallocated_amount']), (440, 60))
             second_receipt = extra.data['data']['receipt_id']
             self.assertEqual((receipt_rows[second_receipt]['allocated_amount'],
                               receipt_rows[second_receipt]['unallocated_amount']), (150, 150))
@@ -3098,7 +2898,7 @@ class PointsNegotiationMixedFundingReleaseTests(TestCase):
             self.assertEqual((receipt_rows[second_receipt]['allocated_amount'],
                               receipt_rows[second_receipt]['unallocated_amount']), (300, 0))
             self.assertEqual((receipt_rows[self.receipt_id]['allocated_amount'],
-                              receipt_rows[self.receipt_id]['unallocated_amount']), (480, 20))
+                              receipt_rows[self.receipt_id]['unallocated_amount']), (440, 60))
             with store_context(self.second):
                 from stores.db import connection
                 tables = [name for name in connection.introspection.table_names()

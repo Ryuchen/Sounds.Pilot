@@ -15,6 +15,7 @@ from django.test import LiveServerTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
 from coupons.models import UserCoupon
@@ -182,8 +183,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(after['expected_income'], before['expected_income'])
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
+    @integration_gates.staff_team_assign
     def test_free_safe_box_repeated_transfer_keeps_prior_entitlement(self):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
@@ -241,14 +241,9 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertTrue(process_order(data['id']))
         self.assertEqual([Wallet.objects.get(account=account).balance for account in providers], [4400, 2400, 1200])
 
-    @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
-                       ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
-    def test_free_safe_box_snapshots_funded_basis_and_assigned_share(self):
+    def free_safe_box(self):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
-        from orders.models import OrderPlatformSubsidy, OrderPlatformSubsidyShare
         from orders.tests.factories import make_boss_type, make_provider
         service = make_service(name='会员安全箱', price=10000, benefit_kind='SAFEBOX_33', platform='PC', commission_rate=20)
         tier = make_boss_type(name='六级会员补贴验证', discount_rate=90)
@@ -263,12 +258,35 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         provider_account = get_or_create_account_for_legacy_user(provider)
         provider.escort_profile.account = provider_account; provider.escort_profile.save(update_fields=['account'])
         provider.escort_profile.service_items.add(service)
+        self.assertEqual(voucher.coupon.discount_rate, 0)
+        return service, voucher, provider_account, self.client_for(staff_account)
+
+    def finish_safe_box(self, order_id, provider, operator):
+        from orders.tests.test_release_flow import screenshot
+        from wallet.models import ProviderReport
+
+        player = self.client_for(provider)
+        self.ok(player.post(f'/api/orders/orders/{order_id}/start/', {'entry_image': screenshot()}, format='multipart'))
+        self.ok(player.post(f'/api/orders/orders/{order_id}/complete/', {'completion_image': screenshot()}, format='multipart'))
+        report = ProviderReport.objects.get(order_id=order_id, provider_account=provider)
+        self.ok(player.post(f'/api/wallet/reports/{report.pk}/images/', {'kind': 'RESULT', 'image': screenshot()}, format='multipart'))
+        self.ok(player.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
+        self.ok(operator.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
+        return report
+
+    @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
+                       ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
+    @integration_gates.staff_team_assign
+    def test_free_safe_box_snapshots_funded_basis_and_assigned_share(self):
+        from orders.models import OrderPlatformSubsidy, OrderPlatformSubsidyShare
+        from orders.tests.factories import make_provider
+
+        service, voucher, provider_account, operator = self.free_safe_box()
         result = self.ok(self.boss.post('/api/orders/create/', {'service_id':service.pk, 'user_coupon_id':voucher.pk,
-            'dispatch_route':'STAFF', 'client_request_id':'vip-funded-snapshot'}, format='json'))
+            'provider_id':provider_account.pk, 'client_request_id':'vip-funded-snapshot'}, format='json'))
         self.assertEqual(result['amount'], 0)
         subsidy = OrderPlatformSubsidy.objects.get(order_id=result['id'])
         self.assertEqual((subsidy.basis, subsidy.coupon_id_snapshot), (10000, voucher.pk))
-        self.ok(self.client_for(staff_account).post(f"/api/admin/orders/{result['id']}/assign/", {'provider_id':provider_account.pk}, format='json'))
         share = OrderPlatformSubsidyShare.objects.get(subsidy=subsidy)
         self.assertEqual((share.assignment.provider_account_id, share.amount, share.paid_at), (provider_account.pk, 8000, None))
         self.wallet.refresh_from_db(); self.assertEqual(self.wallet.balance, 50000)
@@ -279,7 +297,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         replacement_account = get_or_create_account_for_legacy_user(replacement)
         replacement.escort_profile.account = replacement_account; replacement.escort_profile.save(update_fields=['account'])
         replacement.escort_profile.service_items.add(service)
-        self.ok(self.client_for(staff_account).post(f"/api/admin/orders/{result['id']}/transfer/", {'reason':'客服协调更换', 'transfers':[
+        self.ok(operator.post(f"/api/admin/orders/{result['id']}/transfer/", {'reason':'客服协调更换', 'transfers':[
             {'old_provider_id':provider_account.pk, 'new_provider_id':replacement_account.pk}]}, format='json'))
         self.assertEqual(OrderPlatformSubsidyShare.objects.get(subsidy=subsidy, assignment__provider_account=provider_account).amount, 0)
         share = OrderPlatformSubsidyShare.objects.get(subsidy=subsidy, assignment__provider_account=replacement_account)
@@ -288,23 +306,17 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(provider_order['expected_income'], 8000)
         from engagement.confirmation import process_order
         from orders.models import Order
-        from orders.tests.test_release_flow import screenshot
-        from wallet.models import ProviderReport, Transaction, Wallet, get_platform_wallet
-        player = self.client_for(replacement_account); operator = self.client_for(staff_account)
-        self.ok(player.post(f"/api/orders/orders/{result['id']}/start/", {'entry_image':screenshot()}, format='multipart'))
-        self.ok(player.post(f"/api/orders/orders/{result['id']}/complete/", {'completion_image':screenshot()}, format='multipart'))
-        report = ProviderReport.objects.get(order_id=result['id'], provider_account=replacement_account)
-        self.ok(player.post(f'/api/wallet/reports/{report.pk}/images/', {'kind':'RESULT', 'image':screenshot()}, format='multipart'))
-        self.ok(player.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
-        self.ok(operator.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
+        from orders.tests.test_release_flow import settlement_time
+        from wallet.models import Transaction, Wallet, get_platform_wallet
+        player = self.client_for(replacement_account)
+        report = self.finish_safe_box(result['id'], replacement_account, operator)
+
         def provider_report():
             rows = self.ok(player.get('/api/wallet/reports/', {'order_id': result['id'], 'page': 1}))['list']
             return next(row for row in rows if row['id'] == report.pk)
         initial_report = provider_report()
         self.assertFalse(initial_report['platform_funding_insufficient'])
-        old = timezone.now() - timedelta(hours=73)
-        Order.objects.filter(pk=result['id']).update(completed_at=old)
-        ProviderReport.objects.filter(pk=report.pk).update(submitted_at=old)
+        self.enterContext(settlement_time(timezone.now() + timedelta(hours=73)))
         platform = get_platform_wallet(); platform.balance = 7999; platform.save(update_fields=['balance'])
         self.assertFalse(process_order(result['id']))
         order = Order.objects.get(pk=result['id']); self.assertIsNone(order.settled_at)
@@ -314,16 +326,22 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         admin_report = self.ok(operator.get(f'/api/admin/reports/{report.pk}/'))
         self.assertEqual((admin_report['payout_amount'], admin_report['platform_subsidy_income'],
                           admin_report['expected_income'], admin_report['settlement_status']), (0, 8000, 8000, 'WAITING'))
+        from coupons.benefits import grant_periodic
+        grant_periodic(self.account)
+        self.assertFalse(UserCoupon.objects.filter(account=self.account, coupon__scope='SAFE_BOX', status='UNUSED').exists())
         self.assertTrue(admin_report['platform_funding_insufficient'])
         self.assertTrue(provider_report()['platform_funding_insufficient'])
         waiting = self.ok(player.get(f"/api/orders/orders/{result['id']}/"))
         self.assertEqual((waiting['expected_income'], waiting['settlement_status']), (8000, 'WAITING'))
         platform.balance = 10000; platform.save(update_fields=['balance'])
         self.assertFalse(provider_report()['platform_funding_insufficient'])
-        self.assertTrue(process_order(result['id']))
         self.assertFalse(process_order(result['id']))
         share.refresh_from_db(); order.refresh_from_db(); platform.refresh_from_db()
-        self.assertIsNotNone(order.settled_at); self.assertIsNotNone(share.paid_at)
+        self.assertIsNotNone(order.settled_at)
+        self.assertFalse(process_order(result['id']))
+        self.assertIsNotNone(share.paid_at)
+        self.assertIsNone(order.consumption_confirmed_at)
+        self.assertEqual((share.expense_transaction.amount, share.income_transaction.amount), (-8000, 8000))
         self.assertEqual((platform.balance, Wallet.objects.get(account=replacement_account).balance), (2000, 8000))
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 1)
         paid = self.ok(player.get(f"/api/orders/orders/{result['id']}/"))
@@ -333,11 +351,11 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
                           admin_report['expected_income'], admin_report['settlement_status']), (0, 8000, 8000, 'SETTLED'))
         self.assertFalse(admin_report['platform_funding_insufficient'])
         report.refresh_from_db(); self.assertEqual(report.payout_amount, 0)
-        from wallet.reporting import report_financial_snapshot
-        self.assertEqual(report_financial_snapshot(report)['expected_income'], 8000)
+        from wallet.reporting import ReportRead
+        self.assertEqual(ReportRead(report).financial['expected_income'], 8000)
+
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
+    @integration_gates.staff_team_assign
     def test_free_safe_box_transfer_splits_the_platform_entitlement(self):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
@@ -399,8 +417,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
             self.assertEqual((detail['expected_income'], detail['settlement_status']), (expected, 'SETTLED'))
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
+    @integration_gates.staff_team_assign
     def test_in_service_aftersale_holds_subsidy_until_resolved(self):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
@@ -474,8 +491,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(UserCoupon.objects.filter(account=buyer, coupon__scope='SAFE_BOX', status='UNUSED').count(), 1)
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
+    @integration_gates.staff_team_assign
     def test_platform_pending_pages_actual_completed_orders(self):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
@@ -514,8 +530,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(self.ok(operator.get('/api/admin/wallets/platform-funds/', {'pending_page': 99}))['pending']['page'], 2)
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
+    @integration_gates.staff_team_assign
     def test_platform_topup_resumes_subsidy_without_spending_provider_deposits(self):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
@@ -585,8 +600,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual((snapshot['pending_subsidy_total'], snapshot['pending_subsidy_amount']), (0, 0))
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
+    @integration_gates.staff_team_assign
     def test_free_safe_box_negotiated_termination_recovers_and_retries(self):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
@@ -711,8 +725,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(UserCoupon.objects.filter(account=account2, coupon__scope='SAFE_BOX', status='UNUSED').count(), 1)
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
+    @integration_gates.staff_team_assign
     def test_free_safe_box_transfer_waits_and_pays_original_provider(self):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
@@ -811,8 +824,7 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.filter(order_id=order['id'],tx_type='SUBSIDY_EXPENSE').count(),2)
 
     @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '安全箱客服指派旅程已被抢单池取代（18-盘点客服安排抢单/免费安全箱待最终联调）；断言保留')
+    @integration_gates.staff_team_assign
     def test_free_safe_box_completion_waits_for_platform_then_retries(self):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
@@ -888,88 +900,74 @@ class CouponAvailabilityWorkflowTest(APITransactionTestCase):
         platform.refresh_from_db()
         self.assertEqual((platform.balance, Wallet.objects.get(account=account).balance), (2000, 16000))
 
-    @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_SAFE_BOX_FORMAL') == '1',
-                '安全箱正式补贴/抢单到期链仍在接线（18-盘点免费安全箱/抢单到期待最终联调）；断言保留')
+    @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
     def test_free_vip_safe_box_cancel_then_complete_and_replenish(self):
         from engagement.confirmation import process_order
-        from engagement.models import VipTier
         from coupons.benefits import grant_periodic
         from orders.models import Order, OrderProvider
-        from orders.tests.factories import make_boss_type, make_provider
-        from orders.tests.test_release_flow import screenshot
-        from wallet.models import ProviderReport, Transaction, Wallet
-        service = make_service(name='会员安全箱', price=10000, benefit_kind='SAFEBOX_33', platform='PC')
-        tier_type = make_boss_type(name='六级测试会员', discount_rate=90)
-        VipTier.objects.create(boss_type=tier_type, level=6, recharge_threshold=0, safe_box_service_ids=[service.pk])
-        self.account.boss_type = tier_type; self.account.save(update_fields=['boss_type'])
-        grant_periodic(self.account)
-        voucher = UserCoupon.objects.get(account=self.account, coupon__scope='SAFE_BOX')
-        self.assertEqual(voucher.coupon.discount_rate,0)
-        from orders.purchase_benefits import prepare_purchase, vip_safe_box_subsidy_basis, vip_safe_box_subsidy_income
+        from orders.tests.test_release_flow import settlement_time
+        from wallet.models import Transaction, Wallet, get_platform_wallet
+        service, voucher, provider_account, staff = self.free_safe_box()
+        from orders.purchase_benefits import prepare_purchase, vip_safe_box_subsidy_basis
+        from orders.payment_calculation import compute_provider_income
         pricing, _, selected = prepare_purchase(self.account, service, 1, voucher.pk)
         self.assertEqual(vip_safe_box_subsidy_basis(self.account, service, 1, selected, pricing), 10000)
         self.assertEqual(vip_safe_box_subsidy_basis(self.account, service, 2, selected, pricing), 0)
         self.assertEqual(vip_safe_box_subsidy_basis(self.account, service, 1, None, pricing), 0)
-        self.assertEqual(vip_safe_box_subsidy_income(10000, commission_type='PERCENT', commission_rate=20, commission_fixed=0), 8000)
-        self.assertEqual(vip_safe_box_subsidy_income(10000, commission_type='FIXED', commission_rate=0, commission_fixed=1500), 8500)
-        staff_user = make_console_user(['order:view','order:dispatch','report:view','report:audit'])
-        staff_account = get_or_create_account_for_legacy_user(staff_user)
-        staff_user.admin_membership.account = staff_account; staff_user.admin_membership.save(update_fields=['account'])
-        staff = self.client_for(staff_account)
-        provider = make_provider(display_name='免费券服务陪玩', deposit_paid=40000)
-        provider_account = get_or_create_account_for_legacy_user(provider)
-        provider.escort_profile.account = provider_account; provider.escort_profile.save(update_fields=['account'])
-        provider.escort_profile.service_items.add(service)
-        player = self.client_for(provider_account)
-        def create(key):
+        self.assertEqual(compute_provider_income(10000, commission_type='PERCENT', commission_rate=20, commission_fixed=0), 8000)
+        self.assertEqual(compute_provider_income(10000, commission_type='FIXED', commission_rate=0, commission_fixed=1500), 8500)
+
+        def create(key, **assignment):
             return self.ok(self.boss.post('/api/orders/create/', {'service_id':service.pk,
-                'user_coupon_id':voucher.pk, 'dispatch_route':'STAFF', 'client_request_id':key}, format='json'))
-        first = create('free-safe-box-cancel')
+                'user_coupon_id':voucher.pk, 'client_request_id':key, **assignment}, format='json'))
+        first = create('free-safe-box-cancel', dispatch_route='STAFF')
         self.assertEqual((first['original_amount'],first['coupon_discount'],first['amount']),(10000,10000,0))
         self.ok(self.boss.post(f"/api/orders/orders/{first['id']}/cancel/", {}, format='json'))
         voucher.refresh_from_db(); self.assertEqual(voucher.status,'UNUSED')
         self.assertFalse(Transaction.objects.filter(order_id=first['id'],tx_type='REFUND').exists())
-        second = create('free-safe-box-service'); order_id = second['id']
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':provider_account.pk}, format='json'))
-        self.ok(player.post(f'/api/orders/orders/{order_id}/start/', {'entry_image':screenshot()}, format='multipart'))
-        self.ok(player.post(f'/api/orders/orders/{order_id}/complete/', {'completion_image':screenshot()}, format='multipart'))
-        report = ProviderReport.objects.get(order_id=order_id,provider_account=provider_account)
-        self.ok(player.post(f'/api/wallet/reports/{report.pk}/images/', {'kind':'RESULT','image':screenshot()}, format='multipart'))
-        self.ok(player.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
-        self.ok(staff.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
-        past = timezone.now() - timedelta(hours=73)
-        Order.objects.filter(pk=order_id).update(completed_at=past)
-        ProviderReport.objects.filter(pk=report.pk).update(submitted_at=past)
-        self.assertTrue(process_order(order_id)); self.assertFalse(process_order(order_id))
+        second = create('free-safe-box-service', provider_id=provider_account.pk); order_id = second['id']
+        self.finish_safe_box(order_id, provider_account, staff)
+        platform = get_platform_wallet()
+        platform.balance = 10000
+        platform.save(update_fields=['balance'])
+        from stores.db import transaction
+        from engagement.models import ConsumptionConfirmation, PointLedger
+        with settlement_time(timezone.now() + timedelta(hours=73)):
+            with transaction.atomic():
+                self.assertFalse(process_order(order_id))
+                self.assertTrue(Order.objects.filter(pk=order_id, settled_at__isnull=False).exists())
+                self.assertFalse(UserCoupon.objects.filter(account=self.account, coupon__scope='SAFE_BOX', status='UNUSED').exists())
+                transaction.set_rollback(True)
+            self.assertFalse(Transaction.objects.filter(order_id=order_id, tx_type='SUBSIDY_EXPENSE').exists())
+            self.assertFalse(process_order(order_id))
+            self.assertFalse(process_order(order_id))
+        order = Order.objects.get(pk=order_id)
+        self.assertIsNotNone(order.settled_at)
+        self.assertIsNone(order.consumption_confirmed_at)
+        self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
+        self.assertFalse(PointLedger.objects.filter(order=order).exists())
         share = OrderProvider.objects.get(order_id=order_id,provider_account=provider_account)
         self.assertEqual((share.settlement_base,share.provider_income),(0,0))
-        self.assertEqual(Wallet.objects.get(user=provider).balance,0)
+        self.assertEqual(Wallet.objects.get(account=provider_account).balance, 8000)
+        self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 1)
         self.wallet.refresh_from_db(); self.assertEqual(self.wallet.balance,50000)
-        rows = list(UserCoupon.objects.filter(account=self.account,coupon__scope='SAFE_BOX').order_by('pk'))
-        self.assertEqual([row.status for row in rows],['USED','UNUSED'])
-        self.assertNotEqual(rows[0].pk,rows[1].pk)
-        grant_periodic(self.account)
-        self.assertEqual(UserCoupon.objects.filter(account=self.account,coupon__scope='SAFE_BOX').count(),2)
-        # Exercise the isolated ledger primitive on the real fulfilled order.
-        # Production order settlement is not wired to it yet.
-        from orders.models import OrderPlatformSubsidy, OrderPlatformSubsidyShare
-        from orders.subsidies import settle_platform_subsidy_share
-        from wallet.models import get_platform_wallet
-        subsidy = OrderPlatformSubsidy.objects.create(order_id=order_id, coupon_id_snapshot=voucher.pk, basis=10000)
-        item = OrderPlatformSubsidyShare.objects.create(subsidy=subsidy, assignment=share, amount=8000)
-        platform = get_platform_wallet(); platform.balance = 7999; platform.save(update_fields=['balance'])
-        self.assertFalse(settle_platform_subsidy_share(item.pk))
-        self.assertEqual(Wallet.objects.get(user=provider).balance, 0)
-        self.assertFalse(Transaction.objects.filter(order_id=order_id, tx_type='SUBSIDY_EXPENSE').exists())
-        platform.refresh_from_db(); self.assertEqual(platform.balance, 7999)
-        platform.balance = 10000; platform.save(update_fields=['balance'])
-        self.assertTrue(settle_platform_subsidy_share(item.pk))
-        self.assertTrue(settle_platform_subsidy_share(item.pk))
-        platform.refresh_from_db(); item.refresh_from_db()
-        self.assertEqual((platform.balance, Wallet.objects.get(user=provider).balance), (2000, 8000))
-        self.assertEqual((item.expense_transaction.amount, item.income_transaction.amount), (-8000, 8000))
-        self.assertEqual(Transaction.objects.filter(order_id=order_id, tx_type='SUBSIDY_EXPENSE').count(), 1)
+        from wallet.models import SettlementClockEvidence
+        from orders.subsidies import safety_box_settled
+        rows = UserCoupon.objects.filter(account=self.account, coupon__scope='SAFE_BOX').order_by('pk')
+        self.assertEqual(list(rows.values_list('status', flat=True)), ['USED', 'UNUSED'])
+        self.assertEqual(rows.first().pk, voucher.pk)
+        with settlement_time(order.settled_at + timedelta(seconds=1)):
+            self.assertTrue(safety_box_settled(order, voucher.pk))
+            with transaction.atomic():
+                SettlementClockEvidence.objects.filter(order=order, operation='FINALIZE').update(subject_id=1)
+                self.assertFalse(safety_box_settled(order, voucher.pk))
+                transaction.set_rollback(True)
+            with transaction.atomic():
+                Transaction.objects.filter(order=order, tx_type='INCOME').update(amount=7999)
+                self.assertFalse(safety_box_settled(order, voucher.pk))
+                transaction.set_rollback(True)
+            grant_periodic(self.account)
+        self.assertEqual(rows.count(), 2)
 
     def test_admin_disables_claimed_coupon_then_reenables_and_boss_uses_it(self):
         created = self.staff.post('/api/admin/coupons/', {

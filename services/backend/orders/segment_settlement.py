@@ -8,8 +8,10 @@ from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 
 from common.canonical_json import digest
+from identifiers.services import batch_entity_numbers
+from .ordinary_transfer_end_scope import has_transfer_refund
 from .models import OrderSegmentPersonSettlement, OrderSegmentSettlementManifest, RefundRecoveryLine
-from .segment_settlement_plan import build_segment_settlement_plan
+from .segment_settlement_plan import SettlementEvents, build_segment_settlement_plan
 from .settlement import SettlementError
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from wallet.settlement_clocks import (clock_scope, receipt, record, require_clock,
@@ -29,7 +31,7 @@ def completion_transfer_testing_enabled(order=None):
             and getattr(settings, 'SERVICE_ORDINARY_TRANSFER_FUNDING_TESTING', False)
             and enabled(order)):
         return False
-    from .points_checkout_test import require_isolated_checkout
+    from .points_checkout import require_isolated_checkout
     from rest_framework.exceptions import ValidationError
     try:
         require_isolated_checkout(allow_default_principal=True, existing_order=order)
@@ -56,40 +58,6 @@ def protection_enabled():
     # turn off this flag: previously posted receipts must remain protected.
     return bool(getattr(settings, 'SEGMENT_SETTLEMENT_ENABLED', False)
                 or getattr(settings, 'SEGMENT_SETTLEMENT_ENFORCE_ENABLED', False))
-
-
-def _ordinary_transfer_refund(order):
-    from .models import OrderTransferNegotiationEvidence
-    from .negotiation_zero import marked_execution_id
-    from .models import OrdinaryPostRefundTransferRevision
-    zero_id = marked_execution_id(order)
-    zero_before_transfer = bool(zero_id and OrdinaryPostRefundTransferRevision.objects.filter(order=order,
-        snapshot__zero_pretransfer_execution_id=zero_id).exists())
-    positive_before_transfer = OrdinaryPostRefundTransferRevision.objects.filter(order=order,
-        snapshot__positive_pretransfer_execution_id__isnull=False).exists()
-    return (zero_before_transfer or positive_before_transfer or OrderTransferNegotiationEvidence.objects.filter(order=order, execution__zero_order=order,
-                execution__termination_processed_at__isnull=False).exists() or any(isinstance(row.benefit_effects, dict)
-               and row.benefit_effects.get('ordinary_transfer_negotiation_version') == 1
-               for row in order.refund_records.all()))
-
-
-def _post_refund_transfer_version(order):
-    from .models import OrdinaryPostRefundTransferRevision, OrdinaryTransferFollowupRound
-    revision = OrdinaryPostRefundTransferRevision.objects.filter(order=order).order_by('-pk').first()
-    last_refund = order.refund_records.order_by('-created_at', '-pk').first()
-    from .models import OrderTransferNegotiationEvidence
-    first = OrderTransferNegotiationEvidence.objects.filter(order=order).select_related('execution').first()
-    if not first and revision and (revision.snapshot.get('zero_pretransfer_execution_id')
-                                   or revision.snapshot.get('positive_pretransfer_execution_id')):
-        last_round = OrdinaryTransferFollowupRound.objects.filter(order=order,
-            execution__termination_processed_at__isnull=False).select_related('execution').order_by('-sequence').first()
-        return not last_round or revision.created_at > last_round.execution.termination_processed_at
-    baseline = last_refund.created_at if last_refund else (first.execution.termination_processed_at if first else None)
-    last_round = (OrdinaryTransferFollowupRound.objects.filter(order=order, execution__isnull=False)
-                  .select_related('execution').order_by('-sequence').first())
-    return bool(revision and baseline and revision.created_at > baseline
-                and (not last_round or (last_round.execution.termination_processed_at
-                                         and revision.created_at > last_round.execution.termination_processed_at)))
 
 
 def reject_legacy_refund(order):
@@ -181,53 +149,52 @@ def _deduct_addon_refunds(plan, combined):
     return replace(plan, persons=tuple(people))
 
 
-def _points_transfer_terms(order):
+def _points_transfer_terms(order, *, manifest=False):
     """Prove the full shared funding before any individual is credited."""
     from .points_transfer_refund_access import permits, verification_scope
-    if permits(order, phase='settlement') and order.refund_records.exists():
-        with verification_scope(order):
-            return _points_transfer_terms_verified(order)
-    return _points_transfer_terms_verified(order)
+    from contextlib import nullcontext
 
-
-def _points_transfer_terms_verified(order):
-    from .points_funding_plan import PointsFundingPlanError
-    from .points_funding_evidence import (VerifiedOrderFundingWithAllocations, VerifiedTransferredRefundFunding,
-                                          verify_order_funding,
-                                          verified_order_allocations_locked)
-    if order.refund_records.exists():
-        if order.refund_records.count() > 3:
-            from .points_transfer_refund_access import permits as transfer_permits
-            if not any(transfer_permits(order, phase=phase) for phase in ('refund', 'settlement')):
-                raise SettlementError('多轮退款逐段结算尚未开放')
-            from .points_round_settlement_plan import prepare_locked
-            plan, terms = prepare_locked(order.pk, allow_finalized=bool(order.settled_at))
-            return plan, terms['points_funding']
-        if order.refund_records.count() == 3:
-            from .points_transfer_refund_access import permits as transfer_permits
-            if not any(transfer_permits(order, phase=phase) for phase in ('refund', 'settlement')):
-                raise SettlementError('第三轮退款逐段结算尚未开放')
-            from .points_third_refund_settlement_plan import prepare_locked
-            plan, terms = prepare_locked(order.pk, allow_finalized=bool(order.settled_at))
-            return plan, terms['points_funding']
-        if order.refund_records.count() == 2:
-            from .points_transfer_refund_access import permits as transfer_permits
-            if not (any(transfer_permits(order, phase=phase) for phase in ('refund', 'settlement'))
+    from .points_receipt_usage import refund_ids
+    count = len(refund_ids(order))
+    if count >= 3:
+        if not any(permits(order, phase=phase) for phase in ('refund', 'settlement')):
+            raise SettlementError('多轮退款逐段结算尚未开放')
+        from .points_round_settlement_plan import prepare_locked
+        plan, terms = prepare_locked(order.pk, allow_finalized=bool(order.settled_at))
+    else:
+        with verification_scope(order) if count and permits(order, phase='settlement') else nullcontext():
+            if count < 2:
+                plan, funding = _points_initial_terms(order, refunded=bool(count))
+                if not manifest or funding is None:
+                    return plan, funding
+                return plan, _terms(order, plan, points_funding=funding)
+            if not (any(permits(order, phase=phase) for phase in ('refund', 'settlement'))
                     or getattr(settings, 'SERVICE_POINTS_TRANSFER_FOLLOWUP_SETTLEMENT_TESTING', False)):
                 raise SettlementError('转单追加退款后的逐人结算尚未开放')
-            from .points_transfer_followup_settlement_plan import build_locked
             from .points_transfer_followup_settlement import prepare_locked
-            plan, _ = build_locked(order.pk, allow_recorded=True, allow_finalized=bool(order.settled_at))
-            try:
-                verified = verify_order_funding(order.pk, allow_finalized=bool(order.settled_at),
-                                                allow_followup_recorded=True)
-            except PointsFundingPlanError as exc:
-                raise SettlementError('追加退款后的补资凭证待核对') from exc
-            if not verified.fully_funded:
-                return plan, None
-            plan, terms, _ = prepare_locked(order.pk, allow_recorded=True, allow_finalized=bool(order.settled_at))
-            return plan, terms['points_funding']
-        from rest_framework.exceptions import ValidationError
+            plan, terms, _ = prepare_locked(order.pk, allow_recorded=True, allow_finalized=bool(order.settled_at),
+                                             allow_pending=True)
+    return plan, terms if manifest or terms is None else terms['points_funding']
+
+
+def refunded_points_terms(plan, funding, allocations, addons, *, error):
+    """逐笔到账净额须覆盖补资，资金来源须等于所有履约段、推荐和门店收益。"""
+    allocated = sum(row['amount'] for row in allocations)
+    if allocated != funding.required_units:
+        raise SettlementError(error)
+    SettlementEvents(funding.net_principal_units, funding.collected_units, funding.planned_provider_external_units,
+                     allocated).verify(plan, addons.get('addons', ()), error=error)
+    calculation = asdict(funding)
+    for key in ('allocated_units', 'release_units', 'remaining_units'):
+        calculation.pop(key)
+    calculation['additional_store_funding_units'] = funding.required_units
+    return {'calculation': calculation, 'allocations': allocations, **addons}
+
+
+def _points_initial_terms(order, *, refunded):
+    from .points_funding_plan import PointsFundingPlanError
+    from .points_funding_evidence import VerifiedTransferFunding, VerifiedTransferredRefundFunding, verify_order_funding
+    if refunded:
         from .models import PointsNegotiationPosting
         from .points_transfer_refunded_plan import build_refunded_plan
         try:
@@ -240,97 +207,30 @@ def _points_transfer_terms_verified(order):
             raise SettlementError('转单退款后的补资或收益凭证待核对') from exc
         if not verified.fully_funded:
             return plan, None
-        from .models import OrderAddonPayment
-        posting, addon_history, addon_boundary = basis.posting, basis.addon_history, basis.addon_boundary
+        posting = basis.posting
         from .points_transfer_wallet_refund import MARKER as TRANSFER_WALLET_REFUND
         if TRANSFER_WALLET_REFUND in (posting.points_refund.refund.benefit_effects or {}):
             from .points_transfer_refunded_plan import with_net_segment_income
             plan = with_net_segment_income(plan, posting)
-        addon_parts = []
-        addon_totals = {}
-        addon_refunds = []
-        if addon_history:
-            from .addon_payment import verify_receipt, verify_order_debit_links
-            from .addon_handover import assert_no_pending_handover, current_responsibilities
-            from .addon_completion import verify_accepted
-            verify_order_debit_links(order, table_exists=True, lock=True)
-            boundary = addon_boundary
-            eligible = {(segment_id, person.account_id) for person in plan.persons for segment_id in person.segment_ids}
-            history_ids = [item.get('payment_id') for item in addon_history if isinstance(item, dict)]
-            payments = list(OrderAddonPayment.objects.select_for_update().select_related('intent', 'buyer_transaction__wallet')
-                            .filter(intent__order=order, buyer_transaction__created_at__lt=boundary).order_by('pk'))
-            if (len(history_ids) != len(addon_history) or len(set(history_ids)) != len(history_ids)
-                    or set(history_ids) != {payment.pk for payment in payments}):
-                raise SettlementError('积分转单加购付款历史不完整')
-            by_payment = {payment.pk: payment for payment in payments}
-            keys = ('paid_units', 'principal_units', 'gift_units', 'compensation_units',
-                    'provider_units', 'inviter_units', 'recovery_units')
-            addon_totals = {key: 0 for key in keys}
-            for expected in addon_history:
-                payment = by_payment[expected['payment_id']]
-                verify_receipt(payment)
-                assert_no_pending_handover(payment)
-                refunds = list(payment.refund_records.order_by('created_at', 'pk'))
-                if any(item.created_at >= boundary for item in refunds):
-                    raise SettlementError('积分转单加购退款时序待核对')
-                addon_refunds.extend(refunds)
-                handover, responsibilities = current_responsibilities(payment, lock=True)
-                if ((not responsibilities and
-                        (expected['paid_units'] != 0 or expected['provider_units'] != 0
-                         or sum(item.amount for item in refunds) != payment.intent.amount))
-                        or sum(part['income'] for part in responsibilities) != expected['provider_units']
-                        or sum(part['basis'] for part in responsibilities) != expected['paid_units']
-                        or (handover.pk if handover else None) != expected['handover_id']):
-                    raise SettlementError('积分转单加购收益与资金版本不一致')
-                for part in responsibilities:
-                    if (part['provider_id'] in posting.proposal.affected_accounts
-                            and (not posting.proposal.affected_segment_ids
-                                 or part['segment_id'] in posting.proposal.affected_segment_ids)
-                            and part['is_current']):
-                        verify_accepted(order, payment, posting, part)
-                    if (part['segment_id'], part['provider_id']) not in eligible:
-                        raise SettlementError('积分转单加购不属于可结算履约段')
-                    addon_parts.append({'payment_id': payment.pk, 'segment_id': part['segment_id'],
-                        'provider_account_id': part['provider_id'], 'provider_income_units': part['income']})
-                for key in keys:
-                    addon_totals[key] += expected[key]
-            # Multiple confirmed handovers can retain separate shares for
-            # the same person on the same segment.  One settlement row owns
-            # that payment/segment, so aggregate only those exact shares.
-            merged_parts = {}
-            for part in addon_parts:
-                key = (part['payment_id'], part['segment_id'], part['provider_account_id'])
-                if key not in merged_parts:
-                    merged_parts[key] = dict(part)
-                else:
-                    merged_parts[key]['provider_income_units'] += part['provider_income_units']
-            addon_parts = list(merged_parts.values())
+        addons = {}
+        if basis.addon_history:
+            from .points_transfer_paid_addons import settlement_addons_locked
+            addons = settlement_addons_locked(order, plan, basis.addon_history, [posting], boundary=basis.addon_boundary)
         items = [{'id': allocation_id, 'receipt_id': receipt_id, 'amount': amount}
                  for allocation_id, receipt_id, amount in verified.net_allocations]
-        calculation = asdict(funding)
-        for key in ('allocated_units', 'release_units', 'remaining_units'):
-            calculation.pop(key)
-        calculation['additional_store_funding_units'] = funding.required_units
-        terms = {'calculation': calculation, 'allocations': items, 'refund_posting_id': posting.pk}
-        if addon_history:
-            from .addon_main_segment_deduction import verified_deductions
-            deductions = verified_deductions(order, before=addon_boundary)
-            terms.update(addons=addon_parts, addon_totals=addon_totals,
-                         addon_refund_ids=[item.pk for item in addon_refunds],
-                         main_segment_deductions=[[key, value] for key, value in sorted(deductions.items())])
-        if (verified.required != funding.required_units or verified.allocated != sum(row['amount'] for row in items)
-                or funding.net_principal_units + funding.planned_provider_external_units + verified.allocated
-                    != sum(person.income for person in plan.persons)
-                       + sum(part['provider_income_units'] for part in addon_parts)
-                       + plan.inviter_income + plan.store_income):
-            raise SettlementError('转单退款后的补资与收益不守恒')
+        error = '转单退款后的补资与收益不守恒'
+        if verified.required != funding.required_units or verified.allocated != funding.required_units:
+            raise SettlementError(error)
+        terms = refunded_points_terms(plan, funding, items, addons, error=error)
+        terms['refund_posting_id'] = posting.pk
         return plan, terms
-    from .points_transfer_funding import plan_points_transfer
-    from rest_framework.exceptions import ValidationError
     try:
-        calculated = plan_points_transfer(order.pk, allow_recorded=True)
+        verified = verify_order_funding(order.pk, allow_finalized=True, include_net_allocations=True)
+        if not isinstance(verified, VerifiedTransferFunding):
+            raise SettlementError('积分转单逐笔补资凭证缺失')
+        calculated = verified.transfer
         from .addon_settlement import combined_terms
-        combined = combined_terms(order, calculated.funding)
+        combined = combined_terms(order, verified.combined or calculated.funding)
         if combined:
             from .points_transfer_refund_access import permits as transfer_permits
             if not (transfer_permits(order, phase='settlement')
@@ -339,34 +239,16 @@ def _points_transfer_terms_verified(order):
             from .models import OrderAddonSettlement
             if OrderAddonSettlement.objects.filter(payment_id__in=combined.addon_payment_ids).exists():
                 raise SettlementError('加购已有其他结算记录，请核对')
-        verified = verify_order_funding(order.pk, allow_finalized=True, include_net_allocations=bool(combined))
-        if isinstance(verified, VerifiedOrderFundingWithAllocations):
-            net_allocations = verified.net_allocations
-        else:
-            # Keep the independent release calculation for legacy funding
-            # branches without itemized proof, including orders without add-ons.
-            allocations = verified_order_allocations_locked(order)
-            from .points_transfer_revision import revision_tables_exist, verify_revisions_locked
-            from .models import OrderPointsTransferFundingRevision
-            released = (verify_revisions_locked(order)[0] if revision_tables_exist()
-                        and OrderPointsTransferFundingRevision.objects.filter(order=order).exists() else {})
-            addon_released = {}
-            if combined:
-                from .addon_funding_release import addon_release_totals
-                from .points_addon_receipt_usage import reuse_history_locked
-                with reuse_history_locked(order, {row.receipt_id for row in allocations}):
-                    addon_released = addon_release_totals(allocations)
-            net_allocations = tuple((row.pk, row.receipt_id,
-                row.amount - released.get(row.pk, 0) - addon_released.get(row.pk, 0)) for row in allocations)
     except (PointsFundingPlanError, ValidationError) as exc:
         raise SettlementError(str(exc)) from exc
     if not verified.fully_funded:
         return calculated.segments, None
     funding = calculated.funding
     uses = [{'id': allocation_id, 'receipt_id': receipt_id, 'amount': amount}
-            for allocation_id, receipt_id, amount in net_allocations]
+            for allocation_id, receipt_id, amount in verified.net_allocations]
+    from .compensation import collected
+    covered = collected(order, funding.compensation_units)
     if combined:
-        from dataclasses import replace
         parts = [asdict(part) for part in combined.addon_parts]
         from .models import OrderAddonRefund, OrderAddonRefundEarningDeduction
         handover_refunds = OrderAddonRefund.objects.filter(order=order,
@@ -390,54 +272,19 @@ def _points_transfer_terms_verified(order):
                       and row['provider_income_units']}
             if expected != actual:
                 raise SettlementError('接替后加购退款与结算分段不一致')
-        eligible = {(segment_id, person.account_id) for person in calculated.segments.persons
-                    for segment_id in person.segment_ids}
-        if any((part['segment_id'], part['provider_account_id']) not in eligible for part in parts):
-            raise SettlementError('加购收益不属于可结算的履约段')
-        plan = replace(_deduct_addon_refunds(calculated.segments, combined),
-            inviter_income=funding.inviter_income_units + combined.addon_inviter_income_units,
-            store_income=combined.store_income_units)
-        if (any(item['amount'] < 0 for item in uses) or verified.required != combined.additional_store_funding_units
-                or verified.allocated != sum(item['amount'] for item in uses)
-                or funding.principal_units + combined.addon_principal_units
-                    + combined.addon_provider_recovery_units + verified.allocated
-                    != sum(person.income for person in plan.persons) + sum(part['provider_income_units'] for part in parts)
-                       + plan.inviter_income + plan.store_income):
-            raise SettlementError('积分转单及加购补资与收益不守恒')
-        calculation = asdict(funding)
-        calculation.update(additional_store_funding_units=combined.additional_store_funding_units,
-            addon_principal_units=combined.addon_principal_units,
-            addon_provider_recovery_units=combined.addon_provider_recovery_units)
-        from .models import OrderAddonRefund
-        refund_ids = list(OrderAddonRefund.objects.filter(payment_id__in=combined.addon_payment_ids)
-                          .order_by('pk').values_list('pk', flat=True))
-        return plan, {'calculation': calculation, 'allocations': uses, 'addons': parts,
-            'addon_totals': {'paid_units': combined.addon_paid_units, 'principal_units': combined.addon_principal_units,
-                'gift_units': combined.addon_gift_units, 'compensation_units': combined.addon_compensation_units,
-                'provider_units': combined.addon_provider_income_units, 'inviter_units': combined.addon_inviter_income_units,
-                'recovery_units': combined.addon_provider_recovery_units},
-            'addon_refund_ids': refund_ids,
-            'main_deductions': [list(item) for item in combined.main_deductions]}
+        return _funded_shares(calculated.segments, funding, combined, parts, covered, verified, uses, points=True)
     terms = {'calculation': asdict(funding), 'allocations': uses}
     if (verified.required != funding.additional_store_funding_units
             or verified.allocated != sum(item['amount'] for item in uses)
-            or funding.principal_units + verified.allocated != funding.provider_income_units
+            or funding.principal_units + covered + verified.allocated != funding.provider_income_units
                 + funding.inviter_income_units + funding.store_income_units):
         raise SettlementError('积分订单补资与收益不守恒')
     return calculated.segments, terms
 
 
-def _ordinary_transfer_paid_addons(order):
-    from .addon_settlement import has_paid_addons
-    from .ordinary_transfer_capability import permits
-
-    return has_paid_addons(order) and not order.refund_records.exists() and permits(order)
-
-
 def _ordinary_transfer_terms(order, *, addon_refund_proposal_id=None):
     """Reserve the whole ordinary transfer before releasing any participant."""
-    from dataclasses import replace
-    from .points_funding_evidence import verify_order_funding, verified_order_allocations_locked
+    from .points_funding_evidence import VerifiedOrderFundingWithAllocations, verify_order_funding, verified_order_allocations_locked
     from .points_funding_plan import PointsFundingPlanError
     from .service_funding_plan import plan_verified_ordinary_order
     from rest_framework.exceptions import ValidationError
@@ -450,40 +297,60 @@ def _ordinary_transfer_terms(order, *, addon_refund_proposal_id=None):
             from .models import OrderAddonSettlement
             if OrderAddonSettlement.objects.filter(payment_id__in=combined.addon_payment_ids).exists():
                 raise SettlementError('加购已有其他结算记录，请核对')
-        verified = verify_order_funding(order.pk, allow_finalized=bool(order.settled_at),
+        verified = verify_order_funding(order.pk, allow_finalized=bool(order.settled_at), include_net_allocations=True,
                                         ordinary_addon_refund_proposal_id=addon_refund_proposal_id)
-        allocations = verified_order_allocations_locked(order, ordinary_addon_refund_proposal_id=addon_refund_proposal_id)
-        from .addon_funding_release import addon_release_totals
-        released = addon_release_totals(allocations)
+        if isinstance(verified, VerifiedOrderFundingWithAllocations):
+            if verified.transfer_released:
+                raise SettlementError('普通转单补资与收益不守恒')
+            net = verified.net_allocations
+        else:
+            from .addon_funding_release import addon_release_totals
+            allocations = verified_order_allocations_locked(order, ordinary_addon_refund_proposal_id=addon_refund_proposal_id)
+            released = addon_release_totals(allocations)
+            net = [(row.pk, row.receipt_id, row.amount - released.get(row.pk, 0)) for row in allocations]
     except (PointsFundingPlanError, ValidationError) as exc:
         raise SettlementError('普通转单资金凭证待核对') from exc
     plan = build_segment_settlement_plan(order, allow_recorded=True)
     addon_parts = [asdict(part) for part in combined.addon_parts] if combined else []
+    from .compensation import collected
+    uses = [{'id': pk, 'receipt_id': receipt_id, 'amount': amount} for pk, receipt_id, amount in net if amount > 0]
+    return _funded_shares(plan, funding, combined, addon_parts, collected(order, funding.compensation_units),
+                          verified, uses, points=False)
+
+
+def _funded_shares(plan, funding, combined, addon_parts, covered, verified, uses, *, points):
+    from dataclasses import replace
+
     eligible_segments = {(segment_id, person.account_id) for person in plan.persons for segment_id in person.segment_ids}
     if any((part['segment_id'], part['provider_account_id']) not in eligible_segments for part in addon_parts):
         raise SettlementError('加购收益不属于可结算的履约段')
     inviter = funding.inviter_income_units + (combined.addon_inviter_income_units if combined else 0)
     store = combined.store_income_units if combined else funding.store_income_units
     principal = funding.principal_units + (combined.addon_principal_units if combined else 0)
+    covered += combined.addon_collected_units if combined else 0
     recovery = combined.addon_provider_recovery_units if combined else 0
     required = combined.additional_store_funding_units if combined else funding.additional_store_funding_units
     plan = replace(_deduct_addon_refunds(plan, combined), inviter_income=inviter, store_income=store)
     if not verified.fully_funded:
         return plan, None
-    uses = [{'id': row.pk, 'receipt_id': row.receipt_id, 'amount': row.amount - released.get(row.pk, 0)}
-            for row in allocations if row.amount > released.get(row.pk, 0)]
-    if (verified.required != required
-            or verified.allocated != sum(row['amount'] for row in uses)
-            or principal + recovery + verified.allocated != sum(person.income for person in plan.persons)
-                + sum(part['provider_income_units'] for part in addon_parts) + plan.inviter_income + plan.store_income):
-        raise SettlementError('普通转单补资与收益不守恒')
+    error = '积分转单及加购补资与收益不守恒' if points else '普通转单补资与收益不守恒'
+    if (any(row['amount'] < 0 for row in uses) or verified.required != required
+            or verified.allocated != sum(row['amount'] for row in uses)):
+        raise SettlementError(error)
+    SettlementEvents(principal, covered, recovery, verified.allocated).verify(plan, addon_parts, error=error)
     calculation = asdict(funding)
-    calculation.update(principal_units=principal, additional_store_funding_units=required,
-                       addon_provider_recovery_units=recovery)
+    calculation.update(additional_store_funding_units=required, addon_provider_recovery_units=recovery)
+    if points:
+        calculation['addon_principal_units'] = combined.addon_principal_units
+    else:
+        calculation['principal_units'] = principal
+        if covered:
+            calculation['collected_units'] = covered
     addon_totals = ({'paid_units': combined.addon_paid_units, 'principal_units': combined.addon_principal_units,
                      'gift_units': combined.addon_gift_units, 'compensation_units': combined.addon_compensation_units,
                      'provider_units': combined.addon_provider_income_units, 'inviter_units': combined.addon_inviter_income_units,
-                     'recovery_units': combined.addon_provider_recovery_units}
+                     'recovery_units': combined.addon_provider_recovery_units,
+                **({'collected_units': combined.addon_collected_units} if combined.addon_collected_units else {})}
                     if combined else {})
     from .models import OrderAddonRefund
     refund_ids = list(OrderAddonRefund.objects.filter(payment_id__in=combined.addon_payment_ids)
@@ -502,52 +369,92 @@ def _addon_contribution(terms):
     if not addon:
         history = terms.get('ordinary_transfer_funding', {}).get('addon_history', [])
         addon = {key: sum(row.get(key, 0) for row in history)
-                 for key in ('principal_units', 'recovery_units', 'provider_units', 'inviter_units')}
-    return max(0, addon.get('principal_units', 0) + addon.get('recovery_units', 0)
+                 for key in ('principal_units', 'collected_units', 'recovery_units', 'provider_units', 'inviter_units')}
+    return max(0, addon.get('principal_units', 0) + addon.get('collected_units', 0) + addon.get('recovery_units', 0)
                - addon.get('provider_units', 0) - addon.get('inviter_units', 0))
 
 
-def _report_versions(person, *, clock=None):
-    from .models import OrderSegmentReport
+def report_version_evidence(row, submission, *, clock=None):
+    if not submission:
+        raise SettlementError('本人已审核的报单版本缺失')
     clock = require_clock(clock)
-    rows = list(OrderSegmentReport.objects.filter(segment_id__in=person.segment_ids).select_related('segment').order_by('segment_id'))
-    if len(rows) != len(person.segment_ids):
+    order = row.segment.attribution.order
+    verify_clock(order, 'SUBMISSION', submission.pk, 'SUBMIT', submission.submitted_at, clock)
+    verify_clock(order, 'SUBMISSION', submission.pk, 'REVIEW', submission.reviewed_at, clock)
+    return _report_evidence(row, submission)
+
+
+def _report_evidence(row, submission):
+    if (row.status != 'APPROVED' or not submission.submitted_at or not submission.reviewed_at
+            or not submission.reviewer_id or submission.entry_image.name != row.segment.entry_image.name
+            or submission.completion_image.name != row.segment.completion_image.name):
+        raise SettlementError('本人已审核的报单版本缺失')
+    evidence = [submission.entry_image.name, submission.completion_image.name,
+                *(item.image.name for item in sorted(submission.result_images.all(), key=lambda item: item.pk))]
+    return {
+        'segment_id': row.segment_id, 'version': row.version,
+        'submitted_at': submission.submitted_at.isoformat(), 'reviewed_at': submission.reviewed_at.isoformat(),
+        'reviewer_id': submission.reviewer_id, 'evidence_hash': _hash(evidence),
+    }
+
+
+def _reports_by_segment(ids, clock, *, order_id=None):
+    from wallet.models import SettlementClockEvidence
+    from wallet.settlement_clocks import verify_observation
+    from .segment_settlement_plan import approved_report_submissions
+
+    if not ids:
+        return {}
+    submissions = approved_report_submissions(ids, evidence=True)
+    if order_id is None and submissions:
+        order_id = next(iter(submissions.values())).report.segment.attribution.order_id
+    if len(submissions) != len(ids) or any(
+            row.report.segment.attribution.order_id != order_id for row in submissions.values()):
         raise SettlementError('本人报单版本缺失')
-    result = []
-    for row in rows:
-        submission = row.submissions.filter(version=row.version, status='APPROVED').first()
-        if (row.status != 'APPROVED' or not submission or not submission.submitted_at
-                or not submission.reviewed_at or not submission.reviewer_id
-                or submission.entry_image.name != row.segment.entry_image.name
-                or submission.completion_image.name != row.segment.completion_image.name):
-            raise SettlementError('本人已审核的报单版本缺失')
-        order = row.segment.attribution.order
-        verify_clock(order, 'SUBMISSION', submission.pk, 'SUBMIT', submission.submitted_at, clock)
-        verify_clock(order, 'SUBMISSION', submission.pk, 'REVIEW', submission.reviewed_at, clock)
-        evidence = [submission.entry_image.name, submission.completion_image.name,
-                    *submission.result_images.order_by('pk').values_list('image', flat=True)]
-        result.append({'segment_id':row.segment_id, 'version':row.version,
-            'submitted_at':submission.submitted_at.isoformat(), 'reviewed_at':submission.reviewed_at.isoformat(),
-            'reviewer_id':submission.reviewer_id, 'evidence_hash':_hash(evidence)})
-    return result
+    clocks = {(row.subject_id, row.operation): row for row in SettlementClockEvidence.objects.filter(
+        order_id=order_id, subject_type='SUBMISSION', subject_id__in=[s.pk for s in submissions.values()])}
+    evidence = {}
+    for pk, submission in submissions.items():
+        verify_observation(clocks.get((submission.pk, 'SUBMIT')), submission.submitted_at, clock)
+        verify_observation(clocks.get((submission.pk, 'REVIEW')), submission.reviewed_at, clock)
+        evidence[pk] = _report_evidence(submission.report, submission)
+    return evidence
 
 
-def _valid_tx(tx, *, order, account_id, amount, kind, units=LEGACY_COIN_UNITS):
+def _reports_by_account(order, people, clock):
+    ids = [pk for person in people for pk in person.segment_ids]
+    evidence = _reports_by_segment(ids, clock, order_id=order.pk)
+    return {person.account_id: [evidence[pk] for pk in sorted(person.segment_ids)] for person in people}
+
+
+def _report_versions(person, *, clock=None):
+    evidence = _reports_by_segment(person.segment_ids, require_clock(clock))
+    return [evidence[pk] for pk in sorted(person.segment_ids)]
+
+
+def _unreversed(tx, postings):
+    # 独立核对单人或历史子集时没有整单分类账，仍须按原流水查冲正。
+    if postings is None:
+        return not tx.reversals.exists()
+    return tx.pk in postings and postings[tx.pk].first_reversal is None
+
+
+def _valid_tx(tx, *, order, account_id, amount, kind, units=LEGACY_COIN_UNITS, postings=None):
     return bool(tx and tx.order_id == order.pk and tx.wallet.account_id == account_id
         and tx.tx_type == kind and tx.status == 'SUCCESS' and tx.coin_units_per_coin == units and tx.amount == amount
-        and tx.reversal_of_id is None and not tx.reversals.exists()
+        and tx.reversal_of_id is None and _unreversed(tx, postings)
         and tx.balance_after == tx.balance_before + tx.amount)
 
 
-def _store_wallet_matches(tx, *, cutover):
+def _store_wallet_matches(tx, *, cutover, platform_id=None):
     if cutover:
         return (not tx.wallet.account_id and tx.wallet.user_id
                 and tx.wallet.user.username == settings.PLATFORM_SYSTEM_USERNAME)
     from wallet.models import get_platform_wallet
-    return tx.wallet_id == get_platform_wallet(for_update=True).pk
+    return tx.wallet_id == (platform_id or get_platform_wallet(for_update=True).pk)
 
 
-def _verify_person_credit(order, row, prior):
+def _verify_person_credit(order, row, prior, postings=None):
     from wallet.models import IncomeHold, Transaction
     from .segment_wallet_cutover import legacy_addon_deposit_pair, precise_deposit_pair
 
@@ -556,7 +463,7 @@ def _verify_person_credit(order, row, prior):
     units = COIN_HUNDREDTHS if prior is not None and row.pk not in prior else source_units
     if row.amount:
         if not _valid_tx(row.income_transaction, order=order, account_id=row.account_id,
-                amount=convert_coin_units(row.amount, source_units, units), kind=Transaction.TxType.INCOME, units=units):
+                amount=convert_coin_units(row.amount, source_units, units), kind=Transaction.TxType.INCOME, units=units, postings=postings):
             raise SettlementError('已结算人员的收益流水异常')
         if units == COIN_HUNDREDTHS and row.income_transaction.created_at < row.settled_at:
             raise SettlementError('逐段收益流水早于原结算时点')
@@ -643,8 +550,8 @@ def _verify_person_posting(order, row):
         if (manifest.plan != _terms(order, rebuilt) or manifest.plan_hash != _hash(manifest.plan)):
             raise SettlementError('百分位转单人员的原始凭证待核对')
     elif prior is not None and 'points_funding' in manifest.plan:
-        rebuilt, funding = _points_transfer_terms(order)
-        if not funding or manifest.plan != _terms(order, rebuilt, points_funding=funding) or manifest.plan_hash != _hash(manifest.plan):
+        _, terms = _points_transfer_terms(order, manifest=True)
+        if not terms or manifest.plan != terms or manifest.plan_hash != _hash(manifest.plan):
             raise SettlementError('积分转单人员的原始凭证待核对')
     _verify_person_credit(order, row, prior)
     if prior is not None or native:
@@ -676,18 +583,17 @@ def _verify_manifest_plan_clock(order, manifest, clock):
 
 def verified_person_credit(order, account_id, *, native=False, original_segment_id=None):
     """Return (segmented order, amount) without exposing an old assignment amount."""
-    if account_id:
-        subsidy_manifest = OrderSegmentSettlementManifest.objects.filter(order=order, order__platform_subsidy__isnull=False).first()
-        if subsidy_manifest:
-            if original_segment_id is not None:
-                return True, None
-            from .subsidy_segment_settlement import person_credit
-            return True, person_credit(order, account_id)
     if not account_id:
         return False, None
-    manifest = OrderSegmentSettlementManifest.objects.filter(order=order).first()
+    manifest = OrderSegmentSettlementManifest.objects.filter(order=order).annotate(
+        has_subsidy=Q(order__platform_subsidy__isnull=False)).first()
     if not manifest:
         return False, None
+    if manifest.has_subsidy:
+        if original_segment_id is not None:
+            return True, None
+        from .subsidy_segment_settlement import person_credit
+        return True, person_credit(order, account_id)
     if not isinstance(manifest.plan, dict) or manifest.plan_hash != _hash(manifest.plan):
         return True, None
     if not protection_enabled() and manifest.legacy_wallet_cutover is None and 'native_wallet_transfer' not in manifest.plan:
@@ -715,17 +621,71 @@ def verified_person_credit(order, account_id, *, native=False, original_segment_
     return True, row.amount
 
 
+def _rounding_sources(order, manifest, store_income, *, lock):
+    """写入与复核共用一份取整清单，按类型批量读取，按原清单顺序记账。"""
+    from .models import OrderAddonRefund, OrdinaryTransferFollowupSettlementRevision, PointsNegotiationPosting
+
+    data = manifest.plan
+    rounding = data.get('ordinary_transfer_rounding', 0)
+    if any(not isinstance(data.get(key, []), list) for key in ('ordinary_addon_rounding', 'points_addon_rounding')):
+        raise SettlementError('加购退款取整清单异常')
+    groups = (
+        ('积分退款', 'posting_id', 'rounding_to_store_units', data.get('points_refund_rounding', []),
+         PointsNegotiationPosting.objects.filter(points_refund__redemption__order=order)),
+        ('加购退款', 'refund_id', 'rounding_surplus',
+         data.get('ordinary_addon_rounding', []) + data.get('points_addon_rounding', []),
+         OrderAddonRefund.objects.filter(order=order)),
+        ('追加退款', 'round_id', None, data.get('ordinary_followup_rounding', []),
+         OrdinaryTransferFollowupSettlementRevision.objects.filter(round__order=order)),
+    )
+    if type(rounding) is not int or rounding < 0:
+        raise SettlementError('退款取整差额待核对')
+    sources = []
+    for label, field, amount_field, items, query in groups:
+        if not isinstance(items, list) or any(not isinstance(item, dict) or type(item.get(field)) is not int
+                or type(item.get('amount')) is not int or item['amount'] < 0 for item in items):
+            raise SettlementError('退款取整差额待核对')
+        if not items:
+            continue
+        key = 'round_id' if field == 'round_id' else 'pk'
+        query = query.filter(**{key + '__in': [item[field] for item in items]}).order_by('pk')
+        query = query.select_for_update() if lock else query.select_related('rounding_transaction')
+        rows = {getattr(row, key): row for row in query}
+        for item in items:
+            row = rows.pop(item[field], None)
+            if row is None or (amount_field and getattr(row, amount_field) != item['amount']):
+                raise SettlementError(f'{label}取整金额异常')
+            if lock and row.rounding_transaction_id:
+                raise SettlementError(f'{label}取整流水已存在')
+            sources.append((label, row, item['amount']))
+    remaining = store_income - rounding - sum(amount for _, _, amount in sources)
+    if remaining < 0:
+        raise SettlementError('退款取整差额待核对')
+    return remaining, rounding, sources
+
+
+def _shop_income_ids(manifest, sources):
+    ids = [pk for pk in (manifest.store_transaction_id, manifest.rounding_transaction_id) if pk]
+    ids.extend(source.rounding_transaction_id for _, source, amount in sources if amount)
+    if None in ids or len(set(ids)) != len(ids):
+        raise SettlementError('门店收入流水缺失或重复归属')
+    return set(ids)
+
+
 def _validate_records(order, manifest, plan, *, finalized=False, snapshot_ids=None, subsidy_shares=None,
                       paid_addon_snapshot=None, paid_addon_cutoff=None, now=None):
     """Reject legacy, duplicate, altered or untraceable credits before more pay."""
-    from wallet.models import Transaction
+    from wallet.models import Transaction, SettlementClockEvidence, get_platform_wallet
+    from wallet.settlement_clocks import verify_observation
+    from wallet.refund_deposit import protection_enabled
+    from wallet.refund_recovery_order import tracking_enabled
     clock = require_clock(now)
     _verify_manifest_plan_clock(order, manifest, clock)
     rows = OrderSegmentPersonSettlement.objects.filter(manifest=manifest)
     if snapshot_ids is not None:
         # A subset is only evidence for historical credits. It must never be
         # mistaken for the complete settlement check used by the payout path.
-        from .points_checkout_test import require_isolated_checkout
+        from .points_checkout import require_isolated_checkout
         from rest_framework.exceptions import ValidationError
         from .points_transfer_refund_access import permits
         formal_points = permits(order, phase='refund')
@@ -746,7 +706,18 @@ def _validate_records(order, manifest, plan, *, finalized=False, snapshot_ids=No
                 or len(set(snapshot_ids)) != len(snapshot_ids)):
             raise SettlementError('历史收益子集凭证无效')
         rows = rows.filter(pk__in=snapshot_ids)
-    records = list(rows.select_related('income_transaction__wallet', 'deposit_debit__wallet', 'deposit_credit__wallet'))
+    if tracking_enabled():
+        rows = rows.select_related('refund_recovery_permit__profile')
+    if protection_enabled():
+        from django.db.models import Prefetch
+        from wallet.refund_deposit import repayment_rows
+        rows = rows.select_related('income_transaction__refund_deposit_application__profile').prefetch_related(
+            Prefetch('income_transaction__refund_deposit_application__repayments',
+                     queryset=repayment_rows(), to_attr='verified_repayment_rows'))
+    from .fund_ledger import wallet_transactions
+    postings = {tx.pk: tx for tx in wallet_transactions(order)} if snapshot_ids is None else None
+    records = list(rows.select_related('manifest', 'income_transaction__wallet', 'deposit_debit__wallet',
+                                      'deposit_credit__wallet'))
     if snapshot_ids is not None and {row.pk for row in records} != set(snapshot_ids):
         raise SettlementError('历史收益记录缺失')
     people = {person.account_id:person for person in plan.persons}
@@ -759,47 +730,53 @@ def _validate_records(order, manifest, plan, *, finalized=False, snapshot_ids=No
     native_recovery = (plan.native_wallet_transfer or {}).get('refund', {}).get('recovery', {})
     if native_recovery.get('deposit_debit_id'):
         accounted_deposits.add(native_recovery['deposit_debit_id'])
+    posting = None
+    if records and 'points_funding' in manifest.plan and order.refund_records.exists():
+        from .models import PointsNegotiationPosting
+        posting = PointsNegotiationPosting.objects.filter(
+            points_refund__redemption__order=order).select_related('proposal').first()
+    endings = {}
+    if records and 'ordinary_transfer_funding' in manifest.plan:
+        from .models import NegotiationExecution
+        ended = NegotiationExecution.objects.filter(Q(refund__order=order) | Q(zero_order=order),
+            shares__account_id__in=[row.account_id for row in records], termination_processed_at__isnull=False)
+        for account_id, accepted_at in ended.order_by('-accepted_at', '-pk').values_list('shares__account_id', 'accepted_at'):
+            endings.setdefault(account_id, accepted_at)
+    clocks = {item.subject_id: item for item in SettlementClockEvidence.objects.filter(
+        order=order, subject_type='PERSON', operation='PERSON', subject_id__in=[row.pk for row in records])}
+    platform_id = None
+    reports = _reports_by_account(order, [people[row.account_id] for row in records if row.account_id in people], clock)
     for row in records:
         person = people.get(row.account_id)
         if (not person or row.amount != person.income or row.segment_ids != list(person.segment_ids)
-                or row.report_versions != _report_versions(person, clock=clock)):
+                or row.report_versions != reports[row.account_id]):
             raise SettlementError('已结算人员的份额或报单版本发生变化')
         from django.utils.dateparse import parse_datetime
         from engagement.confirmation import aftersale_deadline
         deadline = aftersale_deadline(order)
         completed_at = order.completed_at
-        if order.refund_records.exists() and 'points_funding' in manifest.plan:
-            from .models import PointsNegotiationPosting
-            posting = PointsNegotiationPosting.objects.filter(points_refund__redemption__order=order).first()
-            if posting and isinstance(posting.participants, dict) and posting.termination_in_service and row.account_id in posting.proposal.affected_accounts:
-                from datetime import timedelta
-                selected = set(posting.proposal.affected_segment_ids or [])
-                if not selected or set(row.segment_ids).issubset(selected):
-                    completed_at = posting.accepted_at
-                    deadline = posting.accepted_at + timedelta(hours=order.service_aftersale_hours)
-        if 'ordinary_transfer_funding' in manifest.plan:
-            from .models import NegotiationExecution
-            ending = (NegotiationExecution.objects.filter(Q(refund__order=order) | Q(zero_order=order),
-                shares__account_id=row.account_id,
-                termination_processed_at__isnull=False).order_by('-accepted_at', '-pk').first())
-            if ending and order.completed_at:
-                from datetime import timedelta
-                deadline = min(ending.accepted_at, order.completed_at) + timedelta(hours=order.service_aftersale_hours)
-        verify_clock(order, 'PERSON', row.pk, 'PERSON', row.settled_at, clock)
+        if posting and isinstance(posting.participants, dict) and posting.termination_in_service and row.account_id in posting.proposal.affected_accounts:
+            from datetime import timedelta
+            selected = set(posting.proposal.affected_segment_ids or [])
+            if not selected or set(row.segment_ids).issubset(selected):
+                completed_at = posting.accepted_at
+                deadline = posting.accepted_at + timedelta(hours=order.service_aftersale_hours)
+        if row.account_id in endings and order.completed_at:
+            from datetime import timedelta
+            deadline = min(endings[row.account_id], order.completed_at) + timedelta(hours=order.service_aftersale_hours)
+        verify_observation(clocks.get(row.pk), row.settled_at, clock)
         reviewed = [parse_datetime(version['reviewed_at']) for version in row.report_versions]
         if (not row.settled_at or row.settled_at > clock.at or not completed_at
                 or row.settled_at < completed_at or not deadline or row.settled_at < deadline
                 or not person.freeze_until or row.settled_at < person.freeze_until
                 or any(not value or value > row.settled_at for value in reviewed)):
             raise SettlementError('已结算人员的售后、报单或冻结时间异常')
-        units = _verify_person_credit(order, row, prior)
+        units = _verify_person_credit(order, row, prior, postings)
         if row.amount:
-            from wallet.refund_deposit import protection_enabled
             if protection_enabled() and not native_fixed:
                 from wallet.models import RefundDepositDeficit, RefundDepositIncomeApplication
                 from wallet.refund_deposit import _verify_application
-                application = RefundDepositIncomeApplication.objects.filter(
-                    source_transaction_id=row.income_transaction_id).select_related('profile').first()
+                application = getattr(row.income_transaction, 'refund_deposit_application', None)
                 application_source = row.income_transaction
                 if not application:
                     from wallet.models import IncomeHold
@@ -820,7 +797,8 @@ def _validate_records(order, manifest, plan, *, finalized=False, snapshot_ids=No
                             or application.profile.user_id != row.income_transaction.wallet.user_id):
                         raise SettlementError('收益补押金账户不一致')
                     try:
-                        _verify_application(application, source=application_source, profile=application.profile)
+                        _verify_application(application, source=application_source, profile=application.profile,
+                                            repayments=getattr(application, 'verified_repayment_rows', None))
                     except ValueError as exc:
                         raise SettlementError('收益补押金流水异常') from exc
                 elif RefundDepositDeficit.objects.filter(account_id=row.account_id,
@@ -829,10 +807,8 @@ def _validate_records(order, manifest, plan, *, finalized=False, snapshot_ids=No
                     if not pending_repayment_hold(row.income_transaction):
                         raise SettlementError('收益缺少退款押金补差记录')
             known.add(row.income_transaction_id)
-        from wallet.refund_recovery_order import tracking_enabled
         if tracking_enabled():
-            from wallet.models import RefundDepositRecoveryPermit
-            permit = RefundDepositRecoveryPermit.objects.filter(zero_income_settlement=row).first()
+            permit = getattr(row, 'refund_recovery_permit', None)
             if permit and (row.amount != 0 or permit.account_id != row.account_id or permit.order_id != order.pk
                     or permit.profile.account_id != row.account_id or permit.close_reason != 'ZERO_INCOME_SETTLED'
                     or not permit.closed_at or permit.income_application_id):
@@ -844,26 +820,25 @@ def _validate_records(order, manifest, plan, *, finalized=False, snapshot_ids=No
         if row.deposit_debit_id and units == LEGACY_COIN_UNITS:
             debit, credit = row.deposit_debit, row.deposit_credit
             if (debit.amount >= 0 or -debit.amount > row.amount or not _valid_tx(debit, order=order, account_id=row.account_id,
-                    amount=debit.amount, kind=Transaction.TxType.DEPOSIT)
-                    or not _store_wallet_matches(credit, cutover=prior is not None)
+                    amount=debit.amount, kind=Transaction.TxType.DEPOSIT, postings=postings)):
+                raise SettlementError('已结算人员的押金配对流水异常')
+            if prior is None and platform_id is None:
+                platform_id = get_platform_wallet(for_update=True).pk
+            if (not _store_wallet_matches(credit, cutover=prior is not None, platform_id=platform_id)
                     or credit.order_id != order.pk or credit.tx_type != Transaction.TxType.DEPOSIT_INCOME
-                    or credit.amount != -debit.amount or credit.coin_units_per_coin != LEGACY_COIN_UNITS
+                    or credit.deposit_pair_id != debit.pk or credit.amount != -debit.amount
+                    or credit.coin_units_per_coin != LEGACY_COIN_UNITS
                     or credit.status != 'SUCCESS' or credit.reversal_of_id
-                    or credit.reversals.exists() or credit.balance_after != credit.balance_before + credit.amount):
+                    or not _unreversed(credit, postings) or credit.balance_after != credit.balance_before + credit.amount):
                 raise SettlementError('已结算人员的押金配对流水异常')
     if snapshot_ids is None and (manifest.plan.get('points_funding', {}).get('addons')
                                  or manifest.plan.get('ordinary_transfer_funding', {}).get('addons')):
         from .segment_addon_settlement import validate_records
         accounted_deposits.update(validate_records(order, manifest, {row.account_id: row for row in records},
-                                                    known, clock=clock, prior=prior))
+                                                    known, clock=clock, prior=prior, postings=postings))
     elif (snapshot_ids is None and manifest.plan.get('points_funding', {}).get('addon_refund_ids')
           and manifest.addon_settlements.exists()):
         raise SettlementError('全额退款加购存在多余逐段结算记录')
-    if precise and snapshot_ids is None:
-        observed = set(order.transactions.filter(status=Transaction.Status.SUCCESS,
-            tx_type__in=(Transaction.TxType.DEPOSIT, Transaction.TxType.DEPOSIT_INCOME)).values_list('pk', flat=True))
-        if observed != accounted_deposits:
-            raise SettlementError('逐段结算存在无法归属的押金流水')
     if snapshot_ids is not None:
         if paid_addon_snapshot:
             from .points_transfer_paid_addons import verify
@@ -873,15 +848,26 @@ def _validate_records(order, manifest, plan, *, finalized=False, snapshot_ids=No
             except ValidationError as exc:
                 raise SettlementError('已付加购收益凭证异常') from exc
         return {row.account_id: row for row in records}
+
+    def posting_for(pk):
+        if pk is not None and pk not in postings:
+            raise SettlementError('结算流水不属于本单')
+        return postings.get(pk)
+
+    if precise:
+        observed = {tx.pk for tx in postings.values() if tx.status == Transaction.Status.SUCCESS
+                    and tx.tx_type in (Transaction.TxType.DEPOSIT, Transaction.TxType.DEPOSIT_INCOME)}
+        if observed != accounted_deposits:
+            raise SettlementError('逐段结算存在无法归属的押金流水')
     if finalized:
-        inviter = manifest.inviter_transaction
+        inviter = posting_for(manifest.inviter_transaction_id)
         if plan.inviter_income:
             inviter_units = COIN_HUNDREDTHS if precise else LEGACY_COIN_UNITS
             if (not inviter or inviter.order_id != order.pk or inviter.tx_type != Transaction.TxType.INCOME
                     or inviter.status != 'SUCCESS' or inviter.coin_units_per_coin != inviter_units
                     or inviter.amount != convert_coin_units(plan.inviter_income, plan.coin_units_per_coin, inviter_units)
                     or (precise and inviter.created_at < manifest.finalized_at) or inviter.reversal_of_id
-                    or inviter.reversals.exists() or inviter.balance_after != inviter.balance_before + inviter.amount
+                    or inviter.first_reversal is not None or inviter.balance_after != inviter.balance_before + inviter.amount
                     or (order.inviter_account_id and inviter.wallet.account_id != order.inviter_account_id)
                     or (order.inviter_id and inviter.wallet.user_id != order.inviter_id)):
                 raise SettlementError('已结算推荐佣金流水异常')
@@ -900,118 +886,101 @@ def _validate_records(order, manifest, plan, *, finalized=False, snapshot_ids=No
                         raise SettlementError('老板推荐佣金本金来源待核对')
         elif inviter:
             raise SettlementError('零推荐佣金存在异常流水')
-        from wallet.models import get_platform_wallet
-        store_tx = manifest.store_transaction
-        rounding = manifest.plan.get('ordinary_transfer_rounding', 0)
-        followup_rounding = manifest.plan.get('ordinary_followup_rounding', [])
-        addon_rounding = manifest.plan.get('ordinary_addon_rounding', []) + manifest.plan.get('points_addon_rounding', [])
-        points_rounding = manifest.plan.get('points_refund_rounding', [])
-        if (type(rounding) is not int or not isinstance(followup_rounding, list)
-                or not isinstance(addon_rounding, list) or not isinstance(points_rounding, list)
-                or any(type(item.get('amount')) is not int or item['amount'] < 0 for item in addon_rounding)
-                or any(type(item.get('amount')) is not int or item['amount'] < 0 for item in followup_rounding)
-                or any(type(item.get('amount')) is not int or item['amount'] < 0 for item in points_rounding)):
-            raise SettlementError('退款取整差额待核对')
-        all_rounding = (rounding + sum(item['amount'] for item in followup_rounding)
-                        + sum(item['amount'] for item in addon_rounding) + sum(item['amount'] for item in points_rounding))
-        if not 0 <= all_rounding <= plan.store_income:
-            raise SettlementError('退款取整差额待核对')
-        store_amount = plan.store_income - all_rounding
+        store_tx = posting_for(manifest.store_transaction_id)
+        store_amount, rounding, sources = _rounding_sources(order, manifest, plan.store_income, lock=False)
         store_units = COIN_HUNDREDTHS if precise else LEGACY_COIN_UNITS
         if store_amount:
-            if (not store_tx or store_tx.order_id != order.pk or not _store_wallet_matches(store_tx, cutover=precise)
+            if (not store_tx or store_tx.order_id != order.pk or not _store_wallet_matches(store_tx, cutover=precise, platform_id=platform_id)
                     or store_tx.tx_type != Transaction.TxType.SHOP_INCOME or store_tx.status != 'SUCCESS'
                     or store_tx.coin_units_per_coin != store_units or store_tx.amount != convert_coin_units(
-                        store_amount, plan.coin_units_per_coin, store_units) or store_tx.reversal_of_id or store_tx.reversals.exists()
+                        store_amount, plan.coin_units_per_coin, store_units) or store_tx.reversal_of_id or store_tx.first_reversal is not None
                     or (precise and store_tx.created_at < manifest.finalized_at)
                     or store_tx.balance_after != store_tx.balance_before + store_tx.amount):
                 raise SettlementError('已结算门店收入流水异常')
         elif store_tx:
             raise SettlementError('零门店收入存在异常流水')
-        rounding_tx = manifest.rounding_transaction
-        if rounding:
-            if (not rounding_tx or rounding_tx.order_id != order.pk
-                    or rounding_tx.wallet_id != get_platform_wallet(for_update=True).pk
-                    or rounding_tx.tx_type != Transaction.TxType.SHOP_INCOME or rounding_tx.status != 'SUCCESS'
-                    or rounding_tx.amount != rounding or rounding_tx.reversal_of_id or rounding_tx.reversals.exists()
-                    or rounding_tx.balance_after != rounding_tx.balance_before + rounding_tx.amount):
-                raise SettlementError('已结算退款取整流水异常')
-        elif rounding_tx:
-            raise SettlementError('零取整差额存在异常流水')
-        from .models import PointsNegotiationPosting
-        for item in points_rounding:
-            posting = PointsNegotiationPosting.objects.select_related('rounding_transaction').get(
-                pk=item['posting_id'], points_refund__redemption__order=order)
-            tx = posting.rounding_transaction
-            if posting.rounding_to_store_units != item['amount']:
-                raise SettlementError('积分退款取整金额异常')
-            if item['amount']:
-                if (not tx or tx.order_id != order.pk or tx.wallet_id != get_platform_wallet(for_update=True).pk
-                        or tx.tx_type != Transaction.TxType.SHOP_INCOME or tx.status != 'SUCCESS'
-                        or tx.amount != item['amount'] or tx.reversal_of_id or tx.reversals.exists()
-                        or tx.balance_after != tx.balance_before + tx.amount):
-                    raise SettlementError('积分退款取整流水异常')
-            elif tx:
-                raise SettlementError('零积分退款取整差额存在异常流水')
-        from .models import OrderAddonRefund
-        for item in addon_rounding:
-            refund = OrderAddonRefund.objects.select_related('rounding_transaction').get(pk=item['refund_id'], order=order)
-            tx = refund.rounding_transaction
-            if item['amount'] != refund.rounding_surplus:
-                raise SettlementError('加购退款取整金额异常')
-            if item['amount']:
-                if (not tx or tx.order_id != order.pk or tx.wallet_id != get_platform_wallet(for_update=True).pk
-                        or tx.tx_type != Transaction.TxType.SHOP_INCOME or tx.status != Transaction.Status.SUCCESS
-                        or tx.amount != item['amount'] or tx.reversal_of_id or tx.reversals.exists()
-                        or tx.balance_after != tx.balance_before + tx.amount):
-                    raise SettlementError('加购退款取整流水异常')
-            elif tx:
-                raise SettlementError('零加购取整差额存在异常流水')
-        from .models import OrdinaryTransferFollowupSettlementRevision
-        for item in followup_rounding:
-            revision = OrdinaryTransferFollowupSettlementRevision.objects.select_related('rounding_transaction').get(
-                round_id=item['round_id'], round__order=order)
-            tx = revision.rounding_transaction
-            if item['amount']:
-                if (not tx or tx.order_id != order.pk or tx.wallet_id != get_platform_wallet(for_update=True).pk
-                        or tx.tx_type != Transaction.TxType.SHOP_INCOME or tx.status != Transaction.Status.SUCCESS
-                        or tx.amount != item['amount'] or tx.reversal_of_id or tx.reversals.exists()
-                        or tx.balance_after != tx.balance_before + tx.amount):
-                    raise SettlementError('追加退款取整流水异常')
-            elif tx:
-                raise SettlementError('零取整差额存在异常流水')
-    existing = set(order.transactions.filter(tx_type=Transaction.TxType.INCOME, status='SUCCESS',
-        reversal_of__isnull=True).values_list('pk', flat=True))
+        rounding_rows = [('退款', manifest, rounding), *sources]
+        for label, source, amount in rounding_rows:
+            tx = posting_for(source.rounding_transaction_id)
+            if not amount:
+                if tx:
+                    raise SettlementError(f'零{label}取整差额存在异常流水')
+                continue
+            if platform_id is None:
+                platform_id = get_platform_wallet(for_update=True).pk
+            if (not tx or tx.order_id != order.pk or tx.wallet_id != platform_id
+                    or tx.tx_type != Transaction.TxType.SHOP_INCOME or tx.status != Transaction.Status.SUCCESS
+                    or tx.amount != amount or tx.reversal_of_id or tx.first_reversal is not None
+                    or tx.balance_after != tx.balance_before + tx.amount):
+                raise SettlementError(f'{label}取整流水异常')
+    credits = [tx for tx in postings.values() if tx.status == 'SUCCESS' and tx.reversal_of_id is None]
+    existing = {tx.pk for tx in credits if tx.tx_type == Transaction.TxType.INCOME}
     settled_assignments = set(order.providers.filter(settled_at__isnull=False).values_list('pk', flat=True))
     permitted_assignments = ({share.assignment_id for share in subsidy_shares if share.paid_at}
                              if subsidy_shares is not None else set())
     if existing != known or settled_assignments != permitted_assignments:
         raise SettlementError('订单存在未归属的历史收益或结算记录')
-    shop_ids = set(order.transactions.filter(tx_type=Transaction.TxType.SHOP_INCOME, status='SUCCESS',
-                                              reversal_of__isnull=True).values_list('pk', flat=True))
-    expected_shop = ({pk for pk in (manifest.store_transaction_id, manifest.rounding_transaction_id) if pk}
-                     if finalized else set())
-    if finalized:
-        from .models import OrdinaryTransferFollowupSettlementRevision
-        expected_shop.update(OrdinaryTransferFollowupSettlementRevision.objects.filter(
-            round__order=order, rounding_transaction__isnull=False).values_list('rounding_transaction_id', flat=True))
-        addon_ids = [item['refund_id'] for item in manifest.plan.get('ordinary_addon_rounding', [])]
-        expected_shop.update(order.addon_refunds.filter(pk__in=addon_ids, rounding_transaction__isnull=False)
-                             .values_list('rounding_transaction_id', flat=True))
-        from .models import PointsNegotiationPosting
-        points_ids = [item['posting_id'] for item in manifest.plan.get('points_refund_rounding', [])]
-        expected_shop.update(PointsNegotiationPosting.objects.filter(pk__in=points_ids,
-            points_refund__redemption__order=order, rounding_transaction__isnull=False)
-            .values_list('rounding_transaction_id', flat=True))
+    shop_ids = {tx.pk for tx in credits if tx.tx_type == Transaction.TxType.SHOP_INCOME}
+    expected_shop = _shop_income_ids(manifest, sources) if finalized else set()
     if shop_ids != expected_shop:
         raise SettlementError('订单已有无法归属的门店收入流水')
     return {row.account_id:row for row in records}
+
+
+def _verify_points_manifest(order, manifest, terms, *, finalized=False, created=False):
+    funding = terms.get('points_funding', {})
+    if 'round_posting_ids' in funding or 'third_posting_id' in funding:
+        from .points_round_settlement_plan import verify_prepared_manifest_locked
+        verify_prepared_manifest_locked(order, manifest, terms, finalized=finalized)
+    elif 'followup_posting_id' in funding:
+        from .models import OrderPointsTransferFollowupFundingRevision
+        from .points_transfer_followup_settlement import verify_manifest_locked
+        prior = None
+        if not created:
+            prior = OrderPointsTransferFollowupFundingRevision.objects.get(
+                posting_id=funding['followup_posting_id']).prior_manifest
+        verify_manifest_locked(order, manifest, terms, prior)
 
 
 def verify_finalized(order, manifest):
     """Reconcile finalized credits with one current store-DB observation."""
     with _wallet_cutover_read_scope(order, manifest), clock_scope(require_clock()):
         return _verify_finalized(order, manifest)
+
+
+def _settlement_terms(order, *, points_order, native_transfer, refund, ordinary_refund, supported_addon):
+    """入账和复核使用同一份履约计划与资金凭证。未补足时不生成清单。"""
+    if refund:
+        from .dual_hourly_transfer_refund import verify_transferred_refund
+        plan = verify_transferred_refund(order, refund).settlement
+        SettlementEvents(plan.deal_amount - refund.amount).verify(plan)
+        return plan, _terms(order, plan, sa08_refund=refund)
+    if native_transfer:
+        plan = build_segment_settlement_plan(order, allow_recorded=True)
+    elif points_order:
+        return _points_transfer_terms(order, manifest=True)
+    elif ordinary_refund:
+        from .ordinary_transfer_capability import permits
+        from .negotiation_transfer_settlement import refund_plan_locked
+        formal = permits(order)
+        if not formal and not getattr(settings, 'ORDINARY_TRANSFER_REFUND_SETTLEMENT_INTERNAL_TESTING', False):
+            raise SettlementError('普通转单退款收益尚未开放')
+        plan, funding = refund_plan_locked(order)
+        SettlementEvents(funding['net_principal_units'], funding.get('collected_units', 0),
+                         funding['planned_provider_external_units'], funding['allocated_units'] - funding['release_units']
+                         ).verify(plan, funding.get('addons', ()))
+        return plan, _terms(order, plan, ordinary_transfer_funding=funding if formal else None)
+    elif supported_addon or getattr(settings, 'SERVICE_ORDINARY_TRANSFER_FUNDING_TESTING', False):
+        plan, funding = _ordinary_transfer_terms(order)
+        return plan, _terms(order, plan, points_funding=funding) if funding is not None else None
+    else:
+        if order.funding_allocations.filter(kind__in=['GIFT', 'COMPENSATION'], amount__gt=0).exists():
+            raise SettlementError('赠送或赔付支付的转单须先核对门店补资')
+        plan = build_segment_settlement_plan(order, allow_recorded=True)
+    # 百分位积分单已在逐段计划里用实扣减退款加实收追缴核平，成交额含积分。
+    if not plan.native_wallet_transfer or 'points_payment' not in plan.native_wallet_transfer['funding']:
+        SettlementEvents(plan.deal_amount).verify(plan)
+    return plan, _terms(order, plan)
 
 
 def _verify_finalized(order, manifest):
@@ -1033,66 +1002,34 @@ def _verify_finalized(order, manifest):
                 or manifest.voluntary_payment_revisions.exists() or manifest.paid_handover_revisions.exists()
                 or manifest.paid_completion_revisions.exists() or manifest.ordinary_followup_revisions.exists()):
             raise SettlementError('逐段钱包切换的原清单存在未核对版本')
-    from .dual_hourly_transfer_refund import PROOF, transferred_refund, verify_transferred_refund
-
+    from .dual_hourly_transfer_refund import PROOF, transferred_refund
     refund = transferred_refund(order)
-    if refund or PROOF in manifest.plan:
-        if not refund:
-            raise SettlementError('原同席退款凭证待核对')
-        plan = verify_transferred_refund(order, refund).settlement
-        terms = _terms(order, plan, sa08_refund=refund)
-    elif precise_manifest and ('native_wallet_transfer' in manifest.plan or not needs_integrated_processing(order)):
-        plan = build_segment_settlement_plan(order, allow_recorded=True)
-        terms = _terms(order, plan)
-    elif needs_integrated_processing(order):
-        from .points_checkout_test import settlement_enabled
+    if not refund and PROOF in manifest.plan:
+        raise SettlementError('原同席退款凭证待核对')
+    points_order = not refund and 'native_wallet_transfer' not in manifest.plan and needs_integrated_processing(order)
+    native = precise_manifest and not points_order
+    ordinary_refund = supported_addon = False
+    if points_order:
+        from .points_checkout import settlement_enabled
         from .points_transfer_refund_access import permits
         formal = permits(order, phase='settlement') or permits(order, phase='refund')
         if not formal and (not getattr(settings, 'SERVICE_POINTS_TRANSFER_SETTLEMENT_TESTING', False) or not settlement_enabled()):
             raise SettlementError('积分逐段结算尚未开放')
-        plan, points_funding = _points_transfer_terms(order)
-        if points_funding is None:
-            raise SettlementError('积分逐段结算补资不足')
-        terms = _terms(order, plan, points_funding=points_funding)
-    elif _ordinary_transfer_refund(order):
-        from .ordinary_transfer_capability import permits as ordinary_transfer_permits
-        if not (ordinary_transfer_permits(order) or getattr(settings, 'ORDINARY_TRANSFER_REFUND_SETTLEMENT_INTERNAL_TESTING', False)):
-            raise SettlementError('普通转单退款收益尚未开放')
-        if _post_refund_transfer_version(order):
-            from .ordinary_post_refund_settlement import build_locked
-        elif not order.refund_records.exists() and not order.ordinary_transfer_followups.filter(execution__isnull=False).exists():
-            from .ordinary_transfer_first_zero_settlement import build_locked
-        elif order.ordinary_transfer_followups.filter(execution__isnull=False).exists():
-            from .ordinary_transfer_followup_settlement import build_locked
-        else:
-            from .negotiation_transfer_settlement import build_locked
-        plan, funding = build_locked(order)
-        terms = _terms(order, plan, ordinary_transfer_funding=(funding if ordinary_transfer_permits(order) else None))
-    elif getattr(settings, 'SERVICE_ORDINARY_TRANSFER_FUNDING_TESTING', False) or _ordinary_transfer_paid_addons(order):
-        plan, funding = _ordinary_transfer_terms(order)
-        if funding is None:
-            raise SettlementError('普通转单补资不足')
-        terms = _terms(order, plan, points_funding=funding)
-    else:
-        plan = build_segment_settlement_plan(order, allow_recorded=True)
-        terms = _terms(order, plan)
+    elif not native and not refund:
+        from .addon_settlement import has_paid_addons
+        from .ordinary_transfer_capability import permits
+        ordinary_refund = has_transfer_refund(order)
+        supported_addon = not ordinary_refund and has_paid_addons(order) and not order.refund_records.exists() and permits(order)
+    plan, terms = _settlement_terms(order, points_order=points_order, native_transfer=native, refund=refund,
+                                    ordinary_refund=ordinary_refund, supported_addon=supported_addon)
+    if terms is None:
+        raise SettlementError('积分逐段结算补资不足' if points_order else '普通转单补资不足')
     if (manifest.plan != terms or manifest.plan_hash != _hash(terms)
             or order.provider_income != sum(p.income for p in plan.persons) * LEGACY_COIN_UNITS // plan.coin_units_per_coin
             or order.inviter_commission != plan.inviter_income
             or order.shop_income != plan.store_income * LEGACY_COIN_UNITS // plan.coin_units_per_coin):
         raise SettlementError('逐段结算汇总与原快照不一致')
-    if 'round_posting_ids' in terms.get('points_funding', {}):
-        from .points_round_settlement_plan import verify_manifest_locked
-        verify_manifest_locked(order, manifest, terms, finalized=True)
-    elif 'third_posting_id' in terms.get('points_funding', {}):
-        from .points_third_refund_settlement_plan import verify_manifest_locked
-        verify_manifest_locked(order, manifest, terms, finalized=True)
-    elif 'followup_posting_id' in terms.get('points_funding', {}):
-        from .models import OrderPointsTransferFollowupFundingRevision
-        from .points_transfer_followup_settlement import verify_manifest_locked
-        evidence = OrderPointsTransferFollowupFundingRevision.objects.get(
-            posting_id=terms['points_funding']['followup_posting_id'])
-        verify_manifest_locked(order, manifest, terms, evidence.prior_manifest)
+    _verify_points_manifest(order, manifest, terms, finalized=True)
     expected_funding = terms.get('ordinary_transfer_funding', {}).get('required_units',
         terms.get('points_funding', {}).get('calculation', {}).get('additional_store_funding_units', 0))
     if order.settlement_store_funding != expected_funding:
@@ -1127,7 +1064,7 @@ def _finalize(order, manifest, plan, *, trace_id):
     units = COIN_HUNDREDTHS if plan.native_wallet_transfer or capture_cutover(order, manifest, clock) else LEGACY_COIN_UNITS
     if not has_cutover and not plan.native_wallet_transfer and units == COIN_HUNDREDTHS:
         _validate_records(order, manifest, plan, now=clock)
-    submissions = list(OrderSegmentReportSubmission.objects.filter(
+    submissions = list(OrderSegmentReportSubmission.objects.select_related('report').filter(
         report__segment_id__in=[segment for person in plan.persons for segment in person.segment_ids],
         status='APPROVED', version__in=[version['version'] for row in records.values() for version in row.report_versions]))
     # One exact approved version per segment, with each person's immutable
@@ -1140,9 +1077,8 @@ def _finalize(order, manifest, plan, *, trace_id):
     if plan.inviter_income:
         inviter_tx = _credit_wallet(order=order, amount=convert_coin_units(plan.inviter_income, plan.coin_units_per_coin, units),
             tx_type=Transaction.TxType.INCOME, coin_units_per_coin=units,
-            remark=f'推荐分佣：{order.order_no}', event='order.settle.inviter', trace_id=trace_id,
-            user_id=order.inviter_id, account_id=order.inviter_account_id,
-            log_after_commit=units == COIN_HUNDREDTHS or 'points_funding' in manifest.plan)
+            remark=f'推荐分佣：{order.order_no}', event='order.settle.inviter', trace_id=trace_id, verify_fee_at_close=sa08,
+            user_id=order.inviter_id, account_id=order.inviter_account_id)
         transaction.on_commit(lambda: notify_wallet_update(inviter_tx.wallet))
         if ('points_funding' in manifest.plan or 'ordinary_transfer_funding' in manifest.plan) and inviter_tx.wallet.account_id:
             from club_accounts.models import ClubAccount
@@ -1154,58 +1090,21 @@ def _finalize(order, manifest, plan, *, trace_id):
         else:
             from .referral_evidence import record_referral_principal
             record_referral_principal(inviter_tx)
-    rounding = manifest.plan.get('ordinary_transfer_rounding', 0)
-    followup_rounding = manifest.plan.get('ordinary_followup_rounding', [])
-    addon_rounding = manifest.plan.get('ordinary_addon_rounding', []) + manifest.plan.get('points_addon_rounding', [])
-    points_rounding = manifest.plan.get('points_refund_rounding', [])
-    if (type(rounding) is not int or not isinstance(followup_rounding, list)
-            or not isinstance(addon_rounding, list) or not isinstance(points_rounding, list)):
-        raise SettlementError('退款取整差额资金待核对')
-    all_rounding = (rounding + sum(item['amount'] for item in followup_rounding)
-                    + sum(item['amount'] for item in addon_rounding) + sum(item['amount'] for item in points_rounding))
-    if not 0 <= all_rounding <= plan.store_income:
-        raise SettlementError('退款取整差额资金待核对')
-    store_tx = _credit_wallet(order=order, amount=convert_coin_units(plan.store_income - all_rounding, plan.coin_units_per_coin, units),
+    store_amount, rounding, sources = _rounding_sources(order, manifest, plan.store_income, lock=True)
+    store_tx = _credit_wallet(order=order, amount=convert_coin_units(store_amount, plan.coin_units_per_coin, units),
         tx_type=Transaction.TxType.SHOP_INCOME, coin_units_per_coin=units,
         remark=f'平台收入：{order.order_no}', event='order.settle.platform', trace_id=trace_id, platform=True,
-        log_after_commit=units == COIN_HUNDREDTHS or 'points_funding' in manifest.plan or sa08,
         posting_clock=clock if sa08 else None)
     rounding_tx = _credit_wallet(order=order, amount=rounding, tx_type=Transaction.TxType.SHOP_INCOME,
-        remark=f'退款取整差额：{order.order_no}', event='order.settle.rounding', trace_id=trace_id, platform=True,
-        log_after_commit='ordinary_transfer_funding' in manifest.plan)
-    if points_rounding:
-        from .models import PointsNegotiationPosting
-        for item in points_rounding:
-            posting = PointsNegotiationPosting.objects.select_for_update().get(
-                pk=item['posting_id'], points_refund__redemption__order=order)
-            if posting.rounding_transaction_id or posting.rounding_to_store_units != item['amount']:
-                raise SettlementError('积分退款取整流水或金额异常')
-            if item['amount']:
-                posting.rounding_transaction = _credit_wallet(order=order, amount=item['amount'],
-                    tx_type=Transaction.TxType.SHOP_INCOME, remark=f'积分退款取整差额：{order.order_no}',
-                    event='order.settle.rounding', trace_id=trace_id, platform=True, log_after_commit=True)
-                posting.save(update_fields=['rounding_transaction'])
-    if addon_rounding:
-        from .models import OrderAddonRefund
-        for item in addon_rounding:
-            refund = OrderAddonRefund.objects.select_for_update().get(pk=item['refund_id'], order=order)
-            if refund.rounding_transaction_id or refund.rounding_surplus != item['amount']:
-                raise SettlementError('加购退款取整流水或金额异常')
-            refund.rounding_transaction = _credit_wallet(order=order, amount=item['amount'],
-                tx_type=Transaction.TxType.SHOP_INCOME, remark=f'加购退款取整差额：{order.order_no}',
-                event='order.settle.rounding', trace_id=trace_id, platform=True, log_after_commit=True)
-            refund.save(update_fields=['rounding_transaction'])
-    if followup_rounding:
-        from .models import OrdinaryTransferFollowupSettlementRevision
-        for item in followup_rounding:
-            revision = OrdinaryTransferFollowupSettlementRevision.objects.select_for_update().get(
-                round_id=item['round_id'], round__order=order)
-            if revision.rounding_transaction_id:
-                raise SettlementError('追加退款取整流水已存在')
-            revision.rounding_transaction = _credit_wallet(order=order, amount=item['amount'],
-                tx_type=Transaction.TxType.SHOP_INCOME, remark=f'退款取整差额：{order.order_no}',
-                event='order.settle.rounding', trace_id=trace_id, platform=True, log_after_commit=True)
-            revision.save(update_fields=['rounding_transaction'])
+        remark=f'退款取整差额：{order.order_no}', event='order.settle.rounding', trace_id=trace_id, platform=True)
+    for label, source, amount in sources:
+        if not amount:
+            continue
+        prefix = '退款' if label == '追加退款' else label
+        source.rounding_transaction = _credit_wallet(order=order, amount=amount,
+            tx_type=Transaction.TxType.SHOP_INCOME, remark=f'{prefix}取整差额：{order.order_no}',
+            event='order.settle.rounding', trace_id=trace_id, platform=True)
+        source.save(update_fields=['rounding_transaction'])
     now = clock.at
     manifest.inviter_transaction = inviter_tx; manifest.store_transaction = store_tx
     manifest.rounding_transaction = rounding_tx; manifest.finalized_at = now
@@ -1231,6 +1130,9 @@ def _finalize(order, manifest, plan, *, trace_id):
             raise SettlementError('原同席退款凭证待核对')
         payment = Transaction.objects.get(pk=manifest.plan[PROOF]['payment_id'], order=order)
         record_at_settlement(order, payment, now, prior_refunds=(refund,))
+        if inviter_tx:
+            from .referral import verify_fee
+            verify_fee(order, order.amount - refund.amount)
     return True
 
 
@@ -1259,24 +1161,23 @@ def _settle_due_segment_people(order, *, operator=None, operator_account=None, t
     from .addon_settlement import has_paid_addons
     from .points_service_payment import needs_integrated_processing
     points_order = needs_integrated_processing(order)
-    supported_addon = (addon_segment_enabled() and has_paid_addons(order) and not order.refund_records.exists()
+    ordinary_refund = not points_order and has_transfer_refund(order)
+    paid_addons = has_paid_addons(order)
+    supported_addon = (paid_addons and addon_segment_enabled() and not order.refund_records.exists()
         and (getattr(settings, 'SERVICE_POINTS_TRANSFER_ADDON_SETTLEMENT_TESTING', False) if points_order
              else getattr(settings, 'SERVICE_ORDINARY_TRANSFER_FUNDING_TESTING', False)))
-    if points_order and has_paid_addons(order):
-        from .points_transfer_refund_access import permits as points_transfer_permits
-        supported_addon = supported_addon or points_transfer_permits(order, phase='settlement')
-    if not points_order:
-        supported_addon = supported_addon or _ordinary_transfer_paid_addons(order)
-    if not points_order and _ordinary_transfer_refund(order):
-        from .ordinary_transfer_capability import permits as ordinary_transfer_permits
-        supported_addon = supported_addon or (has_paid_addons(order) and ordinary_transfer_permits(order))
+    if points_order:
+        from .points_transfer_refund_access import permits
+        formal = permits(order, phase='settlement')
+        supported_addon = supported_addon or (paid_addons and formal)
+    elif paid_addons and not supported_addon:
+        from .ordinary_transfer_capability import permits
+        supported_addon = (ordinary_refund or not order.refund_records.exists()) and permits(order)
     if not supported_addon:
         guard_main_settlement(order)
     if points_order:
-        from .points_checkout_test import settlement_enabled
+        from .points_checkout import settlement_enabled
         from .points_transfer_capture import enabled as points_transfer_enabled
-        from .points_transfer_refund_access import permits
-        formal = permits(order, phase='settlement')
         if not formal and (not getattr(settings, 'SERVICE_POINTS_TRANSFER_SETTLEMENT_TESTING', False)
                 or not settlement_enabled() or not points_transfer_enabled()):
             raise SettlementError('积分订单收益结算尚未开放，请联系客服核对')
@@ -1316,14 +1217,17 @@ def _settle_due_segment_people(order, *, operator=None, operator_account=None, t
     # person, add-on and finalization write. Already settled retries returned
     # above and therefore do not need a new clock to recover the original fact.
     clock = require_clock()
-    with clock_scope(clock):
+    from .points_receipt_usage import funding_savepoint
+    from .segment_posting import posting_income
+    batch_fields = {}
+    with clock_scope(clock), funding_savepoint(), posting_income(order, batch_fields), batch_entity_numbers(transaction.get_connection()):
         return _settle_due_segment_people_clocked(
-            order, points_order=points_order, supported_addon=supported_addon,
-            native_transfer=units == COIN_HUNDREDTHS, clock=clock, trace_id=trace_id)
+            order, points_order=points_order, supported_addon=supported_addon, ordinary_refund=ordinary_refund,
+            native_transfer=units == COIN_HUNDREDTHS, clock=clock, trace_id=trace_id, batch_fields=batch_fields)
 
 
-def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, native_transfer, clock, trace_id):
-    from .services import _credit_wallet, refresh_escort_status
+def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, ordinary_refund, native_transfer, clock, trace_id, batch_fields):
+    from .services import _credit_wallet, finish_provider_settlement
     from wallet.models import Transaction, get_platform_wallet
     from wallet.income import hold_provider_income
     from club_accounts.models import LegacyAccountMap
@@ -1331,62 +1235,19 @@ def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, 
     from common.logging_utils import new_trace_id
     from .segment_wallet_cutover import capture_cutover, precise_deposit_pair, require_recipient
 
-    points_funding = None
-    from .dual_hourly_transfer_refund import transferred_refund, verify_transferred_refund, waits_for_refund
-
-    sa08_refund = transferred_refund(order) if not points_order and not native_transfer else None
-    if sa08_refund:
-        if not settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED:
-            return []
-        plan = verify_transferred_refund(order, sa08_refund).settlement
-    elif not points_order and not native_transfer and waits_for_refund(order):
-        return []
-    elif native_transfer:
-        plan = build_segment_settlement_plan(order, allow_recorded=True)
-    elif points_order:
-        plan, points_funding = _points_transfer_terms(order)
-        if points_funding is None:
-            return []
-    elif _ordinary_transfer_refund(order):
-        from .ordinary_transfer_capability import permits as ordinary_transfer_permits
-        if not (ordinary_transfer_permits(order) or getattr(settings, 'ORDINARY_TRANSFER_REFUND_SETTLEMENT_INTERNAL_TESTING', False)):
-            raise SettlementError('普通转单退款收益尚未开放')
-        if _post_refund_transfer_version(order):
-            from .ordinary_post_refund_settlement import build_locked
-        elif not order.refund_records.exists() and not order.ordinary_transfer_followups.filter(execution__isnull=False).exists():
-            from .ordinary_transfer_first_zero_settlement import build_locked
-        elif order.ordinary_transfer_followups.filter(execution__isnull=False).exists():
-            from .ordinary_transfer_followup_settlement import build_locked
-        else:
-            from .negotiation_transfer_settlement import build_locked
-        plan, ordinary_funding = build_locked(order)
-    elif (getattr(settings, 'SERVICE_ORDINARY_TRANSFER_FUNDING_TESTING', False)
-          or (not points_order and supported_addon)):
-        plan, points_funding = _ordinary_transfer_terms(order)
-        if points_funding is None:
-            return []
-    else:
-        if order.funding_allocations.filter(kind__in=['GIFT', 'COMPENSATION'], amount__gt=0).exists():
-            raise SettlementError('赠送或赔付支付的转单须先核对门店补资')
-        plan = build_segment_settlement_plan(order, allow_recorded=True)
-    if not points_order:
+    from .dual_hourly_transfer_refund import transferred_refund, waits_for_refund
+    sa08_refund = None
+    if not points_order and not native_transfer:
+        sa08_refund = transferred_refund(order)
         if sa08_refund:
-            source = plan.deal_amount - sa08_refund.amount
-        elif _ordinary_transfer_refund(order):
-            source = (ordinary_funding['net_principal_units'] + ordinary_funding['planned_provider_external_units']
-                      + ordinary_funding['allocated_units'] - ordinary_funding['release_units'])
-        elif points_funding is not None:
-            source = points_funding['calculation']['principal_units'] + points_funding['calculation'].get(
-                'addon_provider_recovery_units', 0) + sum(item['amount'] for item in points_funding['allocations'])
-        else:
-            source = plan.deal_amount
-        addon_source = ordinary_funding if _ordinary_transfer_refund(order) else (points_funding or {})
-        addon_income = sum(item['provider_income_units'] for item in addon_source.get('addons', []))
-        if sum(p.income for p in plan.persons) + addon_income + plan.inviter_income + plan.store_income != source:
-            raise SettlementError('逐段收益与资金来源不守恒')
-    terms = _terms(order, plan, points_funding=points_funding,
-        ordinary_transfer_funding=(ordinary_funding if _ordinary_transfer_refund(order)
-                                   and ordinary_transfer_permits(order) else None), sa08_refund=sa08_refund)
+            if not settings.ORDER_PLATFORM_SERVICE_FEE_ENABLED:
+                return []
+        elif waits_for_refund(order):
+            return []
+    plan, terms = _settlement_terms(order, points_order=points_order, native_transfer=native_transfer, refund=sa08_refund,
+                                    ordinary_refund=ordinary_refund, supported_addon=supported_addon)
+    if terms is None:
+        return []
     manifest = OrderSegmentSettlementManifest.objects.select_for_update().filter(order=order).first()
     if manifest:
         from .segment_addon_settlement_revision import verify_revisions
@@ -1443,10 +1304,10 @@ def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, 
                     except ValidationError as exc:
                         raise SettlementError('后续转单结算版本待核对') from exc
                 elif (terms.get('ordinary_transfer_funding', {}).get('followup_round_id')
-                        and _ordinary_transfer_refund(order)):
+                        and ordinary_refund):
                     from .ordinary_transfer_followup_revision import transition_locked
                     records = transition_locked(order, manifest, plan, terms)
-                elif _ordinary_transfer_refund(order):
+                elif ordinary_refund:
                     from .models import OrderTransferNegotiationEvidence
                     first = (OrderTransferNegotiationEvidence.objects.select_for_update()
                              .select_related('execution__proposal').filter(order=order).first())
@@ -1462,19 +1323,6 @@ def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, 
                     records = transition_locked(order, manifest, plan, terms)
                 elif not points_order or not order.refund_records.exists():
                     raise SettlementError('已有逐段结算快照与当前订单不一致')
-                elif 'followup_posting_id' in terms.get('points_funding', {}):
-                    from .models import PointsVoluntaryPaidRefundEvidence
-                    old_ids = manifest.plan.get('points_funding', {}).get('addon_refund_ids', [])
-                    new_ids = terms.get('points_funding', {}).get('addon_refund_ids', [])
-                    paid_refunds = (set(new_ids) - set(old_ids)
-                                    if isinstance(old_ids, list) and isinstance(new_ids, list) else set())
-                    if paid_refunds and PointsVoluntaryPaidRefundEvidence.objects.filter(
-                            manifest=manifest, refund_id__in=paid_refunds).count() == len(paid_refunds):
-                        from .points_voluntary_paid_evidence import transition_locked
-                        records = transition_locked(order, manifest, plan, terms)
-                    else:
-                        from .points_transfer_followup_settlement import transition_locked
-                        records, plan = transition_locked(order, manifest, plan, terms)
                 else:
                     from .models import PointsVoluntaryPaidRefundEvidence
                     old_ids = manifest.plan.get('points_funding', {}).get('addon_refund_ids', [])
@@ -1484,22 +1332,15 @@ def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, 
                     if paid_refunds and PointsVoluntaryPaidRefundEvidence.objects.filter(
                             manifest=manifest, refund_id__in=paid_refunds).count() == len(paid_refunds):
                         from .points_voluntary_paid_evidence import transition_locked
+                        records = transition_locked(order, manifest, plan, terms)
+                    elif 'followup_posting_id' in terms.get('points_funding', {}):
+                        from .points_transfer_followup_settlement import transition_locked
+                        records, plan = transition_locked(order, manifest, plan, terms)
                     else:
                         from .points_transfer_settlement_revision import transition_locked
-                    records = transition_locked(order, manifest, plan, terms)
+                        records = transition_locked(order, manifest, plan, terms)
         else:
-            if 'round_posting_ids' in terms.get('points_funding', {}):
-                from .points_round_settlement_plan import verify_manifest_locked
-                verify_manifest_locked(order, manifest, terms)
-            elif 'third_posting_id' in terms.get('points_funding', {}):
-                from .points_third_refund_settlement_plan import verify_manifest_locked
-                verify_manifest_locked(order, manifest, terms)
-            elif 'followup_posting_id' in terms.get('points_funding', {}):
-                from .models import OrderPointsTransferFollowupFundingRevision
-                from .points_transfer_followup_settlement import verify_manifest_locked
-                evidence = OrderPointsTransferFollowupFundingRevision.objects.get(
-                    posting_id=terms['points_funding']['followup_posting_id'])
-                verify_manifest_locked(order, manifest, terms, evidence.prior_manifest)
+            _verify_points_manifest(order, manifest, terms)
             records = _validate_records(order, manifest, plan)
     else:
         if (order.providers.filter(settled_at__isnull=False).exists() or order.transactions.filter(
@@ -1517,20 +1358,23 @@ def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, 
     if len(mappings) != len(due) or len(set(mappings.values())) != len(mappings):
         raise SettlementError('陪玩业务账号与历史身份映射待核对')
     profiles = {p.account_id:p for p in EscortProfile.objects.select_for_update().filter(
-        account_id__in=mappings).order_by('user_id')}
+        account_id__in=mappings).order_by('account_id')}
     if len(profiles) != len(mappings) or any(profiles[k].user_id != v for k,v in mappings.items()):
         raise SettlementError('陪玩资料与业务账号映射待核对')
     from wallet.refund_deposit import enabled as deficit_enabled
     from wallet.models import RefundDepositDeficit
     from wallet.money import legacy_coin_units_to_hundredths
     from wallet.refund_deposit_models import remaining_hundredths_expression
-    for profile in profiles.values():
-        gap = legacy_coin_units_to_hundredths(profile.effective_deposit_required) - profile.deposit_paid_hundredths
-        if profile.deposit_mode != 'EARNINGS' and gap > 0:
-            recorded = (RefundDepositDeficit.objects.filter(profile=profile).aggregate(v=Sum(remaining_hundredths_expression()))['v'] or 0
-                        if deficit_enabled() else 0)
-            if recorded < gap:
-                raise SettlementError('现金押金不足，补足情况待核对')
+    from wallet.club_rules import deposit_targets
+    targets = deposit_targets()
+    target = legacy_coin_units_to_hundredths(targets['cash_target'])
+    gaps = {p.pk: target - p.deposit_paid_hundredths for p in profiles.values()
+            if p.deposit_mode != 'EARNINGS' and p.deposit_paid_hundredths < target}
+    if gaps:
+        recorded = dict(RefundDepositDeficit.objects.filter(profile_id__in=gaps).values('profile_id')
+            .annotate(total=Sum(remaining_hundredths_expression())).values_list('profile_id', 'total')) if deficit_enabled() else {}
+        if any((recorded.get(pk) or 0) < gap for pk, gap in gaps.items()):
+            raise SettlementError('现金押金不足，补足情况待核对')
     # The current legacy refund path can consume deposit without recording
     # the dedicated deficit required by the PRD. Do not accidentally release
     # any income for such people until that deficit flow is migrated.
@@ -1547,15 +1391,7 @@ def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, 
     if not manifest:
         manifest = OrderSegmentSettlementManifest.objects.create(order=order, plan=terms, plan_hash=_hash(terms))
         record(order, 'MANIFEST', manifest.pk, 'PLAN', clock)
-        if 'round_posting_ids' in terms.get('points_funding', {}):
-            from .points_round_settlement_plan import verify_manifest_locked
-            verify_manifest_locked(order, manifest, terms)
-        elif 'third_posting_id' in terms.get('points_funding', {}):
-            from .points_third_refund_settlement_plan import verify_manifest_locked
-            verify_manifest_locked(order, manifest, terms)
-        elif 'followup_posting_id' in terms.get('points_funding', {}):
-            from .points_transfer_followup_settlement import verify_manifest_locked
-            verify_manifest_locked(order, manifest, terms, None)
+        _verify_points_manifest(order, manifest, terms, created=True)
     has_cutover = manifest.legacy_wallet_cutover is not None
     units = COIN_HUNDREDTHS if plan.native_wallet_transfer or capture_cutover(order, manifest, clock) else LEGACY_COIN_UNITS
     native = plan.native_wallet_transfer
@@ -1582,14 +1418,19 @@ def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, 
             if not wallet or not wallet.is_active or wallet.coin_units_per_coin != units:
                 raise SettlementError('逐段结算陪玩钱包单位待核对')
     now = clock.at; trace_id = trace_id or new_trace_id()
-    settled_users, settled_accounts = [], []
-    for person in due:
+    reports = _reports_by_account(order, due, clock)
+    from .segment_posting import post_due
+    batched = (units == plan.coin_units_per_coin == LEGACY_COIN_UNITS and not sa08_refund and post_due(
+        order, manifest, due, profiles, reports, clock, trace_id, targets['earnings_target'], batch_fields))
+    settled_accounts = [p.account_id for p in due]
+    settled_users = [mappings[pk] for pk in settled_accounts]
+    platform_id = None
+    for person in (() if batched else due):
         user_id, profile = mappings[person.account_id], profiles[person.account_id]
         income = _credit_wallet(order=order, amount=convert_coin_units(person.income, plan.coin_units_per_coin, units),
             tx_type=Transaction.TxType.INCOME, coin_units_per_coin=units,
             remark=f'订单收入：{order.order_no}', event='order.settle.segment', trace_id=trace_id,
             user_id=user_id, account_id=person.account_id,
-            log_after_commit=points_order or units == COIN_HUNDREDTHS or sa08_refund is not None,
             posting_clock=clock if sa08_refund else None)
         deposit_before = profile.deposit_paid
         hold = None
@@ -1614,15 +1455,20 @@ def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, 
         if units == COIN_HUNDREDTHS:
             debit, credit = precise_deposit_pair(order, income, person.segment_ids)
         elif deposit := profile.deposit_paid - deposit_before - deficit_repayment:
-            platform = get_platform_wallet(for_update=True)
-            debit = Transaction.objects.filter(order=order, wallet_id=income.wallet_id, pk__gt=income.pk,
-                tx_type=Transaction.TxType.DEPOSIT, amount=-deposit, reversal_of__isnull=True).order_by('-pk').first()
-            credit = Transaction.objects.filter(order=order, wallet=platform, pk__gt=income.pk,
-                tx_type=Transaction.TxType.DEPOSIT_INCOME, amount=deposit, reversal_of__isnull=True).order_by('-pk').first()
-            if not debit or not credit:
+            # 只共用锁定的平台钱包主键。按配对外键核对本人的扣款，避免同额串账。
+            if platform_id is None:
+                platform_id = get_platform_wallet(for_update=True).pk
+            credit = Transaction.objects.select_related('deposit_pair').filter(
+                order=order, wallet_id=platform_id, pk__gt=income.pk,
+                tx_type=Transaction.TxType.DEPOSIT_INCOME, amount=deposit, reversal_of__isnull=True,
+                deposit_pair__order=order, deposit_pair__wallet_id=income.wallet_id, deposit_pair__pk__gt=income.pk,
+                deposit_pair__tx_type=Transaction.TxType.DEPOSIT, deposit_pair__amount=-deposit,
+                deposit_pair__reversal_of__isnull=True).order_by('-pk').first()
+            if not credit:
                 raise SettlementError('押金配对流水缺失')
+            debit = credit.deposit_pair
         settlement_record = OrderSegmentPersonSettlement.objects.create(manifest=manifest, account_id=person.account_id,
-            amount=person.income, segment_ids=list(person.segment_ids), report_versions=_report_versions(person, clock=clock),
+            amount=person.income, segment_ids=list(person.segment_ids), report_versions=reports[person.account_id],
             income_transaction=income, deposit_debit=debit, deposit_credit=credit, settled_at=now)
         record(order, 'PERSON', settlement_record.pk, 'PERSON', clock)
         addon_funding = manifest.plan.get('points_funding') or manifest.plan.get('ordinary_transfer_funding') or {}
@@ -1632,8 +1478,6 @@ def _settle_due_segment_people_clocked(order, *, points_order, supported_addon, 
         if person.income == 0:
             from wallet.refund_recovery_order import close_for_zero_settlement
             close_for_zero_settlement(profile, settlement_record, now=clock)
-        settled_users.append(user_id); settled_accounts.append(person.account_id)
-    EscortProfile.objects.filter(user_id__in=settled_users).update(completed_order_count=F('completed_order_count') + 1)
-    refresh_escort_status(provider_ids=settled_users, account_ids=settled_accounts, exclude_order_ids=[order.pk])
+    finish_provider_settlement(order, settled_users, settled_accounts, points=points_order)
     _finalize(order, manifest, plan, trace_id=trace_id)
     return settled_users

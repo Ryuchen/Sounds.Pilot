@@ -2,6 +2,8 @@
 from django.core.exceptions import ValidationError
 from rest_framework.exceptions import ValidationError as RestValidationError
 
+from . import addon_handover_evidence as handover_facts
+
 
 def is_unaffected(refund, handover):
     """A refund cannot change the pending payment's basis or segment income."""
@@ -37,7 +39,7 @@ def prior_invalidations(order, handover):
 def permits_other_refund(order, transfers, payment_id):
     """Recognize one pending first handover under the already-held order lock."""
     from .models import OrderAddonHandover, OrderAddonPayment
-    from .addon_handover import current_responsibilities, _income
+    from .addon_handover import current_responsibilities
     from .addon_intents import _commission
     from .addon_offers import AddonSelectionError
     if type(payment_id) is not int or payment_id <= 0 or order.refund_records.exists() or order.settled_at:
@@ -83,20 +85,12 @@ def permits_other_refund(order, transfers, payment_id):
     try:
         target_snapshot = _commission(handover.target_segment, lock=False)
         source = current[0]
-        original_income = _income(source['basis'], source['commission_snapshot'])
-        retained_income = (_income(handover.retained_basis, source['commission_snapshot'])
-            if source['income'] == original_income else
-            source['income'] * handover.retained_basis // source['basis'])
-        expected = []
-        if handover.retained_basis:
-            expected.append((handover.source_segment_id, handover.retained_basis, retained_income,
-                             source['commission_snapshot'], False))
-        expected.append((handover.target_segment_id, handover.transferred_basis,
-                         _income(handover.transferred_basis, target_snapshot), target_snapshot, True))
+        if not handover.retained_basis:
+            handover_facts.income(source['basis'], source['commission_snapshot'])
+        expected = handover_facts.split(handover, source, target_snapshot)
     except (RestValidationError, AddonSelectionError, ValueError, TypeError, ZeroDivisionError):
         return False
-    return bool([(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current)
-                 for row in shares] == expected and [row.position for row in shares] == list(range(len(shares)))
+    return bool(handover_facts.matches(shares, expected)
         and current[0]['basis'] == handover.source_basis_before and handover.transferred_basis > 0
         and handover.retained_basis + handover.transferred_basis == handover.source_basis_before
         and sum(row.basis for row in shares) == handover.source_basis_before

@@ -3,9 +3,9 @@ import {
   useContext,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react"
 import SearchableSelect from "@/components/SearchableSelect"
@@ -82,7 +82,7 @@ export function FormSection({
   note?: string
 }) {
   return (
-    <section className={`min-w-0 rounded-xl border p-4 ${className}`}>
+    <section className={`min-w-0 rounded-lg border p-4 ${className}`}>
       <div className="mb-4">
         <h2 className="text-sm font-semibold">{title}</h2>
         {note && (
@@ -107,13 +107,13 @@ export function DraftPreview({
   children?: ReactNode
 }) {
   return (
-    <aside className="sticky top-0 min-w-0 space-y-4 self-start rounded-xl border bg-muted/20 p-4">
+    <aside className="sticky top-0 min-w-0 space-y-4 self-start rounded-lg border bg-muted/20 p-4">
       <p className="text-xs font-medium text-muted-foreground">展示预览</p>
       {image && (
         <CatalogImage
           src={image}
           alt="当前编辑内容预览"
-          className="aspect-[16/10] w-full rounded-xl object-cover"
+          className="aspect-[16/10] w-full rounded-lg object-cover"
         />
       )}
       <div>
@@ -156,7 +156,7 @@ export function ReadOnlyNotice({
   return (
     <div
       role="status"
-      className="flex items-start gap-3 rounded-xl border bg-muted/20 px-4 py-3 text-sm"
+      className="flex items-start gap-3 rounded-lg border bg-muted/20 px-4 py-3 text-sm"
     >
       <CircleHelp className="mt-1 size-4 shrink-0 text-muted-foreground" />
       <div>
@@ -204,7 +204,7 @@ export type Column = {
   align?: "left" | "center" | "right"
   headerAlign?: "left" | "center" | "right"
 }
-function isActionColumn(column: Column) {
+export function isActionColumn(column: Column) {
   return column.key === "actions" || column.label === "操作"
 }
 export function isStatusField(key: string) {
@@ -220,41 +220,17 @@ export function statusFieldLabel(key: string, value: unknown) {
   }
   return typeof value === "boolean" ? booleanLabels[key]?.[Number(value)] : undefined
 }
-function columnAlignment(column: Column) {
+const statusAlignmentKeys = new Set(["is_active", "enabled", "visibility", "is_pinned", "is_verified", "is_default", "is_archived", "can_login", "can_view", "can_order", "available", "is_available"])
+const numericAlignmentKeys = new Set(["amount", "balance", "price", "stock", "count", "sort_order", "point_cost", "point_value", "points", "probability", "daily_limit", "days", "commission_rate", "discount_rate", "deposit_paid", "deposit_required", "rate", "ratio", "quantity", "game_rounds", "billing_provider_count"])
+export function columnAlignment(column: Column) {
   let alignment = "text-left"
   if (column.align) alignment = `text-${column.align}`
   else if (column.className && /\btext-(?:left|center|right)\b/.test(column.className)) alignment = ""
   else if (isActionColumn(column)) alignment = "text-right"
+  else if (column.key === "status" || /_status$/.test(column.key) || statusAlignmentKeys.has(column.key)) alignment = "text-center"
   else if (
-    column.key === "status" ||
-    /_status$/.test(column.key) ||
-    ["is_active", "enabled", "visibility", "is_pinned", "is_verified", "is_default", "is_archived", "can_login", "can_view", "can_order", "available", "is_available"].includes(column.key)
-  ) alignment = "text-center"
-  else if (
-    [
-      "amount",
-      "balance",
-      "price",
-      "stock",
-      "count",
-      "sort_order",
-      "point_cost",
-      "point_value",
-      "points",
-      "probability",
-      "daily_limit",
-      "days",
-      "commission_rate",
-      "discount_rate",
-      "deposit_paid",
-      "deposit_required",
-      "rate",
-      "ratio",
-      "quantity",
-      "game_rounds",
-      "billing_provider_count",
-    ].includes(column.key) ||
-    /_(?:amount|balance|count|price|cost|fen|bps|rmb)$/.test(column.key)
+    numericAlignmentKeys.has(column.key) ||
+    /(?:^|_)(?:amount|balance|price|stock|count|sort_order|point_cost|cost|fen|bps|rmb|rate|ratio|quantity)$/.test(column.key)
   ) alignment = "text-right tabular-nums"
   if (isActionColumn(column)) return `${alignment} whitespace-nowrap [&>*]:justify-end`
   if (/(?:^|_)(?:id|no|code)$/.test(column.key)) return `${alignment} whitespace-nowrap tabular-nums`
@@ -436,82 +412,66 @@ export function PageHeader({
   const purpose = description || pageIntroduction(location.pathname, title)?.description
   const dataState = usePageDataState()
   const unresolved = !!dataState && !dataState.hasSnapshot
-  const feature = tone === "feature"
   const Heading = headingLevel === 2 ? "h2" : "h1"
   return (<>
     <header
       data-admin-page-header
-      className={
-        feature
-          ? "admin-page-header admin-feature-header overflow-hidden rounded-xl border p-6"
-          : "admin-page-header flex flex-wrap items-start justify-between gap-3"
-      }
+      data-admin-page-header-tone={tone}
+      className="admin-page-header"
     >
-      <div
-        className={
-          feature
-            ? `admin-feature-layout grid w-full gap-5 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center ${filters ? "has-global-filters" : ""}`
-            : "contents"
-        }
-      >
-        <div className={feature ? "space-y-4" : "contents"}>
-          <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Heading className="text-2xl font-semibold tracking-[-0.03em]">
-                {title}
-              </Heading>
-              {tag && (
-                <Badge
-                  className={
-                    feature
-                      ? "border-white/20 bg-white/10 text-xs text-white hover:bg-white/10"
-                      : "border-primary/20 bg-primary/5 text-primary"
-                  }
-                >
-                  {tag}
-                </Badge>
-              )}
-            </div>
-            {purpose && (
-              <p data-admin-page-purpose className={feature ? "admin-feature-purpose mt-2 max-w-3xl text-sm leading-6" : "mt-2 max-w-3xl text-sm leading-6 text-muted-foreground"}>
-                {purpose}
-              </p>
+      <div className="admin-page-header-main">
+        <div className="admin-page-header-copy">
+          <div className="admin-page-header-title">
+            <Heading className="admin-page-title">{title}</Heading>
+            {tag && (
+              <Badge variant="outline" className="admin-page-tag">
+                {tag}
+              </Badge>
             )}
           </div>
-          {children && (
-            <fieldset disabled={unresolved} inert={unresolved || undefined}
-              className="admin-page-actions flex shrink-0 flex-wrap items-center gap-2"
-            >
-              {children}
-            </fieldset>
+          {purpose && (
+            <p data-admin-page-purpose className="admin-page-purpose">
+              {purpose}
+            </p>
           )}
         </div>
-        {(filters || (feature && metrics)) && <div className="admin-header-side">
-          {filters && <div className="admin-header-filters" data-admin-global-filters>
-            {filters}
-            {filterDescription && <p className="admin-page-filter-description">{filterDescription}</p>}
-          </div>}
-        {feature && metrics && (
-          <dl
-            className={`grid gap-5 ${metricsColumns === 2 ? "xl:min-w-[430px]" : ""}`}
-            style={{
-              gridTemplateColumns: `repeat(${metricsColumns || metrics.length}, minmax(0, 1fr))`,
-            }}
+        {children && (
+          <fieldset disabled={unresolved} inert={unresolved || undefined}
+            className="admin-page-actions"
           >
-            {metrics.map((metric) => (
-              <div key={metric.label} className="border-l border-white/15 pl-4">
-                <dd className="text-2xl font-semibold tabular-nums">
-                  <DataValue>{metric.value}</DataValue>
-                </dd>
-                <dt className="admin-feature-purpose mt-1 text-xs">
-                  {metric.label}
-                </dt>
-              </div>
-            ))}
-          </dl>
+            {children}
+          </fieldset>
         )}
-        </div>}
       </div>
+      {(filters || (metrics && metrics.length > 0)) && (
+        <div className="admin-page-header-tools">
+          {filters && (
+            <div className="admin-header-filters" data-admin-global-filters>
+              {filters}
+              {filterDescription && <p className="admin-page-filter-description">{filterDescription}</p>}
+            </div>
+          )}
+          {metrics && metrics.length > 0 && (
+            <dl
+              className="admin-page-metrics"
+              style={{
+                gridTemplateColumns: `repeat(${metricsColumns || metrics.length}, minmax(0, 1fr))`,
+              }}
+            >
+              {metrics.map((metric) => (
+                <div key={metric.label}>
+                  <dt className="admin-page-metric-label">
+                    {metric.label}
+                  </dt>
+                  <dd className="admin-page-metric-value">
+                    <DataValue>{metric.value}</DataValue>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </div>
+      )}
     </header>
     {headingLevel === 1 && dataState?.noticeTarget === "header" && <ReadErrorNotice error={dataState.error} retry={dataState.retry} hasSnapshot={dataState.hasSnapshot} />}
   </>)
@@ -532,7 +492,7 @@ export function Feedback({
     return (
       <section
         role="alert"
-        className="mx-auto mt-12 flex min-h-72 max-w-xl flex-col items-center justify-center rounded-xl border bg-card p-8 text-center"
+        className="mx-auto mt-12 flex min-h-72 max-w-xl flex-col items-center justify-center rounded-lg border bg-card p-8 text-center"
       >
         <AlertCircle className="size-10 text-destructive" />
         <h2 className="mt-5 text-xl font-semibold">暂时无法读取数据</h2>
@@ -588,21 +548,21 @@ export function LoadingPanel({
   variant?: "list" | "detail"
 }) {
   return (
-    <div className="space-y-4" role="status" aria-label="正在读取数据">
+    <div className="space-y-3" role="status" aria-label="正在读取数据">
       {variant === "detail" ? (
         <>
-          <Skeleton className="h-40 rounded-xl" />
+          <Skeleton className="h-36 rounded-lg" />
           <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(280px,1fr)] gap-4">
-            <Skeleton className="h-80 rounded-xl" />
-            <Skeleton className="h-80 rounded-xl" />
+            <Skeleton className="h-80 rounded-lg" />
+            <Skeleton className="h-80 rounded-lg" />
           </div>
         </>
       ) : (
         <>
-          <Skeleton className="h-28 rounded-xl" />
-          <div className="space-y-3 rounded-xl border p-5">
+          <Skeleton className="h-16 rounded-lg" />
+          <div className="space-y-2 rounded-lg border p-4">
             {[0, 1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-10 w-full" />
+              <Skeleton key={i} className="h-9 w-full" />
             ))}
           </div>
         </>
@@ -670,30 +630,30 @@ export function DataTable({
   )
   return (
     <div
-      className="admin-table-panel overflow-hidden rounded-lg border bg-card shadow-sm"
+      className="admin-table-panel overflow-hidden rounded-lg border bg-card"
       data-admin-table-state={available ? "ready" : busy ? "loading" : "unavailable"}
       aria-busy={busy || undefined}
       aria-label={typeof title === "string" ? title : "数据列表"}
     >
       {title && (
-        <div className={`flex flex-wrap items-center justify-between gap-3 px-6 pt-6 ${toolbar ? "pb-4" : "pb-6"} ${toolbar || (loading && !rows.length && loadingSkeleton) ? "" : "border-b"}`}>
+        <div className={`flex flex-wrap items-center justify-between gap-3 px-4 pt-4 pb-3 ${toolbar || (loading && !rows.length && loadingSkeleton) ? "" : "border-b"}`}>
           <div>
-            <h2 className="flex items-center gap-2 text-base font-medium">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
               {TitleIcon && <TitleIcon className="size-4 text-primary" />}
               {title}
             </h2>
             {(description || !available) && (
-              <p className="mt-1 text-sm text-muted-foreground">
+              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
                 {!available ? (busy ? "记录与总数读取中" : "记录与总数未读取") : description}
               </p>
             )}
           </div>
         </div>
       )}
-      {toolbar && <div className={`border-b px-6 pb-6 ${title ? "" : "pt-6"}`}>{toolbar}</div>}
+      {toolbar && <div className={`border-b px-4 pb-4 ${title ? "" : "pt-4"}`}>{toolbar}</div>}
       {busy && <p className="sr-only" role="status">{available ? "正在更新列表，保留已读取的内容。" : "正在读取列表。"}</p>}
-      {readError && dataState?.error !== readError && <div className="px-4 py-3"><ReadErrorNotice error={readError} retry={reload} hasSnapshot={available} /></div>}
-      {tableSelection.selectedKeys.length > 0 && <div className="flex items-center justify-between gap-3 border-b bg-primary/5 px-6 py-2 text-xs" role="status"><span>已选择 {tableSelection.selectedKeys.length} 条记录</span><Button type="button" size="sm" variant="ghost" onClick={tableSelection.clear}>清除选择</Button></div>}
+      {readError && dataState?.error !== readError && <div className="border-b px-4 py-3"><ReadErrorNotice error={readError} retry={reload} hasSnapshot={available} /></div>}
+      {tableSelection.selectedKeys.length > 0 && <div className="flex items-center justify-between gap-3 border-b bg-primary/5 px-4 py-2 text-xs" role="status"><span>已选择 {tableSelection.selectedKeys.length} 条记录</span><Button type="button" size="sm" variant="ghost" onClick={tableSelection.clear}>清除选择</Button></div>}
       <fieldset disabled={!!readError || busy} className="min-w-0">
         {<Table className={tableClassName} style={minWidth ? { minWidth } : undefined}>
           <caption className="sr-only">{typeof title === "string" ? title : "数据列表"}</caption>
@@ -704,7 +664,7 @@ export function DataTable({
                   key={column.key}
                   scope="col"
                   data-table-action={isActionColumn(column) ? true : undefined}
-                  className={`h-11 px-4 text-xs font-medium whitespace-nowrap ${columnAlignment(column)} ${column.className || ""}`}
+                  className={`h-10 px-4 text-xs font-medium whitespace-nowrap ${columnAlignment(column)} ${column.className || ""}`}
                   style={{ width: columnWidths?.[column.key], textAlign: isActionColumn(column) ? "center" : column.headerAlign }}
                 >
                   {column.label}
@@ -723,7 +683,7 @@ export function DataTable({
                       width: columnWidths?.[column.key],
                       ...(columnAlignment(column).includes("tabular-nums") ? { minWidth: 96 } : {}),
                     }}
-                    className={`max-w-80 px-4 py-3 text-sm [overflow-wrap:anywhere] whitespace-normal ${columnAlignment(column)} ${column.className || ""}`}
+                    className={`max-w-80 px-4 py-2 text-sm [overflow-wrap:anywhere] whitespace-normal ${columnAlignment(column)} ${column.className || ""}`}
                   >
                     {isActionColumn(column) ? <div className="admin-table-actions">{column.render ? column.render(row) : textValue(row[column.key])}</div> : column.render
                       ? column.render(row)
@@ -742,8 +702,8 @@ export function DataTable({
               Array.from({ length: 5 }, (_, index) => (
                 <TableRow key={`loading-${index}`}>
                   {tableColumns.map((column) => (
-                    <TableCell key={column.key} className="p-3">
-                      <Skeleton className="h-6 w-full min-w-16" />
+                    <TableCell key={column.key} className="px-4 py-2">
+                      <Skeleton className="h-5 w-full min-w-16" />
                     </TableCell>
                   ))}
                 </TableRow>
@@ -752,7 +712,7 @@ export function DataTable({
               <TableRow>
                 <TableCell
                   colSpan={tableColumns.length}
-                  className="p-4 text-center text-sm text-muted-foreground"
+                  className="p-0 text-center text-sm text-muted-foreground"
                 >
                   <TablePlaceholder available={available} error={unresolvedError} title={empty} description={emptyDescription} icon={EmptyIcon}>
                     {!readError && emptyAction}
@@ -763,7 +723,7 @@ export function DataTable({
           </TableBody>
         </Table>}
       </fieldset>
-      {!available && !busy && reload && <div className="flex justify-center border-t py-3">
+      {!available && !busy && reload && !readError && <div className="flex justify-center border-t py-3">
         <Button type="button" variant="outline" size="sm" onClick={reload}>重试读取本区块</Button>
       </div>}
     </div>
@@ -958,7 +918,7 @@ export function OptionPicker({
             disabled={disabled || result.loading}
             aria-pressed={!value}
             onClick={() => onChange(null)}
-            className={`rounded-xl border bg-card p-4 text-left transition-colors hover:bg-accent ${!value ? "border-primary ring-1 ring-primary" : ""}`}
+            className={`rounded-lg border bg-card p-4 text-left transition-colors hover:bg-accent ${!value ? "border-primary ring-1 ring-primary" : ""}`}
           >
             <span className="flex items-center gap-2 text-sm font-medium">
               <Layers3 className="size-4 text-primary" />
@@ -972,7 +932,7 @@ export function OptionPicker({
               disabled={disabled || result.loading}
               aria-pressed={String(value) === String(row[keyField])}
               onClick={() => onChange(row[keyField], row)}
-              className={`rounded-xl border bg-card p-4 text-left transition-colors hover:bg-accent ${String(value) === String(row[keyField]) ? "border-primary ring-1 ring-primary" : ""}`}
+              className={`rounded-lg border bg-card p-4 text-left transition-colors hover:bg-accent ${String(value) === String(row[keyField]) ? "border-primary ring-1 ring-primary" : ""}`}
             >
               <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
                 <Gamepad2 className="size-4 shrink-0 text-primary" />
@@ -1175,44 +1135,23 @@ export type FormField = {
   hint?: string
   full?: boolean
   allowEmpty?: boolean
-}
-export function AdvancedFilters({
-  fields,
-  value,
-  onChange,
-}: {
-  fields: FormField[]
-  value: Row
-  onChange: (value: Row) => void
-}) {
-  return (
-    <details className="basis-full rounded-lg border p-3">
-      <summary className="cursor-pointer text-sm font-medium">更多筛选</summary>
-      <div className="mt-4 grid grid-cols-4 gap-3">
-        {fields.map((field) => (
-          <Field
-            key={field.key}
-            field={field}
-            value={value[field.key]}
-            onChange={(next) => onChange({ ...value, [field.key]: next })}
-          />
-        ))}
-      </div>
-    </details>
-  )
+  inputMode?: ComponentProps<typeof Input>["inputMode"]
 }
 export function Field({
   field,
   value,
   onChange,
   disabled,
+  error,
 }: {
   field: FormField
   value: any
   onChange: (value: any) => void
   disabled?: boolean
+  error?: string
 }) {
   const id = `field-${field.key}`
+  const errorId = error ? `${id}-error` : undefined
   const filterMode = useContext(AdminFilterContext)
   if (
     field.type === "datetime-local" &&
@@ -1239,6 +1178,8 @@ export function Field({
           disabled={disabled || field.disabled}
           rows={4}
           maxLength={field.maxLength}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={errorId}
         />
       ) : field.type === "select" ? (
         <Select
@@ -1248,7 +1189,7 @@ export function Field({
           onValueChange={next => onChange(next === "__pilot_empty__" ? "" : next)}
           disabled={disabled || field.disabled}
         >
-          <SelectTrigger id={id} aria-label={field.label} className="h-9 w-full"><SelectValue placeholder={filterMode ? "全部" : "请选择"} /></SelectTrigger><SelectContent>{field.allowEmpty !== false && <SelectItem value="__pilot_empty__">{field.options?.find(([key]) => String(key) === "")?.[1] || (filterMode ? "全部" : "请选择")}</SelectItem>}
+          <SelectTrigger id={id} aria-label={field.label} aria-invalid={error ? true : undefined} aria-describedby={errorId} className="h-9 w-full"><SelectValue placeholder={filterMode ? "全部" : "请选择"} /></SelectTrigger><SelectContent>{field.allowEmpty !== false && <SelectItem value="__pilot_empty__">{field.options?.find(([key]) => String(key) === "")?.[1] || (filterMode ? "全部" : "请选择")}</SelectItem>}
           {field.options?.filter(([key]) => String(key) !== "").map(([key, label]) => (
             <SelectItem key={key} value={String(key)}>
               {label}
@@ -1262,6 +1203,8 @@ export function Field({
             checked={!!value}
             onCheckedChange={(checked) => onChange(checked === true)}
             disabled={disabled || field.disabled}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={errorId}
           />
           <span className="text-xs text-muted-foreground">
             {value ? "启用" : "停用"}
@@ -1286,111 +1229,18 @@ export function Field({
           max={field.max}
           step={field.step}
           maxLength={field.maxLength}
+          inputMode={field.inputMode}
           disabled={disabled || field.disabled}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={errorId}
         />
       )}
       {field.hint && (
         <p className="text-xs leading-5 text-muted-foreground">{field.hint}</p>
       )}
+      {error && (
+        <p id={errorId} className="text-xs leading-5 text-destructive">{error}</p>
+      )}
     </div>
-  )
-}
-export function EditDialog({
-  open,
-  title,
-  description,
-  fields,
-  initial,
-  onClose,
-  onSave,
-  children,
-}: {
-  open: boolean
-  title: string
-  description?: string
-  fields: FormField[]
-  initial: Row
-  onClose: () => void
-  onSave: (values: Row) => Promise<void>
-  children?: ReactNode
-}) {
-  // 每次打开都从传入的初始值开始：草稿以打开后的初始值为标记，标记对不上就用初始值
-  const [edited, setEdited] = useState<{ initial: Row; values: Row } | null>(
-    null
-  )
-  const values = useMemo(
-    () => (edited && edited.initial === initial ? edited.values : { ...initial }),
-    [edited, initial]
-  )
-  const setValues = (update: Row | ((draft: Row) => Row)) =>
-    setEdited((old) => {
-      const draft = old && old.initial === initial ? old.values : { ...initial }
-      return {
-        initial,
-        values: typeof update === "function" ? update(draft) : update,
-      }
-    })
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState("")
-  async function save(event: React.FormEvent) {
-    event.preventDefault()
-    if (saving) return
-    setSaving(true)
-    setError("")
-    try {
-      await onSave(values)
-      onClose()
-    } catch (cause) {
-      setError(errorMessage(cause))
-    } finally {
-      setSaving(false)
-    }
-  }
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(value) => {
-        if (!value && !saving) onClose()
-      }}
-    >
-      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {description || "核对下列资料后保存。"}
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={save} className="space-y-5">
-          <div className="grid grid-cols-2 gap-4">
-            {fields.map((field) => (
-              <Field
-                key={field.key}
-                field={field}
-                value={values[field.key]}
-                onChange={(value) =>
-                  setValues((draft) => ({ ...draft, [field.key]: value }))
-                }
-                disabled={saving}
-              />
-            ))}
-          </div>
-          {children}
-          <Feedback message={error} />
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving}
-              onClick={onClose}
-            >
-              取消
-            </Button>
-            <Button type="submit" disabled={saving}>
-              {saving && <LoaderCircle className="size-4 animate-spin" />}保存
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   )
 }

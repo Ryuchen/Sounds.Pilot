@@ -8,6 +8,7 @@ from dataclasses import asdict
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
+from .points_receipt_usage import verified_shares
 from common.canonical_json import digest as compute_digest
 
 
@@ -19,8 +20,7 @@ def _digest(order_id, transfer_id, first_id, second_id, followup_id, snapshot):
 def record_locked(order, transfer, *, allow_pending=False, _existing=None):
     """Write a version only inside the real transfer's order-money transaction."""
     from .points_transfer_refund_access import permits
-    from .models import (OrderAddonPayment, OrderAddonFundingRelease, OrderPointsFundingRelease, OrderPointsTransferFundingRelease,
-        PointsPostRefundTransferRelease, OrderPointsTransferFollowupFundingRevision,
+    from .models import (OrderAddonPayment, OrderPointsTransferFollowupFundingRevision,
         PointsFollowupTransferRevision, PointsFollowupTransferRelease)
     if (not transaction.get_connection().in_atomic_block or not permits(order, phase='refund')
             or transfer.previous_segment.attribution.order_id != order.pk
@@ -42,7 +42,7 @@ def record_locked(order, transfer, *, allow_pending=False, _existing=None):
     latest = latest_run_locked(order, followup, before=transfer.created_at)
     if latest:
         from .points_negotiation_preview import RefundedFunding
-        previous_funding = RefundedFunding(**latest.points_followup_snapshot['funding'])
+        previous_funding = RefundedFunding.from_snapshot(latest.points_followup_snapshot['funding'])
     first, second = followup.first_posting, followup.posting
     if (not first.termination_processed_at or not second.termination_processed_at
             or first.termination_processed_at >= transfer.created_at
@@ -119,41 +119,19 @@ def record_locked(order, transfer, *, allow_pending=False, _existing=None):
     if OrderAddonPayment.objects.filter(intent__order=order,
             buyer_transaction__created_at=transfer.created_at).exists():
         raise ValidationError('加购付款与转单时点无法区分')
+    from .points_receipt_usage import transfer_allocation_snapshot, transfer_release_rows
     rows = []
-    for allocation in allocations:
-        main = list(OrderPointsFundingRelease.objects.filter(allocation=allocation,
-                    created_at__lt=transfer.created_at).order_by('pk').values_list('pk', 'amount'))
-        transferred = list(OrderPointsTransferFundingRelease.objects.filter(allocation=allocation,
-                    created_at__lt=transfer.created_at).order_by('pk').values_list('pk', 'amount'))
-        post = list(PointsPostRefundTransferRelease.objects.filter(allocation=allocation,
-                    revision__created_at__lt=transfer.created_at).order_by('pk').values_list('pk', 'amount'))
-        addon = list(OrderAddonFundingRelease.objects.filter(allocation=allocation,
-            run__created_at__lt=transfer.created_at).order_by('pk').values_list('pk', 'amount'))
-        used = sum(amount for _, amount in main + transferred + post + addon)
-        if used > allocation.amount:
+    for item, groups in transfer_release_rows(allocations, transfer.created_at):
+        entry = transfer_allocation_snapshot(item, groups, include_addons=bool(addon_payments))
+        if entry[3] > item.amount:
             raise ValidationError('已有释放超过本单到账分配')
-        entry = [allocation.pk, allocation.receipt_id, allocation.amount, used,
-                 [list(item) for item in main], [list(item) for item in transferred],
-                 [list(item) for item in post]]
-        if addon_payments or addon:
-            entry.append([list(item) for item in addon])
         rows.append(entry)
     net = sum(item[2] - item[3] for item in rows)
-    proofs = [first.points_refund, second.points_refund]
-    shares = [*first.shares.all(), *second.shares.all()]
-    from .points_negotiation_preview import funding_after_refund
+    shares = verified_shares(first) + verified_shares(second)
+    from .points_negotiation_preview import posted_funding
     original = history.funding
-    projected = funding_after_refund(principal_units=original.principal_units, gift_units=original.gift_units,
-        compensation_units=original.compensation_units,
-        returned_prepaid_units=sum(item.prepaid_units for item in proofs),
-        returned_gift_units=sum(item.gift_units for item in proofs),
-        returned_compensation_units=sum(item.compensation_units for item in proofs),
-        provider_income_units=original.provider_income_units,
-        pending_deduction_units=sum(item.pending_deduction for item in shares),
-        provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in shares),
-        inviter_rate=facts['inviter_commission_rate'] if facts['inviter_id'] or facts['inviter_account_id'] else 0,
-        allocated_units=net,
-        rounding_reserved_units=first.rounding_to_store_units + second.rounding_to_store_units)
+    projected = posted_funding(order, original, [first, second], shares,
+        allocated=net, transfer=facts)
     addon_history, pending_handover = None, []
     if addon_payments:
         from .models import OrderAddonHandover
@@ -208,15 +186,11 @@ def record_locked(order, transfer, *, allow_pending=False, _existing=None):
     PointsFollowupTransferRelease.objects.bulk_create([
         PointsFollowupTransferRelease(revision=version, allocation_id=part.allocation_id, amount=part.amount)
         for part in parts])
-    from users.receipt_usage_sources import record_followup_transfer_release_locked, verify_allocations_locked
-    touched = set()
-    for release in version.releases.select_related('allocation__receipt', 'allocation__redemption',
-            'revision__order', 'revision__transfer', 'revision__first_posting',
-            'revision__second_posting', 'revision__followup_revision').order_by('allocation__receipt_id', 'pk'):
-        record_followup_transfer_release_locked(release)
-        touched.add(release.allocation.receipt_id)
-    for receipt_id in sorted(touched):
-        verify_allocations_locked(receipt_id)
+    from users.receipt_usage_sources import record_followup_transfer_release_locked, record_release_usage_locked
+    record_release_usage_locked(version.releases, record_followup_transfer_release_locked,
+        'allocation__redemption', 'revision__order', 'revision__transfer',
+        'revision__first_posting', 'revision__second_posting', 'revision__followup_revision',
+        versioned_only=False)
     return version
 
 
@@ -229,55 +203,29 @@ def verify_locked(version):
                          _existing=version)
 
 
-def verify_settlement_locked(version):
-    """Require unchanged actual funding before using the new segment plan."""
-    from .models import (OrderPointsFundingAllocation, OrderPointsFundingRelease, OrderAddonFundingRelease,
-        OrderPointsTransferFundingRelease, PointsPostRefundTransferRelease)
-    from django.db.models import Q
-    version = verify_locked(version)
-    allocations = list(OrderPointsFundingAllocation.objects.filter(
-        Q(redemption__order=version.order) | Q(service_order=version.order)).order_by('pk'))
-    rows = version.snapshot['allocations']
-    by_id = {item.pk: item for item in allocations}
-    if any(row[0] not in by_id for row in rows):
-        raise ValidationError('转单时的到账分配缺失')
-    original_ids = {row[0] for row in rows}
-    extras = [item for item in allocations if item.pk not in original_ids]
-    if any(item.created_at <= version.created_at for item in extras):
-        raise ValidationError('转单后新增到账的时间待核对')
-    for item in extras:
-        if (OrderPointsFundingRelease.objects.filter(allocation=item).exists()
-                or OrderPointsTransferFundingRelease.objects.filter(allocation=item).exists()
-                or PointsPostRefundTransferRelease.objects.filter(allocation=item).exists()):
-            raise ValidationError('转单后新增到账的既有释放尚未接入')
-    for row in rows:
-        item = by_id[row[0]]
-        main = list(OrderPointsFundingRelease.objects.filter(allocation=item).order_by('pk').values_list('pk', 'amount'))
-        transferred = list(OrderPointsTransferFundingRelease.objects.filter(allocation=item).order_by('pk').values_list('pk', 'amount'))
-        post = list(PointsPostRefundTransferRelease.objects.filter(allocation=item).order_by('pk').values_list('pk', 'amount'))
-        addon = list(OrderAddonFundingRelease.objects.filter(allocation=item,
-            run__created_at__lt=version.transfer.created_at).order_by('pk').values_list('pk', 'amount'))
-        if (item.receipt_id != row[1] or item.amount != row[2]
-                or [list(value) for value in main] != row[4]
-                or [list(value) for value in transferred] != row[5]
-                or [list(value) for value in post] != row[6]
-                or [list(value) for value in addon] != (row[7] if len(row) == 8 else [])):
-            raise ValidationError('转单后实际资金释放变化尚未接入结算')
-    return version
-
-
 def available_after_transfer_locked(version):
-    """Include later actual allocations without rewriting the transfer snapshot."""
-    from django.db.models import Q
-    from .models import OrderPointsFundingAllocation
-    version = verify_settlement_locked(version)
+    """Verify each original source and include later allocations only once."""
+    from .points_funding_evidence import order_allocations
+    from .points_receipt_usage import transfer_allocation_snapshot, transfer_release_rows
+    version = verify_locked(version)
+    allocations = order_allocations(version.order)
     rows = version.snapshot['allocations']
-    original_ids = {row[0] for row in rows}
-    later = OrderPointsFundingAllocation.objects.filter(
-        Q(redemption__order=version.order) | Q(service_order=version.order)).exclude(pk__in=original_ids)
-    available = (sum(row[2] - row[3] for row in rows)
-                 - sum(row[1] for row in version.snapshot['releases'])
-                 + sum(later.values_list('amount', flat=True)))
+    original = {row[0]: row for row in rows}
+    if len(original) != len(rows) or not original.keys() <= {item.pk for item in allocations}:
+        raise ValidationError('转单时的到账分配缺失')
+    available = -sum(row[1] for row in version.snapshot['releases'])
+    for item, groups in transfer_release_rows(allocations, version.transfer.created_at, settlement=True):
+        row = original.get(item.pk)
+        if row is None:
+            if item.created_at <= version.created_at:
+                raise ValidationError('转单后新增到账的时间待核对')
+            if any(groups[:3]):
+                raise ValidationError('转单后新增到账的既有释放尚未接入')
+            available += item.amount
+        else:
+            if transfer_allocation_snapshot(item, groups, include_addons=len(row) == 8) != row:
+                raise ValidationError('转单后实际资金释放变化尚未接入结算')
+            available += item.amount - row[3]
     if available < 0 or available > version.snapshot['funding']['required_units']:
         raise ValidationError('转单后到账净额与实际资金缺口不一致')
     return available

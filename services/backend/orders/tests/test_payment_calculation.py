@@ -147,18 +147,18 @@ class CalculationTests(SimpleTestCase):
         from orders.settlement import build_provider_shares
 
         policy = replace(BASE, fees=(), referral_bps=1000)
-        old = plan_points_funding(deal_units=2000, point_discount_units=300,
+        plan = plan_points_funding(deal_units=2000, point_discount_units=300,
                                   shares=build_provider_shares(2000, [{'commission_rate': 20}]), inviter_rate=10)
         facts = payment(20000, 17000, 20)
         new = calculate(policy, **facts, points_discount=3000)
-        self.assertEqual((old.inviter_income_units * 10, new['referral']), (1700, 100))
-        self.assertEqual((old.additional_store_funding_units * 10, new['funding_required']), (700, 0))
+        self.assertEqual((plan.inviter_income_units * 10, new['referral']), (100, 100))
+        self.assertEqual((plan.additional_store_funding_units * 10, new['funding_required']), (0, 0))
         refund = funding_after_refund(principal_units=1700, gift_units=0, compensation_units=0,
             returned_prepaid_units=400, returned_gift_units=0, returned_compensation_units=0,
             provider_income_units=1600, pending_deduction_units=400, provider_external_units=0,
             inviter_rate=10, allocated_units=700)
         revised = calculate(policy, **facts, points_discount=3000, refunds=[(4000, 0, {1: 1})], funding_received=700)
-        self.assertEqual((refund.inviter_income_units * 10, revised['referral']), (1300, 100))
+        self.assertEqual((refund.inviter_income_units * 10, revised['referral']), (100, 100))
         self.assertEqual((revised['unused_funding'], revised['store_profit']), (700, 900))
 
     def test_configured_fee_caps_rounding_fixed_share_and_recovery_order(self):

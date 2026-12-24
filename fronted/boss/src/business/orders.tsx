@@ -1,6 +1,7 @@
 import { feedGiftReceiptScope } from "./gifts"
-import { accountCycle } from "./provider-feed"
-import { AddonRefundProposals, coinText, coinUnit, HUNDREDTH_COIN_UNIT, TRIAL_ORDER_PATHS, useCurrentStore, PrivateAudio, NegotiationProposalPanel, OrderJourney, OrderSource, OrderSyncBar, DualHourlyCompletion, useSession } from "@pilot/shared"
+import { accountCycle, readPendingGift } from "./provider-feed"
+import { h5OrderGateBlocks } from "./h5-module"
+import { AddonRefundProposals, coinText, coinUnit, HUNDREDTH_COIN_UNIT, TRIAL_ORDER_PATHS, useCurrentStore, PrivateAudio, NegotiationProposalPanel, OrderJourney, OrderSource, OrderSyncBar, DualHourlyCompletion, SingleEarlyCompletion, useSession } from "@pilot/shared"
 import { formatProviderName, ProviderName } from "./provider-name"
 import { RoomCompletionPanel } from "./room-completion"
 import { matchesWalletCancellation } from "./wallet-cancellation"
@@ -18,10 +19,10 @@ import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
 import { ChevronRight, Gift, Copy, UsersRound, Clock3, Gamepad2, Headphones, ShieldCheck, Star, MessageSquareText, WalletCards, Heart, ReceiptText } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
-import { Switch } from "@/components/ui/switch"
+import { Switch } from "@pilot/shared/ui/switch"
 import {
   api,
   Choice,
@@ -57,7 +58,7 @@ const orderStates = [
 ]
 export function bossRefundLabels(order: Row) {
   const summary = order.refund_summary
-  const { refundAmount, refundRemaining, refundRecords } = bossOrderPresentation(order)
+  const { isUnconfirmed: paymentUnconfirmed, refundAmount, refundRemaining, refundRecords } = bossOrderPresentation(order)
   // The original-seat summary supplies explicit nulls even if the reservation origin is unavailable.
   const needsReview = order.escort_mode === "DOUBLE" &&
     ["小时", "时", "hour", "人·小时", "份"].includes(order.quantity_unit) &&
@@ -65,6 +66,12 @@ export function bossRefundLabels(order: Row) {
     refundRecords.some(record => record.amount === null && record.wallet_credit === null)
   const format = (amount: unknown, review = needsReview) =>
     review && amount === null ? "待核对" : money(amount, summary?.coin_units_per_coin) + coinText(" 浪花")
+  const refundVisible = order.payment_status === "REFUNDED" ||
+    order.payment_status === "PARTIALLY_REFUNDED" || !!summary
+  const verified = (amount: unknown) =>
+    typeof amount === "number" && Number.isSafeInteger(amount) && amount >= 0
+      ? format(amount, false)
+      : "待核对"
 
   return {
     card: needsReview ? "退款待核对" : `已退 ${format(refundAmount)}`,
@@ -74,6 +81,10 @@ export function bossRefundLabels(order: Row) {
       ...record,
       amountLabel: format(record.amount, needsReview && record.wallet_credit === null),
     })),
+    amountLabel: paymentUnconfirmed ? "待核对金额" : refundVisible ? "原实付" : "本单实付",
+    heroSummary: !paymentUnconfirmed && refundVisible
+      ? `已退 ${verified(summary?.amount)} · 退款后保留 ${verified(summary?.remaining_amount)}`
+      : null,
   }
 }
 function isUnconfirmed(order: Row) {
@@ -106,6 +117,9 @@ function providerNames(order: Row, prefix: unknown) {
 }
 export function OrdersPage() {
   const store = useCurrentStore()
+  const session = useSession("boss")
+  const cycle = accountCycle(session.token)
+  const pendingGift = session.user?.id ? readPendingGift(cycle) : null
   const query = useQuery(),
     [status, setStatus] = useState(query.get("status") || ""),
     [giftsOnly, setGiftsOnly] = useState(query.get("type") === "gift"),
@@ -131,7 +145,12 @@ export function OrdersPage() {
   )
   return (
     <>
-      <Title title="我的订单" description="查看接单、履约、评价与退款进度。" support />
+      <Title
+        title="我的订单"
+        description="查看接单、履约、评价与退款进度。"
+        support
+        action={pendingGift ? <Button asChild variant="outline"><Link to="/gifts">核对赠礼</Link></Button> : undefined}
+      />
       <OrderSyncBar loading={load.loading} error={load.error} snapshot={load.data} reload={load.reload} />
       <div className="boss-tabs boss-order-filters" role="group" aria-label="订单状态筛选">{orderStates.map(item => <Button key={item.value} variant={item.value === status ? "secondary" : "ghost"} aria-pressed={item.value === status} onClick={() => setStatus(item.value)}>{item.label}</Button>)}</div>
       <div className="boss-order-filter-summary"><Button variant={giftsOnly ? "secondary" : "outline"} className="boss-choice-button" aria-pressed={giftsOnly} onClick={() => setGiftsOnly(!giftsOnly)}><Gift size={16} />只看礼物单{giftsOnly && " ✓"}</Button>{!load.loading && !load.error && <span>{visible.length} 笔订单</span>}</div>
@@ -189,7 +208,7 @@ export function OrderPage() {
     return { order, aftersale, aftersaleError }
   }, [id, store.slug, session.revision])
   const order = load.data?.order,
-    refundLabels = order?.refund_summary ? bossRefundLabels(order) : null,
+    refundLabels = order ? bossRefundLabels(order) : null,
     details = orderBusinessDetails(order || {}, "boss"),
     giftOrder = !!(order?.is_gift_snapshot ?? order?.service?.is_gift),
     can = (action: string) =>
@@ -209,6 +228,7 @@ export function OrderPage() {
         : "u:" + item.provider_legacy_id
   const cycle = accountCycle(session.token)
   const giftReceipt = cycle && id && giftOrder ? readIntent(feedGiftReceiptScope(cycle, id)) : null
+  const giftBlocked = h5OrderGateBlocks(store)
   const cancelScope = "cancel-order-" + id
   const cancelIntent = id && order ? readIntent(cancelScope) : null
   const pointsGrab = order?.points_payment?.state === "CONFIRMED" && order.commission_allocation_pending === true &&
@@ -397,7 +417,7 @@ export function OrderPage() {
           <div className="boss-order-detail">
             <Panel className="boss-order-summary-panel">
               <section className={"boss-order-status-hero" + (isUnconfirmed(order) ? " payment-unknown" : order.status !== "CANCELLED" ? " dark-summary" : "")} aria-label="订单金额与状态摘要">
-                <div className="boss-order-status-main"><div className="boss-order-status-label"><span>{isUnconfirmed(order) ? "待核对金额" : "本单实付"}</span><Badge variant="outline">{statusText(order)}</Badge></div><p className="boss-order-status-amount">{money(order.amount, order.coin_units_per_coin)}<small>{coinUnit()}</small></p><p className="boss-order-status-progress">{isUnconfirmed(order) ? "付款情况待确认，请核对钱包流水或联系客服。" : order.fulfillment}</p>{order.pending_deadline_expired && !isUnconfirmed(order) && <p className="boss-order-status-deadline">已到接单期限，等待平台处理。长时间未更新请联系客服。</p>}</div>
+                <div className="boss-order-status-main"><div className="boss-order-status-label"><span>{refundLabels?.amountLabel || (isUnconfirmed(order) ? "待核对金额" : "本单实付")}</span><Badge variant="outline">{statusText(order)}</Badge></div><p className="boss-order-status-amount">{money(order.amount, order.coin_units_per_coin)}<small>{coinUnit()}</small></p>{refundLabels?.heroSummary && <p className="boss-order-status-progress" style={{ marginTop: 8 }}>{refundLabels.heroSummary}</p>}<p className="boss-order-status-progress">{isUnconfirmed(order) ? "付款情况待确认，请核对钱包流水或联系客服。" : order.fulfillment}</p>{order.pending_deadline_expired && !isUnconfirmed(order) && <p className="boss-order-status-deadline">已到接单期限，等待平台处理。长时间未更新请联系客服。</p>}</div>
                 <div className="boss-order-status-meta"><div><div><p>订单编号</p><strong>{(order.entity_no || order.order_no)}</strong></div><Button variant="ghost" onClick={() => void navigator.clipboard.writeText((order.entity_no || order.order_no)).then(() => toast.success("订单编号已复制")).catch(() => toast.error("复制失败，请长按订单编号复制"))}><Copy size={16} />复制</Button></div><p><span>下单时间</span><time>{date(order.created_at)}</time></p></div>
               </section>
             </Panel>
@@ -507,6 +527,7 @@ export function OrderPage() {
                   </Panel>
                 )}
                 {!isUnconfirmed(order) && <DualHourlyCompletion role="boss" order={order} Button={Button} onChanged={load.reload} />}
+                {!isUnconfirmed(order) && !giftOrder && !order.source_order && <SingleEarlyCompletion role="boss" order={order} Button={Button} onChanged={load.reload} />}
                 {giftReceipt && !giftReceipt.blocked && (
                   <Button asChild variant="outline"><Link to={queryUrl("/gifts", { receipt_order: order.id })}>核对动态赠礼</Link></Button>
                 )}
@@ -604,7 +625,7 @@ export function OrderPage() {
                     ["会员优惠", giftOrder && Number(order.boss_discount) === 0 ? undefined : money(order.boss_discount, order.coin_units_per_coin) + " " + coinUnit()],
                     ["活动优惠", giftOrder && Number(order.promo_discount) === 0 ? undefined : money(order.promo_discount, order.coin_units_per_coin) + " " + coinUnit()],
                     ["优惠券抵扣", giftOrder && Number(order.coupon_discount) === 0 ? undefined : money(order.coupon_discount, order.coin_units_per_coin) + " " + coinUnit()],
-                    [isUnconfirmed(order) ? "待核对金额" : "本单实付", money(order.amount, order.coin_units_per_coin) + " " + coinUnit()],
+                    [refundLabels?.amountLabel || (isUnconfirmed(order) ? "待核对金额" : "本单实付"), money(order.amount, order.coin_units_per_coin) + " " + coinUnit()],
                     ["支付状态", paymentText(order)],
                     ["接单截止", !isUnconfirmed(order) && order.status === "PENDING" ? date(order.auto_cancel_at) : undefined],
                     [details.cancelReasonLabel, details.cancelReason],
@@ -684,7 +705,7 @@ export function OrderPage() {
                     {canAftersale && <Button variant="outline" className="boss-order-section-action" onClick={() => openOrderDialog("aftersale")} disabled={busy || load.loading || !!load.error}>提交或核对售后申请</Button>}
                   </Panel>
                 )}
-                {!isUnconfirmed(order) && refundLabels && (
+                {!isUnconfirmed(order) && order.refund_summary && refundLabels && (
                   <Panel icon={WalletCards} title="退款记录">
                     <Info
                       entries={[
@@ -747,7 +768,7 @@ export function OrderPage() {
                     </Button>
                   </Panel>
                 )}
-                {can("TIP") && (
+                {can("TIP") && !giftBlocked && (
                   <Panel icon={Heart} title="把欣赏送给 TA">
                     <p className="boss-muted">
                       选择本次订单的陪玩，送出一份心意。

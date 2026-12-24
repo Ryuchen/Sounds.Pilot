@@ -1,7 +1,7 @@
 """Project store-scoped notices from actual room objection events."""
 from django.conf import settings
 
-from .delivery import DeliveryDecision, account_matches_cycle, deliver_intent, record_intent
+from .delivery import DeliveryDecision, account_matches_cycle, deliver_order_event, record_intent
 
 
 def enabled():
@@ -36,22 +36,9 @@ def record_open(objection):
 
 
 def deliver(intent_id):
-    from club_accounts.models import ClubAccount
     from console.models import AdminMembership
-    from orders.models import Order, OrderRoomObjection
     from orders.reservation_permissions import staff_can
     from .models import RoomObjectionNotice
-
-    def lock_targets(initial):
-        account = ClubAccount.objects.select_for_update().filter(pk=initial['account_id']).first()
-        order_id = OrderRoomObjection.objects.filter(pk=initial['objection_id']).values_list(
-            'room__order_id', flat=True).first()
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        objection = (OrderRoomObjection.objects.select_for_update().filter(
-            pk=initial['objection_id'], room__order=order).first() if order else None)
-        intent = RoomObjectionNotice.objects.select_for_update().filter(
-            pk=intent_id, account_id=initial['account_id'], objection_id=initial['objection_id']).first()
-        return intent, (account, order, objection)
 
     def evaluate(intent, ctx):
         account, order, objection = ctx
@@ -86,10 +73,4 @@ def deliver(intent_id):
             related_order_id=order.pk if intent.kind == 'RESOLVED' else None,
         )
 
-    deliver_intent(
-        intent_id,
-        model=RoomObjectionNotice,
-        initial_fields=('account_id', 'objection_id'),
-        lock_targets=lock_targets,
-        evaluate=evaluate,
-    )
+    deliver_order_event(intent_id, RoomObjectionNotice, 'objection', evaluate, order_path='room__order')

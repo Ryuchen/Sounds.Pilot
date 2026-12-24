@@ -1,6 +1,4 @@
 """Unequal team refunds use posted credits, not team/approval display totals."""
-import os
-from unittest import skipUnless
 from datetime import timedelta
 from fractions import Fraction
 import tempfile
@@ -13,6 +11,7 @@ from django.test import override_settings, skipUnlessDBFeature
 from django.utils import timezone
 from rest_framework.test import APITestCase, APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.models import ClubAccount, LegacyAccountMap
 from club_accounts.tokens import issue_account_tokens
 from config.asgi import application
@@ -20,6 +19,7 @@ from engagement.models import ConsumptionConfirmation, MemberProfile, OrderPoint
 from orders.models import AfterSale, Order, OrderProvider, OrderRefund, OrderStatusLog, RefundRecoveryLine
 from orders.notifier import notify_order_update
 from orders.tests import test_partial_refunds as partial
+from orders.tests.test_settled_refunds import hold_settled_income, open_timely_case
 from orders.tests import test_settled_refund_concurrency as concurrent
 from orders.tests.test_release_flow import screenshot
 from orders.tests.test_report_realtime import RecordingLayer
@@ -44,14 +44,12 @@ class TeamRefundFixtures:
         role.save(update_fields=['permissions'])
         self.other_account = self.accounts[self.other.pk]
         self.other_wallet = get_wallet(user=self.other, account=self.other_account)
-        self.boss_wallet.balance = 500000
-        self.boss_wallet.save(update_fields=['balance'])
 
     def team(self, *, amount=10000, bases=(6500, 3500), incomes=(5200, 2800), hold=72):
         # Shape the immutable fixture snapshots before the real two-report
         # approval/settlement path. No live fixture or database is used.
         order = partial.PartialRefundTest.settled(self, amount=amount, hold=hold,
-                                                double=True, perform_settlement=False)
+                                                double=True, perform_settlement=False, pending_reports=True)
         self.assertEqual(sum(bases), amount)
         self.assertLessEqual(sum(incomes), amount)
         Order.objects.filter(pk=order.pk).update(provider_income=sum(incomes), shop_income=amount-sum(incomes))
@@ -61,9 +59,9 @@ class TeamRefundFixtures:
             row.save(update_fields=['settlement_base', 'provider_income', 'commission_type', 'commission_fixed'])
         reports = list(order.provider_reports.order_by('pk'))
         for report, base in zip(reports, bases):
-            report.status, report.amount = 'PENDING', base
+            report.amount = base
             report.entry_image, report.completion_image = screenshot(), screenshot()
-            report.save(update_fields=['status', 'amount', 'entry_image', 'completion_image'])
+            report.save(update_fields=['amount', 'entry_image', 'completion_image'])
             ProviderReportImage.objects.create(report=report, image=screenshot())
         self.ok(self.admin.post(f'/api/admin/reports/{reports[0].pk}/approve/', {}, format='json'))
         order.refresh_from_db()
@@ -71,6 +69,9 @@ class TeamRefundFixtures:
         self.ok(self.admin.post(f'/api/admin/reports/{reports[1].pk}/approve/', {}, format='json'))
         order.refresh_from_db()
         self.assertIsNotNone(order.settled_at)
+        if hold:
+            hold_settled_income(order, (self.provider, self.other), hold)
+        open_timely_case(self, order, reports[0].submitted_at)
         self.assertEqual(list(order.provider_reports.order_by('pk').values_list('payout_amount', flat=True)), list(incomes))
         self.assertEqual(list(self.credits(order).values_list('amount', flat=True)), [*incomes, amount-sum(incomes)])
         return order
@@ -118,16 +119,14 @@ class TeamRefundFixtures:
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', LEGACY_FORCE_AUTH_COMPAT=False,
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True)
 class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_unequal_actual_credits_override_unchanged_team_bases(self):
         order = self.team(incomes=(4000, 3000))
         self.ok(self.pay_refund(order, 2000))
         self.assertEqual(self.recovered(order), [800, 600, 600])
         self.assertEqual(list(order.providers.order_by('pk').values_list('settlement_base', flat=True)), [6500, 3500])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_each_mixed_direction_uses_only_own_hold_or_available_income(self):
         for available in (self.provider_wallet, self.other_wallet):
             with self.subTest(available_wallet=available.pk):
@@ -150,8 +149,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
                 self.ok(self.pay_refund(order))
                 self.assertEqual(self.recovered(order), [5200, 2800, 2000])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_one_raw_multiple_refunds_match_independent_midpoint_prefix_and_final_cap(self):
         order = self.team(amount=43, bases=(28, 15), incomes=(23, 12), hold=0)
         credits = list(self.credits(order))
@@ -174,8 +172,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
         self.assertEqual(self.recovered(order), [23, 12, 8])
         self.assertEqual(sum(OrderRefund.objects.filter(order=order).values_list('amount', flat=True)), 43)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_second_provider_shortfall_rolls_back_every_row_and_protects_foreign_and_withdraw_funds(self):
         foreign, foreign_holds = self.frozen_foreign()
         order = self.team(amount=100000, bases=(65000, 35000), incomes=(52000, 28000))
@@ -201,8 +198,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
         self.assertEqual(list(IncomeHold.objects.filter(income_transaction__order=foreign).order_by('pk').values()), foreign_holds)
         self.assertEqual(self.recovered(order), [52000, 28000, 20000])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_refund_notifies_both_wallet_owners_once_only_after_commit(self):
         order = self.team()
         with patch('console.views_orders.notify_order_update') as orders, patch('orders.services.notify_wallet_update') as wallets:
@@ -219,8 +215,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
                 self.ok(self.pay_refund(order, 1000, key='team-committed'))
             self.assertEqual(replay, [])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_http_and_private_events_have_only_each_providers_own_financial_summary(self):
         order = self.team()
         self.ok(self.pay_refund(order, 1000))
@@ -254,8 +249,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
         self.assertEqual(sum(group == f'account_{self.provider_account.pk}' for group, _ in layer.sent), 1)
         self.assertEqual(sum(group == f'account_{self.other_account.pk}' for group, _ in layer.sent), 1)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_legacy_secondary_map_is_resolved_without_guessing_equal_numeric_ids(self):
         original_account_id = self.other_account.pk
         mapped_account = ClubAccount.objects.create(username='isolated-mapped-secondary', account_type='PROVIDER')
@@ -275,8 +269,7 @@ class TeamPartialRefundTest(TeamRefundFixtures, APITestCase):
         self.assertEqual(own[0]['expected_income'], 2800)
         self.assertNotIn(f'account_{original_account_id}', [group for group, _ in layer.sent])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_failed_primary_channel_does_not_block_secondary_or_boss(self):
         order = self.team()
         layer = RecordingLayer()
@@ -372,8 +365,7 @@ class TeamPartialRefundConcurrencyTest(TeamRefundFixtures, APITransactionTestCas
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, LOGIN_OTP_REQUIRED=False,
                    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
 class TeamOrderWebSocketTest(TeamRefundFixtures, APITransactionTestCase):
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '双陪团队下单/履约/退款/评价资金来源匹配与分账属正式资金契约深水区（18-盘点 双陪资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_real_private_sockets_receive_own_full_payload_once_and_recheck_active_account(self):
         order = self.team()
         self.ok(self.pay_refund(order, 1000))

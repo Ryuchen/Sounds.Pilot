@@ -1,7 +1,8 @@
 """原付款历史拆账及多人份额。新版本的计费基数和顺序由 payment_calculation 决定。"""
 from dataclasses import dataclass
 
-from .payment_calculation import _clamp_rate, compute_provider_income, distribute, historical_referral
+from .payment_calculation import _clamp_rate, compute_provider_income, distribute, margin_referral
+from .referral import original
 
 
 @dataclass(frozen=True)
@@ -34,14 +35,13 @@ def compute_split(
     inviter_commission_rate=0,
     commission_type='PERCENT',
     commission_fixed=0,
-    referral_on_paid=True,
 ):
     """计算订单拆账。
 
     Args:
         amount: 订单实付金额（内部账务单位，非负整数）
         commission_rate: 平台抽成率(%) 0-100，百分比方式生效
-        inviter_commission_rate: 推荐人分佣率(%) 0-100，服务主单按实付计提
+        inviter_commission_rate: 推荐人分佣率(%) 0-100，按门店正收益计提
         commission_type: 'PERCENT'(百分比) 或 'FIXED'(固定金额)
         commission_fixed: 固定抽成额（内部账务单位），固定金额方式生效
 
@@ -53,8 +53,7 @@ def compute_split(
     inviter_commission_rate = _clamp_rate(inviter_commission_rate)
 
     provider_income = compute_provider_income(amount, commission_type, commission_rate, commission_fixed)
-    basis = amount if referral_on_paid else amount - provider_income
-    inviter_commission = historical_referral(basis, inviter_commission_rate)
+    _, inviter_commission = margin_referral(amount - provider_income, inviter_commission_rate * 100)
     cash = distribute(principal=amount, income=provider_income, referral=inviter_commission)
 
     return OrderSplit(
@@ -115,10 +114,18 @@ def build_provider_shares(amount, provider_specs):
     return shares
 
 
-def aggregate_order_split(amount, shares, inviter_commission_rate=0, primary_rate=0):
+def ordinary_income_matches(order, assignments, *, payment=None):
+    from .referral import provider_basis
+    basis = provider_basis(order, order.amount, payment=payment)
+    income = sum(row.provider_income for row in assignments)
+    return (sum(row.settlement_base for row in assignments) == basis and income <= basis
+            and min(order.amount, income) == order.provider_income)
+
+
+def aggregate_order_split(amount, shares, inviter_commission_rate=0, primary_rate=0, *, order=None):
     """把多打手份额汇总成订单级拆账（写入 Order 的 4 个分账字段）。
 
-    推荐佣金按实付计算；不足以支付所有收益时，差额由门店补资。
+    推荐佣金只按主单汇总后的收益计提一次。
     """
     amount = max(int(amount or 0), 0)
     total_provider_income = sum(s.provider_income for s in shares)
@@ -126,7 +133,10 @@ def aggregate_order_split(amount, shares, inviter_commission_rate=0, primary_rat
         raise SettlementError(
             f'打手实得合计 {total_provider_income} 超过订单实付 {amount}，拒绝拆账'
         )
-    inviter_commission = historical_referral(amount, _clamp_rate(inviter_commission_rate))
+    if order is None:
+        _, inviter_commission = margin_referral(amount - total_provider_income, _clamp_rate(inviter_commission_rate) * 100)
+    else:
+        inviter_commission = original(order, income=total_provider_income)
     cash = distribute(principal=amount, income=total_provider_income, referral=inviter_commission)
     return OrderSplit(
         commission_rate=_clamp_rate(

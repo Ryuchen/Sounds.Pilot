@@ -104,6 +104,21 @@ class StoreDiscountRecommendationTest(TestCase):
         self.assertTrue(any(x.percentage_key == 'none' and x.coupon_id == amount.pk for x in options))
         self.assertTrue(any(x.coupon_id == rate.pk and x.amount == 8000 for x in options))
 
+    def test_item_promotions_are_checked_in_one_batch(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from orders.discount_recommendation import service_discount_options
+        from orders.tests.factories import make_promotion, make_service
+        from promotions.models import Promotion
+        other = make_service(price=10000)
+        eligible = [make_promotion(discount_rate=rate, scope='ITEMS', items=[self.service]) for rate in (80, 70)]
+        make_promotion(discount_rate=10, scope='ITEMS', items=[other])
+        for locked in (False, True):
+            with self.subTest(locked=locked), CaptureQueriesContext(connection) as queries:
+                options = service_discount_options(self.account, self.service, 1, locked=locked)
+                self.assertEqual(options[0].promotion_id, eligible[1].pk)
+                self.assertEqual(sum(Promotion.items.through._meta.db_table in q['sql'] for q in queries), 1)
+
     def test_excludes_another_boss_expired_coupon_and_wrong_service_promotion(self):
         from datetime import timedelta
         from django.utils import timezone

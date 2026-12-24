@@ -9,7 +9,7 @@ from club_accounts.services import get_or_create_account_for_legacy_user
 from console.dictionary_models import BusinessDictionaryItem
 from console.models import AdminMembership
 from console.payroll_calculation import aftersale_cycles
-from console.payroll_models import PayrollRun, SalaryActivity, SalaryPlan
+from console.payroll_models import PayrollEventBarrier, PayrollRun, SalaryActivity, SalaryPlan
 from orders.models import AfterSale
 from orders.tests.factories import make_console_user, make_order, make_user
 from orders.tests.test_addon_configuration import staff_client
@@ -23,6 +23,7 @@ from wallet.models import RechargeRecord
                    PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED=True)
 class LateActivityPayrollTest(TestCase):
     def setUp(self):
+        PayrollEventBarrier.objects.get_or_create(pk=1)
         self.client = staff_client(['salary:view', 'salary:edit', 'salary:confirm'])
         worker_user = make_console_user([])
         self.worker = get_or_create_account_for_legacy_user(worker_user)

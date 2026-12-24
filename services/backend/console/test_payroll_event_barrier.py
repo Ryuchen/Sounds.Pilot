@@ -33,6 +33,15 @@ class PayrollEventBarrierGuardTest(SimpleTestCase):
         with store_context(SimpleNamespace(database_alias='default')), self.assertRaises(PayrollEventBarrierError):
             lock_payroll_events()
 
+    def test_order_barrier_keeps_store_check_when_enabled(self):
+        from orders.financial_lock import lock_payroll_if_enabled
+
+        with store_context(None):
+            with override_settings(PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED=False):
+                lock_payroll_if_enabled()
+            with override_settings(PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED=True), self.assertRaises(PayrollEventBarrierError):
+                lock_payroll_if_enabled()
+
     def test_requires_store_context(self):
         with store_context(None), self.assertRaises(PayrollEventBarrierError):
             lock_payroll_events()

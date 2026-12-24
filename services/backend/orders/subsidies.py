@@ -69,6 +69,49 @@ def _share_ready(order, assignment, *, now):
     return not missing_report_evidence(report)
 
 
+def _verify_share_payments(order, shares):
+    from .settlement import SettlementError
+    for row in shares:
+        income, expense = row.income_transaction, row.expense_transaction
+        if not row.paid_at:
+            if income or expense or row.assignment.settled_at:
+                raise SettlementError('安全箱未结算份额与流水不一致')
+            continue
+        if not row.assignment.settled_at:
+            raise SettlementError('安全箱已支付份额的结算时间待核对')
+        if not row.amount:
+            if income or expense:
+                raise SettlementError('安全箱零收益份额的流水待核对')
+            continue
+        if not verified_subsidy_wallet_pair(row, order=order):
+            raise SettlementError('安全箱已支付补贴流水待核对')
+
+
+def safety_box_settled(order, voucher_id):
+    """发券时只读核对原券、整单回执和所有席位的收支，不重新执行结算。"""
+    from .settlement import SettlementError
+    shares = list(OrderPlatformSubsidyShare.objects.filter(
+        subsidy__order=order, subsidy__coupon_id_snapshot=voucher_id,
+    ).select_related('assignment', 'subsidy', 'income_transaction__wallet', 'expense_transaction__wallet__user'))
+    if (not shares or {row.assignment_id for row in shares} != set(order.providers.values_list('pk', flat=True))
+            or any(not row.paid_at or row.paid_at > order.settled_at for row in shares)):
+        return False
+    manifest = getattr(order, 'segment_settlement_manifest', None)
+    try:
+        _verify_share_payments(order, shares)
+        if manifest:
+            if (manifest.finalized_at != order.settled_at or not isinstance(manifest.plan, dict)
+                    or manifest.plan.get('kind') != 'PLATFORM_SUBSIDY'):
+                return False
+            subject = manifest.pk
+        else:
+            subject = _direct_subject_id(shares[0].subsidy_id)
+        verify_clock(order, 'MANIFEST', subject, 'FINALIZE', order.settled_at, require_clock())
+    except SettlementError:
+        return False
+    return True
+
+
 def _locked_subsidy_shares(order):
     """Verify identities and any already-paid subsidy before another credit."""
     from club_accounts.models import LegacyAccountMap
@@ -97,20 +140,7 @@ def _locked_subsidy_shares(order):
         legacy_user_id__in=[user for user, _ in pairs]).values_list('legacy_user_id', 'account_id'))
     if len(pairs) != len(shares) or mappings != pairs or profiles != pairs:
         raise SettlementError('安全箱陪玩身份待核对')
-    for row in shares:
-        income, expense = row.income_transaction, row.expense_transaction
-        if not row.paid_at:
-            if income or expense or row.assignment.settled_at:
-                raise SettlementError('安全箱未结算份额与流水不一致')
-            continue
-        if not row.assignment.settled_at:
-            raise SettlementError('安全箱已支付份额的结算时间待核对')
-        if not row.amount:
-            if income or expense:
-                raise SettlementError('安全箱零收益份额的流水待核对')
-            continue
-        if not verified_subsidy_wallet_pair(row, order=order):
-            raise SettlementError('安全箱已支付补贴流水待核对')
+    _verify_share_payments(order, shares)
     from .subsidy_execution import table_available, verify_execution
     execution = None
     if table_available():
@@ -294,7 +324,7 @@ def schedule_safety_box_replenishment(order):
             from coupons.benefits import grant_periodic
             with transaction.atomic():
                 admit_wallet_write()
-                account = ClubAccount.objects.filter(pk=account_id).first()
+                account = ClubAccount.objects.filter(pk=account_id, business_cycle=order.business_cycle).first()
                 if account:
                     grant_periodic(account)
         except WalletBookWritePaused:
@@ -305,59 +335,10 @@ def schedule_safety_box_replenishment(order):
     transaction.on_commit(replenish)
 
 
-@transaction.atomic
-def settle_platform_subsidy_share(share_id, *, finishing_order=None, transferring_order=None):
-    """Pay once, or return False without writes if platform funds are insufficient."""
-    order_id = OrderPlatformSubsidyShare.objects.values_list('subsidy__order_id', flat=True).get(pk=share_id)
-    locked_order = Order.objects.select_for_update().get(pk=order_id)
-    # The state machine holds the same row lock and changes status in memory
-    # before its final save. Other callers use the persisted status.
-    if finishing_order is not None and transferring_order is not None:
-        raise ValueError('结算上下文不一致')
-    order = finishing_order or transferring_order or locked_order
-    if order.pk != order_id or ((finishing_order is not None or transferring_order is not None)
-                                and locked_order.status != Order.Status.IN_SERVICE):
-        raise ValueError('订单完成状态已变化')
-    from .addon_payment import guard_main_settlement
-    guard_main_settlement(order)
-    lock_order_money()
-    share = OrderPlatformSubsidyShare.objects.select_for_update().select_related('assignment', 'subsidy').get(pk=share_id)
+def _post_direct_share(order, share, shares, clock, *, has_plan):
+    """整单已锁定并验过原付款、份额与时钟。押金扣抵可能改变平台余额，按当前余额入账。"""
     assignment = share.assignment
-    if assignment.order_id != order.pk or share.subsidy.order_id != order.pk:
-        raise ValueError('补贴份额与订单不一致')
-    if share.paid_at:
-        if order.status == Order.Status.COMPLETED:
-            shares = _locked_subsidy_shares(order)
-            from .models import OrderSegmentSettlementManifest
-            if not OrderSegmentSettlementManifest.objects.filter(order=order).exists():
-                clock = require_clock()
-                _verify_direct_clock_history(order, share.subsidy, shares, clock)
-        return True
-    from .segment_financial_capture import transfer_settlement_pending
-    if transfer_settlement_pending(order):
-        return False
-    # A transferred or finishing order is still in service at the database
-    # boundary; neither that event nor a legacy cancellation authorizes payout.
-    clock = require_clock()
     now = clock.at
-    ready = _share_ready(order, assignment, now=now)
-    if not ready and not share.amount:
-        ready = _aftersale_ready(order, assignment, now=now) and released_before_service(order, assignment)
-    if finishing_order is not None or transferring_order is not None or not ready:
-        return False
-    if order.refund_records.exists():
-        return False
-    shares = _locked_subsidy_shares(order)
-    transferring = transferring_order is not None and order.status == Order.Status.IN_SERVICE and assignment.released_at is not None
-    negotiated_termination = (order.status == Order.Status.CANCELLED
-        and order.payment_status == Order.PaymentStatus.REFUNDED
-        and order.refund_records.filter(benefit_effects__subsidy_negotiated=True).exists())
-    if ((order.status != Order.Status.COMPLETED and not transferring and not negotiated_termination)
-            or (order.payment_status != Order.PaymentStatus.PAID and not negotiated_termination)):
-        raise ValueError('订单尚未完成或未付款，不能支付平台补贴')
-    if not assignment.provider_id and not assignment.provider_account_id:
-        raise ValueError('补贴份额缺少陪玩')
-    plan = _verify_direct_clock_history(order, share.subsidy, shares, clock)
     from users.models import EscortProfile
     profile = EscortProfile.objects.select_for_update().filter(user_id=assignment.provider_id).first()
     provider = None
@@ -377,7 +358,7 @@ def settle_platform_subsidy_share(share_id, *, finishing_order=None, transferrin
     if units == COIN_HUNDREDTHS and subsidy_postings(order).exists():
         raise ClockConflict('安全箱未支付份额已有补贴流水，需人工核对')
     if not amount:
-        if plan is None:
+        if not has_plan:
             record_clock(order, 'MANIFEST', _direct_subject_id(share.subsidy.pk), 'PLAN', clock)
         share.paid_at = now
         share.save(update_fields=['paid_at'])
@@ -398,7 +379,7 @@ def settle_platform_subsidy_share(share_id, *, finishing_order=None, transferrin
             or assignment.provider_business_cycle != assignment.provider_account.business_cycle
             or provider.balance + amount > coin_amount_limit(units)):
         raise ClockConflict('安全箱补贴的陪玩押金或钱包余额待核对')
-    if plan is None:
+    if not has_plan:
         record_clock(order, 'MANIFEST', _direct_subject_id(share.subsidy.pk), 'PLAN', clock)
     platform_before = platform.balance
     platform.balance -= amount
@@ -429,7 +410,7 @@ def settle_platform_subsidy_share(share_id, *, finishing_order=None, transferrin
     assignment.settled_at = now
     assignment.save(update_fields=['settled_at'])
     record_clock(order, 'PERSON', _direct_subject_id(share.pk), 'PERSON', clock)
-    if units == COIN_HUNDREDTHS and not verified_subsidy_wallet_pair(share, order=order):
+    if not verified_subsidy_wallet_pair(share, order=order):
         raise ClockConflict('安全箱已支付补贴流水待核对')
     transaction.on_commit(lambda: notify_wallet_update(platform))
     return True
@@ -441,13 +422,33 @@ def settle_due_subsidy_order(order):
     guard_main_settlement(order)
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError('安全箱补贴结算须在订单事务内进行')
-    if order.settled_at or order.status != Order.Status.COMPLETED or order.payment_status != Order.PaymentStatus.PAID:
+    if order.status != Order.Status.COMPLETED or order.payment_status != Order.PaymentStatus.PAID:
         return []
     from .segment_financial_capture import transfer_settlement_pending
-    if transfer_settlement_pending(order):
+    segmented = transfer_settlement_pending(order)
+    if order.settled_at:
+        lock_order_money()
+        shares = _locked_subsidy_shares(order)
+        if not segmented:
+            _verify_direct_clock_history(order, shares[0].subsidy, shares, require_clock())
+        return []
+    if segmented:
         from .subsidy_segment_settlement import enabled, settle_locked
-        return settle_locked(order) if enabled() else []
+        paid = settle_locked(order) if enabled() else []
+    else:
+        paid = _settle_direct_locked(order)
+    if order.settled_at:
+        schedule_safety_box_replenishment(order)
+    return paid
+
+
+def _settle_direct_locked(order):
     from .direct_payment_models import DirectPaymentIntent
+    # 完单状态可能仅在内存里，补贴要等订单落库后才能支付。
+    if not Order.objects.select_for_update().filter(
+            pk=order.pk, status=Order.Status.COMPLETED, payment_status=Order.PaymentStatus.PAID,
+            settled_at__isnull=True).exists():
+        return []
     if DirectPaymentIntent.objects.filter(order=order).exists():
         return []
     lock_order_money()
@@ -457,7 +458,7 @@ def settle_due_subsidy_order(order):
     clock = require_clock()
     subsidy = shares[0].subsidy
     with clock_scope(clock):
-        _verify_direct_clock_history(order, subsidy, shares, clock)
+        has_plan = _verify_direct_clock_history(order, subsidy, shares, clock) is not None
         unpaid = [row for row in shares if not row.paid_at]
         if unpaid:
             # Deposit refunds use the same wallet order. Hold every recipient
@@ -475,13 +476,14 @@ def settle_due_subsidy_order(order):
                                else sum(row.amount for row in unpaid))
             if outstanding is None or subsidy_funds(platform)['available'] < outstanding:
                 return []
-        paid=[]
-        for share in shares:
-            if share.paid_at:
-                continue
+        paid = []
+        for share in unpaid:
             unstarted = not share.amount and released_before_service(order, share.assignment)
-            if settle_platform_subsidy_share(share.pk):
-                share.refresh_from_db(fields=['paid_at'])
+            if not _share_ready(order, share.assignment, now=clock.at) and not (
+                    unstarted and _aftersale_ready(order, share.assignment, now=clock.at)):
+                continue
+            if _post_direct_share(order, share, shares, clock, has_plan=has_plan):
+                has_plan = True
                 if not unstarted:
                     paid.append(share.assignment.provider_id)
         if paid:
@@ -496,18 +498,3 @@ def settle_due_subsidy_order(order):
             order.save(update_fields=['settled_at'])
             record_clock(order, 'MANIFEST', _direct_subject_id(subsidy.pk), 'FINALIZE', clock)
         return paid
-
-
-@transaction.atomic
-def settle_terminated_subsidy(order_id):
-    """Pay the entire agreed remainder when the platform can fund it."""
-    order = Order.objects.select_for_update().get(pk=order_id)
-    if (order.status != Order.Status.CANCELLED or order.payment_status != Order.PaymentStatus.REFUNDED
-            or not order.refund_records.filter(benefit_effects__subsidy_negotiated=True).exists()):
-        return False
-    if order.settled_at:
-        schedule_safety_box_replenishment(order)
-        return True
-    # Historical termination lacks the new per-party agreement and clocks.
-    # Preserve its records for reconciliation rather than paying immediately.
-    return False

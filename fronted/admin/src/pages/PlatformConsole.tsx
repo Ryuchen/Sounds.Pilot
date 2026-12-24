@@ -6,17 +6,16 @@ import { DataValue, DataRegion } from "@/components/page-data-state"
 import { useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router"
 import {
+  Bell,
   ChevronDown,
   ChevronRight,
   CircleHelp,
-  ClipboardList,
-  Headphones,
+  KeyRound,
   LogOut,
   Moon,
   RefreshCw,
   ShieldCheck,
   Sun,
-  Users,
 } from "lucide-react"
 import { formatDateTime, useResource, syncThemeColor } from "@pilot/shared"
 import { Button } from "@/components/ui/button"
@@ -34,6 +33,7 @@ import {
   clearPlatformSession,
   PLATFORM_AUTHORIZATION_DENIED_EVENT,
   platformRequest,
+  platformSession,
   type PlatformProfile,
   type PlatformStore,
   type PlatformStoreDirectory,
@@ -42,6 +42,11 @@ import {
   hasPlatformOrderReadAccess,
   hasPlatformOrderRole,
 } from "@/lib/platform-orders"
+import { canReadPlatformOrderExportAudit } from "@/lib/order-export-audit"
+import {
+  platformOverviewNotice,
+  type PlatformOverviewAggregate,
+} from "@/lib/platform-overview"
 import { PlatformOtpSetup } from "@/components/PlatformOtpSetup"
 import { PlatformAccounts } from "@/components/PlatformAccounts"
 import { PlatformPassRefundShortfalls } from "@/components/PlatformPassRefundShortfalls"
@@ -49,25 +54,24 @@ import { PlatformWithdrawals } from "@/components/PlatformWithdrawals"
 import { PlatformWeChatRechargeRefunds } from "@/components/PlatformWeChatRechargeRefunds"
 import { PlatformAftersaleAdjustments } from "@/components/PlatformAftersaleAdjustments"
 import { PlatformStoreManagement } from "@/components/PlatformStoreManagement"
+import { PlatformStorePayroll } from "@/components/PlatformStorePayroll"
+import { PlatformSalaryPeriod } from "@/components/PlatformSalaryPeriod"
+import { PlatformSalaryPayments } from "@/components/PlatformSalaryPayments"
+import { PlatformLedger } from "@/components/PlatformLedger"
+import { PlatformLicenseCodes } from "@/components/PlatformLicenseCodes"
+import { PlatformLicenseBilling } from "@/components/PlatformLicenseBilling"
+import { PlatformLicenseRules } from "@/components/PlatformLicenseRules"
 import { PlatformGuaranteeClosureDirectory } from "@/components/PlatformGuaranteeClosure"
 import { PlatformCompliance } from "@/components/PlatformCompliance"
+import { platformStorePayrollScopes } from "@/lib/platform-store-payroll"
+import { platformLedgerAccess } from "@/lib/platform-ledger"
+import { platformSalaryPaymentsAccess } from "@/lib/platform-salary-payments"
+import { salaryPeriodAccess } from "@/lib/platform-salary-period"
 import { Feedback, PageHeader } from "@/components/business"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import PlatformOrders from "./PlatformOrders"
 import { PlatformModulesPage } from "./ModuleCenter"
 import "./saas.css"
-
-type Aggregate = {
-  complete: boolean
-  generated_at: string
-  partial_totals: { orders: number; bosses: number; providers: number } | null
-  stores: {
-    slug: string
-    name: string
-    status: string
-    read_at: string | null
-    counts: { orders: number; bosses: number; providers: number } | null
-  }[]
-}
 
 export default function PlatformConsole() {
   const [revision, setRevision] = useState(0)
@@ -124,6 +128,18 @@ export default function PlatformConsole() {
     profile?.grants.some((grant) => grant.role === "SUPER_ADMIN") === true
   const orderRole = profile ? hasPlatformOrderRole(profile) : false
   const orders = profile ? hasPlatformOrderReadAccess(profile) : false
+  const exportAudit = profile
+    ? canReadPlatformOrderExportAudit(profile)
+    : false
+  const payroll = profile
+    ? platformStorePayrollScopes(profile) !== null
+    : false
+  const salaryAccess = profile
+    ? salaryPeriodAccess(profile).view && platformSalaryPaymentsAccess(profile)
+    : false
+  const ledgerAccess = profile ? platformLedgerAccess(profile) : "none"
+  const ledgerTitle =
+    ledgerAccess === "service-fees" ? "服务费核对" : "平台总账"
   const location = useLocation()
   const navigate = useNavigate()
   const navigation = [
@@ -142,14 +158,20 @@ export default function PlatformConsole() {
     {
       path: "platform/orders",
       title: "统一订单",
-      visible: orders,
-      keywords: ["订单", "支付", "履约"],
+      visible: orders || exportAudit,
+      keywords: ["订单", "支付", "履约", "导出审计", "导出记录"],
     },
     {
       path: "platform/modules",
       title: "模块与购买",
       visible: superAdmin,
       keywords: ["模块", "授权", "H5"],
+    },
+    {
+      path: "platform/licenses",
+      title: "门店授权",
+      visible: superAdmin,
+      keywords: ["授权", "授权记录", "授权码", "合同", "收款", "套餐", "通知", "宽限期"],
     },
     {
       path: "platform/compliance",
@@ -162,6 +184,27 @@ export default function PlatformConsole() {
       title: "平台财务",
       visible: finance,
       keywords: ["提现", "退款", "资金"],
+    },
+    {
+      path: "platform/payroll",
+      title: "门店薪资",
+      visible: payroll,
+      keywords: ["薪资", "工资", "夜班", "成本", "人员安排"],
+    },
+    {
+      path: "platform/salary",
+      title: "平台薪资",
+      visible: salaryAccess,
+      keywords: ["平台员工薪资", "公共工资", "月度核算", "发放", "补发", "离职结清"],
+    },
+    {
+      path: "platform/ledger",
+      title: ledgerTitle,
+      visible: ledgerAccess !== "none",
+      keywords:
+        ledgerAccess === "service-fees"
+          ? ["服务费", "1%服务费", "门店服务费"]
+          : ["平台总账", "总账", "公共工资", "服务费", "经营"],
     },
     {
       path: "platform/accounts",
@@ -206,7 +249,11 @@ export default function PlatformConsole() {
             id: "platform-store-product",
             title: "产品与合规",
             icon: "Goods",
-            features: features(["platform/modules", "platform/compliance"]),
+            features: features([
+              "platform/modules",
+              "platform/licenses",
+              "platform/compliance",
+            ]),
           },
         ],
       },
@@ -218,7 +265,12 @@ export default function PlatformConsole() {
             id: "platform-finance",
             title: "财务处理",
             icon: "Wallet",
-            features: features(["platform/finance"]),
+            features: features([
+              "platform/finance",
+              "platform/payroll",
+              "platform/salary",
+              "platform/ledger",
+            ]),
           },
         ],
       },
@@ -268,10 +320,10 @@ export default function PlatformConsole() {
   const [sidebarExpanded, setSidebarExpanded] = useState(() => {
     if (sidebarLocked) return true
     try {
-      return (
-        sessionStorage.getItem("pilot:fronted:platform:sidebar:expanded") ===
-        "true"
+      const stored = sessionStorage.getItem(
+        "pilot:fronted:platform:sidebar:expanded"
       )
+      return stored === null || stored === "true"
     } catch {
       return false
     }
@@ -321,7 +373,7 @@ export default function PlatformConsole() {
         domains={domains}
         activeDomainId={activeDomain?.id}
         currentPath={location.pathname}
-        brandName="电竞管理系统"
+        brandName="领航 · 平台管理"
         platformAdmin
         canDispatch={false}
         onQuickDispatch={() => {}}
@@ -451,8 +503,6 @@ export default function PlatformConsole() {
                         !directory.loading &&
                         !directory.error
                       }
-                      storesError={directory.error?.message}
-                      storesRetry={directory.reload}
                     />
                   }
                 />
@@ -517,7 +567,7 @@ export default function PlatformConsole() {
                 <Route
                   path="/platform/orders"
                   element={
-                    orderRole ? (
+                    orderRole || exportAudit ? (
                       <PlatformOrders
                         profile={profile}
                         stores={stores}
@@ -535,6 +585,23 @@ export default function PlatformConsole() {
                   element={
                     superAdmin ? (
                       <PlatformModulesPage profile={profile} stores={stores} />
+                    ) : (
+                      forbidden
+                    )
+                  }
+                />
+                <Route
+                  path="/platform/licenses"
+                  element={
+                    superAdmin ? (
+                      <PlatformLicensesPage
+                        profile={profile}
+                        stores={stores}
+                        storesLoading={directory.loading}
+                        storesError={directory.error?.message}
+                        storesRetry={directory.reload}
+                        revision={revision}
+                      />
                     ) : (
                       forbidden
                     )
@@ -590,6 +657,56 @@ export default function PlatformConsole() {
                   }
                 />
                 <Route
+                  path="/platform/payroll"
+                  element={
+                    payroll ? (
+                      <div className="space-y-6">
+                        <PageHeader
+                          title="门店薪资"
+                          description="按授权门店核对薪资方案、人员安排与月度成本快照；确认不执行转账。"
+                        />
+                        <PlatformStorePayroll
+                          profile={profile}
+                          stores={stores}
+                          revision={revision}
+                        />
+                      </div>
+                    ) : (
+                      forbidden
+                    )
+                  }
+                />
+                <Route
+                  path="/platform/salary"
+                  element={
+                    salaryAccess ? (
+                      <PlatformSalaryWorkspace profile={profile} />
+                    ) : (
+                      forbidden
+                    )
+                  }
+                />
+                <Route
+                  path="/platform/ledger"
+                  element={
+                    ledgerAccess !== "none" ? (
+                      <div className="space-y-6">
+                        <PageHeader
+                          title={ledgerTitle}
+                          description={
+                            ledgerAccess === "service-fees"
+                              ? "按月核对平台授权门店的 1% 服务费。"
+                              : "按月核对平台总账、公共工资与 1% 服务费。"
+                          }
+                        />
+                        <PlatformLedger profile={profile} />
+                      </div>
+                    ) : (
+                      forbidden
+                    )
+                  }
+                />
+                <Route
                   path="/platform/accounts"
                   element={
                     superAdmin ? (
@@ -629,27 +746,303 @@ export default function PlatformConsole() {
     </div>
   )
 }
+
+function PlatformSalaryWorkspace({ profile }: { profile: PlatformProfile }) {
+  const session = platformSession()
+  if (!session || session.profile.id !== profile.id) {
+    return (
+      <section className="saas-section">
+        <p role="alert" className="text-sm text-destructive">
+          平台登录已失效，请重新登录后核对。
+        </p>
+      </section>
+    )
+  }
+  const grantsKey = profile.grants
+    .map((grant) => `${grant.role}:${grant.scope_slug}`)
+    .sort()
+    .join("|")
+  return (
+    <PlatformSalaryTabs
+      key={`${profile.id}:${session.sessionId}:${grantsKey}`}
+      profile={profile}
+    />
+  )
+}
+
+function PlatformSalaryTabs({ profile }: { profile: PlatformProfile }) {
+  const [tab, setTab] = useState<"period" | "payments">("period")
+  function changeTab(value: string) {
+    if (value === "period" || value === "payments") setTab(value)
+  }
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="平台薪资"
+        description="核对平台员工月度核算与发放补发，只登记凭据，不发起转账。"
+      />
+      <Tabs value={tab} onValueChange={changeTab}>
+        <TabsList aria-label="平台薪资页签">
+          <TabsTrigger value="period">月度核算</TabsTrigger>
+          <TabsTrigger value="payments">发放与补发</TabsTrigger>
+        </TabsList>
+        <TabsContent value="period">
+          {tab === "period" && <PlatformSalaryPeriod profile={profile} />}
+        </TabsContent>
+        <TabsContent value="payments">
+          {tab === "payments" && <PlatformSalaryPayments profile={profile} />}
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}
+
+type PlatformLicenseTab = "records" | "rules"
+
+function hasGlobalPlatformLicenseAccess(profile: PlatformProfile): boolean {
+  return profile.grants.some(
+    (grant) => grant.role === "SUPER_ADMIN" && grant.scope_slug === "*"
+  )
+}
+
+function PlatformLicensesPage({
+  profile,
+  stores,
+  storesLoading,
+  storesError,
+  storesRetry,
+  revision,
+}: {
+  profile: PlatformProfile
+  stores: PlatformStore[]
+  storesLoading: boolean
+  storesError?: string
+  storesRetry: () => void
+  revision: number
+}) {
+  const [authorizationVersion, setAuthorizationVersion] = useState(0)
+  useEffect(() => {
+    const refresh = () => setAuthorizationVersion((value) => value + 1)
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key.includes("platform:session")) refresh()
+    }
+    globalThis.addEventListener(PLATFORM_AUTHORIZATION_DENIED_EVENT, refresh)
+    globalThis.addEventListener("storage", onStorage)
+    return () => {
+      globalThis.removeEventListener(
+        PLATFORM_AUTHORIZATION_DENIED_EVENT,
+        refresh
+      )
+      globalThis.removeEventListener("storage", onStorage)
+    }
+  }, [])
+  const session = platformSession()
+  if (
+    !session ||
+    session.profile.id !== profile.id ||
+    !hasGlobalPlatformLicenseAccess(profile) ||
+    !hasGlobalPlatformLicenseAccess(session.profile)
+  ) {
+    return (
+      <section className="saas-section">
+        <p role="alert" className="text-sm text-destructive">
+          当前平台身份没有全局平台超级管理员授权，未读取门店授权信息。
+        </p>
+      </section>
+    )
+  }
+  const grantsKey = profile.grants
+    .map((grant) => `${grant.role}:${grant.scope_slug}`)
+    .sort()
+    .join("|")
+  return (
+    <PlatformLicensesWorkspace
+      key={`${profile.id}:${session.sessionId}:${grantsKey}:${revision}:${authorizationVersion}`}
+      profile={profile}
+      stores={stores}
+      storesLoading={storesLoading}
+      storesError={storesError}
+      storesRetry={storesRetry}
+      sessionId={session.sessionId}
+    />
+  )
+}
+
+function PlatformLicensesWorkspace({
+  profile,
+  stores,
+  storesLoading,
+  storesError,
+  storesRetry,
+  sessionId,
+}: {
+  profile: PlatformProfile
+  stores: PlatformStore[]
+  storesLoading: boolean
+  storesError?: string
+  storesRetry: () => void
+  sessionId: string
+}) {
+  const [tab, setTab] = useState<PlatformLicenseTab>("records")
+  const [storeSlug, setStoreSlug] = useState("")
+  const [contractId, setContractId] = useState<string | null>(null)
+  const [viewRevision, setViewRevision] = useState(0)
+  const activeStore = stores.find((store) => store.slug === storeSlug)
+  const grantsKey = profile.grants
+    .map((grant) => `${grant.role}:${grant.scope_slug}`)
+    .sort()
+    .join("|")
+  useEffect(() => {
+    if (storesLoading || storesError) return
+    if (storeSlug && !stores.some((store) => store.slug === storeSlug)) {
+      setStoreSlug("")
+      setContractId(null)
+      setViewRevision((value) => value + 1)
+    }
+  }, [storeSlug, stores, storesLoading, storesError])
+  function changeTab(value: string) {
+    const next: PlatformLicenseTab = value === "rules" ? "rules" : "records"
+    if (next === tab) return
+    setTab(next)
+    setContractId(null)
+    setViewRevision((value) => value + 1)
+  }
+  function changeStore(value: string) {
+    if (value === storeSlug) return
+    setStoreSlug(value)
+    setContractId(null)
+    setViewRevision((value) => value + 1)
+  }
+  const accessKey = `${profile.id}:${sessionId}:${grantsKey}:${viewRevision}`
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="门店授权"
+        description="按门店签发与管理授权码、合同收款，并维护套餐默认功能与到期通知。"
+      />
+      <Tabs value={tab} onValueChange={changeTab}>
+        <TabsList aria-label="门店授权页签">
+          <TabsTrigger value="records">
+            <KeyRound size={16} aria-hidden="true" />
+            授权记录
+          </TabsTrigger>
+          <TabsTrigger value="rules">
+            <Bell size={16} aria-hidden="true" />
+            套餐与通知
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="records" className="space-y-4">
+          {tab === "records" && (
+            <>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <span>目标门店</span>
+                  <select
+                    className="saas-select w-72"
+                    value={activeStore?.slug ?? ""}
+                    disabled={storesLoading && !stores.length}
+                    onChange={(event) => changeStore(event.target.value)}
+                  >
+                    <option value="">请选择门店</option>
+                    {stores.map((store) => (
+                      <option key={store.id} value={store.slug}>
+                        {store.name}（{store.slug}）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {storesLoading && !stores.length && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  正在读取门店选项…
+                </p>
+              )}
+              {storesError && !stores.length && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm"
+                >
+                  <span>{storesError}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => storesRetry()}
+                  >
+                    重试读取门店
+                  </Button>
+                </div>
+              )}
+              {!storesLoading && !storesError && !stores.length && (
+                <p
+                  role="status"
+                  className="rounded-md border bg-muted/20 px-3 py-4 text-center text-sm text-muted-foreground"
+                >
+                  暂无可选门店。
+                </p>
+              )}
+              {activeStore && contractId ? (
+                <PlatformLicenseBilling
+                  key={`billing:${accessKey}:${activeStore.id}:${activeStore.slug}:${contractId}`}
+                  profile={profile}
+                  store={activeStore}
+                  contractId={contractId}
+                  onBack={() => setContractId(null)}
+                />
+              ) : activeStore ? (
+                <PlatformLicenseCodes
+                  key={`codes:${accessKey}:${activeStore.id}:${activeStore.slug}`}
+                  profile={profile}
+                  store={activeStore}
+                  onContract={(nextContractId) =>
+                    setContractId(nextContractId)
+                  }
+                />
+              ) : (
+                stores.length > 0 &&
+                !storesLoading &&
+                !storesError && (
+                  <p
+                    role="status"
+                    className="rounded-md border bg-muted/20 px-3 py-4 text-center text-sm text-muted-foreground"
+                  >
+                    请选择目标门店后查看授权记录。
+                  </p>
+                )
+              )}
+            </>
+          )}
+        </TabsContent>
+        <TabsContent value="rules" className="space-y-4">
+          {tab === "rules" && (
+            <PlatformLicenseRules
+              key={`rules:${accessKey}`}
+              profile={profile}
+            />
+          )}
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}
+
 function PlatformOverview({
   superAdmin,
   stores,
   revision,
   storesLoading,
   storesKnown,
-  storesError,
-  storesRetry,
 }: {
   superAdmin: boolean
   stores: PlatformStore[]
   revision: number
   storesLoading: boolean
   storesKnown: boolean
-  storesError?: string
-  storesRetry: () => void
 }) {
   const summary = useResource(
     () =>
       superAdmin
-        ? platformRequest<Aggregate>("dashboard")
+        ? platformRequest<PlatformOverviewAggregate>("dashboard")
         : Promise.resolve(null),
     [superAdmin, revision]
   )
@@ -658,16 +1051,20 @@ function PlatformOverview({
   const hasReadStores = !!aggregate?.stores.some(
     (row) => row.status === "OK" && !!row.counts
   )
+  const showMetrics = hasReadStores && totals != null
+  const overviewNotice = aggregate && !summary.error
+    ? platformOverviewNotice(aggregate.stores, aggregate.complete)
+    : null
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="平台总览"
-        description="查看授权俱乐部的业务规模和读取状态；部分来源不可用时，仅汇总已读取的数据。"
+        description={
+          superAdmin
+            ? "查看授权俱乐部的业务汇总与读取状态。"
+            : "仅查看平台授权的俱乐部，店内管理员身份不授予跨店权限。"
+        }
       />
-      <div className="pilot-role-scope">
-        <strong>平台人员</strong>
-        <span>独立平台授权 · 俱乐部内管理员身份不授予跨店权限</span>
-      </div>
       <Feedback message={summary.error?.message} retry={summary.reload} />
       {summary.loading && (
         <p role="status" className="text-sm text-muted-foreground">
@@ -676,64 +1073,75 @@ function PlatformOverview({
       )}
       {superAdmin && (
         <section className="saas-section">
-          <h2>俱乐部业务汇总</h2>
+          <div className="flex items-center justify-between gap-4">
+            <h2>俱乐部业务汇总</h2>
+            {aggregate && (
+              <p className="whitespace-nowrap text-[13px] leading-5 tabular-nums text-muted-foreground">
+                统计时间：{formatDateTime(aggregate.generated_at)}
+              </p>
+            )}
+          </div>
+          <p className="saas-note">
+            仅汇总已读取的门店，订单不含模拟直付，各店余额分别核对。
+          </p>
           {summary.error && aggregate && (
-            <p role="alert" className="saas-note">
+            <p className="saas-note">
               以下为上次读取结果，当前数据可能已变化。
             </p>
           )}
-          {aggregate && !aggregate.complete && (
-            <p role="alert" className="saas-note">
-              {hasReadStores
-                ? "部分俱乐部未取得数据，以下仅为已读取俱乐部的合计。"
-                : "尚未读取到俱乐部数据，暂时无法汇总。"}
-            </p>
-          )}
-          <dl className="saas-definition platform-metrics">
-            {(
-              [
-                [
-                  "订单",
-                  "已读取俱乐部的订单数量",
-                  totals?.orders,
-                  ClipboardList,
-                ],
-                ["老板", "已读取俱乐部的老板账号", totals?.bosses, Users],
-                [
-                  "陪玩",
-                  "已读取俱乐部的陪玩账号",
-                  totals?.providers,
-                  Headphones,
-                ],
-              ] as const
-            ).map(([name, note, value, Icon]) => (
-              <div key={name} className="platform-metric">
-                <dt>
-                  <span className="platform-metric-icon">
-                    <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-                  </span>
-                  <span>
-                    {name}
-                    <span className="platform-metric-note">{note}</span>
-                  </span>
-                </dt>
-                <dd>
-                  <DataValue
-                    known={
-                      !!aggregate &&
-                      (aggregate.complete || hasReadStores) &&
-                      value != null
-                    }
-                    loading={summary.loading}
-                  >
-                    {value}
-                  </DataValue>
-                </dd>
+          {overviewNotice && (
+            <div
+              role={overviewNotice.tone === "info" ? "status" : "alert"}
+              className={
+                "mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2 " +
+                (overviewNotice.tone === "danger"
+                  ? "border-destructive/30 bg-destructive/5"
+                  : overviewNotice.tone === "warning"
+                    ? "border-warning/40 bg-warning/5"
+                    : "border-border bg-muted/20")
+              }
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-sm leading-5">{overviewNotice.message}</p>
+                {overviewNotice.detail && (
+                  <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                    {overviewNotice.detail}
+                  </p>
+                )}
               </div>
-            ))}
-          </dl>
+              {overviewNotice.retry && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={summary.loading}
+                  onClick={summary.reload}
+                >
+                  重试
+                </Button>
+              )}
+            </div>
+          )}
+          {showMetrics && totals && (
+            <dl className="platform-metrics" aria-label="已读取俱乐部合计">
+              {(
+                [
+                  ["订单数", totals.orders],
+                  ["老板账号", totals.bosses],
+                  ["陪玩账号", totals.providers],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="platform-metric">
+                  <dt>{label}</dt>
+                  <dd>
+                    <DataValue known={value != null}>{value}</DataValue>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
           <div
-            className="platform-table-scroll"
+            className="platform-table-scroll mt-3"
             tabIndex={0}
             role="region"
             aria-label="俱乐部业务汇总表，可横向滚动"
@@ -744,50 +1152,67 @@ function PlatformOverview({
               </caption>
               <thead>
                 <tr>
-                  {[
-                    "俱乐部",
-                    "读取状态",
-                    "订单",
-                    "老板",
-                    "陪玩",
-                    "读取时间",
-                  ].map((title) => (
-                    <th key={title} scope="col">
-                      {title}
-                    </th>
-                  ))}
+                  <th scope="col" className="w-[30%]">
+                    俱乐部
+                  </th>
+                  <th scope="col" className="w-[18%]">
+                    读取状态
+                  </th>
+                  <th scope="col" className="w-[10%] text-right">
+                    订单
+                  </th>
+                  <th scope="col" className="w-[10%] text-right">
+                    老板
+                  </th>
+                  <th scope="col" className="w-[10%] text-right">
+                    陪玩
+                  </th>
+                  <th scope="col" className="w-[22%] whitespace-nowrap">
+                    读取时间
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {(aggregate?.stores || []).map((row) => (
-                  <tr key={row.slug}>
-                    <td>{row.name}</td>
-                    <td>
-                      <PlatformReadStatus value={row.status} />
+                {(aggregate?.stores || []).map((row) => {
+                  const readable = row.status === "OK" && !!row.counts
+                  const countCell = (
+                    field: "orders" | "bosses" | "providers"
+                  ) => (
+                    <td className="text-right whitespace-nowrap tabular-nums">
+                      <DataValue
+                        known={readable && row.counts?.[field] != null}
+                      >
+                        {row.counts?.[field] ?? "—"}
+                      </DataValue>
                     </td>
-                    <td>
-                      {row.status === "OK" ? (row.counts?.orders ?? "—") : "—"}
-                    </td>
-                    <td>
-                      {row.status === "OK" ? (row.counts?.bosses ?? "—") : "—"}
-                    </td>
-                    <td>
-                      {row.status === "OK"
-                        ? (row.counts?.providers ?? "—")
-                        : "—"}
-                    </td>
-                    <td>{formatDateTime(row.read_at)}</td>
-                  </tr>
-                ))}
-                {!aggregate?.stores.length && (
+                  )
+                  return (
+                    <tr key={row.slug}>
+                      <td
+                        className="min-w-[180px] max-w-[340px] whitespace-normal break-words font-medium"
+                        title={row.name}
+                      >
+                        {row.name}
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <PlatformReadStatus value={row.status} />
+                      </td>
+                      {countCell("orders")}
+                      {countCell("bosses")}
+                      {countCell("providers")}
+                      <td className="whitespace-nowrap tabular-nums text-muted-foreground">
+                        {formatDateTime(row.read_at)}
+                      </td>
+                    </tr>
+                  )
+                })}
+                {!aggregate && (
                   <tr>
                     <td colSpan={6}>
                       <DataRegion
                         label="俱乐部业务汇总"
                         loading={summary.loading}
-                        hasSnapshot={!!aggregate}
-                        error={summary.error?.message}
-                        retry={summary.reload}
+                        hasSnapshot={false}
                       >
                         <span>暂无俱乐部数据</span>
                       </DataRegion>
@@ -797,10 +1222,6 @@ function PlatformOverview({
               </tbody>
             </table>
           </div>
-          <p className="saas-note">
-            统计时间：{formatDateTime(aggregate?.generated_at)}
-            。数量按俱乐部分列，浪花和星辉不作为同一种余额合并。
-          </p>
         </section>
       )}
       {!superAdmin && (
@@ -819,8 +1240,6 @@ function PlatformOverview({
               label="授权俱乐部"
               loading={storesLoading}
               hasSnapshot={storesKnown}
-              error={storesError}
-              retry={storesRetry}
             >
               <p className="saas-note">暂无可读取的俱乐部，请核对账号授权。</p>
             </DataRegion>

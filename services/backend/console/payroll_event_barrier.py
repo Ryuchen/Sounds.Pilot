@@ -1,4 +1,4 @@
-"""Per-store payroll event barrier; deliberately not wired to business writers.
+"""Per-store payroll event barrier for payment, refund and payroll writers.
 
 A writer takes the shared lock first, before *any* business row lock, and
 holds it through its outer transaction. Payroll confirmation/closeout takes

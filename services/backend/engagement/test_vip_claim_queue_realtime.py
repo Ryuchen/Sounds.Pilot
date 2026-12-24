@@ -1,6 +1,4 @@
 """A real completed service, refund and requalification refresh the queue."""
-import os
-from unittest import skipUnless
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -11,6 +9,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.tokens import issue_account_tokens
 from config.asgi import application
 from engagement.confirmation import process_order
@@ -32,8 +31,7 @@ class VipClaimQueueRealtimeTest(APITransactionTestCase):
     finish = flow.ReleaseFlowTest.finish
     settle_after_window = flow.ReleaseFlowTest.settle_after_window
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 权益退款与新服务实时刷新属 VIP 权益正式契约深水区（18-盘点 VIP 权益待联调）；最终联调启用')
+    @integration_gates.vip_benefit
     def test_refund_and_new_service_refresh_existing_vip_entitlement(self):
         reward = RewardItem.objects.create(code='vip-queue-live', name='会员交付权益', kind='SERVICE', in_shop=False)
         VipTier.objects.create(level=1, boss_type=make_boss_type(), recharge_threshold=1000,

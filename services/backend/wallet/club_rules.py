@@ -13,11 +13,6 @@ def club_income_rules_enabled():
     return SystemConfig.objects.filter(key='club_income_rules_enabled', value='1').exists()
 
 
-def withdraw_balance_threshold():
-    from .withdraw_rules import withdraw_rule_snapshot
-    return withdraw_rule_snapshot()['balance_threshold']
-
-
 def order_hold_hours():
     return 72 if club_income_rules_enabled() else 0
 

@@ -153,6 +153,7 @@ const escortColumnsMod = await server.ssrLoadModule("/src/pages/people/EscortCol
 const escortAsideMod = await server.ssrLoadModule("/src/pages/people/EscortDetailAside.tsx")
 const regColumnsMod = await server.ssrLoadModule("/src/pages/people/RegistrationColumns.tsx")
 const regAsideMod = await server.ssrLoadModule("/src/pages/people/RegistrationReviewAside.tsx")
+const regConfirmMod = await server.ssrLoadModule("/src/pages/people/RegistrationConfirmDialog.tsx")
 const { MemoryRouter } = await server.ssrLoadModule("react-router")
 
 const doc = fixture.document
@@ -381,6 +382,103 @@ test("Users, Escorts, and Registrations columns/asides preserve keys and authori
   assert.match(regAsideAuditHtml, /退回补充资料/)
 })
 
+const invalidDepositMessage = "请填写有效的人民币金额，最多保留两位小数，且不能超过 21474836.47 元"
+const noopAction = () => {}
+const pendingCashReg = {
+  id: 9, status: "PENDING", deposit_mode: "CASH", deposit_required: 20000,
+  revision: 1, username: "reg9", display_name: "候选丙", real_name: "王五",
+}
+const cashReview = (depositYuan: string) => ({
+  level_id: 1, identity_confirmed: true, deposit_confirmed: true, deposit_yuan: depositYuan, review_note: "",
+})
+const cashAside = (depositYuan: string) =>
+  createElement(regAsideMod.RegistrationReviewAside, {
+    data: pendingCashReg, loading: false, error: "", canAudit: true,
+    review: cashReview(depositYuan), setReview: noopAction, onApprove: noopAction, onReject: noopAction,
+  })
+const cashDialog = (depositYuan: string) =>
+  createElement(regConfirmMod.RegistrationConfirmDialog, {
+    action: "approve", id: pendingCashReg.id, data: pendingCashReg,
+    loading: false, error: "", review: cashReview(depositYuan), onClose: noopAction, onSubmitted: noopAction,
+  })
+
+test("registration cash deposit preserves raw input and rejects invalid or insufficient amounts", () => {
+  const invalidValues: unknown[] = ["", "200.0000000000000001", "2e2", "200.001", "21474836.48", "-1", null, undefined]
+  for (const value of invalidValues) {
+    assert.deepEqual(helpersMod.validateRegistrationDeposit(value, 20000), {
+      rawAmount: null, error: invalidDepositMessage,
+    })
+  }
+  assert.deepEqual(helpersMod.validateRegistrationDeposit("199.99", 20000), {
+    rawAmount: null, error: "金额不得低于应缴金额",
+  })
+  const validCases: Array<[string | number, number]> = [
+    ["200", 20000], ["200.00", 20000], [200, 20000], ["200.01", 20001], ["21474836.47", 2147483647],
+  ]
+  for (const [value, rawAmount] of validCases) {
+    assert.deepEqual(helpersMod.validateRegistrationDeposit(value, 20000), { rawAmount, error: "" })
+  }
+})
+
+test("registration cash deposit input keeps text mode and disables approve on invalid or short amounts", async () => {
+  const aside = await fixture.mount(cashAside("200.0000000000000001"))
+  try {
+    const depositInput = allElements(doc.body).find(
+      (node) => node.tagName === "INPUT" && node.getAttribute("id") === "field-deposit_yuan",
+    )
+    assert.ok(depositInput, "expected cash deposit input")
+    assert.equal(reactProps(depositInput).type, "text")
+    assert.equal(reactProps(depositInput).inputMode, "decimal")
+    assert.equal(findButton("通过并开通账号").hasAttribute("disabled"), true)
+    assert.ok(nodeText(doc.body).includes(invalidDepositMessage))
+
+    await aside.render(cashAside("199.99"))
+    assert.equal(findButton("通过并开通账号").hasAttribute("disabled"), true)
+    assert.ok(nodeText(doc.body).includes("金额不得低于应缴金额"))
+    assert.ok(!nodeText(doc.body).includes("请填写有效的人民币金额"))
+
+    await aside.render(cashAside("200.00"))
+    assert.equal(findButton("通过并开通账号").hasAttribute("disabled"), false)
+    assert.ok(!nodeText(doc.body).includes("金额不得低于应缴金额"))
+    assert.ok(!nodeText(doc.body).includes("请填写有效的人民币金额"))
+  } finally {
+    await aside.close()
+  }
+})
+
+test("registration confirm dialog blocks invalid or short cash deposits without sending requests", async () => {
+  let fetchCount = 0
+  globalThis.fetch = async () => {
+    fetchCount += 1
+    throw new Error("unexpected fetch")
+  }
+  const dialog = await fixture.mount(cashDialog("200.0000000000000001"))
+  try {
+    assert.equal(findButton("确认").hasAttribute("disabled"), true)
+    assert.ok(nodeText(doc.body).includes(invalidDepositMessage))
+    const form = allElements(doc.body).find((node) => node.tagName === "FORM")
+    assert.ok(form, "expected confirm dialog form")
+    await act(async () => {
+      form.dispatchEvent(new DomEvent("submit", { bubbles: true, cancelable: true }))
+      await settle()
+    })
+    await flush(4)
+    assert.equal(fetchCount, 0)
+
+    await dialog.render(cashDialog("199.99"))
+    assert.equal(findButton("确认").hasAttribute("disabled"), true)
+    assert.ok(nodeText(doc.body).includes("金额不得低于应缴金额"))
+
+    await dialog.render(cashDialog("200.00"))
+    assert.equal(findButton("确认").hasAttribute("disabled"), false)
+    assert.ok(!nodeText(doc.body).includes("金额不得低于应缴金额"))
+    assert.ok(!nodeText(doc.body).includes("请填写有效的人民币金额"))
+    assert.equal(fetchCount, 0)
+  } finally {
+    await dialog.close()
+  }
+})
+
 test("pendingDepositRefund retains Store-key priority and legacy bare-path fallback without cross-store leakage", () => {
   loginAdmin(["escort:view", "escort:deposit_refund"], "shenglang")
   const path = "/admin/escorts/42/deposit-refund/"
@@ -559,4 +657,133 @@ test("active account and row draft separation prevents leaking drafts across reg
   const dialog2 = allElements(doc.body).find((node) => node.getAttribute("data-slot") === "dialog-content")!
   const nicknameInput2 = allElements(dialog2).find((node) => node.tagName === "INPUT")!
   assert.equal(reactProps(nicknameInput2).value, "老板乙")
+})
+
+test("RegistrationsPage reloads identical filters, resets to page 1, and skips duplicate in-flight reads", async () => {
+  loginAdmin(["registration:view", "registration:audit"])
+  const requests: URL[] = []
+  let rows: Array<Record<string, unknown>> = []
+  let total = 0
+  let holdNext = false
+  let releaseHeld: (() => void) | null = null
+  const newRegistration = {
+    id: 201,
+    username: "reg201",
+    display_name: "候选丁",
+    real_name: "赵六",
+    phone: "13800000201",
+    id_number_masked: "1101**********0201",
+    deposit_mode: "EARNINGS",
+    deposit_required: 20000,
+    status: "PENDING",
+    status_display: "待审核",
+    revision: 1,
+    submitted_at: "2026-12-10T12:00:00Z",
+  }
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://admin.pilot.localhost")
+    if (url.pathname !== "/api/admin/provider-registrations/") {
+      throw new Error(`unexpected fetch: ${url.href}`)
+    }
+    requests.push(url)
+    if (holdNext) {
+      holdNext = false
+      await new Promise<void>((resolve) => {
+        releaseHeld = resolve
+      })
+    }
+    return jsonResponse({ list: rows, total, page: 1, page_size: 10 })
+  }) as typeof fetch
+
+  const mount = await fixture.mount(
+    createElement(MemoryRouter, { initialEntries: ["/provider-registrations"] }, createElement(peopleMod.RegistrationsPage)),
+    8,
+  )
+  const searchInput = () => {
+    const node = allElements(doc.body).find(
+      (item) => item.tagName === "INPUT" && item.getAttribute("id") === "field-registration-search",
+    )
+    assert.ok(node, "expected registration search input")
+    return node
+  }
+  const submitQuery = async () => {
+    const form = allElements(doc.body).find((node) => node.tagName === "FORM")
+    assert.ok(form, "expected registration filter form")
+    await act(async () => {
+      form.dispatchEvent(new DomEvent("submit", { bubbles: true, cancelable: true }))
+      await settle()
+    })
+    await flush(8)
+  }
+  try {
+    assert.equal(requests.length, 1)
+    assert.ok(nodeText(doc.body).includes("没有匹配的申请"))
+    assert.equal(findButton("查询申请").getAttribute("type"), "submit")
+
+    rows = [newRegistration]
+    total = 1
+    await submitQuery()
+    assert.equal(requests.length, 2)
+    assert.ok(nodeText(doc.body).includes("候选丁"))
+    await submitQuery()
+    assert.equal(requests.length, 3)
+
+    await triggerChange(searchInput(), { value: "   " })
+    await submitQuery()
+    assert.equal(requests.length, 4)
+    assert.equal(requests[3]!.searchParams.get("search"), null)
+
+    await triggerChange(searchInput(), { value: " 候选 " })
+    await submitQuery()
+    assert.equal(requests.length, 5)
+    assert.equal(requests[4]!.searchParams.get("search"), "候选")
+    await submitQuery()
+    assert.equal(requests.length, 6)
+    assert.equal(requests[5]!.searchParams.get("search"), "候选")
+
+    holdNext = true
+    await submitQuery()
+    assert.equal(requests.length, 7)
+    const release = releaseHeld
+    assert.ok(release, "expected an in-flight request")
+    await submitQuery()
+    assert.equal(requests.length, 7)
+    await act(async () => {
+      release()
+      await settle()
+    })
+    await flush(8)
+    assert.equal(requests.length, 7)
+    await submitQuery()
+    assert.equal(requests.length, 8)
+
+    total = 25
+    const beforeReset = requests.length
+    await click(findButton("重置"))
+    assert.equal(requests.length, beforeReset + 1)
+    assert.equal(requests[beforeReset]!.searchParams.get("status"), "PENDING")
+    assert.equal(requests[beforeReset]!.searchParams.get("search"), null)
+    assert.equal(requests[beforeReset]!.searchParams.get("page"), "1")
+
+    const beforePage2 = requests.length
+    await click(findButton("下一页"))
+    assert.equal(requests.length, beforePage2 + 1)
+    assert.equal(requests[beforePage2]!.searchParams.get("page"), "2")
+
+    const beforePageReset = requests.length
+    await click(findButton("重置"))
+    assert.equal(requests.length, beforePageReset + 1)
+    assert.equal(requests[beforePageReset]!.searchParams.get("page"), "1")
+
+    rows = []
+    total = 0
+    await submitQuery()
+    const beforeEmptyReset = requests.length
+    await click(findButton("返回待审核"))
+    assert.equal(requests.length, beforeEmptyReset + 1)
+    assert.equal(requests[beforeEmptyReset]!.searchParams.get("status"), "PENDING")
+    assert.equal(requests[beforeEmptyReset]!.searchParams.get("page"), "1")
+  } finally {
+    await mount.close()
+  }
 })

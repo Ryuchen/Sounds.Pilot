@@ -4,28 +4,12 @@ from uuid import uuid4
 
 from django.test import override_settings
 from django.utils import timezone
-from rest_framework.test import APITestCase
 
 from orders.tests import test_release_flow as flow
 from orders.tests import test_ordinary_refund_without_addon_funding as prior
 
 
-@override_settings(**prior.OrdinaryRefundWithoutAddonFundingTest._overridden_settings)
-@override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-    SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-    ADDON_PAYMENT_INTERNAL_TESTING=False, ADDON_ORDER_FUNDING_INTERNAL_TESTING=False,
-    ADDON_SETTLEMENT_INTERNAL_TESTING=False, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=False,
-    ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-    ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-    ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_COMPLETION_INTERNAL_TESTING=False,
-    ADDON_COMPLETION_INTERNAL_TESTING=False, ADDON_HANDOVER_INTERNAL_TESTING=False)
-class SingleStackedAddonRefundTest(APITestCase):
-    databases = {'default', 'store_b'}
-    setUp = flow.ReleaseFlowTest.setUp
-    login = flow.ReleaseFlowTest.login
-    ok = flow.ReleaseFlowTest.ok
-    recharge = flow.ReleaseFlowTest.recharge
-
+class SingleStackedAddonRefundTest(prior.StackedRefundFixture):
     def scenario(self, amount, *, deposit_case=False, wallet_case=False, double=False):
         from club_accounts.services import get_or_create_account_for_legacy_user
         from orders.models import (GameCategory, Order, OrderAddonConsumption, OrderAddonFundingReleaseRun, OrderAddonRefund,
@@ -88,12 +72,15 @@ class SingleStackedAddonRefundTest(APITestCase):
             self.ok(self.client.post('/api/orders/gifts/send/', {'gift_service_id': gift.pk, 'quantity': 1,
                 'provider_id': owner.pk, 'expected_amount': 800, 'client_request_id': 'wallet-source-gift'}, format='json'))
             from wallet.income import release_due_income
-            release_due_income(now=timezone.now() + timedelta(days=10))
+            with flow.settlement_time(timezone.now() + timedelta(days=10)):
+                release_due_income()
             self.assertEqual(get_wallet(user=self.provider, account=owner).balance, 800)
         self.login(self.boss)
         selection = ({'provider_ids': [owner.pk, self.accounts[second.pk].pk]} if second else {'provider_id': owner.pk})
         order_id = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk,
             **selection, 'support_contact_id': self.card.pk, 'client_request_id': 'stacked-order'}, format='json'))['id']
+        from orders.tests.factories import legacy_referral_order
+        legacy_referral_order(order_id)
         self.login(self.provider)
         self.ok(self.client.post(f'/api/orders/orders/{order_id}/start/', {'entry_image': flow.screenshot()}, format='multipart'))
         if second:
@@ -218,8 +205,8 @@ class SingleStackedAddonRefundTest(APITestCase):
         self.login(self.admin)
         execute = url + f'{item["id"]}/execute/'
         before = get_wallet(user=self.boss, account=boss).balance
-        target = ('orders.ordinary_addon_after_main_release.plan_release' if deposit_case else
-                  'orders.ordinary_addon_after_main_release.OrderAddonFundingRelease.objects.bulk_create')
+        target = ('orders.ordinary_refunded_addon_release.plan_release' if deposit_case else
+                  'orders.addon_funding_models.OrderAddonFundingRelease.objects.bulk_create')
         with patch(target,
                    side_effect=RuntimeError('release write failed')):
             with self.assertRaisesMessage(RuntimeError, 'release write failed'):
@@ -301,7 +288,7 @@ class SingleStackedAddonRefundTest(APITestCase):
             second_report.refresh_from_db()
         report.refresh_from_db()
         submitted = max(report.submitted_at, second_report.submitted_at) if second else report.submitted_at
-        with store_context(tenant), patch('django.utils.timezone.now', return_value=submitted + timedelta(hours=73)):
+        with store_context(tenant), flow.settlement_time(submitted + timedelta(hours=73)):
             process_order(order_id)
             process_order(order_id)
         self.assertIsNotNone(Order.objects.get(pk=order_id).settled_at)
@@ -317,14 +304,11 @@ class SingleStackedAddonRefundTest(APITestCase):
     def test_partial(self):
         self.scenario(500)
 
-    def test_double_same_affected_partial(self):
-        self.scenario(500, double=True)
-
     def test_double_same_affected_partial_in_xinan(self):
-        self.exercise_xinan(500, double=True)
+        self.exercise_xinan(self.scenario, 500, double=True)
 
     def test_double_same_affected_full_in_xinan(self):
-        self.exercise_xinan(1000, double=True)
+        self.exercise_xinan(self.scenario, 1000, double=True)
 
     @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
     def test_double_same_affected_full_with_wallet_and_deposit(self):
@@ -339,20 +323,4 @@ class SingleStackedAddonRefundTest(APITestCase):
         self.scenario(1000, deposit_case=True, wallet_case=True)
 
     def test_full_in_xinan(self):
-        self.exercise_xinan(1000)
-
-    def exercise_xinan(self, amount, *, double=False):
-        from stores.context import store_context
-        from stores.tests_hosts import xinan_store
-        from orders.models import Order
-        from wallet.models import Transaction
-        before = (Order.objects.using('default').count(), Transaction.objects.using('default').count())
-        with store_context(xinan_store()):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-            self.login = bound_login
-            self.scenario(amount, double=double)
-        self.assertEqual((Order.objects.using('default').count(), Transaction.objects.using('default').count()), before)
+        self.exercise_xinan(self.scenario, 1000)

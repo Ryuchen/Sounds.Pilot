@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ApiError, getSession, getStoreSlug, privateMediaTicket, sessionChangedError } from "@pilot/shared"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { api } from "./ui"
 
 const firstSegmentEnd = 64 * 1024 - 1

@@ -1,10 +1,11 @@
 """Rebuild later ordinary team handovers from the previous actual shares."""
 from django.core.exceptions import ValidationError
 
+from . import addon_handover_evidence as handover_facts
+
 
 def verify(handover):
-    from console.models import AdminAuditLog
-    from .addon_handover import current_responsibilities, _income
+    from .addon_handover import current_responsibilities
     from .addon_intents import _commission
     from .addon_offers import AddonSelectionError
     from .ordinary_team_pre_main_handover import verify as verify_prior
@@ -38,9 +39,8 @@ def verify(handover):
         from .ordinary_refund_receipt_evidence import verified_shares
         from .ordinary_addon_after_main_release import _digest
         execution = NegotiationExecution.objects.filter(refund=mains[0], termination_processed_at__isnull=False).first()
-        if (not execution or execution.termination_processed_at >= handover.created_at
-                or len(verified_shares(execution)) != 1
-                or verified_shares(execution)[0].account_id != handover.source_segment.provider_account_id):
+        verified = verified_shares(execution) if execution and execution.termination_processed_at < handover.created_at else ()
+        if len(verified) != 1 or verified[0].account_id != handover.source_segment.provider_account_id:
             raise ValidationError('后续接替的主单终止来源异常')
         for refund in order.addon_refunds.filter(created_at__gt=mains[0].created_at, created_at__lt=handover.created_at):
             event = PointsHandoverRefundInvalidation.objects.filter(refund=refund, handover__payment=payment,
@@ -61,39 +61,17 @@ def verify(handover):
             or not handover.transferred_basis or handover.retained_basis + handover.transferred_basis != active[0]['basis']
             or not handover.remaining_work or (handover.retained_basis and not handover.completed_work)):
         raise ValidationError('后续普通加购接替本人份额异常')
-    decisions = list(handover.decisions.values_list('account_id', 'role', 'accepted', 'decided_at'))
-    expected_parties = {(payment.intent.buyer_id, 'BOSS', True), (source.provider_account_id, 'PROVIDER', True),
-                        (target.provider_account_id, 'PROVIDER', True)}
-    if (len(decisions) != 3 or {(a, role, accepted) for a, role, accepted, _ in decisions} != expected_parties
-            or any(not at or at < handover.created_at for _, _, _, at in decisions)
-            or max(at for _, _, _, at in decisions) != handover.accepted_at):
+    if not handover_facts.approvals(payment, handover):
         raise ValidationError('后续普通加购接替三方确认异常')
     try:
         commission = _commission(target, allow_refund_review=True, lock=False)
     except AddonSelectionError as exc:
         raise ValidationError('后续普通加购接替抽成异常') from exc
-    source_row = active[0]
-    expected = [row for row in shares if not row['is_current']]
-    if handover.retained_basis:
-        full = _income(source_row['basis'], source_row['commission_snapshot'])
-        income = (_income(handover.retained_basis, source_row['commission_snapshot']) if source_row['income'] == full
-                  else source_row['income'] * handover.retained_basis // source_row['basis'])
-        expected.append({**source_row, 'basis': handover.retained_basis, 'income': income, 'is_current': False})
-    expected.append({'segment_id': target.pk, 'basis': handover.transferred_basis,
-                     'income': _income(handover.transferred_basis, commission),
-                     'commission_snapshot': commission, 'is_current': True})
+    expected = handover_facts.split(handover, active[0], commission, shares)
     rows = list(handover.shares.order_by('position'))
-    if ([row.position for row in rows] != list(range(len(rows)))
-            or [(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in rows]
-               != [(row['segment_id'], row['basis'], row['income'], row['commission_snapshot'], row['is_current'])
-                   for row in expected]):
+    if not handover_facts.matches(rows, expected):
         raise ValidationError('后续普通加购接替逐段收益异常')
-    audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(handover.pk),
-        path=f'/api/admin/orders/{order.pk}/addons/payments/{payment.pk}/handovers/', method='POST', status_code=200))
-    body = {'order_id': order.pk, 'payment_id': payment.pk, 'source_provider': source.provider_account_id,
-            'target_provider': target.provider_account_id, 'retained_basis': handover.retained_basis,
-            'completed_work': handover.completed_work, 'remaining_work': handover.remaining_work}
-    if len(audits) != 1 or audits[0].operator_account_id != handover.created_by_id or audits[0].request_body != body:
+    if not handover_facts.matches_audit(payment, handover):
         raise ValidationError('后续普通加购接替审计异常')
     return handover
 

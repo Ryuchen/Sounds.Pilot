@@ -160,7 +160,7 @@ def verify(run, witness_receipt_id):
         provider_income_units=sum(line.income for line in segment_lines),
         pending_deduction_units=sum(row.pending_deduction for row in shares),
         provider_external_units=sum(row.wallet_deduction + row.deposit_deduction for row in shares),
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+        order=order,
         allocated_units=run.allocated_before)
     history = None
     if addons:

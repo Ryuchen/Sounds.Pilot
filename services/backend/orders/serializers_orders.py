@@ -195,6 +195,7 @@ class OrderSerializer(EntityNumberModelSerializer):
     source_order_no = serializers.CharField(source="source_order.order_no", read_only=True, default="")
     report_entry = serializers.SerializerMethodField()
     reservation_origin = serializers.SerializerMethodField()
+    order_source = serializers.CharField(read_only=True, allow_null=True)
     settled_at = serializers.DateTimeField(read_only=True)
     settlement_status = serializers.SerializerMethodField()
     pending_deadline_expired = serializers.SerializerMethodField()
@@ -202,6 +203,15 @@ class OrderSerializer(EntityNumberModelSerializer):
     points_payment = serializers.SerializerMethodField()
 
     def to_representation(self, instance):
+        self._assignment = None
+        self._display = {}
+        try:
+            return self._represent_order(instance)
+        finally:
+            self._assignment = None
+            del self._display
+
+    def _represent_order(self, instance):
         data = super().to_representation(instance)
         request = self.context.get("request")
         account = getattr(request, "account", None)
@@ -551,11 +561,21 @@ class OrderSerializer(EntityNumberModelSerializer):
             return pending
         return None
 
+    def _pending_income(self, obj, account_id):
+        from .segment_financial_capture import transfer_income_pending
+
+        return self._display_once("pending_income", transfer_income_pending, obj, account_id, display_only=True)
+
+    def _display_once(self, field, read, *args, **kwargs):
+        # 仅同一次序列化复用，直接调用和下一条订单独立取证。
+        display = getattr(self, "_display", {})
+        if field not in display:
+            display[field] = read(*args, **kwargs)
+        return display[field]
+
     def get_settlement_status(self, obj):
         from wallet.dual_hourly_display import for_order as dual_hourly_display
         from wallet.settlement_display import order_settlement_status
-        from .segment_financial_capture import transfer_income_pending
-
         account = getattr(self.context.get("request"), "account", None)
         account_id = account.pk if account and account.account_type == ClubAccount.AccountType.PROVIDER else None
         dual = dual_hourly_display(obj)
@@ -566,7 +586,7 @@ class OrderSerializer(EntityNumberModelSerializer):
             if amount is not None:
                 return "SETTLED"
             return "WAITING" if self._verified_pending_transfer_income(obj, account) is not None else "REVIEW"
-        if transfer_income_pending(obj, account_id):
+        if self._pending_income(obj, account_id):
             from .models import OrderSegmentSettlementManifest
 
             if (
@@ -600,9 +620,11 @@ class OrderSerializer(EntityNumberModelSerializer):
     refund_summary = serializers.SerializerMethodField()
 
     def get_completion_block_reason(self, obj):
+        return self._display_once("completion_block_reason", self._completion_block_reason, obj)
+
+    def _completion_block_reason(self, obj):
         if obj.status != Order.Status.IN_SERVICE:
             return ""
-        from .refunds import negotiated_aftersale_blocks_completion
 
         request = self.context.get("request")
         account = getattr(request, "account", None)
@@ -619,7 +641,7 @@ class OrderSerializer(EntityNumberModelSerializer):
             )
             if not active:
                 return ""
-        return "售后处理中，暂不能结单，请等待客服处理" if negotiated_aftersale_blocks_completion(obj) else ""
+        return obj.completion_block_reason()
 
     def get_can_aftersale(self, obj):
         account = getattr(self.context.get("request"), "account", None)
@@ -749,6 +771,9 @@ class OrderSerializer(EntityNumberModelSerializer):
     my_pending_work_stint = serializers.SerializerMethodField()
 
     def get_my_pending_work_stint(self, obj):
+        return self._display_once("my_pending_work_stint", self._my_pending_work_stint, obj)
+
+    def _my_pending_work_stint(self, obj):
         account = getattr(self.context.get("request"), "account", None)
         if not account or account.account_type != ClubAccount.AccountType.PROVIDER:
             return None
@@ -778,7 +803,7 @@ class OrderSerializer(EntityNumberModelSerializer):
 
             cache[key] = list(
                 OrderParticipationSegment.objects.filter(attribution__order=obj, provider_account=account)
-                .select_related("attribution")
+                .select_related("attribution", "segment_report")
                 .annotate(
                     is_service_transfer=Exists(
                         OrderOriginalShareTransfer.objects.filter(next_segment_id=OuterRef("pk"))
@@ -822,7 +847,7 @@ class OrderSerializer(EntityNumberModelSerializer):
             if points_transfer_enabled() and needs_integrated_processing(obj):
                 # A transfer scope verifies completion per segment without a legacy report.
                 can_upload_completion = True
-        reports = {row.pk: segment_reports.report_data(row, request) for row in rows} if segment_reporting else {}
+        reports = {row.pk: segment_reports.report_data(row, request, order=obj) for row in rows} if segment_reporting else {}
         from .participation_entry import negotiated_current_completion_allowed
 
         negotiated_current = {
@@ -863,7 +888,10 @@ class OrderSerializer(EntityNumberModelSerializer):
     def get_quantity_unit(self, obj):
         snapshot = obj.gameplay_snapshot
         unit = snapshot.get("price_unit") if isinstance(snapshot, dict) else None
-        # Historical orders without a saved unit must not inherit catalog edits.
+        if not (isinstance(unit, str) and unit.strip()):
+            # Historical orders without a saved gameplay unit must not inherit
+            # catalog edits; fall back to the unit captured on the order row.
+            unit = getattr(obj, "price_unit_snapshot", None)
         return unit.strip() if isinstance(unit, str) and unit.strip() else "份"
 
     def get_required_team_size(self, obj):
@@ -960,7 +988,10 @@ class OrderSerializer(EntityNumberModelSerializer):
         if not account or account.account_type != ClubAccount.AccountType.PROVIDER:
             return None
         if hasattr(obj, "requester_assignments"):
-            assignment = next(iter(obj.requester_assignments), None)
+            return next(iter(obj.requester_assignments), None)
+        key = (obj, obj._state.db, account.pk, getattr(request, "legacy_user", None))
+        if getattr(self, "_assignment", None) and self._assignment[0] == key:
+            return self._assignment[1]
         else:
             owner = Q(provider_account=account)
             legacy_user = getattr(request, "legacy_user", None)
@@ -969,6 +1000,7 @@ class OrderSerializer(EntityNumberModelSerializer):
             assignment = (
                 obj.providers.filter(owner)
                 .only(
+                    "order_id",
                     "provider_id",
                     "provider_account_id",
                     "released_at",
@@ -978,6 +1010,7 @@ class OrderSerializer(EntityNumberModelSerializer):
                 )
                 .first()
             )
+        self._assignment = key, assignment
         return assignment
 
     def get_my_assignment_released(self, obj):
@@ -1030,6 +1063,7 @@ class OrderSerializer(EntityNumberModelSerializer):
             "id",
             "reservation_origin",
             "dispatch_route",
+            "order_source",
             "requires_boss_selection",
             "audition_recordings_required",
             "escort_mode",
@@ -1208,10 +1242,12 @@ class OrderSerializer(EntityNumberModelSerializer):
             and request.account.account_type == ClubAccount.AccountType.PROVIDER
             and owns_order_party(obj, request, "provider")
             and obj.status in (Order.Status.GRABBED, Order.Status.IN_SERVICE)
-            and self._points_fulfillment_available(obj, request)
+            and self._provider_fulfillment_available(obj, request)
         )
 
-    def _points_fulfillment_available(self, obj, request):
+    def _provider_fulfillment_available(self, obj, request):
+        if not obj.requires_team_evidence and obj.payment_status != Order.PaymentStatus.PAID:
+            return False
         if not self._has_points_evidence(obj):
             return True
         if obj.room_required_snapshot is True and obj.payment_status == Order.PaymentStatus.PAID:
@@ -1245,7 +1281,7 @@ class OrderSerializer(EntityNumberModelSerializer):
                     )
                 )
         from .points_funding_plan import PointsFundingPlanError
-        from .points_report_test import verified_report_snapshot
+        from .points_report import verified_report_snapshot
 
         try:
             verified_report_snapshot(
@@ -1303,7 +1339,7 @@ class OrderSerializer(EntityNumberModelSerializer):
             return segment.started_at is None
         if not settings.ROOM_COMPLETION_REVIEW_ENABLED or segment.started_at is None:
             return False
-        if obj.escort_mode == Order.EscortMode.DOUBLE and obj.requires_boss_selection:
+        if obj.requires_team_evidence:
             from .team_progress import team_progress
 
             progress = team_progress(obj, for_display=True)
@@ -1319,7 +1355,7 @@ class OrderSerializer(EntityNumberModelSerializer):
         segment = self._current_points_participation(obj, request)
         if not segment or segment.started_at is None:
             return False
-        if obj.escort_mode == Order.EscortMode.DOUBLE and obj.requires_boss_selection:
+        if obj.requires_team_evidence:
             from .team_progress import team_progress
 
             progress = team_progress(obj, for_display=True)
@@ -1353,13 +1389,12 @@ class OrderSerializer(EntityNumberModelSerializer):
         if not request or not getattr(request, "account", None):
             return []
         account = request.account
-        user = request.legacy_user
         actions = []
         from .ownership import owns_order_party
 
         points = self._has_points_evidence(obj)
         if points:
-            from .points_checkout_test import assignment_enabled
+            from .points_checkout import assignment_enabled
 
             can_assign = assignment_enabled()
         else:
@@ -1425,6 +1460,8 @@ class OrderSerializer(EntityNumberModelSerializer):
                         obj,
                         allow_refund_recovery=True,
                         refund_deficits=self.context.get("_provider_pool_refund_deficits"),
+                        # 仅当上方 available 为真（本请求入口已实时核验招聘资格）时才走到这里。
+                        roster_recruitment_error='',
                     )
                     and (obj.provider_gender == "ANY" or obj.provider_gender == profile.gender)
                     and obj.payment_status == Order.PaymentStatus.PAID
@@ -1485,7 +1522,7 @@ class OrderSerializer(EntityNumberModelSerializer):
                 if hasattr(obj, "active_participants")
                 else obj.providers.filter(assignment_owner, released_at__isnull=True).exists()
             )
-            if participant and obj.status == Order.Status.GRABBED and self._points_fulfillment_available(obj, request):
+            if participant and obj.status == Order.Status.GRABBED and self._provider_fulfillment_available(obj, request):
                 from .team_fulfillment import team_evidence_submitted
 
                 if obj.escort_mode != "DOUBLE" or not team_evidence_submitted(obj, account, "entry_image"):
@@ -1500,24 +1537,12 @@ class OrderSerializer(EntityNumberModelSerializer):
                     and not segment.released_at
                     and not segment.started_at
                 ]
-                if (
-                    points
-                    and obj.payment_status == Order.PaymentStatus.PAID
-                    and len(pending) == 1
-                    and user
-                    and sum(segment.released_at is None for segment in segments) == 1
-                ):
-                    assignment = self._requester_assignment(obj)
-                    if (
-                        assignment
-                        and not assignment.released_at
-                        and assignment.provider_account_id == account.pk
-                        and assignment.provider_id == user.pk
-                    ):
-                        # The transfer has recorded the incoming seat. Its entry
-                        # action does not use the legacy report snapshot.
+                if points and len(pending) == 1 and self._current_points_participation(obj, request):
+                    from .participation_entry import followup_entry_revision
+
+                    if obj.payment_status == Order.PaymentStatus.PAID or followup_entry_revision(obj, pending[0].pk):
                         return ["START_PARTICIPATION"]
-                if not self._points_fulfillment_available(obj, request):
+                if not self._provider_fulfillment_available(obj, request):
                     return actions
                 from .team_fulfillment import team_evidence_submitted
 
@@ -1535,11 +1560,12 @@ class OrderSerializer(EntityNumberModelSerializer):
 
         if account.account_type == ClubAccount.AccountType.STAFF:
             if obj.status == Order.Status.PENDING:
-                actions.extend(["ASSIGN", "CANCEL"])
-            elif obj.status == Order.Status.GRABBED and not self._has_points_evidence(obj):
-                actions.extend(["START", "REFUND"])
-            elif obj.status == Order.Status.IN_SERVICE and not points:
-                actions.extend(["REFUND"] if self.get_completion_block_reason(obj) else ["COMPLETE", "REFUND"])
+                actions.append("CANCEL")
+            elif not points and obj.status in (Order.Status.GRABBED, Order.Status.IN_SERVICE):
+                completing = obj.status == Order.Status.IN_SERVICE
+                if not obj.staff_fulfillment_error(completing=completing):
+                    actions.append("COMPLETE" if completing else "START")
+                actions.append("REFUND")
         return actions
 
     def _income_identity_matches(self, provider_id, provider_account_id):
@@ -1636,7 +1662,7 @@ class OrderSerializer(EntityNumberModelSerializer):
             account = getattr(request, "account", None)
             if marked and account and account.account_type == ClubAccount.AccountType.PROVIDER:
                 from .points_funding_plan import PointsFundingPlanError, verified_person_income
-                from .points_checkout_test import settlement_enabled
+                from .points_checkout import settlement_enabled
 
                 try:
                     return verified_person_income(obj.pk, account.pk, allow_finalized=settlement_enabled())
@@ -1655,9 +1681,7 @@ class OrderSerializer(EntityNumberModelSerializer):
             segmented, amount = self._verified_person_credit(obj, account_id)
             if segmented:
                 return amount if amount is not None else self._verified_pending_transfer_income(obj, request.account)
-            from .segment_financial_capture import transfer_income_pending
-
-            if transfer_income_pending(obj, account_id):
+            if self._pending_income(obj, account_id):
                 return None
             if (
                 request.account.account_type == ClubAccount.AccountType.PROVIDER

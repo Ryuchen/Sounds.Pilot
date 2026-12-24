@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  canOperateStaffAudition,
+  isStaffAuditionExpired,
   matchesStaffAuditionReceipt,
+  parseStaffAuditionExecutionRequests,
   parseStaffAuditionGroup,
   reviewStaffAudition,
   sameStaffAuditionReview,
+  staffAuditionPendingExecution,
   type StaffAuditionDetail,
   type StaffAuditionReceipt,
 } from "./staff-auditions.ts"
@@ -61,4 +65,64 @@ void test("exact replay must return the original order and matching payment evid
     ...receipt, payment: { ...receipt.payment!, coin_units_per_coin: 10 },
   }, 42, 7, reviewed), false)
   assert.equal(matchesStaffAuditionReceipt({ ...receipt, payment: undefined }, 42, 7, { ...reviewed, units: 10 }), true)
+})
+
+void test("expiry is enforced at the exact deadline only for unfinished auditions", () => {
+  const deadline = "2026-12-02T10:30:00Z"
+  const at = Date.parse(deadline)
+  for (const status of ["REQUESTED", "OPEN", "CONFIRMED"] as const) {
+    assert.equal(isStaffAuditionExpired({ status, expires_at: deadline }, at - 1), false)
+    assert.equal(isStaffAuditionExpired({ status, expires_at: deadline }, at), true)
+    assert.equal(isStaffAuditionExpired({ status, expires_at: deadline }, at + 1), true)
+  }
+  for (const status of ["EXECUTED", "CANCELLED", "EXPIRED"] as const) {
+    assert.equal(isStaffAuditionExpired({ status, expires_at: deadline }, at + 1), false)
+  }
+  assert.equal(isStaffAuditionExpired({ status: "OPEN", expires_at: "not-a-date" }, at), false)
+})
+
+void test("a changed candidate or payment unit must be reviewed again", () => {
+  assert.equal(sameStaffAuditionReview(reviewed, { ...reviewed, candidateId: 4 }), false)
+  assert.equal(sameStaffAuditionReview(reviewed, { ...reviewed, units: 10 }), false)
+})
+
+void test("only the current receiver in the audition group can operate detail actions", () => {
+  const receiver = { can_read: true, claimed_by: 12 }
+  assert.equal(canOperateStaffAudition({ group_id: null }, receiver, 12), true)
+  assert.equal(canOperateStaffAudition({ group_id: 5, execution_request_id: null }, receiver, 12), true)
+  assert.equal(canOperateStaffAudition({ group_id: 5, execution_request_id: "fund-original" }, receiver, "12"), true)
+  assert.equal(canOperateStaffAudition({ group_id: 5 }, receiver, 12), false)
+  assert.equal(canOperateStaffAudition({ group_id: 5, execution_request_id: "fund-original" }, receiver, 13), false)
+  assert.equal(canOperateStaffAudition(
+    { group_id: 5, execution_request_id: "fund-original" }, { can_read: false, claimed_by: 12 }, 12,
+  ), false)
+  assert.equal(canOperateStaffAudition(
+    { group_id: 5, execution_request_id: "fund-original" }, { can_read: true, claimed_by: null }, 12,
+  ), false)
+})
+
+void test("execution recovery keeps the original confirmation and request id", () => {
+  const savedRequest = { requestId: "fund-original", payload: { confirmation_id: 8 } }
+  assert.deepEqual(parseStaffAuditionExecutionRequests([
+    savedRequest,
+    { requestId: "fund-extra", payload: { confirmation_id: 8, amount: 1 } },
+    { requestId: "fund-wrong-field", payload: { client_request_id: "fund-original" } },
+    { requestId: "", payload: { confirmation_id: 8 } },
+  ]), [{ requestId: "fund-original", confirmationId: 8 }])
+
+  assert.deepEqual(staffAuditionPendingExecution([savedRequest], reviewed, "CONFIRMED"), {
+    request: savedRequest, requestId: "fund-original", replayable: true,
+  })
+  assert.equal(staffAuditionPendingExecution([savedRequest], reviewed, "EXECUTED", "fund-original")?.replayable, true)
+  assert.equal(staffAuditionPendingExecution([savedRequest], reviewed, "EXECUTED", "fund-other")?.replayable, false)
+  assert.equal(staffAuditionPendingExecution([savedRequest], reviewed, "EXECUTED", null)?.replayable, false)
+  assert.equal(staffAuditionPendingExecution([savedRequest], reviewed, "EXECUTED")?.replayable, false)
+  assert.equal(staffAuditionPendingExecution([savedRequest], { ...reviewed, confirmationId: 9 }, "CONFIRMED"), null)
+  assert.equal(staffAuditionPendingExecution([savedRequest], null, "CONFIRMED"), null)
+  assert.equal(staffAuditionPendingExecution([savedRequest], reviewed, undefined), null)
+  assert.equal(staffAuditionPendingExecution([savedRequest], reviewed, "EXPIRED")?.requestId, "fund-original")
+  assert.equal(staffAuditionPendingExecution([savedRequest], reviewed, "EXPIRED")?.replayable, false)
+  assert.equal(staffAuditionPendingExecution(
+    [{ requestId: "fund-extra", payload: { confirmation_id: 8, amount: 1 } }], reviewed, "CONFIRMED",
+  ), null)
 })

@@ -1,4 +1,3 @@
-import os
 """Isolated checks of the unwired receipt-local ledger primitives."""
 from types import SimpleNamespace
 from unittest import skipUnless
@@ -85,8 +84,6 @@ class ReceiptUsageLedgerTests(TestCase):
         verify_receipt(actor='finance-1', receipt_id=receipt.pk)
         return receipt
 
-    @skipUnless(os.environ.get('PILOT_RECEIPT_USAGE_LEDGER_FORMAL') == '1',
-                '共享到账用途账本释放链仍在接线（18-盘点共享到账账本待最终联调）；断言保留')
     def test_conservation_idempotency_and_per_allocation_release(self):
         with store_context(self.store), transaction.atomic():
             receipt = self._verified_receipt()
@@ -107,7 +104,7 @@ class ReceiptUsageLedgerTests(TestCase):
             state = verify_locked(receipt.pk)
             self.assertEqual((state.version, state.pass_units, state.order_units, state.released_units), (3, 300, 500, 200))
             from users.receipt_usage_sources import verify_allocations_locked
-            with self.assertRaisesMessage(ValidationError, '释放来源尚未接入'):
+            with self.assertRaisesMessage(ValidationError, '到账用途与实际分配凭证不一致'):
                 verify_allocations_locked(receipt.pk)
             for bad in (
                 dict(request_key='extra', kind='PASS', allocation_key='pass-2', amount=401),
@@ -128,6 +125,31 @@ class ReceiptUsageLedgerTests(TestCase):
                 with self.assertRaises(ValidationError):
                     verify_locked(receipt.pk)
                 transaction.set_rollback(True)
+
+    def test_positions_bind_each_precision_and_fail_closed_before_append(self):
+        with store_context(self.store), transaction.atomic():
+            receipt = self._verified_receipt()
+            initialize_empty_locked(receipt.pk)
+            for kind, key, amount in (('ORDER', 'order:1', 100), ('ORDER_100', 'order:2', 501),
+                                      ('RELEASE_100', 'order:2', 1)):
+                append_locked(receipt.pk, request_key=kind, kind=kind, allocation_key=key,
+                              amount=amount, source_digest='a' * 64)
+            state = verify_locked(receipt.pk)
+            self.assertEqual(state.funding_snapshot['positions'], {
+                'ORDER': {'order:1': [100, 0, 1]}, 'ORDER_100': {'order:2': [501, 1, 3]}})
+            def release():
+                append_locked(receipt.pk, request_key='next', kind='RELEASE', allocation_key='order:1',
+                              amount=25, source_digest='b' * 64)
+            with transaction.atomic():
+                PassReceiptUsageState.objects.filter(pk=state.pk).update(
+                    funding_snapshot=dict(state.funding_snapshot, positions={}))
+                with self.assertRaisesMessage(ValidationError, '快照与到账事件不一致'):
+                    release()
+                self.assertEqual(state.events.count(), 3)
+                transaction.set_rollback(True)
+            PassReceiptUsageState.objects.filter(pk=state.pk).update(funding_snapshot=None)
+            release()
+            self.assertEqual(verify_locked(receipt.pk).funding_snapshot['positions']['ORDER']['order:1'], [100, 25, 4])
 
     def test_rejects_existing_untracked_use_and_rolls_back_event(self):
         with store_context(self.store):
@@ -176,8 +198,6 @@ class ReceiptUsageLedgerTests(TestCase):
                 self.assertEqual((state.version, state.order_units), (0, 0))
                 self.assertFalse(state.events.exists())
 
-    @skipUnless(os.environ.get('PILOT_RECEIPT_USAGE_LEDGER_FORMAL') == '1',
-                '共享到账用途账本释放链仍在接线（18-盘点共享到账账本待最终联调）；断言保留')
     def test_source_verifier_detects_missing_or_tampered_pass_allocation(self):
         from users.receipt_usage_sources import record_pass_locked, verify_allocations_locked
         with store_context(self.store), transaction.atomic():
@@ -200,7 +220,15 @@ class ReceiptUsageLedgerTests(TestCase):
             from django.test.utils import CaptureQueriesContext
             with CaptureQueriesContext(connection) as queries:
                 self.assertEqual(verify_allocations_locked(receipt.pk).pass_units, 200)
+            isolation = sum('performance_schema.events_transactions_current' in row['sql']
+                            for row in queries.captured_queries)
+            self.assertEqual(isolation, int(connection.vendor == 'mysql'))
+            hostname = sum(row['sql'].strip() == 'SELECT @@hostname' for row in queries.captured_queries)
+            self.assertLessEqual(hostname, int(connection.vendor == 'mysql'))
+            self.assertLessEqual(len(queries) - isolation - hostname, 5)
             self.assertFalse(any('"orders_order"' in row['sql'] for row in queries.captured_queries))
+            self.assertEqual(sum(PassReceiptUsageEvent._meta.db_table in row['sql']
+                                 for row in queries.captured_queries), 1)
             with transaction.atomic():
                 type(allocation).objects.filter(pk=allocation.pk).update(amount=199)
                 with self.assertRaises(ValidationError):

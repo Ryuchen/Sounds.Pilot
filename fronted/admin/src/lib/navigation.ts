@@ -1,13 +1,5 @@
 import { operationFeature } from "./operation-navigation.ts"
 
-/** Business navigation is separate from URLs and authorization. Routes remain
- * the source of permission checks, including pages nested inside a center. */
-export type MenuPermission = string | string[] | undefined
-export type PermissionCheck = (permission: MenuPermission) => boolean
-export interface MenuRoute {
-  path: string
-  meta?: Record<string, unknown>
-}
 export interface FeatureDefinition {
   path: string
   title: string
@@ -63,7 +55,7 @@ export const navigationDomains: DomainDefinition[] = [
         features: [
           { path: "workspace", title: "我的工作台", keywords: ["客服", "俱乐部老板", "角色", "任务", "入口"] },
           { path: "dashboard", title: "运营工作台", keywords: ["平台总览", "统计", "营收"] },
-          { path: "modules", title: "模块与品牌", keywords: ["SaaS", "购买", "老板H5", "定制", "开通", "授权"] },
+          { path: "modules", title: "模块与品牌", keywords: ["SaaS", "购买", "老板H5", "定制", "开通", "授权", "门店授权", "激活"] },
         ],
       },
     ],
@@ -250,6 +242,7 @@ export const navigationDomains: DomainDefinition[] = [
           { path: "recharge-records", title: "充值记录", keywords: ["账目记录", "充值凭证"] },
           { path: "transactions", title: "资金流水", keywords: ["流水记录", "收支", "账务"] },
           { path: "withdrawals", title: "提现审核", keywords: ["打款", "结款", "收款账户"] },
+          { path: "store-card-funding", title: "店存卡收款", keywords: ["店存卡", "银行流水", "开卡", "续充", "核证", "冲正"] },
           { path: "payment-fee", title: "微信支付费率", keywords: ["微信支付", "商户费率", "手续费"] },
         ],
       },
@@ -314,6 +307,7 @@ export const navigationDomains: DomainDefinition[] = [
         icon: "Document",
         features: [
           { path: "audit-logs", title: "操作审计日志", keywords: ["审计", "操作记录", "追溯"] },
+          { path: "order-export-audit", title: "订单导出审计", keywords: ["订单导出", "导出凭证", "CSV导出", "导出记录"] },
         ],
       },
       {
@@ -335,41 +329,14 @@ export const navigationDomains: DomainDefinition[] = [
   },
 ]
 
-export function applyNavigationMeta(routes: MenuRoute[]) {
-  for (const domain of navigationDomains) {
-    for (const center of domain.centers) {
-      for (const feature of center.features) {
-        const route = routes.find((item) => item.path === feature.path)
-        if (!route) throw new Error(`Navigation route missing: ${feature.path}`)
-        route.meta = {
-          ...route.meta,
-          title: feature.title,
-          group: domain.title,
-          center: center.id,
-        }
-      }
-    }
-  }
-}
-
-export function buildNavigation(
-  routes: MenuRoute[],
-  hasPerm: PermissionCheck
-): NavigationDomain[] {
+export function buildNavigation(visible: (path: string) => boolean): NavigationDomain[] {
   return navigationDomains
     .map((domain) => ({
       ...domain,
       centers: domain.centers
         .map((center) => ({
           ...center,
-          features: center.features.filter((feature) => {
-            const route = routes.find((item) => item.path === feature.path)
-            return (
-              !!route &&
-              !route.meta?.hidden &&
-              hasPerm(route.meta?.perm as MenuPermission)
-            )
-          }),
+          features: center.features.filter((feature) => visible(feature.path)),
         }))
         .filter((center) => center.features.length),
     }))

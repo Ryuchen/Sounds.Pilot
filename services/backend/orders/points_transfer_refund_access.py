@@ -20,11 +20,13 @@ def permits(order=None, *, phase=None):
 
 def has_paid_addon_before(order, boundary):
     """Use the actual payment time when rebuilding an earlier refund."""
-    from .models import OrderAddonPayment
-    payments = OrderAddonPayment.objects.filter(intent__order=order)
-    if not boundary or payments.filter(buyer_transaction__created_at=boundary).exists():
+    from .points_receipt_usage import addon_payments_at
+    if not boundary:
         raise ValidationError('加购付款与主单退款时间无法区分')
-    return payments.filter(buyer_transaction__created_at__lt=boundary).exists()
+    payments, simultaneous = addon_payments_at(order, boundary)
+    if simultaneous:
+        raise ValidationError('加购付款与主单退款时间无法区分')
+    return bool(payments)
 
 
 def room_direct_addon_refund(order):
@@ -166,7 +168,7 @@ def require_refund_or_isolated():
     """Only the bound refund phase can replace the isolated-test gate."""
     if permits(phase='refund'):
         return
-    from .points_checkout_test import require_isolated_checkout
+    from .points_checkout import require_isolated_checkout
     require_isolated_checkout()
 
 
@@ -726,30 +728,24 @@ def _supported_addon(order, transfers, *, verify=False, allow_handover=False, pe
     from django.db.models import Q
     from .models import OrderAddonPayment
     payments = list(OrderAddonPayment.objects.filter(intent__order=order).select_related('buyer_transaction'))
-    unpaid_ids = set(order.addon_intents.exclude(pk__in=[row.intent_id for row in payments]).values_list('pk', flat=True))
-    if pending_intent_id and pending_intent_id not in unpaid_ids:
+    if pending_intent_id and (type(pending_intent_id) is not int or not order.addon_intents.filter(
+            pk=pending_intent_id).exclude(pk__in=[row.intent_id for row in payments]).exists()):
         return False
     intent_count = len(payments)
     if not payments:
         return True
-    if _followup_transfer_handover_scope(order, pending_payment_id=pending_payment_id):
+
+    def verify_payments():
+        from .addon_payment import verify_receipt
+        for payment in payments:
+            verify_receipt(payment)
+
+    if (_followup_transfer_handover_scope(order, pending_payment_id=pending_payment_id)
+            or (not pending_payment_id and _postrefund_transfer_addon_scope(order))
+            or (allow_voluntary and _mixed_followup_payments(order, pending_intent_id=pending_intent_id,
+                                                             pending_payment_id=pending_payment_id))):
         if verify:
-            from .addon_payment import verify_receipt
-            for payment in payments:
-                verify_receipt(payment)
-        return True
-    if not pending_payment_id and _postrefund_transfer_addon_scope(order):
-        if verify:
-            from .addon_payment import verify_receipt
-            for payment in payments:
-                verify_receipt(payment)
-        return True
-    if allow_voluntary and _mixed_followup_payments(order, pending_intent_id=pending_intent_id,
-                                                    pending_payment_id=pending_payment_id):
-        if verify:
-            from .addon_payment import verify_receipt
-            for payment in payments:
-                verify_receipt(payment)
+            verify_payments()
         return True
     from .models import OrderAddonHandover
     if not allow_voluntary and OrderAddonHandover.objects.filter(
@@ -785,9 +781,7 @@ def _supported_addon(order, transfers, *, verify=False, allow_handover=False, pe
                            for refund in item.refund_records.filter(created_at__gt=row.accepted_at))):
                 return False
             if verify:
-                from .addon_payment import verify_receipt
-                for payment in payments:
-                    verify_receipt(payment)
+                verify_payments()
             return True
     zero_mixed = False
     if len(payments) == 1 and not payments[0].handovers.exists():
@@ -821,9 +815,7 @@ def _supported_addon(order, transfers, *, verify=False, allow_handover=False, pe
                         if not other or not _pending_allowed(other.payment_id, pending_payment_id):
                             return False
                     if verify:
-                        from .addon_payment import verify_receipt
-                        for payment in payments:
-                            verify_receipt(payment)
+                        verify_payments()
                         verify_funding(order, returned)
                     return True
             chains = _multi_addon_return_chains(order, payments, transfers, allow_waiting=True)
@@ -843,10 +835,8 @@ def _supported_addon(order, transfers, *, verify=False, allow_handover=False, pe
                                     or (not allow_successive and not _pending_allowed(pending[0], pending_payment_id))):
                         return False
                 if verify:
-                    from .addon_payment import verify_receipt
                     from .addon_handover import verify_transferred_handover_funding
-                    for payment in payments:
-                        verify_receipt(payment)
+                    verify_payments()
                     for chain in chains:
                         for handover in chain:
                             verify_transferred_handover_funding(order, handover.payment, handover)
@@ -869,9 +859,7 @@ def _supported_addon(order, transfers, *, verify=False, allow_handover=False, pe
                        for payment in payments)):
             return False
         if verify:
-            from .addon_payment import verify_receipt
-            for payment in payments:
-                verify_receipt(payment)
+            verify_payments()
         return True
     successive = []
     returned = None
@@ -1045,6 +1033,43 @@ def transfer_capture(order_id, *, addon_handover=False, pending_payment_id=None,
             raise ValidationError('多项加购的第二次转单须转回原席陪玩')
 
 
+def _lock_transfer_parties(order, prestarted):
+    from django.db.models import Q
+    from .points_service_payment import MARKER
+    from club_accounts.models import ClubAccount
+    buyer = ClubAccount.objects.select_for_update().filter(pk=order.customer_account_id,
+        account_type=ClubAccount.AccountType.BOSS, business_cycle=order.business_cycle).first()
+    if not buyer:
+        raise ValidationError('积分转单老板身份待核对')
+    from .points_service_refund import _plan
+    redemption, _, _ = _plan(order, None, None, history_only=True)
+    if not isinstance(order.funding_terms, dict) or order.funding_terms.get(MARKER) != {'receipt_id': redemption.pk}:
+        raise ValidationError('积分转单原付款凭证缺失')
+    # Include historical transferees, not only the current assignee, and lock
+    # all existing profiles and wallets before verifying any participant.
+    from users.models import EscortProfile
+    from wallet.models import Wallet
+    assignments = order.providers
+    if prestarted:
+        from .models import OrderParticipationSegment
+        involved = OrderParticipationSegment.objects.filter(attribution__order=order).filter(
+            Q(started_at__isnull=False) | Q(released_at__isnull=True)).values('provider_account_id')
+        assignments = assignments.filter(provider_account_id__in=involved)
+    members = list(assignments.order_by('provider_account_id').values_list('provider_account_id', 'provider_id'))
+    accounts = [row[0] for row in members]
+    if not 1 <= len(accounts) <= 3 * order.required_provider_count or not all(accounts) or len(set(accounts)) != len(accounts):
+        raise ValidationError('积分转单参与账号待核对')
+    profiles = list(EscortProfile.objects.select_for_update().filter(account_id__in=accounts).order_by('account_id', 'pk'))
+    wallets = list(Wallet.objects.select_for_update().filter(
+        Q(account_id__in=accounts) | Q(user_id__in=[row[1] for row in members])).order_by('account_id', 'pk'))
+    expected = dict(members)
+    if ([(row.account_id, row.user_id) for row in profiles] != members
+            or len({row.account_id for row in wallets}) != len(wallets)
+            or any(row.account_id not in expected or row.user_id != expected[row.account_id] or not row.is_active
+                   for row in wallets) or (len(members) > 1 and len(wallets) != len(members))):
+        raise ValidationError('积分转单陪玩钱包或账号待核对')
+
+
 @contextmanager
 def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_payment_id=None, pending_intent_id=None,
                    extra_receipt_id=None, allow_voluntary_history=False, read_only=False, allocation_request_key=None):
@@ -1068,10 +1093,20 @@ def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_pay
     from users.receipt_usage_guard import isolated_allocation_state_locked
     from .financial_lock import lock_existing_order_money, lock_order_money
     from .models import (Order, OrderOriginalShareTransfer, OrderPointsFundingAllocation,
-        OrderSegmentSettlementManifest, OrderPointsRedemption)
-    order = Order.objects.select_for_update().filter(pk=order_id).first()
+        OrderSegmentSettlementManifest)
+    from .points_receipt_usage import locked_order
+    order = locked_order(order_id)
     if not order:
         raise ValidationError('积分转单订单不存在')
+    from .points_addon_receipt_usage import locked_history
+    # 只有完整核资后的同单、同权限、同事务可重入。任何写入或回滚都会撤销标记。
+    plain_settlement = (phase == 'settlement' and not read_only and not allow_addon_completion
+                        and pending_payment_id is None and pending_intent_id is None
+                        and extra_receipt_id is None and not allow_voluntary_history and allocation_request_key is None)
+    scope = locked_history(order.pk) if plain_settlement else None
+    if scope and permits(order, phase=phase) and (after_transfer, scope.receipts) in (scope.proofs or {}):
+        yield order
+        return
     if read_only and phase == 'settlement':
         from .segment_wallet_cutover import POINTS_ADDON_CUTOVER
 
@@ -1083,10 +1118,13 @@ def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_pay
             manifests = manifests.filter(legacy_wallet_cutover__funding__main_refund_id=refunds[0])
         if not manifests.exists():
             raise ValidationError('积分加购的原钱包换算结算凭证待核对')
-    if (order.refund_records.count() > 3 and
-            (phase == 'settlement' or (phase == 'refund' and allow_addon_completion))):
+    refund_count = order.refund_records.count()
+    if ((refund_count > 3 and (phase == 'settlement' or (phase == 'refund' and allow_addon_completion)))
+            or (phase == 'report' and refund_count >= 3 and pending_payment_id is None
+                and pending_intent_id is None and extra_receipt_id is None)):
         from .points_round_refund_scope import locked as round_scope
-        with round_scope(order.pk, phase=phase) as locked_order:
+        with round_scope(order.pk, phase=phase, read_only=read_only, extra_receipt_id=extra_receipt_id,
+                         allocation_request_key=allocation_request_key) as locked_order:
             yield locked_order
         return
     if read_only:
@@ -1121,9 +1159,9 @@ def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_pay
     for item in transfers:
         slot = item.previous_segment.slot
         counts[slot] = counts.get(slot, 0) + 1
-    allocations = list(OrderPointsFundingAllocation.objects.filter(
-        Q(redemption__order_id=order.pk) | Q(service_order_id=order.pk)).order_by('pk'))
-    if (phase == 'settlement' or (phase == 'refund' and allow_addon_completion)) and order.refund_records.count() == 3:
+    from .points_funding_evidence import read_allocations, order_allocations
+    allocations = read_allocations(order)
+    if (phase == 'settlement' or (phase == 'refund' and allow_addon_completion)) and refund_count == 3:
         # Only a fully recorded third-round version can enter settlement; the
         # usual two-round capability below must not reinterpret it as round one.
         from .models import PointsRefundRoundEvidence
@@ -1139,20 +1177,29 @@ def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_pay
             pk__in=receipt_ids).order_by('pk'))
         if len(receipts) != len(receipt_ids):
             raise ValidationError('第三轮退款补资到账不存在')
-        with _bind(phase=phase, kind='transfer', order_id=order.pk,
-                   account_id=order.customer_account_id, service_id=order.service_id):
-            from .points_third_refund_settlement_plan import build_locked
+        from .points_addon_receipt_usage import reuse_history_locked
+        with (_bind(phase=phase, kind='transfer', order_id=order.pk,
+                    account_id=order.customer_account_id, service_id=order.service_id),
+              reuse_history_locked(order, receipt_ids, replay_releases=True)):
+            from .points_round_settlement_plan import prepare_locked
             from .settlement import SettlementError
             # Allocation retries may be recovering the platform operation
             # after its tenant transaction committed. The writer verifies the
             # original request separately, before any new allocation.
             if extra_receipt_id is None:
+                from copy import deepcopy
+                from .points_receipt_usage import locked_order_receipts
+                scope = locked_history(order.pk)
+                scope.proofs.update({locked_order: deepcopy(order), locked_order_receipts: deepcopy(receipts),
+                                     order_allocations: deepcopy(allocations)})
                 try:
-                    has_addons = order.addon_intents.filter(payment__isnull=False).exists()
-                    build_locked(order.pk, allow_finalized=bool(order.settled_at), funding_only=True,
-                                 _allow_addons=has_addons)
+                    prepare_locked(order.pk, allow_finalized=bool(order.settled_at), funding_only=True,
+                                 third_only=True)
                 except SettlementError as exc:
                     raise ValidationError('第三轮退款结算事实待核对') from exc
+            if plain_settlement:
+                scope = locked_history(order.pk)
+                scope.proofs[after_transfer, scope.receipts] = True
             yield order
         return
     from .points_voluntary_handover_event import entry_matches
@@ -1162,14 +1209,15 @@ def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_pay
     if phase == 'settlement' and allocation_request_key:
         from .points_funding_write import has_allocation_replay
         allocation_replay = has_allocation_replay(order, extra_receipt_id, allocation_request_key)
-    addon_supported = _supported_addon(order, transfers, allow_handover=bool(pending_payment_id),
-                                       pending_payment_id=pending_payment_id, pending_intent_id=pending_intent_id,
-                                       allow_voluntary=voluntary_read, allow_successive=phase in ('report', 'settlement'),
-                                       allocation_replay=allocation_replay,
-                                       allow_main_after_addon=phase != 'refund' or pending_payment_id is None)
+    def supports_addons(*, verify):
+        return _supported_addon(order, transfers, verify=verify, allow_handover=bool(pending_payment_id),
+            pending_payment_id=pending_payment_id, pending_intent_id=pending_intent_id,
+            allow_voluntary=voluntary_read, allow_successive=phase in ('report', 'settlement'),
+            allocation_replay=allocation_replay, allow_main_after_addon=phase != 'refund' or pending_payment_id is None)
+
+    addon_supported = supports_addons(verify=False)
     has_addon_event = (order.addon_intents.filter(payment__isnull=False).exists()
                        or pending_intent_id is not None)
-    refund_count = order.refund_records.count()
     if refund_count == 2:
         from .models import PointsNegotiationPosting
         postings = list(PointsNegotiationPosting.objects.filter(points_refund__redemption__order=order)
@@ -1209,7 +1257,7 @@ def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_pay
             or order.status not in (Order.Status.IN_SERVICE, Order.Status.COMPLETED)
             or not addon_supported or refund_count > 2 or not transfers
             or any(count > 2 for count in counts.values())
-            or (phase == 'refund' and not order.refund_records.exists()
+            or (phase == 'refund' and not refund_count
                 and (order.settled_at or (order.providers.filter(settled_at__isnull=False).exists()
                     and not OrderSegmentSettlementManifest.objects.filter(order=order, finalized_at__isnull=True).exists())))):
         raise ValidationError('订单不在该积分转单资金范围')
@@ -1227,7 +1275,7 @@ def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_pay
     from .points_business_access import _bind
     with (_bind(phase=phase, kind='transfer', order_id=order.pk,
                 account_id=order.customer_account_id, service_id=order.service_id),
-          reuse_history_locked(order, ids)):
+          reuse_history_locked(order, ids, replay_releases=True)):
         try:
             for receipt in receipts:
                 if receipt.usage_version is None:
@@ -1235,49 +1283,9 @@ def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_pay
                 isolated_allocation_state_locked(receipt)
         except DjangoValidationError as exc:
             raise ValidationError('积分转单到账用途凭证异常') from exc
-        if not _supported_addon(order, transfers, verify=True, allow_handover=bool(pending_payment_id),
-                                pending_payment_id=pending_payment_id, pending_intent_id=pending_intent_id,
-                                allow_voluntary=voluntary_read, allow_successive=phase in ('report', 'settlement'),
-                                allocation_replay=allocation_replay,
-                                allow_main_after_addon=phase != 'refund' or pending_payment_id is None):
+        if not supports_addons(verify=True):
             raise ValidationError('积分转单加购资金范围尚未接通')
-    redemption = OrderPointsRedemption.objects.filter(order=order).first()
-    from .points_service_payment import MARKER
-    if (not redemption or not isinstance(order.funding_terms, dict)
-            or order.funding_terms.get(MARKER) != {'receipt_id': redemption.pk}):
-        raise ValidationError('积分转单原付款凭证缺失')
-    from club_accounts.models import ClubAccount
-    buyer = ClubAccount.objects.select_for_update().filter(pk=order.customer_account_id,
-        account_type=ClubAccount.AccountType.BOSS, business_cycle=order.business_cycle).first()
-    if not buyer:
-        raise ValidationError('积分转单老板身份待核对')
-    from .points_service_refund import _plan
-    _plan(order, None, None, history_only=True)
-    # Include historical transferees, not only the current assignee, and lock
-    # all existing profiles and wallets before verifying any participant.
-    from users.models import EscortProfile
-    from wallet.models import Wallet
-    assignments = order.providers
-    if prestarted:
-        from .models import OrderParticipationSegment
-        involved = OrderParticipationSegment.objects.filter(attribution__order=order).filter(
-            Q(started_at__isnull=False) | Q(released_at__isnull=True)).values('provider_account_id')
-        assignments = assignments.filter(provider_account_id__in=involved)
-    members = list(assignments.order_by('provider_account_id').values_list('provider_account_id', 'provider_id'))
-    accounts = [row[0] for row in members]
-    if not 1 <= len(accounts) <= 3 * order.required_provider_count or not all(accounts) or len(set(accounts)) != len(accounts):
-        raise ValidationError('积分转单参与账号待核对')
-    profiles = list(EscortProfile.objects.select_for_update().filter(account_id__in=accounts).order_by('account_id', 'pk'))
-    wallets = list(Wallet.objects.select_for_update().filter(
-        Q(account_id__in=accounts) | Q(user_id__in=[row[1] for row in members])).order_by('account_id', 'pk'))
-    expected = dict(members)
-    if ([(row.account_id, row.user_id) for row in profiles] != members
-            or len({row.account_id for row in wallets}) != len(wallets)
-            or any(row.account_id not in expected or row.user_id != expected[row.account_id] or not row.is_active
-                   for row in wallets) or (len(members) > 1 and len(wallets) != len(members))):
-        raise ValidationError('积分转单陪玩钱包或账号待核对')
-    with _bind(phase=phase, kind='transfer', order_id=order.pk,
-               account_id=order.customer_account_id, service_id=order.service_id):
+        _lock_transfer_parties(order, prestarted)
         if refund_count == 1:
             from .models import PointsTransferAddonLiabilityRevision, PointsHandoverRefundInvalidation
             from .points_transfer_addon_liability import verify_locked as verify_liability
@@ -1391,10 +1399,10 @@ def after_transfer(order_id, *, phase, allow_addon_completion=False, pending_pay
                 if refund_count == 2:
                     from .points_transfer_followup_termination import verify_closed_or_settled_locked as verify_followup
                     verify_followup(postings[-1])
-                    yield order
-                    return
-                from .points_transfer_refund_continuation import verify_locked
-                verify_locked(order, include_release=True)
+                else:
+                    from .points_transfer_refund_continuation import verify_locked
+                    verify_locked(order, include_release=True)
+        # 核对结案后恢复本单的报单或结算权限。
         yield order
 
 
@@ -1445,15 +1453,8 @@ def post_followup_addon_payment(order_id, intent_id):
                     and (not selected or intent.segment_id in selected)):
                 raise ValidationError('已终止履约段不能承接新加购')
         if order.providers.filter(settled_at__isnull=False).exists():
-            from .models import OrderSegmentSettlementManifest
-            from .points_transfer_refund_evidence import _prior_settlement, _verify_prior_settlement
-            from .segment_addon_settlement_revision import verify_revisions
-            manifest = OrderSegmentSettlementManifest.objects.select_for_update().filter(order=order).first()
-            snapshot = _prior_settlement(order)
-            if not manifest or manifest.finalized_at or not snapshot:
-                raise ValidationError('加购付款前已付清单待核对')
-            verify_revisions(manifest)
-            _verify_prior_settlement(order, snapshot)
+            from .points_transfer_refund_evidence import verified_addon_snapshot_locked
+            verified_addon_snapshot_locked(order, '加购付款前已付清单待核对')
         from .points_business_access import _bind
         from contextlib import nullcontext
         if len(postings) == 2:
@@ -1474,10 +1475,23 @@ def post_followup_addon_payment(order_id, intent_id):
 
 
 @contextmanager
+def _addon_action(order, phase):
+    from .points_addon_receipt_usage import locked_history, reuse_history_locked
+    from .points_business_access import _bind
+
+    parent = locked_history(order.pk)
+    if not parent:
+        raise ValidationError('多轮加购缺少本单锁定的到账范围')
+    with (_bind(phase=phase, kind='transfer_addon', order_id=order.pk,
+                account_id=order.customer_account_id, service_id=order.service_id),
+          reuse_history_locked(order, parent.receipts, replay_releases=True)):
+        yield order
+
+
+@contextmanager
 def post_third_addon_refund(order_id, payment_id, *, replay_proposal_id=None):
     """Bind one actual payment's refund to its third-round funding chain."""
     from .models import OrderAddonPayment, OrderAddonRefund, PointsThirdAddonFundingRevision
-    from .points_business_access import _bind
     from .points_third_addon_refund import preflight_locked
     with after_transfer(order_id, phase='refund', allow_addon_completion=True) as order:
         payment = OrderAddonPayment.objects.select_for_update().filter(pk=payment_id, intent__order=order).first()
@@ -1493,13 +1507,11 @@ def post_third_addon_refund(order_id, payment_id, *, replay_proposal_id=None):
             if not version:
                 raise ValidationError('第三轮后原加购退款资金凭证缺失')
             verify_run_locked(version.run)
-            with _bind(phase='refund', kind='transfer_addon', order_id=order.pk,
-                       account_id=order.customer_account_id, service_id=order.service_id):
+            with _addon_action(order, 'refund'):
                 yield order
             return
         with preflight_locked(order, payment):
-            with _bind(phase='refund', kind='transfer_addon', order_id=order.pk,
-                       account_id=order.customer_account_id, service_id=order.service_id):
+            with _addon_action(order, 'refund'):
                 yield order
 
 
@@ -1507,7 +1519,6 @@ def post_third_addon_refund(order_id, payment_id, *, replay_proposal_id=None):
 def post_third_addon_payment(order_id, intent_id):
     """Bind a real third-refund payment without changing its refund version."""
     from .models import OrderAddonIntent, OrderAddonPayment, PointsThirdAddonFundingRevision
-    from .points_business_access import _bind
     from .points_third_addon_payment import preflight_locked
     with after_transfer(order_id, phase='refund', allow_addon_completion=True) as order:
         intent = (OrderAddonIntent.objects.select_for_update().select_related('segment__attribution')
@@ -1522,13 +1533,11 @@ def post_third_addon_payment(order_id, intent_id):
             if not revision:
                 raise ValidationError('第三轮后原加购付款资金凭证缺失')
             verify_run_locked(revision.run)
-            with _bind(phase='payment', kind='transfer_addon', order_id=order.pk,
-                       account_id=order.customer_account_id, service_id=order.service_id):
+            with _addon_action(order, 'payment'):
                 yield order
             return
         with preflight_locked(order, intent):
-            with _bind(phase='payment', kind='transfer_addon', order_id=order.pk,
-                       account_id=order.customer_account_id, service_id=order.service_id):
+            with _addon_action(order, 'payment'):
                 yield order
 
 
@@ -1740,15 +1749,8 @@ def voluntary_handover(order_id, payment_id, *, handover_id=None, target_account
                         yield order
                 return
             if order.providers.filter(settled_at__isnull=False).exists():
-                from .models import OrderSegmentSettlementManifest
-                from .points_transfer_refund_evidence import _prior_settlement, _verify_prior_settlement
-                from .segment_addon_settlement_revision import verify_revisions
-                manifest = OrderSegmentSettlementManifest.objects.select_for_update().filter(order=order).first()
-                snapshot = _prior_settlement(order)
-                if not manifest or manifest.finalized_at or not snapshot:
-                    raise ValidationError('自愿接替前已付清单待核对')
-                verify_revisions(manifest)
-                _verify_prior_settlement(order, snapshot)
+                from .points_transfer_refund_evidence import verified_addon_snapshot_locked
+                verified_addon_snapshot_locked(order, '自愿接替前已付清单待核对')
             from .points_transfer_refunded_funding import plan_refunded_transfer
             from .points_funding_evidence import verify_order_funding
             from .points_funding_plan import PointsFundingPlanError
@@ -2077,7 +2079,14 @@ def verification_scope(order):
         return
     if not any(permits(order, phase=phase) for phase in ('transfer', 'report', 'settlement')):
         raise ValidationError('积分转单核对上下文无效')
+    from .points_addon_receipt_usage import locked_history, reuse_history_locked
     from .points_business_access import _bind
+    parent = locked_history(order.pk)
     with _bind(phase='refund', kind='transfer', order_id=order.pk,
                account_id=order.customer_account_id, service_id=order.service_id):
-        yield
+        # 只沿用已锁定的到账范围。退款权限下重新取证，不继承报单或结算的裁决。
+        if parent is not None and parent.proofs is not None:
+            with reuse_history_locked(order, parent.receipts, replay_releases=True):
+                yield
+        else:
+            yield

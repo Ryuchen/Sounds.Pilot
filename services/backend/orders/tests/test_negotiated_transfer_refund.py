@@ -1,22 +1,97 @@
-import os
 from unittest import skipUnless
+from django.db import connection
 from django.test import override_settings
 from rest_framework.test import APITestCase
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from orders.models import Order
 from orders.tests import test_release_flow as flow
+from orders.tests import test_segment_reports as segments
 from orders.tests.factories import make_provider
-from wallet.models import IncomeHold, SystemConfig, Wallet
+from wallet.models import SystemConfig, Wallet
+
+
+SEGMENT_TRANSFER = dict(
+    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', ORIGINAL_ATTRIBUTION_ENABLED=True,
+    SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
+    SEGMENT_STANDARD_TRANSFER_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
+    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
+)
+
+
+class TransferredService:
+    replacement = segments.SegmentReportsTest.replacement
+    transfer = segments.SegmentReportsTest.transfer
+
+    def start_transferred_service(self):
+        from orders.models import OrderParticipationSegment
+        role = self.admin.admin_membership.roles.get()
+        role.permissions = [*role.permissions, 'support:edit']
+        role.save(update_fields=['permissions'])
+        order, incoming, old = segments.SegmentReportsTest.prepare(self)
+        old.refresh_from_db()
+        self.assertTrue(old.completion_image)
+        current = OrderParticipationSegment.objects.get(attribution__order=order, released_at__isnull=True)
+        self.login(incoming)
+        self.ok(self.client.post(f'/api/orders/orders/{order.pk}/participation-start/',
+            {'segment_id': current.pk, 'entry_image': flow.screenshot()}, format='multipart'))
+        self.assertFalse(order.providers.filter(settled_at__isnull=False).exists())
+        self.assertEqual(list(order.transactions.values_list('tx_type', flat=True)), ['PAY'])
+        return order, incoming
+
+    def open_transfer_case(self, order, incoming):
+        self.login(self.admin)
+        return self.ok(self.client.post('/api/admin/aftersales/open-negotiation/', {
+            'order_id': order.pk, 'affected_provider_account_ids': [self.accounts[incoming.pk].pk],
+            'reason': '老板联系后申请协商', 'client_request_id': 'transfer-hold',
+        }, format='json'))
 
 
 @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False)
-class NegotiatedTransferRefundTest(APITestCase):
+class NegotiatedTransferRefundTest(TransferredService, APITestCase):
     setUp = flow.ReleaseFlowTest.setUp
     login = flow.ReleaseFlowTest.login
     ok = flow.ReleaseFlowTest.ok
     recharge = flow.ReleaseFlowTest.recharge
     new_order = flow.ReleaseFlowTest.new_order
+
+    def test_open_case_blocks_completion_and_transfer_for_legacy_settled_seat(self):
+        from django.utils import timezone
+        from orders.models import OrderProvider
+
+        order = self.new_order()
+        self.login(self.provider)
+        url = f'/api/orders/orders/{order.pk}/'
+        self.ok(self.client.post(url + 'start/', {'entry_image': flow.screenshot()}, format='multipart'))
+        # 历史席位状态仅用于验证阻断，不通过关闭的旧转单路径入账。
+        now = timezone.now()
+        current = order.providers.get()
+        current.settlement_base //= 2
+        current.provider_income //= 2
+        current.save(update_fields=['settlement_base', 'provider_income'])
+        OrderProvider.objects.create(order=order, provider=make_provider(), released_at=now, settled_at=now,
+                                     settlement_base=current.settlement_base, provider_income=current.provider_income,
+                                     commission_rate=current.commission_rate)
+        self.login(self.boss)
+        case = self.ok(self.client.post(url + 'aftersale/', {
+            'reason': '核对历史席位', 'client_request_id': 'legacy-transfer-case',
+        }, format='json'))
+        self.login(self.provider)
+        before = list(order.transactions.values_list('pk', flat=True))
+        self.assertNotIn('COMPLETE', self.ok(self.client.get(url))['allowed_actions'])
+        denied = self.client.post(url + 'complete/', {'completion_image': flow.screenshot()}, format='multipart')
+        self.assertEqual(denied.status_code, 400, denied.data)
+        self.assertIn('售后处理中', denied.data['msg'])
+        order.refresh_from_db()
+        self.assertEqual(order.status, 'IN_SERVICE')
+        self.assertIn('售后处理中', order.service_transfer_error())
+        self.assertEqual(list(order.transactions.values_list('pk', flat=True)), before)
+        self.login(self.admin)
+        self.ok(self.client.post(f'/api/admin/aftersales/{case["id"]}/resolve/', {'resolution': '继续服务'}, format='json'))
+        self.assertEqual(order.service_transfer_error(), '')
+        self.login(self.provider)
+        self.assertIn('COMPLETE', self.ok(self.client.get(url))['allowed_actions'])
 
     def prepare_transfer(self):
         incoming = make_provider()
@@ -42,8 +117,7 @@ class NegotiatedTransferRefundTest(APITestCase):
         self.login(self.admin)
         return order, incoming
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_boss_aftersale_during_transfer_ends_with_negotiated_refund(self):
         order, incoming = self.prepare_transfer()
         self.login(self.boss)
@@ -79,26 +153,26 @@ class NegotiatedTransferRefundTest(APITestCase):
         self.ok(self.client.post(base + 'negotiated-refund/', payload, format='json'))
         self.assertEqual(order.refund_records.count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @override_settings(**SEGMENT_TRANSFER)
     def test_completion_waits_until_in_service_aftersale_is_resolved(self):
-        order, incoming = self.prepare_transfer()
-        self.login(self.boss)
-        case = self.ok(self.client.post(f'/api/orders/orders/{order.pk}/aftersale/', {
-            'reason': '服务中需要客服处理', 'client_request_id': 'negotiated-hold-case',
-        }, format='json'))
+        order, incoming = self.start_transferred_service()
+        case = self.open_transfer_case(order, incoming)
         self.login(incoming)
         detail = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
-        self.assertNotIn('COMPLETE', detail['allowed_actions'])
-        self.assertEqual(detail['completion_block_reason'], '售后处理中，暂不能结单，请等待客服处理')
         result = self.client.post(f'/api/orders/orders/{order.pk}/complete/',
                                   {'completion_image': flow.screenshot()}, format='multipart')
         self.assertEqual(result.data['code'], 400, result.data)
         self.assertIn('售后处理中', result.data['msg'])
+        self.assertNotIn('COMPLETE', detail['allowed_actions'])
+        self.assertEqual(detail['completion_block_reason'], '售后处理中，暂不能结单，请等待客服处理')
         order.refresh_from_db()
         self.assertEqual(order.status, 'IN_SERVICE')
         self.assertIsNone(order.settled_at)
         self.assertEqual(order.aftersales.get(pk=case['id']).status, 'OPEN')
+        self.login(self.provider)
+        previous = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
+        self.assertNotIn('COMPLETE', previous['allowed_actions'])
+        self.assertEqual(previous['completion_block_reason'], '')
         self.login(self.admin)
         denied = self.client.post(f'/api/admin/orders/{order.pk}/complete/', {}, format='json')
         self.assertEqual(denied.data['code'], 400, denied.data)
@@ -109,49 +183,52 @@ class NegotiatedTransferRefundTest(APITestCase):
         detail = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
         self.assertIn('COMPLETE', detail['allowed_actions'])
         self.assertEqual(detail['completion_block_reason'], '')
-        self.login(self.provider)
-        old_report = order.provider_reports.get(provider=self.provider)
-        self.ok(self.client.post(f'/api/wallet/reports/{old_report.pk}/images/',
-            {'kind': 'COMPLETION', 'image': flow.screenshot()}, format='multipart'))
-        self.login(incoming)
         self.ok(self.client.post(f'/api/orders/orders/{order.pk}/complete/',
                                   {'completion_image': flow.screenshot()}, format='multipart'))
         order.refresh_from_db()
         self.assertEqual(order.status, 'COMPLETED')
+        self.assertIsNone(order.settled_at)
+        self.assertEqual(list(order.transactions.values_list('tx_type', flat=True)), ['PAY'])
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @override_settings(**SEGMENT_TRANSFER)
+    def test_previous_segment_case_does_not_block_replacement(self):
+        from orders.models import AfterSale, OrderParticipationSegment
+        order, incoming = self.start_transferred_service()
+        previous = OrderParticipationSegment.objects.get(attribution__order=order, released_at__isnull=False)
+        AfterSale.objects.create(order=order, account=self.accounts[self.boss.pk], reason='仅核对转出段',
+                                 affected_provider_account_ids=[previous.provider_account_id],
+                                 affected_segment_ids=[previous.pk])
+        order.refresh_from_db()
+        self.assertEqual(order.service_transfer_error(), '')
+        self.login(incoming)
+        detail = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
+        self.assertIn('COMPLETE', detail['allowed_actions'])
+        self.assertEqual(detail['completion_block_reason'], '')
+
+    @override_settings(**SEGMENT_TRANSFER)
     def test_another_transfer_waits_until_aftersale_is_resolved(self):
-        order, incoming = self.prepare_transfer()
-        replacement = make_provider(display_name='再次接手陪玩')
-        account = get_or_create_account_for_legacy_user(replacement)
-        replacement.escort_profile.account = account
-        replacement.escort_profile.save(update_fields=['account'])
-        self.login(self.boss)
-        case = self.ok(self.client.post(f'/api/orders/orders/{order.pk}/aftersale/', {
-            'reason': '服务中等待售后处理', 'client_request_id': 'negotiated-transfer-hold',
-        }, format='json'))
-        self.login(self.admin)
+        order, incoming = self.start_transferred_service()
+        replacement = self.replacement('再次接手陪玩')
+        account = self.accounts[replacement.pk]
+        case = self.open_transfer_case(order, incoming)
         detail = self.ok(self.client.get(f'/api/admin/orders/{order.pk}/'))
-        self.assertEqual(detail['service_action_block_reason'], '售后处理中，请先处理售后再结单或转单')
-        payload = {'transfers': [{'old_provider_id': self.accounts[incoming.pk].pk,
-                    'new_provider_id': account.pk, 'split_type': 'PERCENT', 'split_value': 40,
-                    'penalty_amount': 0}], 'reason': '再次转单'}
+        share = {'retained': 3000, 'transferred': 3000, 'agreement': '双方确认再次转单份额'}
         before = list(order.transactions.values_list('pk', flat=True))
-        denied = self.client.post(f'/api/admin/orders/{order.pk}/transfer/', payload, format='json')
+        denied = self.transfer(order.pk, incoming, replacement, original_share=share)
         self.assertEqual(denied.data['code'], 400, denied.data)
         self.assertIn('售后处理中', denied.data['msg'])
         self.assertEqual(list(order.transactions.values_list('pk', flat=True)), before)
+        self.assertEqual(detail['service_action_block_reason'], '售后处理中，请先处理售后再结单或转单')
         self.assertFalse(order.providers.filter(provider_account=account).exists())
         self.ok(self.client.post(f'/api/admin/aftersales/{case["id"]}/resolve/',
                                   {'resolution': '协商后继续服务'}, format='json'))
         detail = self.ok(self.client.get(f'/api/admin/orders/{order.pk}/'))
         self.assertEqual(detail['service_action_block_reason'], '')
-        self.ok(self.client.post(f'/api/admin/orders/{order.pk}/transfer/', payload, format='json'))
+        self.ok(self.transfer(order.pk, incoming, replacement, original_share=share))
         self.assertTrue(order.providers.filter(provider_account=account, released_at__isnull=True).exists())
+        self.assertEqual(list(order.transactions.values_list('pk', flat=True)), before)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_negotiated_partial_and_idempotency(self):
         order, incoming = self.prepare_transfer()
         self.login(self.provider)
@@ -217,8 +294,7 @@ class NegotiatedTransferRefundTest(APITestCase):
             else:
                 self.assertNotIn('negotiated_provider_burden', summary)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_shortfall_and_stale_plan_are_atomic(self):
         order, incoming = self.prepare_transfer()
         self.login(self.boss)
@@ -266,8 +342,7 @@ class NegotiatedTransferRefundTest(APITestCase):
         self.assertEqual(result.data['errorCode'], 'REFUND_PLAN_CHANGED', result.data)
         self.assertFalse(order.refund_records.exists())
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_negotiated_termination_without_completion_images(self):
         order, incoming = self.prepare_transfer()
         order.provider_reports.filter(provider=incoming).update(completion_image='')
@@ -285,83 +360,79 @@ class NegotiatedTransferRefundTest(APITestCase):
         self.assertEqual(Wallet.objects.get(user=self.provider).balance, 2200)
         self.assertEqual(Wallet.objects.get(user=incoming).balance, 1800)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @skipUnless(connection.vendor == 'mysql', '普通转单协商的履约段范围须在隔离 MySQL 核验')
     def test_inviter_and_pending_income_follow_freeze_and_deposit_rules(self):
-        self.boss.inviter = self.provider
-        self.boss.inviter_commission_rate = 50
-        self.boss.save(update_fields=['inviter', 'inviter_commission_rate'])
-        boss_account = self.accounts[self.boss.pk]
-        boss_account.inviter = self.accounts[self.provider.pk]
-        boss_account.inviter_commission_rate = 50
-        boss_account.save(update_fields=['inviter', 'inviter_commission_rate'])
-        order, incoming = self.prepare_transfer()
-        # Model an existing order whose settlement snapshot uses the 72-hour rule.
-        Order.objects.filter(pk=order.pk).update(income_hold_hours=72)
-        SystemConfig.objects.update_or_create(key='club_income_rules_enabled', defaults={'value': '1'})
-        profile = incoming.escort_profile
-        profile.deposit_mode = 'EARNINGS'
-        profile.save(update_fields=['deposit_mode'])
-        base = f'/api/admin/orders/{order.pk}/'
-        rows = self.ok(self.client.get(base + 'negotiated-refund-options/'))
-        burdens = {'INVITER': 500, 'PLATFORM': 500}
-        allocation = [{'key': row['key'], 'amount': burdens.get(row['role'],
-            1000 if row['account_id'] == self.accounts[self.provider.pk].pk else 3000)} for row in rows]
-        self.assertEqual(sum(item['amount'] for item in allocation), 5000)
-        payload = {'refund_amount': 5000, 'allocations': allocation, 'reason': '履约协商', 'client_request_id': 'negotiated-inviter', 'reviewed': True}
-        preview = self.ok(self.client.post(base + 'negotiated-refund-preview/', payload, format='json'))
-        self.assertTrue(preview['eligible'], preview)
-        result = self.ok(self.client.post(base + 'negotiated-refund/', dict(payload, plan_token=preview['plan_token']), format='json'))
-        self.assertEqual(len(result['refund_summary']['records'][0]['negotiated_allocation']), 4)
-        profile.refresh_from_db()
-        wallet = Wallet.objects.get(user=incoming)
-        self.assertEqual((wallet.balance, wallet.frozen_amount, profile.deposit_paid), (0, 720, 1080))
-        self.assertEqual(IncomeHold.objects.get(income_transaction__order=order, wallet=wallet).amount, 720)
-        self.login(self.provider)
-        summary = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))['refund_summary']
-        self.assertEqual((summary['net_income'], summary['referral_net_income']), (2200, 500))
+        self.check_transfer_referral(self.accounts[self.provider.pk])
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @skipUnless(connection.vendor == 'mysql', '普通转单协商的履约段范围须在隔离 MySQL 核验')
     def test_account_only_inviter_receives_retained_share_after_transfer_refund(self):
         from club_accounts.models import ClubAccount, LegacyAccountMap
-        from wallet.services import get_wallet
-
         inviter = ClubAccount.objects.create_account(username='transfer-refund-inviter', account_type='BOSS')
-        boss_account = self.accounts[self.boss.pk]
-        boss_account.inviter = inviter
-        boss_account.inviter_commission_rate = 50
-        boss_account.save(update_fields=['inviter', 'inviter_commission_rate'])
-        order, incoming = self.prepare_transfer()
-        order.refresh_from_db()
-        self.assertIsNone(order.inviter_id)
-        self.assertEqual(order.inviter_account_id, inviter.pk)
+        self.check_transfer_referral(inviter)
         self.assertFalse(LegacyAccountMap.objects.filter(account=inviter).exists())
 
-        base = f'/api/admin/orders/{order.pk}/'
-        rows = self.ok(self.client.get(base + 'negotiated-refund-options/'))
-        inviter_row = next(row for row in rows if row['role'] == 'INVITER')
-        self.assertEqual((inviter_row['account_id'], inviter_row['entitlement']), (inviter.pk, 1000))
-        allocation = [{'key': row['key'], 'amount': (
-            500 if row['role'] in ('INVITER', 'PLATFORM') else
-            1000 if row['account_id'] == self.accounts[self.provider.pk].pk else 3000
-        )} for row in rows]
-        payload = {'refund_amount': 5000, 'allocations': allocation, 'reason': '履约协商',
-                   'client_request_id': 'account-only-inviter-transfer', 'reviewed': True}
-        preview = self.ok(self.client.post(base + 'negotiated-refund-preview/', payload, format='json'))
-        self.assertTrue(preview['eligible'], preview)
-        result = self.ok(self.client.post(base + 'negotiated-refund/',
-            dict(payload, plan_token=preview['plan_token']), format='json'))
-        self.assertEqual((result['status'], result['payment_status']), ('CANCELLED', 'PARTIALLY_REFUNDED'))
-        self.assertEqual(Wallet.objects.get(user=self.boss).balance, 16000)
-        self.assertEqual(Wallet.objects.get(user=self.provider).balance, 2200)
-        self.assertEqual(Wallet.objects.get(user=incoming).balance, 1800)
-        self.assertEqual(get_wallet(account=inviter).balance, 500)
-        self.assertEqual(order.transactions.get(wallet__account=inviter, tx_type='INCOME').amount, 500)
-        self.assertEqual(order.transactions.get(tx_type='SHOP_INCOME').amount, 500)
+    act = segments.SegmentReportsTest.act
+    review = segments.SegmentReportsTest.review
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @override_settings(**SEGMENT_TRANSFER, BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
+                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
+                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+                       ORDINARY_TRANSFER_REFUND_MYSQL_ENABLED=True)
+    def check_transfer_referral(self, inviter):
+        from datetime import timedelta
+        from django.utils import timezone
+        from engagement.confirmation import process_order
+        from orders.tests.test_segment_settlement_plan import SegmentSettlementPlanTest
+        from stores.context import store_context, resolve_store
+        self.enterContext(store_context(resolve_store()))
+        buyer = self.accounts[self.boss.pk]
+        buyer.inviter, buyer.inviter_commission_rate = inviter, 50
+        buyer.save(update_fields=['inviter', 'inviter_commission_rate'])
+        order, incoming = self.start_transferred_service()
+        people = (self.provider, incoming)
+        self.login(self.admin)
+        case = self.ok(self.client.post('/api/admin/aftersales/open-negotiation/', {
+            'order_id': order.pk, 'affected_provider_account_ids': [self.accounts[user.pk].pk for user in people],
+            'affected_segment_ids': list(order.original_attribution.segments.order_by('pk').values_list('pk', flat=True)),
+            'reason': '双方同意终止', 'client_request_id': 'transfer-hold'}, format='json'))
+        path = f"/api/admin/aftersales/{case['id']}/negotiation-"
+        proposal = self.ok(self.client.post(path + 'proposal/', {
+            'request_id': 'transfer-plan', 'expected_version': 0, 'refund_units': 5000,
+            'provider_terms': [{'account_id': self.accounts[user.pk].pk, 'retained_units': amount}
+                               for user, amount in zip(people, (1200, 1800))],
+            'explanation': '按两段原价份额分担'}, format='json'))
+        execution = {'proposal_id': proposal['id'], 'client_request_id': 'transfer-execute'}
+        self.assertNotEqual(self.client.post(path + 'execution/', execution, format='json').data['code'], 0)
+        self.assertFalse(order.refund_records.exists())
+        for actor in (self.boss, *people):
+            self.login(actor)
+            self.ok(self.client.post(f'/api/orders/orders/{order.pk}/negotiation-proposal/',
+                {'proposal_id': proposal['id'], 'accepted': True}, format='json'))
+        self.login(self.admin)
+        self.ok(self.client.post(path + 'execution/', execution, format='json'))
+        self.assertEqual(order.refund_records.get().amount, 5000)
+        self.assertEqual(Wallet.objects.get(user=self.boss).balance, 16000)
+        self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
+        for user in people:
+            part = order.original_attribution.segments.get(provider_account=self.accounts[user.pk])
+            if not part.completion_image:
+                self.login(user)
+                self.ok(self.client.post(f'/api/orders/orders/{order.pk}/participation-evidence/',
+                    {'segment_id': part.pk, 'completion_image': flow.screenshot()}, format='multipart'))
+            SegmentSettlementPlanTest.submit_and_approve(self, order, part, user)
+        self.assertFalse(process_order(order.pk))
+        self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
+        with flow.settlement_time(timezone.now() + timedelta(hours=73)):
+            self.assertTrue(process_order(order.pk))
+            self.assertFalse(process_order(order.pk))
+        self.assertEqual(order.transactions.get(wallet__account=inviter, remark__startswith='推荐分佣').amount, 1000)
+        self.assertEqual(order.transactions.get(tx_type='SHOP_INCOME').amount, 1000)
+        self.assertEqual(order.transactions.get(wallet__user=self.provider, remark__startswith='订单收入').amount, 1200)
+        incoming.escort_profile.refresh_from_db()
+        self.assertEqual(incoming.escort_profile.deposit_paid, 1080)
+        self.assertEqual(Wallet.objects.get(user=incoming).balance, 720)
+
+    @integration_gates.segment_transfer
     def test_existing_frozen_and_deposit_income_are_recovered_by_source(self):
         from django.db import transaction
         from wallet.income import hold_provider_income
@@ -393,8 +464,7 @@ class NegotiatedTransferRefundTest(APITestCase):
         money = order.transactions.filter(status='SUCCESS', tx_type__in=['PAY', 'REFUND', 'INCOME', 'SHOP_INCOME'])
         self.assertEqual(sum(money.values_list('amount', flat=True)), 0)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_legacy_deposit_recovery_registers_auditable_deficit_when_enabled(self):
         from django.db import transaction
         from django.test import override_settings
@@ -429,8 +499,7 @@ class NegotiatedTransferRefundTest(APITestCase):
                          (1720, 1720, self.accounts[self.provider.pk].pk))
         self.assertEqual((deficit.source_provider_transaction.amount, deficit.source_store_transaction.amount), (1720, -1720))
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_team_zero_retained_coupon_points_and_vip(self):
         from coupons.models import Coupon, UserCoupon
         from engagement.models import ConsumptionConfirmation, MemberProfile, PointLedger
@@ -534,8 +603,7 @@ class NegotiatedTransferRefundTest(APITestCase):
         money = order.transactions.filter(status='SUCCESS', tx_type__in=['PAY', 'REFUND', 'INCOME', 'SHOP_INCOME'])
         self.assertEqual(sum(money.values_list('amount', flat=True)), 0)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_full_refund_all_remainders_zero(self):
         order, incoming = self.prepare_transfer()
         self.login(self.boss)
@@ -563,8 +631,7 @@ class NegotiatedTransferRefundTest(APITestCase):
         money = order.transactions.filter(status='SUCCESS', tx_type__in=['PAY', 'REFUND', 'INCOME', 'SHOP_INCOME'])
         self.assertEqual(sum(money.values_list('amount', flat=True)), 0)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_view_only_staff_cannot_access_negotiated_refund(self):
         from orders.tests.factories import make_console_user
         order, _ = self.prepare_transfer()
@@ -581,8 +648,7 @@ class NegotiatedTransferRefundTest(APITestCase):
             self.assertIn(response.status_code, (403, 404), response.data)
         self.assertFalse(order.refund_records.exists())
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_same_total_changed_allocation_invalidates_signed_plan(self):
         order, incoming = self.prepare_transfer()
         base = f'/api/admin/orders/{order.pk}/'
@@ -620,8 +686,7 @@ class NegotiatedRefundAdminBrowserTest(LiveServerTestCase):
     new_order = flow.ReleaseFlowTest.new_order
     prepare_transfer = NegotiatedTransferRefundTest.prepare_transfer
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_admin_shortfall_shows_review_and_blocks_submit(self):
         order, _ = self.prepare_transfer()
         SystemConfig.objects.update_or_create(key='min_withdraw_amount', defaults={'value': '0'})
@@ -648,8 +713,7 @@ class NegotiatedRefundAdminBrowserTest(LiveServerTestCase):
         self.assertEqual(list(order.transactions.values_list('pk', flat=True)), before)
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 11000)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单退款逐段报单结算/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_admin_page_submission_and_three_roles(self):
         order, incoming = self.prepare_transfer()
         self.login(self.boss)

@@ -70,8 +70,7 @@ def _precise_income_rows(orders):
 
 
 def _order_metric_rows(order_qs):
-    from orders.refunds import with_net_amount
-    from orders.analytics import partial_share_rows
+    from orders.analytics import partial_shares_by_order, with_net_amount
 
     kpi = dict.fromkeys(('total_amount', 'game_amount', 'gift_amount', 'male_game',
                          'female_game', 'male_gift', 'female_gift'), 0)
@@ -96,7 +95,8 @@ def _order_metric_rows(order_qs):
         'provider_account_id', 'provider_id', 'is_gift_snapshot',
     ).annotate(amount=Sum('amount'), income=Sum('provider_income'), count=Count('id')):
         rows.append({**row, 'is_gift': row['is_gift_snapshot']})
-    rows.extend(partial_share_rows(legacy_orders))
+    for shares in partial_shares_by_order(legacy_orders).values():
+        rows.extend(shares)
     precise = list(with_net_amount(precise_orders).prefetch_related('providers').iterator(chunk_size=100))
     return kpi, rows, precise
 

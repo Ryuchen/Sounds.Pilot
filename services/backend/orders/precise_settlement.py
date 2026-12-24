@@ -31,7 +31,9 @@ def _principal_available(order, payment, paid):
     if not needs_precise_source_proof(order, payment):
         return paid
     try:
-        return verify_selected_sources(order, payment)['PREPAID']
+        from .compensation import collected
+        sources = verify_selected_sources(order, payment)
+        return sources['PREPAID'] + collected(order, sources['COMPENSATION'], units=payment.coin_units_per_coin)
     except ValidationError as exc:
         raise SettlementError('百分位订单选择的付款来源待核对') from exc
 

@@ -10,6 +10,7 @@ from stores.db import transaction
 from wallet.book_snapshot import read_wallet_book
 from wallet.book_write_gate import WalletBookGateUnavailable, WalletBookWritePaused, admit_wallet_write
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
+from .financial_lock import lock_payroll_if_enabled
 from .refunds import current_refund_staff
 from common.api_envelope import error_from_status
 
@@ -133,9 +134,7 @@ def protect_addon_refund(fn):
             admit_wallet_write()
             try:
                 lock(accounts)
-                if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                    from console.payroll_event_barrier import lock_payment_refund_events
-                    lock_payment_refund_events()
+                lock_payroll_if_enabled()
                 Order.objects.select_for_update().get(pk=order_id)
                 verify(order_id, accounts)
                 cycles = {account.pk: account.business_cycle for account in accounts}

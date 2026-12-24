@@ -68,3 +68,145 @@ test("非双陪小时和非原席待核信号沿用既有显示", () => {
     records: [{ id: 7, amount: null }],
   }), usual)
 })
+
+const cancelledRefundedOrder = {
+  status: "CANCELLED",
+  payment_status: "REFUNDED",
+  amount: 1000,
+  coin_units_per_coin: 10,
+  escort_mode: "SINGLE",
+  quantity_unit: "局",
+}
+const realRefundSummary = {
+  original_amount: 1000,
+  amount: 1000,
+  remaining_amount: 0,
+  refund_count: 1,
+  coin_units_per_coin: 10,
+  records: [{ id: 12, amount: 1000, wallet_credit: { amount: 1000, coin_units_per_coin: 10 } }],
+}
+
+test("真实已取消已退款订单首屏改为原实付并紧凑展示已退和退款后保留", () => {
+  for (const units of [10, 100]) {
+    const factor = units / 10
+    const result = bossRefundLabels({
+      ...cancelledRefundedOrder,
+      amount: 1000 * factor,
+      refund_summary: {
+        original_amount: 1000 * factor,
+        amount: 1000 * factor,
+        remaining_amount: 0,
+        refund_count: 1,
+        coin_units_per_coin: units,
+        records: [{ id: 12, amount: 1000 * factor }],
+      },
+    })
+    assert.equal(result.amountLabel, "原实付")
+    assert.equal(result.heroSummary, "已退 100 浪花 · 退款后保留 0 浪花")
+    assert.equal(result.card, "已退 100 浪花")
+    assert.equal(result.total, "100 浪花")
+    assert.equal(result.remaining, "0 浪花")
+  }
+  const real = bossRefundLabels({ ...cancelledRefundedOrder, refund_summary: realRefundSummary })
+  assert.equal(real.amountLabel, "原实付")
+  assert.equal(real.heroSummary, "已退 100 浪花 · 退款后保留 0 浪花")
+  assert.equal(real.records[0]?.amountLabel, "100 浪花")
+})
+
+test("部分退款订单首屏展示原实付、已退和退款后保留", () => {
+  for (const units of [10, 100]) {
+    const factor = units / 10
+    const result = bossRefundLabels({
+      ...cancelledRefundedOrder,
+      payment_status: "PARTIALLY_REFUNDED",
+      amount: 1000 * factor,
+      refund_summary: {
+        original_amount: 1000 * factor,
+        amount: 300 * factor,
+        remaining_amount: 700 * factor,
+        refund_count: 1,
+        coin_units_per_coin: units,
+        records: [{ id: 14, amount: 300 * factor }],
+      },
+    })
+    assert.equal(result.amountLabel, "原实付")
+    assert.equal(result.heroSummary, "已退 30 浪花 · 退款后保留 70 浪花")
+  }
+})
+
+test("退款摘要的真实零值按 0 展示而不是待核对", () => {
+  const zeroRefund = bossRefundLabels({
+    ...cancelledRefundedOrder,
+    payment_status: "PARTIALLY_REFUNDED",
+    refund_summary: {
+      ...realRefundSummary,
+      amount: 0,
+      remaining_amount: 1000,
+      records: [{ id: 15, amount: 0 }],
+    },
+  })
+  assert.equal(zeroRefund.amountLabel, "原实付")
+  assert.equal(zeroRefund.heroSummary, "已退 0 浪花 · 退款后保留 100 浪花")
+  assert.equal(zeroRefund.total, "0 浪花")
+  assert.equal(zeroRefund.remaining, "100 浪花")
+  const zeroBoth = bossRefundLabels({
+    ...cancelledRefundedOrder,
+    payment_status: "PARTIALLY_REFUNDED",
+    refund_summary: { ...realRefundSummary, amount: 0, remaining_amount: 0, records: [] },
+  })
+  assert.equal(zeroBoth.heroSummary, "已退 0 浪花 · 退款后保留 0 浪花")
+})
+
+test("退款摘要缺失、null、负数、非整数或不可核对时明确待核对", () => {
+  const invalidAmounts: unknown[] = [undefined, null, -1, 1.5, "100", Number.NaN, Number.POSITIVE_INFINITY, true]
+  for (const amount of invalidAmounts) {
+    const result = bossRefundLabels({
+      ...cancelledRefundedOrder,
+      refund_summary: { ...realRefundSummary, amount, records: [{ id: 16, amount }] },
+    })
+    assert.equal(result.amountLabel, "原实付")
+    assert.equal(result.heroSummary, "已退 待核对 · 退款后保留 0 浪花")
+  }
+  for (const remaining_amount of invalidAmounts) {
+    const result = bossRefundLabels({
+      ...cancelledRefundedOrder,
+      refund_summary: { ...realRefundSummary, remaining_amount },
+    })
+    assert.equal(result.amountLabel, "原实付")
+    assert.equal(result.heroSummary, "已退 100 浪花 · 退款后保留 待核对")
+  }
+  const missing = bossRefundLabels({ ...cancelledRefundedOrder })
+  assert.equal(missing.amountLabel, "原实付")
+  assert.equal(missing.heroSummary, "已退 待核对 · 退款后保留 待核对")
+  const empty = bossRefundLabels({ ...cancelledRefundedOrder, refund_summary: {} })
+  assert.equal(empty.amountLabel, "原实付")
+  assert.equal(empty.heroSummary, "已退 待核对 · 退款后保留 待核对")
+})
+
+test("双人按时原席待核与直付、待支付订单保持待核对", () => {
+  const dualHourly = bossRefundLabels({
+    ...hourlyOrder,
+    reservation_origin: undefined,
+    refund_summary: unknownSummary,
+  })
+  assert.equal(dualHourly.amountLabel, "原实付")
+  assert.equal(dualHourly.heroSummary, "已退 待核对 · 退款后保留 待核对")
+  for (const order of [
+    { ...cancelledRefundedOrder, payment_display: { kind: "DIRECT_TEST" } },
+    { ...cancelledRefundedOrder, payment_status: "UNPAID" },
+  ]) {
+    const result = bossRefundLabels({ ...order, refund_summary: realRefundSummary })
+    assert.equal(result.amountLabel, "待核对金额")
+    assert.equal(result.heroSummary, null)
+  }
+})
+
+test("正常未退款订单保持本单实付且不展示退款摘要行", () => {
+  const result = bossRefundLabels({
+    ...cancelledRefundedOrder,
+    status: "IN_SERVICE",
+    payment_status: "PAID",
+  })
+  assert.equal(result.amountLabel, "本单实付")
+  assert.equal(result.heroSummary, null)
+})

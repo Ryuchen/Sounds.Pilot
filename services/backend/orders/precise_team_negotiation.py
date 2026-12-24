@@ -115,10 +115,12 @@ def _previous_payout(order, previous, case, account_id, *, before, verify_usage)
             'funding': [[row.pk, row.receipt_id, row.amount, releases.get(row.pk, 0)] for row in allocations]}
 
 
-def requires_both_seats_refund_proof(refund):
+def requires_both_seats_refund_proof(refund, *, funds=None):
     effects = refund.benefit_effects
     if isinstance(effects, dict) and BOTH_SEATS_REFUND_VERSION in effects:
         return True
+    if funds is not None and getattr(refund, 'negotiation_execution', None) is None:
+        return False
     return type(refund).objects.filter(pk=refund.pk,
         negotiation_execution__proposal__precise_basis__team__version=3).exists()
 

@@ -630,7 +630,10 @@ class SettlementBreakdownTest(APITransactionTestCase):
         settlement.amount = 0
         settlement.income_transaction = None
         settlement.save(update_fields=['amount', 'income_transaction'])
-        income.delete()
+        with transaction.atomic():
+            changed = Transaction.objects.filter(pk=income.pk).update(
+                status=Transaction.Status.FAILED)
+            self.assertEqual(changed, 1)
 
         data = self.read(order, self.provider)
         line = data['main_segments'][0]
@@ -715,7 +718,10 @@ class SettlementBreakdownTest(APITransactionTestCase):
         settlement.amount = addon_income.amount
         settlement.income_transaction = addon_income
         settlement.save(update_fields=['amount', 'income_transaction'])
-        old_main_income.delete()
+        with transaction.atomic():
+            changed = Transaction.objects.filter(pk=old_main_income.pk).update(
+                status=Transaction.Status.FAILED)
+            self.assertEqual(changed, 1)
 
         data = self.read(order, replacement)
         self.assertEqual(data['totals']['net_income_raw'], 8000)

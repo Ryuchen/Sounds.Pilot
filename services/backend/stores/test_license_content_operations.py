@@ -1,6 +1,4 @@
 """License gates banner configuration without removing existing content."""
-import os
-from unittest import skipUnless
 from datetime import timedelta
 from io import BytesIO
 from tempfile import TemporaryDirectory
@@ -14,6 +12,7 @@ from PIL import Image
 from rest_framework.test import APIClient
 
 from banners.models import Banner
+from common import integration_gates
 from club_accounts.models import ClubAccount
 from club_accounts.tokens import issue_account_tokens
 from stores.context import store_context
@@ -72,8 +71,7 @@ class ContentOperationsLicenseTest(TestCase):
             self.assertEqual(Banner.objects.get(pk=existing.pk).title, '已修改')
         self.assertEqual(staff.delete(url).status_code, 200)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_grace_expiry_and_control_outage(self):
         staff, _ = self.clients(self.second, 'xa.esports.club')
         first, _ = self.clients(self.first, 'sl.esports.club')

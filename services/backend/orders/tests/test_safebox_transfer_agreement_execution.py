@@ -168,13 +168,16 @@ class SafeBoxTransferAgreementExecutionRaceTest(TransactionTestCase):
 
     def test_simultaneous_retry_creates_one_receipt(self):
         from orders.models import NegotiationProposal
+        from stores.context import resolve_store, store_context
         order, _, _, proposal=self.accepted()
+        store=resolve_store()
         barrier=Barrier(2)
         def run(_):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
-                return self.execute(NegotiationProposal.objects.get(pk=proposal.pk)).pk
+                with store_context(store):
+                    return self.execute(NegotiationProposal.objects.get(pk=proposal.pk)).pk
             finally:
                 close_old_connections()
         with ThreadPoolExecutor(max_workers=2) as pool:

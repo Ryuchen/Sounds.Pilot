@@ -6,7 +6,7 @@ from django.core import signing
 from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError
 
-from .models import OrderAddonFundingRelease, OrderAddonFundingReleaseRun
+from .models import OrderAddonFundingReleaseRun
 from .points_funding_allocation import plan_rebalance
 from .precise_addon_store_funding import (PRINCIPAL_SOURCES, TERMS, funded_refund_payment, funding_group, group_share,
                                            has_funding_terms)
@@ -76,11 +76,13 @@ def _history(order, *, payment_id=None, through=None, cutoff=None, refund_as_of=
             raise ValidationError('退款与原混合加购凭证不一致')
         pending = refund.proposal.precise_pending_plan or {}
         refunded_principal = sum(row['amount_raw'] for row in refund.proposal.source_plan if row['kind'] == 'PREPAID')
+        from .compensation import returned_addon_collection
+        refunded_principal += returned_addon_collection(refund.payment, refund.proposal.source_plan)
         total_refund_movement += (pending.get('addon_pending_deduction', _hundredths(refund.addon_pending_deduction))
                                   + pending.get('main_pending_deduction', _hundredths(refund.main_pending_deduction))
                                   + pending.get('wallet_or_deposit_deduction', pending.get('wallet_deduction', 0))
                                   - refunded_principal)
-        addon_margin = sum(terms[row.pk]['principal'] - terms[row.pk]['income'] for row in paid_before)
+        addon_margin = sum(terms[row.pk]['principal'] + terms[row.pk].get('collected', 0) - terms[row.pk]['income'] for row in paid_before)
         margin = main_margin + addon_margin + total_refund_movement
         before = [row for row in allocations if row.created_at <= refund.buyer_transaction.created_at]
         snapshot = [[row.pk, row.receipt_id, row.amount, prior[row.pk]] for row in before]
@@ -104,8 +106,7 @@ def _history(order, *, payment_id=None, through=None, cutoff=None, refund_as_of=
             run = OrderAddonFundingReleaseRun.objects.create(refund=refund, required_amount=plan.required,
                 allocated_before=plan.allocated_before, released_amount=released, allocation_snapshot=snapshot,
                 ordinary_refund_snapshot={'kind': KIND, 'signature': signing.dumps(facts, salt=SALT)})
-            OrderAddonFundingRelease.objects.bulk_create([OrderAddonFundingRelease(run=run, allocation_id=pk, amount=amount)
-                                                        for pk, amount in parts])
+            run.record_parts(plan.release_parts)
         try:
             saved = run.ordinary_refund_snapshot if run else None
             signed = signing.loads(saved['signature'], salt=SALT) if isinstance(saved, dict) and saved.get('kind') == KIND else None
@@ -226,14 +227,11 @@ def release_facts(row):
 
 
 def record(refund):
-    from users.receipt_usage_ledger import append_locked
+    from .addon_funding_release import record_precise_releases_locked
 
     _, run = _history(refund.order, payment_id=refund.payment_id, through=refund, write=True)
     try:
-        for row in run.releases.select_related('allocation').order_by('allocation__receipt_id', 'pk'):
-            kind, key, request, amount, digest = release_facts(row)
-            append_locked(row.allocation.receipt_id, request_key=request, kind=kind,
-                          allocation_key=key, amount=amount, source_digest=digest)
+        record_precise_releases_locked(run, release_facts)
     except DjangoValidationError as exc:
         raise ValidationError('混合加购的原补资释放未能登记') from exc
     return run

@@ -14,7 +14,7 @@ from users.pass_repayment import _amount, _context, points_funding_table_exists
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
 from .ordinary_addon_production import eligible as _ordinary_addon_eligible
 from .models import Order, OrderPointsFundingAllocation, OrderPointsRedemption
-from .points_checkout_test import require_order_funding_access, ordinary_refund_production_order
+from .points_checkout import require_order_funding_access, ordinary_refund_production_order
 from .points_funding_allocation import PointsFundingAllocationError, plan_shared_receipt_allocation
 from .points_funding_plan import PointsFundingPlanError, plan_verified_order
 
@@ -91,7 +91,7 @@ def _verify_replay_order_locked(order, existing):
         # evidence. Synthetic internal-test allocations have no such evidence.
         others = [row for row in rows if row.pk != existing.pk]
         if any(not row.request_key.startswith('points:') for row in others):
-            from .points_checkout_test import require_isolated_checkout
+            from .points_checkout import require_isolated_checkout
             try:
                 require_isolated_checkout()
             except RestValidationError as exc:
@@ -212,18 +212,19 @@ def _allocate(*, actor, request_key, receipt_id, order_id, amount, unit):
             prior_verified = None
             verified_ordinary_negotiation = False
             if points_order:
-                if order.refund_records.exists():
+                refund_count = order.refund_records.count()
+                if refund_count:
                     from .models import OrderOriginalShareTransfer
                     transferred = OrderOriginalShareTransfer.objects.filter(
                         previous_segment__attribution__order=order).exists()
-                    if order.refund_records.count() in (2, 3) and transferred:
+                    if transferred and refund_count >= 2:
                         from types import SimpleNamespace
                         from .points_funding_evidence import verify_order_funding
                         if order.settled_at:
                             raise PointsFundingPlanError('订单已结算，不能继续分配补资')
                         prior_verified = verify_order_funding(order_id)
                         plan = SimpleNamespace(additional_store_funding_units=prior_verified.required)
-                    elif order.refund_records.count() == 2:
+                    elif refund_count == 2:
                         from .points_business_access import permits as service_permits
                         if not (any(service_permits(order, phase='funding', kind=kind)
                                     for kind in ('service', 'addon'))

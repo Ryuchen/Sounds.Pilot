@@ -46,15 +46,40 @@ def has_unverified_principal_adjustment(wallet_id, source_keys):
         if ((result.get('id'), result.get('balance'), result.get('coin_units_per_coin')) !=
                 (wallet_id, tx.balance_after, tx.coin_units_per_coin)
                 or tx.balance_before + tx.amount != tx.balance_after
-                or not _is_original_principal(tx, receipt)):
+                or not _matches_adjustment(tx, receipt, 'PREPAID')):
             return True
     return False
 
 
-def _is_original_principal(tx, receipt):
+def compensation_credit(lot, wallet_id):
+    """只证明老板收到的调账款，不能由此推断责任人已缴款。"""
+    if lot.kind != 'COMPENSATION' or not re.fullmatch(r'wallet-adjust:[1-9][0-9]{0,18}', lot.source_key):
+        return None
+    pk = int(lot.source_key.split(':')[1])
+    if pk > (1 << 63) - 1:
+        return None
+    tx = Transaction.objects.filter(pk=pk, wallet_id=wallet_id, wallet__account_id=lot.account_id,
+        tx_type=Transaction.TxType.ADJUST, status=Transaction.Status.SUCCESS, amount__gt=0,
+        operator_account_id__isnull=False, reversal_of__isnull=True, reversals__isnull=True).first()
+    if not tx or tx.balance_before + tx.amount != tx.balance_after:
+        return None
+    receipts = list(IdempotencyKey.objects.filter(account_id=tx.operator_account_id, scope=SCOPE,
+        response__transaction_id=tx.pk)[:2])
+    if len(receipts) != 1:
+        return None
+    receipt = receipts[0]
+    result = receipt.response
+    if ((result.get('id'), result.get('balance'), result.get('coin_units_per_coin')) !=
+            (wallet_id, tx.balance_after, tx.coin_units_per_coin)
+            or not _matches_adjustment(tx, receipt, 'COMPENSATION')):
+        return None
+    return tx
+
+
+def _matches_adjustment(tx, receipt, kind):
     def matches(wallet_route):
         return receipt.request_fingerprint == adjustment_fingerprint(
-            wallet_route, tx.amount, 'PREPAID', tx.remark, tx.coin_units_per_coin)
+            wallet_route, tx.amount, kind, tx.remark, tx.coin_units_per_coin)
 
     if matches(tx.wallet_id):
         return True

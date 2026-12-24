@@ -5,8 +5,6 @@ The caller must persist the returned facts together with the agreed proposal
 inside the posting transaction and verify both before using them as evidence.
 """
 from copy import deepcopy
-from datetime import timedelta
-from types import SimpleNamespace
 
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
@@ -15,9 +13,10 @@ from stores.context import current_store
 from stores.db import transaction
 from common.canonical_json import digest as compute_digest
 from .models import (Order, OrderOriginalAttribution, OrderOriginalShareTransfer,
-                     OrderParticipationSegment, OrderSegmentFinancialCoverage,
-                     OrderSegmentFinancialSnapshot, OrderSegmentTransferBasis)
+                     OrderParticipationSegment)
 from .points_transfer_refund_preview import preview_locked
+
+from . import segment_paid_evidence as paid_evidence
 
 
 def _guard():
@@ -35,16 +34,29 @@ def _time(value):
 
 
 def _facts(order):
-    return _read_facts(order, lock=True)
+    from .points_addon_receipt_usage import locked_proofs
+    proofs = locked_proofs(order.pk)
+    if proofs is None or order._state.db != transaction.get_connection().alias:
+        return _read_facts(order, lock=True)
+    if _facts not in proofs:
+        proofs[_facts] = _segment_facts(order, lock=True)
+    return _order_facts(order, *deepcopy(proofs[_facts]))
 
 
 def _facts_current_read(order, receipt_id):
     """Receipt-ledger use only: current reads without locking another order."""
     from users.receipt_usage_ledger import _locked_receipt
     from users.receipt_usage_sources import _require_current_unlocked_reads
+    from .points_addon_receipt_usage import locked_proofs
     _locked_receipt(receipt_id)
     _require_current_unlocked_reads()
-    return _read_facts(order, lock=False)
+    proofs = locked_proofs(order.pk, receipt_id=receipt_id)
+    if proofs is None or order._state.db != transaction.get_connection().alias:
+        return _read_facts(order, lock=False)
+    key = (_facts_current_read, receipt_id)
+    if key not in proofs:
+        proofs[key] = _segment_facts(order, lock=False)
+    return _order_facts(order, *deepcopy(proofs[key]))
 
 
 def _facts_without_receipt_locked(order):
@@ -118,7 +130,9 @@ def _matches_history(current, order, frozen, boundary):
                 if (parse_datetime(later_out['created_at']) <= boundary
                         or old['original_share'] != later_out['original_share_before']
                         or actual['original_share'] != later_out['retained_share']
-                        or old['retained_basis'] != later_out['basis_before']
+                        or old['retained_basis'] is not None
+                        or old['incoming_basis'] != later_out['basis_before']
+                        or actual['transfer_released_at'] != later_out['created_at']
                         or actual['retained_basis'] != later_out['retained_basis']):
                     return False
             elif (old['original_share'] != actual['original_share']
@@ -146,20 +160,22 @@ def _matches_history(current, order, frozen, boundary):
 
 
 def _read_facts(order, *, lock):
+    return _order_facts(order, *_segment_facts(order, lock=lock))
+
+
+def _segment_facts(order, *, lock):
     def query(manager):
         return manager.select_for_update() if lock else manager.all()
-    attribution = query(OrderOriginalAttribution.objects).filter(order=order).first()
-    coverage = (query(OrderSegmentFinancialCoverage.objects).filter(attribution=attribution).first()
-                if attribution else None)
+    attribution = query(OrderOriginalAttribution.objects).select_related('financial_coverage').filter(order=order).first()
+    coverage = getattr(attribution, 'financial_coverage', None)
     if not attribution or not coverage:
         raise ValidationError('转单履约资金凭证缺失')
-    segments = list(query(OrderParticipationSegment.objects).filter(attribution=attribution).order_by('pk'))
-    snapshots = {row.segment_id: row for row in query(OrderSegmentFinancialSnapshot.objects)
-                 .filter(segment__attribution=attribution)}
-    transfers = list(query(OrderOriginalShareTransfer.objects)
-                     .filter(previous_segment__attribution=attribution).order_by('pk'))
-    bases = {row.transfer_id: row for row in query(OrderSegmentTransferBasis.objects)
-             .filter(transfer__in=transfers)}
+    segments = list(query(OrderParticipationSegment.objects).filter(attribution=attribution)
+                    .select_related('financial_snapshot').order_by('pk'))
+    snapshots = {row.pk: row.financial_snapshot for row in segments if hasattr(row, 'financial_snapshot')}
+    transfers = list(query(OrderOriginalShareTransfer.objects).filter(previous_segment__attribution=attribution)
+                     .select_related('deal_allocation').order_by('pk'))
+    bases = {row.pk: row.deal_allocation for row in transfers if hasattr(row, 'deal_allocation')}
     assignments = list(query(order.providers).order_by('pk'))
     by_account = {row.provider_account_id: row for row in assignments}
     if (not segments or not transfers or len(snapshots) != len(segments) or len(bases) != len(transfers)
@@ -196,7 +212,14 @@ def _read_facts(order, *, lock):
             'basis_id': basis.pk, 'basis_before': basis.basis_before, 'retained_basis': basis.retained_basis,
             'transferred_basis': basis.transferred_basis, 'remainder_numerator': basis.remainder_numerator,
             'fixed_fee_store_shortfall': basis.fixed_fee_store_shortfall})
-    return {'store_slug': current_store().slug, 'order_id': order.pk, 'customer_account_id': order.customer_account_id,
+    return attribution, coverage, rows, events
+
+
+def _order_facts(order, attribution, coverage, rows, events):
+    from .referral import provider_basis
+    basis = provider_basis(order, coverage.deal_amount)
+    return {**({'provider_basis': basis} if basis != coverage.deal_amount else {}),
+        'store_slug': current_store().slug, 'order_id': order.pk, 'customer_account_id': order.customer_account_id,
         'customer_id': order.customer_id, 'business_cycle': order.business_cycle,
         'order_original_amount': order.original_amount, 'paid_amount': order.amount,
         'boss_discount': order.boss_discount, 'promo_discount': order.promo_discount,
@@ -220,35 +243,55 @@ def _prior_settlement(order):
     This is evidence only; it does not permit a refund or change a settlement.
     A later settlement-version transition must explicitly preserve this data.
     """
+    manifest, rows = _locked_people(order)
+    return _paid_snapshot(manifest, rows) if manifest else None
+
+
+def _locked_people(order):
     from .models import OrderSegmentSettlementManifest, OrderSegmentPersonSettlement
-    from .segment_settlement import _hash
     manifest = OrderSegmentSettlementManifest.objects.select_for_update().filter(order=order).first()
     if not manifest:
-        return None
-    if manifest.finalized_at or manifest.plan_hash != _hash(manifest.plan):
+        return None, []
+    rows = OrderSegmentPersonSettlement.objects.select_for_update().filter(manifest=manifest).order_by('pk')
+    return manifest, list(rows)
+
+
+def _paid_snapshot(manifest, rows):
+    from .segment_settlement import _hash
+    if manifest.finalized_at or not isinstance(manifest.plan, dict) or manifest.plan_hash != _hash(manifest.plan):
         raise ValidationError('已结算人员的原结算快照异常')
-    rows = list(OrderSegmentPersonSettlement.objects.select_for_update().filter(manifest=manifest).order_by('pk'))
     if not rows:
         raise ValidationError('原结算快照缺少已结算人员')
     result = {'manifest_id': manifest.pk, 'plan': deepcopy(manifest.plan), 'plan_hash': manifest.plan_hash,
-        'people': [{'id': row.pk, 'account_id': row.account_id, 'amount': row.amount,
-            'segment_ids': deepcopy(row.segment_ids), 'report_versions': deepcopy(row.report_versions),
-            'income_transaction_id': row.income_transaction_id, 'deposit_debit_id': row.deposit_debit_id,
-            'deposit_credit_id': row.deposit_credit_id, 'settled_at': _time(row.settled_at)} for row in rows]}
+        'people': deepcopy([paid_evidence.person_snapshot(row) for row in rows])}
     if manifest.plan.get('points_funding', {}).get('addons'):
         from .points_transfer_paid_addons import snapshot_rows
         result['addon_people'] = snapshot_rows(manifest)
     return result
 
 
+def verified_addon_snapshot_locked(order, missing):
+    """本次加购变更只核验刚锁定的清单，已保存的历史版本仍需按原始快照独立复核。"""
+    from .segment_addon_settlement_revision import verify_revisions
+    manifest, rows = _locked_people(order)
+    if not manifest:
+        raise ValidationError(missing)
+    snapshot = _paid_snapshot(manifest, rows)
+    verify_revisions(manifest)
+    _verify_locked_settlement(order, snapshot, manifest, rows)
+    return snapshot
+
+
 def _verify_prior_settlement(order, prior):
     """Recheck the old manifest and ledger; do not treat a hash as proof."""
-    from django.utils.dateparse import parse_datetime
-    from .models import (OrderSegmentPersonSettlement, OrderSegmentSettlementManifest,
-                         OrderSegmentSettlementRevision)
+    manifest, rows = _locked_people(order)
+    _verify_locked_settlement(order, prior, manifest, rows)
+
+
+def _verify_locked_settlement(order, prior, manifest, rows):
+    from .models import OrderSegmentSettlementRevision
     from .segment_settlement import _hash, _validate_records
     from .settlement import SettlementError
-    manifest = OrderSegmentSettlementManifest.objects.select_for_update().filter(order=order).first()
     if not isinstance(prior, dict) or not manifest or prior.get('manifest_id') != manifest.pk:
         raise ValidationError('退款前已结算人员或原结算快照发生变化')
     if (not isinstance(prior.get('plan'), dict) or prior.get('plan_hash') != _hash(prior['plan'])
@@ -256,11 +299,7 @@ def _verify_prior_settlement(order, prior):
             or not isinstance(manifest.plan, dict)
             or manifest.plan_hash != _hash(manifest.plan)):
         raise ValidationError('退款前结算快照摘要异常')
-    rows = list(OrderSegmentPersonSettlement.objects.select_for_update().filter(manifest=manifest).order_by('pk'))
-    actual = [{'id': row.pk, 'account_id': row.account_id, 'amount': row.amount,
-        'segment_ids': row.segment_ids, 'report_versions': row.report_versions,
-        'income_transaction_id': row.income_transaction_id, 'deposit_debit_id': row.deposit_debit_id,
-        'deposit_credit_id': row.deposit_credit_id, 'settled_at': _time(row.settled_at)} for row in rows]
+    actual = [paid_evidence.person_snapshot(row) for row in rows]
     paid_ids = [item.get('id') for item in prior['people'] if isinstance(item, dict)]
     if (len(paid_ids) != len(prior['people']) or any(type(pk) is not int or pk <= 0 for pk in paid_ids)
             or len(set(paid_ids)) != len(paid_ids) or paid_ids != sorted(paid_ids)
@@ -397,20 +436,8 @@ def _verify_prior_settlement(order, prior):
     # Reconstruct only the paid people. Their approved report versions and
     # actual wallet/deposit ledgers are independently checked below.
     try:
-        plan_people = {item['account_id']: item for item in manifest.plan['people']}
-        if len(plan_people) != len(manifest.plan['people']):
-            raise ValueError('duplicate people')
-        people = []
-        for row in actual:
-            item = plan_people[row['account_id']]
-            times = [parse_datetime(version['submitted_at']) for version in row['report_versions']]
-            if (not times or any(value is None for value in times)
-                    or item['income'] != row['amount'] or item['segment_ids'] != row['segment_ids']):
-                raise ValueError('settlement mismatch')
-            people.append(SimpleNamespace(account_id=row['account_id'], segment_ids=tuple(row['segment_ids']),
-                income=row['amount'], freeze_until=max(times) + timedelta(hours=order.service_freeze_hours)))
-        plan = SimpleNamespace(persons=people, inviter_income=manifest.plan['inviter_income'],
-                               store_income=manifest.plan['store_income'])
+        from .segment_settlement_plan import paid_snapshot_plan
+        plan = paid_snapshot_plan(order, manifest.plan, actual)
         _validate_records(order, manifest, plan, finalized=bool(manifest.finalized_at))
     except (KeyError, TypeError, ValueError, SettlementError) as exc:
         raise ValidationError('退款前已结算人员的报单或资金流水异常') from exc
@@ -420,7 +447,16 @@ def capture_locked(case_id, *, refund_equivalent_units):
     """Verify the current preview before capturing facts; never post money."""
     _guard()
     calculation = preview_locked(case_id, refund_equivalent_units=refund_equivalent_units)
+    return capture_from_preview_locked(calculation)
+
+
+def capture_from_preview_locked(calculation):
+    """只在本次锁内按实际金额试算后、记账前取证。"""
+    _guard()
+    from .points_transfer_refund_access import permits
     order = Order.objects.select_for_update().get(pk=calculation['order_id'])
+    if (permits(phase='refund') or permits(phase='settlement')) and not permits(order, phase='refund'):
+        raise ValidationError('转单售后上下文不属于当前订单')
     facts = _facts(order)
     prior = _prior_settlement(order)
     if prior:
@@ -442,7 +478,8 @@ def _verify_facts_locked(order_id, evidence, *, boundary=None):
         matches = False
     if not matches:
         raise ValidationError('转单履约凭证格式或摘要异常')
-    order = Order.objects.select_for_update().filter(pk=order_id).first()
+    from .points_receipt_usage import locked_order
+    order = locked_order(order_id)
     from .points_transfer_refund_access import permits
     if ((permits(phase='refund') or permits(phase='settlement'))
             and not (permits(order, phase='refund') or permits(order, phase='settlement'))):
@@ -479,10 +516,16 @@ def verify_locked(order_id, evidence, *, boundary=None):
             _verify_prior_settlement(order, prior)
     else:
         from .models import OrderSegmentSettlementRevision
-        revisions = OrderSegmentSettlementRevision.objects.filter(manifest__order=order)
-        if boundary:
-            revisions = revisions.filter(created_at__lte=boundary)
-        if revisions.exists():
+        from .points_addon_receipt_usage import locked_proofs
+        proofs = locked_proofs(order.pk)
+        if proofs is None or OrderSegmentSettlementRevision not in proofs:
+            first = (OrderSegmentSettlementRevision.objects.filter(manifest__order=order)
+                     .order_by('created_at').values_list('created_at', flat=True).first())
+            if proofs is not None:
+                proofs[OrderSegmentSettlementRevision] = first
+        else:
+            first = proofs[OrderSegmentSettlementRevision]
+        if first is not None and (not boundary or first <= boundary):
             raise ValidationError('已结算人员的退款前凭证缺失')
     return facts
 
@@ -510,59 +553,34 @@ def _reconstruct_from_verified_facts(order_id, facts, *, refund_id, through_tran
             or type(through_transfer_id) is not int or through_transfer_id < 0
             or not isinstance(facts, dict) or facts.get('order_id') != order_id):
         raise ValidationError('退款或转单资金版本无效')
-    from .points_service_refund import verify_refund_history_locked
-    from .points_funding_plan import plan_service_funding
-    from .points_transfer_history import HistoricTransferFunding
-    from .settlement import ProviderShare
-    proof = verify_refund_history_locked(refund_id)
-    if proof.redemption.order_id != order_id:
-        raise ValidationError('退款不属于该转单订单')
-    events, rows = facts['transfers'], facts['segments']
-    ids = {event['id'] for event in events}
-    if not events or (through_transfer_id and through_transfer_id not in ids):
-        raise ValidationError('转单资金版本不存在')
-    if through_transfer_id:
-        boundary = next(event for event in events if event['id'] == through_transfer_id)
-        if any(event['id'] > through_transfer_id and event['created_at'] == boundary['created_at'] for event in events):
-            raise ValidationError('请选择整次转单完成后的资金版本')
-    incoming = {event['next_segment_id']: event for event in events}
-    outgoing = {event['previous_segment_id']: event for event in events}
-    if len(incoming) != len(events) or len(outgoing) != len(events):
-        raise ValidationError('转单履约关联重复')
-    shares, lines = [], []
-    for row in rows:
-        arrived, left = incoming.get(row['id']), outgoing.get(row['id'])
-        if arrived and arrived['id'] > through_transfer_id:
-            continue
-        ended = left is not None and left['id'] <= through_transfer_id
-        if ended:
-            basis = left['retained_basis']
-        elif row['pre_service_released']:
-            basis = 0
-        else:
-            basis = row['incoming_basis']
-        if row['commission_type'] == 'FIXED':
-            fee = ((row['fixed_rule_total'] * basis // facts['deal_amount']) if ended else
-                   0 if row['pre_service_released'] else row['commission_fixed'])
-        else:
-            fee = basis * row['commission_rate'] // 100
-        if fee > basis:
-            raise ValidationError('转单历史抽成超过成交份额')
-        income = basis - fee
-        shares.append(ProviderShare(settlement_base=basis, commission_type=row['commission_type'],
-            commission_rate=row['commission_rate'], commission_fixed=fee if row['commission_type'] == 'FIXED' else 0,
-            provider_income=income))
-        lines.append((row['id'], row['account_id'], basis, fee, income))
-    order = Order.objects.select_for_update().get(pk=order_id)
-    from django.db.models import Sum
-    sources = {item['kind']: item['total'] for item in order.funding_allocations.values('kind')
-               .annotate(total=Sum('amount'))}
-    receipt = proof.redemption
+    from .points_service_refund import verified_history_locked
+    history = verified_history_locked(order_id)
+    history.require(refund_id)
+    inputs = transfer_inputs(facts, history.order, history.receipt, history.raw_paid)
+    return funding_at(facts, inputs, through_transfer_id)
+
+
+def transfer_inputs(facts, order, receipt, sources):
+    from .points_funding_plan import load_service_inputs
     rate = facts['inviter_commission_rate'] if facts['inviter_id'] or facts['inviter_account_id'] else 0
-    funding = plan_service_funding(deal_units=receipt.deal_units, point_discount_units=receipt.discount_units,
-        shares=shares, inviter_rate=rate, principal_units=sources.get('PREPAID', 0),
-        gift_units=sources.get('GIFT', 0), compensation_units=sources.get('COMPENSATION', 0))
-    return HistoricTransferFunding(through_transfer_id, tuple(lines), funding)
+    return load_service_inputs(deal_units=receipt.deal_units, point_discount_units=receipt.discount_units,
+        order=order, inviter_rate=rate, principal_units=sources['PREPAID'],
+        gift_units=sources['GIFT'], compensation_units=sources['COMPENSATION'])
+
+
+def funding_at(facts, inputs, through_transfer_id):
+    from .points_funding_plan import calculate_funding
+    from .points_transfer_history import HistoricTransferFunding
+    from .points_transfer_segment_math import segment_lines
+    from .settlement import ProviderShare
+    lines = segment_lines(facts, through_transfer_id=through_transfer_id)
+    segments = {row['id']: row for row in facts['segments']}
+    shares = []
+    for segment_id, _, basis, fee, income in lines:
+        row = segments[segment_id]
+        shares.append(ProviderShare(basis, row['commission_type'], row['commission_rate'],
+                                    fee if row['commission_type'] == 'FIXED' else 0, income))
+    return HistoricTransferFunding(through_transfer_id, tuple(lines), calculate_funding(inputs, shares))
 
 
 def verify_transfer_revisions_after_refund_locked(order_id, evidence, *, refund_id):
@@ -600,30 +618,22 @@ def _verify_revisions_from_verified_facts(order_id, facts, *, refund_id):
     if (type(order_id) is not int or order_id <= 0 or type(refund_id) is not int or refund_id <= 0
             or not isinstance(facts, dict) or facts.get('order_id') != order_id):
         raise ValidationError('退款或转单资金版本无效')
-    from django.db.models import Q
-    from .models import OrderAddonFundingRelease, OrderPointsFundingAllocation, OrderPointsTransferFundingRevision
-    from .addon_funding_history import combined_at
+    from .models import OrderAddonFundingRelease, OrderPointsTransferFundingRevision
+    from .addon_funding_history import load_addons_at, combine
     from .addon_funding_release import verify_run
     from .points_funding_allocation import PointsFundingAllocationError, plan_rebalance
     from .points_funding_plan import PointsFundingPlanError
-    from .points_service_refund import verify_refund_history_locked
-    from .points_transfer_revision import PendingRevision, _digest, _verify_allocation, revision_tables_exist
+    from .points_service_refund import verified_history_locked
+    from .points_transfer_revision import PendingRevision, _digest, _verify_allocation, revision_tables_exist, transfer_allocations
     from django.utils.dateparse import parse_datetime
-    proof = verify_refund_history_locked(refund_id)
-    order = Order.objects.select_for_update().get(pk=order_id)
+    history = verified_history_locked(order_id)
+    proof = history.require(refund_id)
+    order = history.order
     if (proof.redemption.order_id != order.pk or not revision_tables_exist()
             or any(not parse_datetime(event['created_at']) or
                    parse_datetime(event['created_at']) > proof.refund.created_at for event in facts['transfers'])):
         raise ValidationError('退款前转单资金凭证不完整')
-    owner = Q(redemption__order=order) | Q(service_order=order)
-    allocations, last_id = [], 0
-    while True:
-        page = list(OrderPointsFundingAllocation.objects.select_for_update().filter(owner, pk__gt=last_id)
-                    .select_related('receipt', 'redemption').order_by('pk')[:256])
-        if not page:
-            break
-        allocations.extend(page)
-        last_id = page[-1].pk
+    allocations = transfer_allocations(order, lock=True)
     try:
         completed_at = {row.pk: _verify_allocation(order, row) for row in allocations}
     except PointsFundingPlanError as exc:
@@ -639,6 +649,15 @@ def _verify_revisions_from_verified_facts(order_id, facts, *, refund_id):
             groups[-1].append(event)
         else:
             groups.append([event])
+    inputs = transfer_inputs(facts, order, history.receipt, history.raw_paid) if allocations or revisions else None
+    from collections import defaultdict
+    from .models import OrderPointsTransferFundingRelease, OrderAddonRefund
+    releases = defaultdict(list)
+    for row in OrderPointsTransferFundingRelease.objects.filter(revision__in=revisions).order_by('-allocation_id'):
+        releases[row.revision_id].append(row)
+    addon_rows = list(OrderAddonFundingRelease.objects.filter(
+        allocation__in=allocations, run__created_at__lte=proof.refund.created_at).select_related('run'))
+    checked_runs = set()
     used, released, previous = set(), {}, 0
     for group in groups:
         end = group[-1]
@@ -647,27 +666,33 @@ def _verify_revisions_from_verified_facts(order_id, facts, *, refund_id):
             raise ValidationError('转单资金时间异常')
         present = [row for row in allocations if row.created_at <= end_time]
         revision = by_event.get(end['id'])
+        if not present and not revision:
+            previous = end['id']
+            continue
+        if any(completed_at[row.pk] > end_time for row in present):
+            raise ValidationError('转单前平台补资尚未完成')
+        if not present and not OrderAddonRefund.objects.filter(order=order, created_at__lt=end_time).exists():
+            raise ValidationError('无已分配补资的转单不应有资金版本')
+        before = funding_at(facts, inputs, previous)
+        after = funding_at(facts, inputs, end['id'])
         if present:
-            if any(completed_at[row.pk] > end_time for row in present):
-                raise ValidationError('转单前平台补资尚未完成')
-            before = _reconstruct_from_verified_facts(order_id, facts, refund_id=refund_id,
-                                                      through_transfer_id=previous)
-            after = _reconstruct_from_verified_facts(order_id, facts, refund_id=refund_id,
-                                                     through_transfer_id=end['id'])
-            addon_releases = list(OrderAddonFundingRelease.objects.filter(
-                allocation__in=present, run__created_at__lte=end_time).select_related('run'))
+            ids = {row.pk for row in present}
+            addon_releases = [part for part in addon_rows if part.allocation_id in ids and part.run.created_at <= end_time]
             for run in {item.run_id: item.run for item in addon_releases}.values():
                 if run.created_at == end_time:
                     raise ValidationError('加购补资释放与转单时序无法区分')
-                verify_run(run)
+                if run.pk not in checked_runs:
+                    verify_run(run)
+                    checked_runs.add(run.pk)
             addon_before = {}
             for part in addon_releases:
                 addon_before[part.allocation_id] = addon_before.get(part.allocation_id, 0) + part.amount
             rows = [[row.pk, row.receipt_id, row.amount, released.get(row.pk, 0) + addon_before.get(row.pk, 0)]
                     for row in present]
             try:
-                before_funding = combined_at(order, before.funding, end_time, segment_shares=before.segment_shares)
-                after_funding = combined_at(order, after.funding, end_time, segment_shares=after.segment_shares)
+                addons = load_addons_at(order, end_time)
+                before_funding = combine(before.funding, before.segment_shares, addons)
+                after_funding = combine(after.funding, after.segment_shares, addons)
                 if sum(row[2] - row[3] for row in rows) > before_funding['additional_store_funding_units']:
                     raise ValidationError('转单前补资超过当时缺口')
                 planned = plan_rebalance(allocations=[(row[0], row[2], row[3]) for row in rows],
@@ -680,7 +705,7 @@ def _verify_revisions_from_verified_facts(order_id, facts, *, refund_id):
                     or revision.before_funding != expected.before_funding or revision.after_funding != expected.after_funding
                     or revision.evidence_hash != _digest(order.pk, expected)):
                 raise ValidationError('退款前转单资金版本不一致')
-            actual = list(revision.releases.order_by('-allocation_id'))
+            actual = releases[revision.pk]
             if ([(row.allocation_id, row.amount) for row in actual]
                     != [(part.allocation_id, part.amount) for part in planned.release_parts]
                     or any(not revision.created_at <= row.created_at <= proof.refund.created_at for row in actual)):
@@ -688,26 +713,18 @@ def _verify_revisions_from_verified_facts(order_id, facts, *, refund_id):
             for part in planned.release_parts:
                 released[part.allocation_id] = released.get(part.allocation_id, 0) + part.amount
             used.add(revision.pk)
-        elif revision:
-            # An add-on refund before this transfer can create a real funding
-            # version even when no receipt was allocated and nothing released.
-            from .models import OrderAddonRefund
-            if not OrderAddonRefund.objects.filter(order=order, created_at__lt=end_time).exists():
-                raise ValidationError('无已分配补资的转单不应有资金版本')
-            before = _reconstruct_from_verified_facts(order_id, facts, refund_id=refund_id,
-                                                      through_transfer_id=previous)
-            after = _reconstruct_from_verified_facts(order_id, facts, refund_id=refund_id,
-                                                     through_transfer_id=end['id'])
+        else:
             try:
-                before_funding = combined_at(order, before.funding, end_time, segment_shares=before.segment_shares)
-                after_funding = combined_at(order, after.funding, end_time, segment_shares=after.segment_shares)
+                addons = load_addons_at(order, end_time)
+                before_funding = combine(before.funding, before.segment_shares, addons)
+                after_funding = combine(after.funding, after.segment_shares, addons)
             except PointsFundingPlanError as exc:
                 raise ValidationError('无到账转单前的加购资金历史异常') from exc
             expected = PendingRevision(end['id'], previous, [], before_funding, after_funding, ())
             if (revision.created_at < end_time or revision.created_at > proof.refund.created_at
                     or revision.previous_transfer_id != previous or revision.allocations != []
                     or revision.before_funding != before_funding or revision.after_funding != after_funding
-                    or revision.evidence_hash != _digest(order.pk, expected) or revision.releases.exists()):
+                    or revision.evidence_hash != _digest(order.pk, expected) or releases[revision.pk]):
                 raise ValidationError('无到账转单资金版本不一致')
             used.add(revision.pk)
         previous = end['id']

@@ -15,7 +15,7 @@ def capture(account, *, rules, source_order=None):
     orders = Order.objects.filter(customer_account_id=account.pk, business_cycle=account.business_cycle,
                                   is_gift_snapshot=False)
     mains = orders.filter(Q(consumption_confirmed_at__isnull=False) | Q(funding_benefits_resolved_at__isnull=False),
-                          settled_at__isnull=False, payment_status__in=['PAID', 'PARTIALLY_REFUNDED']).order_by('pk')
+                          settled_at__isnull=False, payment_status__in=Order.PAID_STATES).order_by('pk')
     main_items = []
     for order in mains:
         refunds = list(order.refund_records.order_by('pk').values_list('pk', 'amount'))

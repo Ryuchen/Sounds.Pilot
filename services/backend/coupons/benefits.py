@@ -44,6 +44,17 @@ def validate_qualification_coupon(coupon, service, units):
         raise ValidationError('资格券每次仅可购买一份套餐')
 
 
+def restore_order_coupon_results(order):
+    """先锁定本次用券快照，再按原退券约定恢复，返回恢复数量和逐券结果。"""
+    coupons = list(UserCoupon.objects.select_for_update().filter(
+        order=order, status=UserCoupon.Status.USED).select_related('coupon').order_by('pk'))
+    restored = restore_order_coupons(order)
+    return restored, [
+        {'name': row.coupon.name, 'outcome': 'RETURNED' if row.restore_on_refund else 'NOT_RETURNED'}
+        for row in coupons
+    ]
+
+
 def restore_order_coupons(order, *, user_coupon_id=None):
     """在订单退款事务中调用；已核销的资格券保留使用时间和订单关联。"""
     coupons = UserCoupon.objects.filter(
@@ -176,21 +187,61 @@ def try_grant_periodic(account):
             'Periodic VIP grant needs review for account %s; the scheduled grant will retry', account.pk)
 
 
+def _is_used_safety_box(voucher, order):
+    """核销凭证按原值核对，避免数据库排序规则忽略大小写。"""
+    coupon = voucher.coupon
+    return (voucher.order_id == order.pk and voucher.account_id == order.customer_account_id
+            and voucher.business_cycle == order.business_cycle and voucher.used_at is not None
+            and voucher.status == UserCoupon.Status.USED and coupon.scope == 'SAFE_BOX'
+            and coupon.discount_type == 'RATE' and coupon.discount_rate == 0
+            and (coupon.grant_key or '').startswith(f'vip-safe:{order.customer_account_id}:{order.business_cycle}:'))
+
+
+def used_safety_box(order, coupon_id, *, lock=False):
+    rows = UserCoupon.objects.filter(pk=coupon_id)
+    if lock:
+        template = rows.values_list('coupon_id', flat=True).first()
+        if not template:
+            return None
+        Coupon.objects.select_for_update().get(pk=template)
+        rows = rows.select_for_update().filter(coupon_id=template)
+    voucher = rows.select_related('coupon').first()
+    return voucher if voucher and _is_used_safety_box(voucher, order) else None
+
+
+def _can_refresh_safety_box(voucher):
+    from django.conf import settings
+    order = voucher.order
+    if not order or order.customer_account_id != voucher.account_id or order.business_cycle != voucher.business_cycle:
+        return False
+    if order.payment_status == 'PAID' and order.amount:
+        return bool(order.consumption_confirmed_at)
+    if not order.settled_at or not settings.VIP_SAFE_BOX_SUBSIDY_ENABLED:
+        return False
+    if order.status == 'CANCELLED' and order.payment_status == 'REFUNDED':
+        return order.refund_records.filter(benefit_effects__subsidy_negotiated=True).exists()
+    if order.status != 'COMPLETED' or order.payment_status != 'PAID' or order.amount != 0:
+        return False
+    from orders.subsidies import safety_box_settled
+    return _is_used_safety_box(voucher, order) and safety_box_settled(order, voucher.pk)
+
+
 def grant_safety_box(account, tier, *, allow_issue=True):
     from engagement.vip_policy import issuance_policy
     policy = issuance_policy(tier)
     if not policy['safety_box']:
         return
     prefix = f'vip-safe:{account.pk}:{account.business_cycle}'
-    rows = list(UserCoupon.objects.filter(account=account, business_cycle=account.business_cycle,
-        coupon__grant_key__startswith=prefix + ':').select_related('coupon', 'order').order_by('pk'))
+    from django.db.models import Count, Max, Min, Q
+    rows = UserCoupon.objects.filter(account=account, business_cycle=account.business_cycle,
+        coupon__grant_key__startswith=prefix + ':')
+    history = rows.aggregate(total=Count('pk'), last=Max('pk'), unused=Min('pk', filter=Q(status='UNUSED')))
     from .pricing_terms import safety_box_rate
     rate = safety_box_rate(tier)
-    unused = [row for row in rows if row.status == 'UNUSED']
-    if unused:
-        coupon_id = unused[0].coupon_id
+    if history['unused']:
+        coupon_id = rows.values_list('coupon_id', flat=True).get(pk=history['unused'])
         Coupon.objects.select_for_update().get(pk=coupon_id)
-        selected = UserCoupon.objects.select_for_update().select_related('coupon').get(pk=unused[0].pk)
+        selected = rows.select_for_update().select_related('coupon').get(pk=history['unused'])
         if selected.status != 'UNUSED' or selected.coupon_id != coupon_id:
             return
         if selected.vip_terms_locked_by_downgrade:
@@ -204,18 +255,10 @@ def grant_safety_box(account, tier, *, allow_issue=True):
         return
     if not allow_issue:
         return
-    # VIP6 refreshes after ordinary consumption confirmation, or after a
-    # negotiated termination has fully settled its agreed provider shares.
-    if rows:
-        previous = rows[-1].order
-        normal = bool(previous and previous.consumption_confirmed_at and previous.payment_status == 'PAID')
-        from django.conf import settings
-        negotiated = bool(getattr(settings, 'VIP_SAFE_BOX_SUBSIDY_ENABLED', False) and previous
-            and previous.status == 'CANCELLED' and previous.payment_status == 'REFUNDED' and previous.settled_at
-            and previous.refund_records.filter(benefit_effects__subsidy_negotiated=True).exists())
-        if not policy['safety_box_refresh'] or not (normal or negotiated):
-            return
-    issue(account, f'{prefix}:{len(rows)}', name='33安全箱代肝券', rate=rate,
+    if history['last'] and (not policy['safety_box_refresh'] or not _can_refresh_safety_box(
+            rows.select_related('order', 'coupon').get(pk=history['last']))):
+        return
+    issue(account, f"{prefix}:{history['total']}", name='33安全箱代肝券', rate=rate,
         scope='SAFE_BOX', limit_units=1, service_ids=tier.safe_box_service_ids or [])
 
 

@@ -45,3 +45,20 @@ class OrderAddonIntent(models.Model):
             models.CheckConstraint(condition=models.Q(unit__in=['HOUR', 'ROUND', 'ITEM', 'PACKAGE']),
                                    name='addon_intent_unit_valid'),
         ]
+
+    @classmethod
+    def payment_scope(cls, order, *, allow_unpaid, payment_intent_id):
+        """只看已付款的加购。付款检查还要包含本次指定的草稿。"""
+
+        query = order.addon_intents.select_related('segment', 'payment')
+        target = payment_intent_id if allow_unpaid else None
+        if target is not None:
+            target = cls._meta.pk.get_prep_value(target)
+            query = query.filter(models.Q(payment__isnull=False) | models.Q(pk=target))
+        elif not allow_unpaid:
+            query = query.filter(payment__isnull=False)
+        intents = list(query.order_by('pk'))
+        ids = {intent.pk for intent in intents}
+        if len(ids) != len(intents) or (target is not None and target not in ids):
+            return []
+        return intents

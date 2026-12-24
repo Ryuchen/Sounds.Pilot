@@ -4,7 +4,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 
-from .financial_lock import lock_order_money
+from .financial_lock import lock_order_money, lock_payroll_if_enabled
 from .models import NegotiationExecution, OrderParticipationSegment
 from .negotiation_execution import apply_refund, verify_execution
 from .negotiation_proposals import _lock_case
@@ -255,9 +255,7 @@ def continuing_team(order, *, verify=False, allow_completed=False):
 @transaction.atomic
 def execute_and_terminate(case_id, proposal_id, *, operator, legacy_operator, request_id, check_replay=None):
     """Post refund and termination together, rolling both back on failure."""
-    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-        from console.payroll_event_barrier import lock_payment_refund_events
-        lock_payment_refund_events()
+    lock_payroll_if_enabled()
     order, _ = _lock_case(case_id)
     from .negotiation_followup_accounting import (marked_followup_id, terminate_followup_internal,
                                                   verify_followup_accounting, verify_followup_termination)
@@ -312,7 +310,7 @@ def execute_and_terminate(case_id, proposal_id, *, operator, legacy_operator, re
         from .precise_team_negotiation import is_followup_order
         team_second = is_followup_order(order) and NegotiationProposal.objects.filter(pk=proposal_id, case_id=case_id,
             precise_basis__team__version=2).exists()
-        from .points_checkout_test import ordinary_production_enabled
+        from .points_checkout import ordinary_production_enabled
         if not team_second and ordinary_production_enabled() and order.funding_allocations.exists():
             raise ValidationError('普通订单的追加协商资金尚未接通')
         if not followup_enabled():
@@ -321,7 +319,7 @@ def execute_and_terminate(case_id, proposal_id, *, operator, legacy_operator, re
             return terminate_followup_internal(case_id, proposal_id, operator=operator,
                                                legacy_operator=legacy_operator, request_id=request_id).execution
     if NegotiationProposal.objects.filter(pk=proposal_id, case_id=case_id, refund_units=0).exists():
-        from .points_checkout_test import ordinary_production_enabled
+        from .points_checkout import ordinary_production_enabled
         from .ordinary_zero_followup_capability import eligible as zero_followup_eligible
         if ordinary_production_enabled() and order.funding_allocations.exists() and not zero_followup_eligible(order):
             raise ValidationError('普通订单的零退款协商资金尚未接通')
@@ -342,7 +340,7 @@ def execute_and_terminate(case_id, proposal_id, *, operator, legacy_operator, re
             raise ValidationError('转单后的协商收益尚未接通，不能执行协商退款')
     existing = NegotiationExecution.objects.filter(proposal_id=proposal_id, proposal__case_id=case_id).exists()
     if not existing:
-        from .points_checkout_test import ordinary_production_enabled
+        from .points_checkout import ordinary_production_enabled
         if not team_second and ordinary_production_enabled() and order.funding_allocations.exists():
             from .models import OrderPrestartHandoff, OrderPlatformSubsidy, OrderStatusLog
             from .ordinary_transfer_capability import permits as ordinary_transfer_permits
@@ -424,15 +422,8 @@ def execute_and_terminate(case_id, proposal_id, *, operator, legacy_operator, re
             if len(segments) > 1 or any(segment.started_at is None for segment in segments):
                 raise ValidationError('陪玩当前履约片段待核对')
             for segment in segments:
-                from .models import OrderWorkStint
-                work = list(OrderWorkStint.objects.select_for_update().filter(
-                    order=order, account_id=assignment.provider_account_id, released_at__isnull=True))
-                if len(work) != 1 or work[0].started_at != segment.started_at:
-                    raise ValidationError('陪玩当前履约与逐段记录不一致，请先核对')
-                segment.released_at = accepted_at
-                segment.save(update_fields=['released_at'])
-                work[0].released_at = accepted_at
-                work[0].save(update_fields=['released_at'])
+                from .work_stints import terminate_segment_locked
+                terminate_segment_locked(order, segment, accepted_at)
             if not segments and receipt.proposal.precise_basis is not None:
                 from .models import OrderWorkStint
                 team = receipt.proposal.precise_basis.get('team')
@@ -523,8 +514,8 @@ def execute_and_terminate(case_id, proposal_id, *, operator, legacy_operator, re
     from .ordinary_transfer_capability import permits as ordinary_transfer_permits
     if ordinary_transfer_permits(order):
         from .ordinary_transfer_refund_release import record_locked as release_transfer_funding
-        release_transfer_funding(order, receipt)
-    from .points_checkout_test import ordinary_refund_production_order
+        release_transfer_funding(order, receipt, followup=False)
+    from .points_checkout import ordinary_refund_production_order
     from .ordinary_addon_production import eligible as ordinary_addon_eligible
     production_refund = ordinary_refund_production_order(order) or ordinary_addon_eligible(order)
     if production_refund or getattr(settings, 'ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING', False):

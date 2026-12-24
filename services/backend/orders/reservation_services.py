@@ -43,6 +43,8 @@ from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from wallet.services import claim_fund_write, get_wallet, peek_fund_write
 
 from common.canonical_json import digest
+from .financial_lock import lock_payroll_if_enabled
+from .service_checkout import ServiceWalletPayment, prepare_paid_service, record_coupon_subsidy
 from .h5_order_admission import require_h5_order_entitlement
 from .models import Order, OrderStatusLog, Reservation, ReservationStatusLog
 from .reservation_state_machine import (
@@ -749,9 +751,7 @@ def convert_reservation_to_order(
                     return 409, '预约陪玩账号状态已变化，请刷新后重试', None
             except ProviderLifecycleError:
                 return 503, '预约陪玩账号状态暂不可核验，请稍后重试', None
-        if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-            from console.payroll_event_barrier import lock_payment_refund_events
-            lock_payment_refund_events()
+        lock_payroll_if_enabled()
         from .account_fields import FIELDS, lock_guard, validate as validate_account_fields
         from .models import ServiceItem
         if booking_info is None:
@@ -859,7 +859,7 @@ def convert_reservation_to_order(
                 if not checkout_shape_allowed(data):
                     raise serializers.ValidationError('预约积分付款的陪玩或服务条件已变化，请重新确认')
                 scopes.enter_context(checkout(account=buyer_account, service=locked_service))
-            from .reservation_points_test import verify
+            from .reservation_points import verify
             points_quote, points_receipt_token = verify(buyer_account, reservation, data, points_checkout_test_token)
         personal_game_snapshots = data.get('personal_game_snapshots')
         from .delta_personal_commission import mixed_funding_unavailable, points_funding_available
@@ -870,7 +870,7 @@ def convert_reservation_to_order(
         points_unavailable = bool(points_quote and not (points_funding_available() or formal_personal_points))
         if personal_game_snapshots is not None and (points_unavailable or mixed_unavailable or data['amount'] <= 0):
             return 400, '三角洲本人抽成当前仅支持指定陪玩的普通店币付款', None
-        from .paid_service_scope import capture as capture_paid_scope, verify as verify_paid_scope, record as record_paid_scope
+        from .paid_service_scope import capture as capture_paid_scope, verify as verify_paid_scope
         paid_scope = capture_paid_scope(data['service'])
         try:
             verify_paid_scope(reservation.service_id, paid_scope)
@@ -1114,23 +1114,13 @@ def convert_reservation_to_order(
             inviter_commission=split.inviter_commission,
             shop_income=split.shop_income,
         )
-        if referral_lifecycle is not None:
-            from .referral_cycle import record
-            record(order, referral_lifecycle)
-        record_paid_scope(order, paid_scope)
-        from .original_attribution import payment_created
-        if not points_quote:
-            payment_created(order)
+        prepare_paid_service(order, paid_scope, referral=referral_lifecycle,
+                             using_points=bool(points_quote), enter_pool=False)
         if getattr(settings, 'VIP_SAFE_BOX_SUBSIDY_ENABLED', False):
             from .purchase_benefits import vip_safe_box_subsidy_basis
             basis = vip_safe_box_subsidy_basis(
                 buyer_account, data['service'], data['game_rounds'], locked_coupon, data['pricing'])
-            if basis:
-                from .models import OrderPlatformSubsidy
-                from .segment_financial_capture import register_subsidy
-                subsidy = OrderPlatformSubsidy.objects.create(
-                    order=order, coupon_id_snapshot=locked_coupon.pk, basis=basis)
-                register_subsidy(order, subsidy)
+            record_coupon_subsidy(order, locked_coupon, basis)
         record_paid_benefits(order, locked_coupon)
         if boss_confirmation:
             order.funding_confirmation = {'actor_account_id': request.account.pk,
@@ -1139,36 +1129,16 @@ def convert_reservation_to_order(
         from engagement.service_funding_route import use_order_funding_allocation
         funding_allocated = use_order_funding_allocation(amount=amount,
                 funding_selection_enabled=funding['funding_selection_enabled'])
-        if funding_allocated:
-            from engagement.funding_wallet import allocate_locked_order_funding, snapshot_service_funding_terms
-            allocate_locked_order_funding(order, wallet, gift=gift_balance_amount, compensation=compensation_balance_amount,
-                                          points_checkout=bool(points_quote), precise_provider=precise_provider)
-        else:
-            from engagement.services import allocate_order_points
-            allocate_order_points(order, wallet, balance_before, units=units, principal_only=precise)
-        wallet.balance -= debit_amount
-        wallet.save(update_fields=['balance'])
+        charge = ServiceWalletPayment(
+            order=order, wallet=wallet, amount=debit_amount, balance_before=balance_before,
+            funding_allocated=funding_allocated, precise_provider=precise_provider,
+            points_token=points_receipt_token if points_quote else None)
+        charge.debit(gift=gift_balance_amount, compensation=compensation_balance_amount)
         from wallet.notifier import notify_wallet_update
         transaction.on_commit(lambda: notify_wallet_update(wallet))
-        payment = Transaction.objects.create(
-            wallet=wallet,
-            order=order,
-            amount=-debit_amount,
-            coin_units_per_coin=units,
-            tx_type=Transaction.TxType.PAY,
-            balance_before=balance_before,
-            balance_after=wallet.balance,
-            remark=f'预约转单支付：{order.order_no}',
-            **({'operator': request.legacy_user, 'operator_account': request.account} if precise else {}),
-        )
-        if funding_allocated:
-            snapshot_service_funding_terms(order, paid_at=payment.created_at,
-                                           precise_payment=payment if precise_provider is not None else None)
-        if points_quote:
-            from .points_service_payment import record_locked
-            record_locked(order_id=order.pk, payment_id=payment.pk, token=points_receipt_token)
-            order.refresh_from_db()
-            payment_created(order)
+        payment = charge.record(f'预约转单支付：{order.order_no}',
+                                operator=request.legacy_user if precise else None,
+                                operator_account=request.account if precise else None)
         log_money_event(
             'reservation.convert',
             account_id=buyer_account.pk,
@@ -1208,13 +1178,9 @@ def convert_reservation_to_order(
             if selected_shares:
                 from .models import OrderProvider
                 for index, (selected, selected_account, share) in enumerate(zip(data['providers'], data['provider_accounts'], selected_shares)):
-                    OrderProvider.objects.create(order=o, provider=selected, provider_account=selected_account,
-                        provider_business_cycle=selected_account.business_cycle,
-                        provider_name_snapshot=selected.escort_profile.display_name or selected.nickname or selected.username,
-                        settlement_base=share.settlement_base, commission_type=share.commission_type,
-                        commission_rate=share.commission_rate,
-                        game_commission_snapshot=(personal_game_snapshots[index] if personal_game_snapshots is not None else o.game_commission_snapshot),
-                        commission_fixed=share.commission_fixed, provider_income=share.provider_income)
+                    OrderProvider.create_from_share(o, selected, selected_account, share,
+                        name=selected.escort_profile.display_name or selected.nickname or selected.username,
+                        snapshots=personal_game_snapshots, index=index)
             else:
                 from .services import sync_single_provider_share
                 sync_single_provider_share(o)
@@ -1258,16 +1224,6 @@ def convert_reservation_to_order(
         response = record_paid(order, converted, message, payment)
 
     return 0, message, (order, response)
-
-
-def _account_for_legacy_user(user):
-    """legacy ``CustomUser`` -> ``ClubAccount``；无映射返回 None。"""
-    if user is None:
-        return None
-    mapping = LegacyAccountMap.objects.select_related('account').filter(
-        legacy_user_id=user.id,
-    ).first()
-    return mapping.account if mapping else None
 
 
 def _first_error(errors) -> str:

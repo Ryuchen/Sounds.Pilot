@@ -79,7 +79,7 @@ def group_share(payment):
             'income': split['provider_income'] if split else _hundredths(payment.provider_income)}
 
 
-def quote(order, intent, plan):
+def quote(order, intent, plan, *, covered):
     from .precise_addon import _original_provider
     from .precise_discount_funding import SHORTFALL_KEY, recorded
 
@@ -90,7 +90,7 @@ def quote(order, intent, plan):
     price, principal = (convert_coin_units(value, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
                         for value in (intent.amount, intent.principal))
     income = compute_provider_income(price, commission_rate=rate)
-    if principal >= income:
+    if principal + covered >= income:
         return None
     discount_funded = recorded(order)
     if (order.source_order_id or order.inviter_id or order.inviter_account_id
@@ -106,6 +106,8 @@ def quote(order, intent, plan):
             'main_share': share.pk, 'main_income': share.provider_income, 'main_shop': plan.shop_income,
             'intent': intent.pk, 'segment': intent.segment_id, 'provider': intent.provider_id,
             'cycle': share.provider_business_cycle, 'price': price, 'principal': principal, 'income': income}
+    if covered:
+        terms['collected'] = covered
     if discount_funded:
         shortfall = order.funding_terms[SHORTFALL_KEY]
         if type(shortfall) is not int or shortfall <= 0 or plan.shop_income or shortfall >= share.provider_income:
@@ -175,7 +177,10 @@ def verify(payment):
     order = payment.intent.order
     plan = OrderPreciseSettlement.objects.filter(order=order).first()
     try:
-        terms = quote(order, payment.intent, plan) if plan else None
+        from .compensation import collected
+        covered = collected(order, payment.funding_amount(payment.intent.compensation),
+                            payment=payment, units=COIN_HUNDREDTHS)
+        terms = quote(order, payment.intent, plan, covered=covered) if plan else None
         signed = signing.loads(payment.benefit_terms[TERMS], salt=SALT)
         tx = payment.buyer_transaction
         anchor = _prior_funding_anchor(payment, terms) if terms else None

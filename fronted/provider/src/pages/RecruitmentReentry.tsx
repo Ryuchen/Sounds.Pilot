@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from "react"
 import { ArrowLeft } from "lucide-react"
 import { Link } from "react-router"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { Field, LoadState, Notice, Panel, Status, selectClass } from "@/components/provider-ui"
 import { anonymous, api, date, message, requestId, useLoad, useViewGuard, type Failure } from "@/lib/provider"
 

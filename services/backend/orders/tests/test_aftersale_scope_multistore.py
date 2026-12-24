@@ -1,11 +1,11 @@
 from unittest import skipUnless
 
 from django.conf import settings
-import os
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.models import AfterSale, Order, OrderProvider
@@ -20,8 +20,7 @@ from stores.models import Store
 class AfterSaleScopeStoreBoundaryTests(APITestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '售后窗口条件/门店边界 JsonResponse/售后实时通知属正式契约深水区（18-盘点 售后资金组合/门店隔离待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_same_order_and_account_ids_only_affect_current_store(self):
         original = resolve_store()
         branch = Store.objects.create(slug='xinan', name='兴安测试', database_alias='store_b',

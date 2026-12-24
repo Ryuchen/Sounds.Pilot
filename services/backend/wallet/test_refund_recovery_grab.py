@@ -1,11 +1,10 @@
-import os
 from datetime import timedelta
-from unittest import skipUnless
 
 from django.test import override_settings, skipUnlessDBFeature
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
 
+from common import integration_gates
 from orders.models import Order
 from orders.state_machine import transition
 from orders.tests import test_release_flow as flow
@@ -14,8 +13,7 @@ from wallet.models import RefundDepositRecoveryPermit, get_platform_wallet
 from wallet.services import get_wallet
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '退款追回抢单许可须正式抢单池入池快照＋预约时限＋收入释放保护（18-盘点订单售后资金组合/客服安排抢单）；最终联调启用')
+@integration_gates.ordinary_settlement
 @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,

@@ -25,6 +25,7 @@ export function WithdrawConfig({ onClose }: { onClose: () => void }) {
   const values: Row = { ...derived, ...form }
   return (
     <MutationDialog
+      contentClassName="fin-dialog sm:max-w-2xl"
       title="提现规则"
       description="单笔最低额和可用余额门槛分别设置，陪玩余额必须严格大于门槛。"
       onClose={onClose}

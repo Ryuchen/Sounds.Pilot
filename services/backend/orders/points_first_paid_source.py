@@ -151,7 +151,7 @@ def verify_current(posting, release, *, receipt_id=None):
                          OrderOriginalShareTransfer,
                          PointsFirstRefundPaidPersonEvidence)
     from .points_service_participation import service_snapshots
-    from .points_settlement_test import _verify_person
+    from .points_settlement import _verify_person
     from .settlement import SettlementError
 
     order = posting.proposal.case.order

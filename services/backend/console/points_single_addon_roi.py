@@ -14,16 +14,14 @@ def costs(order_id, start, end):
     from orders.addon_settlement import verify_addon_records
     from orders.financial_lock import lock_order_money
     from orders.models import (Order, OrderAddonFundingReleaseRun, OrderAddonPayment, OrderOriginalShareTransfer,
-                               OrderPointsFundingReleaseEvidence, OrderPointsRefundSettlement, OrderPrestartHandoff,
+                               OrderPointsRefundSettlement, OrderPrestartHandoff,
                                OrderProvider, PointsNegotiationPosting)
     from orders.points_business_access import case_refund_scope
-    from orders.points_funding_evidence import verify_order_funding
     from orders.points_funding_plan import PointsFundingPlanError
     from orders.points_negotiation_execution import verify_posting_locked
     from orders.points_negotiation_termination import verify_termination_locked
-    from orders.points_refunded_funding import later_addon_runs, plan_refunded_order
-    from orders.points_refunded_settlement import (_addon_facts, _check_final, _check_person, _facts,
-                                                    _funding_rows, _person_amount)
+    from orders.points_refunded_settlement import (_addon_facts_from_history, _check_final, _check_person, _facts,
+                                                    _person_amount, first_refund_locked)
     from orders.points_service_participation import service_snapshots
     from orders.points_team_addon_handover_facts import verify_locked as verify_team_handover
     from orders.referral_evidence import ReferralEvidenceError, paid_referral_credits
@@ -51,22 +49,15 @@ def costs(order_id, start, end):
             with case_refund_scope(posting.proposal.case_id):
                 posting = verify_posting_locked(posting)
                 verify_termination_locked(posting)
-                plan = plan_refunded_order(order.pk, allow_finalized=True)
-                funding = verify_order_funding(order.pk, allow_finalized=True)
+                funding = first_refund_locked(order)
+                plan = funding.plan
                 if not funding.fully_funded:
                     return None
-                addon_totals, parts = _addon_facts(order, posting)
+                addon_totals, parts = _addon_facts_from_history(order, funding.addon_history)
                 settlement = OrderPointsRefundSettlement.objects.select_for_update().filter(posting=posting).first()
                 if not settlement:
                     return None
-                recorded = (settlement.paid_units, settlement.principal_units, settlement.gift_units,
-                    settlement.compensation_units, settlement.recovered_units, settlement.funding_units,
-                    settlement.provider_units, settlement.inviter_units, settlement.store_units,
-                    settlement.addon_paid_units, settlement.addon_principal_units, settlement.addon_gift_units,
-                    settlement.addon_compensation_units, settlement.addon_recovered_units, settlement.addon_provider_units)
-                if (recorded != _facts(plan, addon_totals)
-                        or list(settlement.funding_uses.order_by('allocation_id').values_list('allocation_id', 'amount'))
-                           != _funding_rows(order)):
+                if not settlement.matches(_facts(plan, addon_totals), funding.uses, plan.collected_units):
                     return None
                 snapshots = service_snapshots(order)
                 assignments = {row.provider_account_id: row for row in OrderProvider.objects.select_for_update().filter(
@@ -113,9 +104,7 @@ def costs(order_id, start, end):
 
                 addons = list(OrderAddonPayment.objects.select_for_update().filter(intent__order=order)
                               .select_related('intent', 'buyer_transaction__wallet').order_by('pk'))
-                runs = later_addon_runs(order, posting)
-                evidence = OrderPointsFundingReleaseEvidence.objects.get(posting=posting)
-                history = (runs[-1].refunded_main_snapshot['addon_history'] if runs else evidence.addon_funding_snapshot) or []
+                history = funding.addon_history
                 if (not addons or len(history) != len(addons)
                         or {row['payment_id'] for row in history} != {addon.pk for addon in addons}):
                     return None
@@ -184,12 +173,15 @@ def costs(order_id, start, end):
                 if any(sum(row.refunded_amount for row in sources if row.kind == kind.upper())
                        != getattr(proof, f'{kind}_units') for kind in ('prepaid', 'gift', 'compensation')):
                     return None
-                rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-                if type(rate) is not int or not 0 <= rate <= 100 or order.inviter_commission != order.amount * rate // 100:
+                from orders.referral import history as referral_history
+                gross = sum(item['income_at_entry'] for item in posting.participants)
+                burden = sum(posting.shares.values_list('burden', flat=True))
+                original_referral, referral = referral_history(order, sources, gross,
+                    [(refund.amount, proof.prepaid_units, burden)])
+                if order.inviter_commission != original_referral or plan.inviter_income_units != referral:
                     return None
                 credits = paid_referral_credits(order, list(order.transactions.filter(status='SUCCESS',
                     tx_type__in=['INCOME', 'GIFT'], amount__gt=0, reversal_of__isnull=True).select_related('wallet')))
-                referral = (order.amount - refund.amount) * rate // 100
                 if (len(credits) > 1 or any(tx.reversals.exists() or tx.balance_after != tx.balance_before + tx.amount
                                             or tx.created_at <= refund_at or tx.amount != referral for tx in credits)
                         or (order.settled_at and ((referral and not credits)
@@ -197,11 +189,11 @@ def costs(order_id, start, end):
                         or (not order.settled_at and credits)):
                     return None
                 paid, refunded = start <= payment.created_at < end, start <= refund_at < end
-                result = {'provider': (sum(item['income_at_entry'] for item in posting.participants) if paid else 0)
-                            - (sum(posting.shares.values_list('burden', flat=True)) if refunded else 0)
+                result = {'provider': (gross if paid else 0)
+                            - (burden if refunded else 0)
                             + addon_costs['provider'] + handover_delta,
-                          'referral': (order.amount * rate // 100 if paid else 0)
-                            - (order.amount * rate // 100 - referral if refunded else 0),
+                          'referral': (original_referral if paid else 0)
+                            - (original_referral - referral if refunded else 0),
                           'gift_compensation': (sum(row.amount for row in sources if row.kind in ('GIFT', 'COMPENSATION')) if paid else 0)
                             - (proof.gift_units + proof.compensation_units if refunded else 0)
                             + addon_costs['gift_compensation']}

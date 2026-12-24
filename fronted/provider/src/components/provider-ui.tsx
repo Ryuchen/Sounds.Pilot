@@ -20,11 +20,11 @@ import {
   Info,
   LoaderCircle,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Switch } from "@/components/ui/switch"
+import { Button } from "@pilot/shared/ui/button"
+import { Switch } from "@pilot/shared/ui/switch"
 import { Card } from "@pilot/shared/ui"
 import { Skeleton } from "@pilot/shared/ui"
-import { Badge } from "@/components/ui/badge"
+import { Badge } from "@pilot/shared/ui/badge"
 import {
   Dialog,
   DialogContent,
@@ -39,7 +39,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from "@/components/ui/popover"
+} from "@pilot/shared/ui/popover"
 
 export const Panel = ({
   children,
@@ -588,6 +588,7 @@ export function Confirm({
   children,
   busy = false,
   disabled = false,
+  dismissDisabled = false,
   onClose,
   onConfirm,
   label = "确认提交",
@@ -601,6 +602,7 @@ export function Confirm({
   children?: ReactNode
   busy?: boolean
   disabled?: boolean
+  dismissDisabled?: boolean
   onClose: () => void
   onConfirm: () => void
   label?: string
@@ -612,7 +614,7 @@ export function Confirm({
     <Dialog
       open={open}
       onOpenChange={(value) => {
-        if (!value && !busy) onClose()
+        if (!value && !busy && !dismissDisabled) onClose()
       }}
     >
       <DialogContent
@@ -620,8 +622,8 @@ export function Confirm({
           "provider-confirm max-h-[calc(100dvh-32px)] overflow-y-auto rounded-[12px] p-5 sm:max-w-sm",
           contentClassName
         )}
-        showCloseButton={!busy}
-        closeDisabled={busy}
+        showCloseButton={!busy && !dismissDisabled}
+        closeDisabled={busy || dismissDisabled}
       >
         <DialogHeader className="flex-row items-center gap-3">
           {icon && (
@@ -641,7 +643,7 @@ export function Confirm({
           <Button
             className="h-10 rounded-[8px]"
             variant="outline"
-            disabled={busy}
+            disabled={busy || dismissDisabled}
             onClick={onClose}
           >
             取消

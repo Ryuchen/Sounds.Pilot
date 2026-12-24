@@ -113,13 +113,13 @@ def capture_locked(order, transfer, *, frozen_facts=None, before_revision_id=Non
         rows.append([allocation.pk, allocation.receipt_id, allocation.amount, used])
     original, proof = history.funding, posting.points_refund
     shares = list(posting.shares.all())
-    result = funding_after_refund(principal_units=original.principal_units, gift_units=original.gift_units,
+    result = funding_after_refund(through=proof, principal_units=original.principal_units, gift_units=original.gift_units,
         compensation_units=original.compensation_units, returned_prepaid_units=proof.prepaid_units,
         returned_gift_units=proof.gift_units, returned_compensation_units=proof.compensation_units,
         provider_income_units=original.provider_income_units,
         pending_deduction_units=sum(item.pending_deduction for item in shares),
         provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in shares),
-        inviter_rate=facts['inviter_commission_rate'] if facts['inviter_id'] or facts['inviter_account_id'] else 0,
+        order=order, inviter_rate=facts['inviter_commission_rate'] if facts['inviter_id'] or facts['inviter_account_id'] else 0,
         allocated_units=sum(item[2] - item[3] for item in rows),
         rounding_reserved_units=posting.rounding_to_store_units)
     if sum(income.values()) != result.provider_income_units:
@@ -328,14 +328,9 @@ def record_locked(order, transfer, *, allow_pending=False):
     if allocations:
         from types import SimpleNamespace
         from .points_post_refund_transfer_receipt_usage import facts
-        from users.receipt_usage_sources import record_post_refund_transfer_release_locked, verify_allocations_locked
+        from users.receipt_usage_sources import record_post_refund_transfer_release_locked, record_release_usage_locked
         facts(SimpleNamespace(revision=row, allocation=allocations[0], pk=0, amount=0))
-        touched = set()
-        for release in row.releases.select_related('allocation__receipt', 'allocation__redemption',
-                                                    'revision__order', 'revision__transfer').order_by('allocation__receipt_id', 'pk'):
-            if release.allocation.receipt.usage_version is not None:
-                record_post_refund_transfer_release_locked(release)
-                touched.add(release.allocation.receipt_id)
-        for receipt_id in sorted(touched):
-            verify_allocations_locked(receipt_id)
+        record_release_usage_locked(row.releases, record_post_refund_transfer_release_locked,
+            'allocation__redemption', 'revision__order', 'revision__transfer',
+            versioned_only=True)
     return row

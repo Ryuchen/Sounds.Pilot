@@ -1,6 +1,6 @@
 # 贡献指南
 
-[开发边界](AGENTS.md) · [工程布局](docs/architecture/README.md#repository-layout) · [环境与命令](deploy/README.md) · [测试选择](docs/development/10-测试发布与回滚.md)
+[开发边界](AGENTS.md) · [工程布局](docs/development/README.md#仓库布局) · [环境与命令](deploy/README.md) · [测试选择](docs/development/10-测试发布与回滚.md)
 
 ## 分支与合并
 

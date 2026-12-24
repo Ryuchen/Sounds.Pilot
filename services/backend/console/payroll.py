@@ -15,7 +15,6 @@ from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
 from club_accounts.models import ClubAccount
 from orders.models import AfterSale, Order, OrderStatusLog
-from orders.refunds import PAID_STATES
 from wallet.models import RechargeRecord
 from wallet.money import LEGACY_COIN_UNITS
 from .dictionary_models import BusinessDictionaryItem
@@ -359,7 +358,7 @@ class SalaryActivitySerializer(EntityNumberModelSerializer):
 
     def get_source_amount_fen(self, obj):
         if obj.kind == 'DISPATCH':
-            row = Order.objects.filter(pk=obj.order_id, payment_status__in=(*PAID_STATES, 'REFUNDED')).first()
+            row = Order.objects.filter(pk=obj.order_id, payment_status__in=Order.PAYMENT_HISTORY_STATES).first()
             return dispatch_source_amount_fen(row) if row else None
         if obj.kind == 'RECHARGE':
             return recharge_source_amount_fen(obj)
@@ -444,7 +443,7 @@ class SalaryActivityViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             order = locked_order or get_object_or_404(Order.objects.filter(direct_payment__isnull=True), pk=source_id)
             performed = dispatch_time(order)
             refund_accounting = refund_accounting_enabled()
-            if not performed or (not refund_accounting and order.payment_status not in PAID_STATES):
+            if not performed or (not refund_accounting and order.payment_status not in Order.PAID_STATES):
                 raise serializers.ValidationError('该订单没有可核实的客服派单事件或有效已付净消费')
             if refund_accounting:
                 from .payroll_late_dispatch import payment_for_dispatch
@@ -686,7 +685,7 @@ def confirm_payroll_locked(month, supplied, *, local_actor=None, platform_id=Non
     if refund_accounting_enabled():
         sources = (Q(salary_activities__is_void=False) | Q(refund_records__created_at__lt=end)
                    | Q(created_at__gte=start, created_at__lt=end)
-                   | Q(payment_status__in=(*PAID_STATES, 'REFUNDED'),
+                   | Q(payment_status__in=Order.PAYMENT_HISTORY_STATES,
                        direct_payment__isnull=True, is_gift_snapshot=False))
     else:
         sources = (Q(salary_activities__is_void=False, salary_activities__performed_at__gte=start,
@@ -892,7 +891,7 @@ class PayrollSourcesView(APIView):
         attributed = set(SalaryActivity.objects.filter(is_void=False).values_list('source_key', flat=True))
         rows = []
         if kind == 'DISPATCH':
-            states = (*PAID_STATES, 'REFUNDED') if refund_accounting_enabled() else PAID_STATES
+            states = Order.PAYMENT_HISTORY_STATES if refund_accounting_enabled() else Order.PAID_STATES
             qs = Order.objects.filter(payment_status__in=states, direct_payment__isnull=True,
                                       is_gift_snapshot=False)
             if keyword:

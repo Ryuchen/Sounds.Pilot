@@ -1,4 +1,3 @@
-import os
 from unittest import skipUnless
 import time
 from datetime import timedelta
@@ -9,6 +8,7 @@ from django.test import override_settings, skipUnlessDBFeature
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
 
+from common import integration_gates
 from console.grab_config import save_grab_window
 from console.capacity_config import save_capacity
 from orders.grab_single_flow import resolve
@@ -74,8 +74,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
                 self.assertEqual(self.client.get(f'/api/orders/orders/{order_id}/').status_code,
                                  200 if state == 'PARKED' else 404)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_unavailable_window_does_not_assign_unsnapshotted_order_and_boss_can_cancel(self):
         self.prepare()
         self.auth(self.boss_account)
@@ -108,8 +107,6 @@ class GrabSingleFlowTest(APITransactionTestCase):
             order.refresh_from_db(); self.wallet.refresh_from_db()
             self.assertEqual((order.status, self.wallet.balance), ('CANCELLED', 100000))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
     def test_unavailable_window_rejects_public_and_staff_orders_before_charging(self):
         self.prepare()
         self.auth(self.boss_account)
@@ -122,8 +119,6 @@ class GrabSingleFlowTest(APITransactionTestCase):
         self.assertEqual(self.wallet.balance, 100000)
         self.assertFalse(Order.objects.exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
     def test_unavailable_window_does_not_block_selected_provider_or_audition(self):
         self.prepare()
         self.auth(self.boss_account)
@@ -153,8 +148,6 @@ class GrabSingleFlowTest(APITransactionTestCase):
         self.assertEqual(self.wallet.balance, 100000)
         self.assertFalse(Order.objects.exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
     def test_double_automatic_orders_do_not_charge_when_window_unavailable(self):
         from orders.tests.factories import make_console_user
         self.prepare()
@@ -267,7 +260,9 @@ class GrabSingleFlowTest(APITransactionTestCase):
         self.auth(staff_account)
         with self.settings(PRESTART_HANDOFF_ENABLED=True):
             denied = self.client.post(f'/api/admin/orders/{order.pk}/transfer/', transfer, format='json')
-        self.assertIn('百分位分账', denied.data['msg'], denied.data)
+        self.assertEqual((denied.status_code, denied.data['msg']), (400, '请提供可用于核对原改派的操作凭证'))
+        self.assertFalse(order.prestart_handoffs.exists())
+        self.assertEqual(list(order.transactions.values_list('tx_type', 'amount')), [('PAY', -1500)])
         self.assertEqual(list(order.providers.values_list('provider_account_id', flat=True)), [self.accounts[0].pk])
 
         self.auth(self.accounts[0])
@@ -382,7 +377,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
         self.auth(account)
         params = {'customer_id': self.boss_account.pk, 'service_id': self.service.pk}
         payload = {**params, 'expected_amount': 1500, 'coin_units_per_coin': 100, 'client_request_id': 'staff-wrong-funding'}
-        with patch('orders.points_checkout_test.ordinary_settlement_enabled', return_value=True):
+        with patch('orders.points_checkout.ordinary_settlement_enabled', return_value=True):
             quote = self.client.get('/api/admin/orders/dispatch-quote/', params)
             checkout = self.client.post('/api/admin/orders/dispatch/', payload, format='json')
         for result in (quote, checkout):
@@ -490,8 +485,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
         order.refresh_from_db()
         self.assertEqual((order.status, order.provider_account_id), ('PENDING', None))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_first_window_ranks_committed_candidates_and_leaves_unawarded_pending(self):
         self.prepare()
@@ -525,9 +519,9 @@ class GrabSingleFlowTest(APITransactionTestCase):
                 {'team_size': 1, 'client_request_id': f'single-candidate-{index}'}, format='json')
             self.assertEqual((replay.status_code, replay.data['data']['status']), (200, expected), replay.data)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
+    @override_settings(GRAB_RESULT_NOTICE_RECOVERY_ENABLED=True, PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True)
     def test_empty_first_window_parks_then_first_eligible_grab_assigns(self):
         self.prepare()
         self.auth(self.boss_account)
@@ -542,9 +536,14 @@ class GrabSingleFlowTest(APITransactionTestCase):
         self.assertEqual(resolve(order.pk), 'ASSIGNED')
         order.refresh_from_db()
         self.assertEqual(order.provider_account_id, self.accounts[0].pk)
+        state = OrderGrabSingleRoundState.objects.get(round__pool__order=order)
+        recipients = [order.customer_account_id, self.accounts[0].pk]
+        from site_messages.tasks import recover_grab_result_notices
+        self.assertCountEqual(state.notice_deliveries.values_list('message__recipient_account_id', flat=True), recipients)
+        self.assertIsNotNone(state.notice_batch.completed_at)
+        self.assertEqual(recover_grab_result_notices.run(), 0)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_due_window_is_advanced_on_late_grab_and_replay_returns_result(self):
         self.prepare()
@@ -644,8 +643,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
         self.assertEqual(list(Transaction.objects.filter(order=order).values_list('tx_type', 'amount')),
                          [('PAY', -1000)])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_due_window_resolves_earlier_candidate_before_late_grab(self):
         self.prepare()
@@ -678,8 +676,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
         self.assertEqual((order.status, self.wallet.balance), ('CANCELLED', 100000))
         self.assertEqual(resolve(order.pk), 'CANCELLED')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_highest_candidate_loses_eligibility_reopens_to_everyone(self):
         self.prepare()
@@ -703,8 +700,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
         order.refresh_from_db()
         self.assertEqual(order.status, 'PENDING')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_equal_deadlines_prioritize_cancel_then_assignment_then_timeout_refund(self):
         from orders.tasks import auto_cancel_pending_order
@@ -757,8 +753,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
         self.assertEqual((empty.status, self.wallet.balance), ('CANCELLED', before_refund + empty.amount))
         self.assertEqual(auto_cancel_pending_order.run(empty.pk), 'cancelled')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单单流程陪玩生命周期核验/窗口决议/双陪自动派单/玩法报价/双小时CONSULT定价属正式契约深水区（18-盘点 抢单池/陪玩生命周期/CONSULT待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_parked_ineligible_candidate_allows_later_grab_and_preserves_timeout(self):
         from orders.tasks import auto_cancel_pending_order

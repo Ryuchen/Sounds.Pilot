@@ -21,7 +21,7 @@ from club_accounts.tokens import issue_account_tokens
 from engagement.confirmation import process_order
 from orders.models import Order, OrderRefund
 from orders.tests.factories import make_console_user, make_provider, make_service, make_user
-from orders.tests.test_release_flow import screenshot
+from orders.tests.test_release_flow import screenshot, settlement_time
 from support.models import SupportContactCard
 from site_messages.models import Message
 from wallet.models import ProviderReport, Transaction, Wallet
@@ -167,7 +167,7 @@ class PartialRefundFullJourneyTest(APITestCase):
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
         self.ok(self.client.post(f"/api/admin/aftersales/{case['id']}/resolve/", {'resolution': '已处理咨询'}, format='json'))
-        with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):
+        with settlement_time(timezone.now() + timedelta(hours=73)):
             process_order(order.pk)
         order.refresh_from_db()
         self.assertIsNotNone(order.settled_at)
@@ -212,7 +212,7 @@ class PartialRefundFullJourneyTest(APITestCase):
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/'))
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
-        with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):
+        with settlement_time(timezone.now() + timedelta(hours=73)):
             process_order(order.pk)
         preview = self.ok(self.client.get(f'/api/admin/orders/{order.pk}/refund-preview/', {'refund_amount': 2500}))
         self.ok(self.client.post(f'/api/admin/orders/{order.pk}/refund/', {
@@ -274,7 +274,7 @@ class PartialRefundFullJourneyTest(APITestCase):
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/'))
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
-        with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):
+        with settlement_time(timezone.now() + timedelta(hours=73)):
             process_order(order.pk)
         self.assertEqual(Wallet.objects.get(user=self.provider).balance, 9000)
         self.login(self.provider)
@@ -397,7 +397,7 @@ class PartialRefundFullJourneyTest(APITestCase):
             self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/'))
             self.login(self.admin)
             self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
-            with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):
+            with settlement_time(timezone.now() + timedelta(hours=73)):
                 process_order(order.pk)
             preview = self.ok(self.client.get(f'/api/admin/orders/{order.pk}/refund-preview/', {'refund_amount': 2500}))
             self.ok(self.client.post(f'/api/admin/orders/{order.pk}/refund/', {
@@ -448,7 +448,7 @@ class PartialRefundFullJourneyTest(APITestCase):
         self.dashboard(10000, 1, pending=1)
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
-        with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):
+        with settlement_time(timezone.now() + timedelta(hours=73)):
             process_order(order.pk)
         order.refresh_from_db()
         self.assertIsNotNone(order.settled_at)

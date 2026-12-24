@@ -2,7 +2,7 @@
 from datetime import timedelta
 
 from django.conf import settings
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
@@ -10,14 +10,15 @@ from stores.db import transaction
 from club_accounts.models import LegacyAccountMap
 from users.models import EscortProfile
 from wallet.models import ProviderReport, get_platform_wallet
-from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, coin_amount_limit, convert_coin_units
+from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from wallet.services import get_wallet
+from .report_eligibility import assignment_report_error, report_wait_reason, settlement_wait_reason
 from .ordinary_addon_production import eligible as _ordinary_addon_eligible
 from .financial_lock import lock_existing_order_money, lock_order_money
 from .models import NegotiationExecution, OrderOriginalShareTransfer
 from .negotiation_execution import verify_execution
 from .precise_negotiation import exact_terms, terms_unit
-from .settlement import SettlementError, assert_order_conserved
+from .settlement import ordinary_income_matches, SettlementError, assert_order_conserved
 
 
 def _has_execution_marker(order):
@@ -84,7 +85,7 @@ def execution_for_order(order, *, lock=False):
     return execution
 
 
-def report_allowed(order, report):
+def report_allowed(order, report, *, terms=None):
     """A verified service agreement establishes which reports remain valid.
 
     The caller owns the order lock for changes; serializers may call this in
@@ -136,9 +137,10 @@ def report_allowed(order, report):
     from .points_service_payment import needs_integrated_processing
     if needs_integrated_processing(order) and order.refund_records.exists():
         from .points_funding_plan import PointsFundingPlanError
-        from .points_report_test import verified_report_snapshot
+        from .points_report import verified_report_snapshot
         try:
-            verified_report_snapshot(order, report.provider_account_id, report.provider_id)
+            if terms is None or not terms.matches(order, report):
+                verified_report_snapshot(order, report.provider_account_id, report.provider_id)
             return True
         except PointsFundingPlanError as exc:
             raise SettlementError('积分协商退款报单凭证待核对') from exc
@@ -202,10 +204,14 @@ def report_allowed(order, report):
                                       provider_account_id=report.provider_account_id).exists()
 
 
-def mixed_waiver_income(order, account_id, user_id, *, report=None):
+def mixed_waiver_income(order, account_id, user_id, *, report=None, display_only=False):
     """Project the verified net service income in the original wallet unit."""
     from .main_order_waiver import mixed_waiver_candidate, mixed_waiver_history
 
+    if display_only and getattr(order, '_display_no_refunds', False):
+        return None
+    if display_only and _prefetch_proves_no_partial_waiver(order, account_id):
+        return None
     if not mixed_waiver_candidate(order):
         return None
     unknown = {'coin_units_per_coin': COIN_HUNDREDTHS, 'expected_income': None,
@@ -231,6 +237,19 @@ def mixed_waiver_income(order, account_id, user_id, *, report=None):
         return unknown
 
 
+def _prefetch_proves_no_partial_waiver(order, account_id):
+    """Reuse the unfiltered list prefetch to skip candidate queries when no waiver row exists."""
+    from .main_order_waiver import PARTIAL_PROOF
+
+    evidence = getattr(order, '_provider_refund_evidence', None)
+    cache = getattr(order, '_prefetched_objects_cache', None)
+    rows = cache.get('refund_records') if isinstance(cache, dict) else None
+    if not (isinstance(evidence, dict) and evidence.get('account_id') == account_id and rows is not None):
+        return False
+    return all(isinstance(row.benefit_effects, dict) and PARTIAL_PROOF not in row.benefit_effects
+               for row in rows)
+
+
 def report_income(report, *, display_only=False):
     """Return the negotiated entitlement, without presenting the original as net."""
     from django.conf import settings
@@ -245,11 +264,11 @@ def report_income(report, *, display_only=False):
     return _report_income(report, display_only=display_only)
 
 
-def _report_income(report, *, display_only=False):
+def _report_income(report, *, display_only=False, terms=None):
     if not report.order_id:
         return False, None
     order = report.order
-    mixed = mixed_waiver_income(order, report.provider_account_id, report.provider_id, report=report)
+    mixed = mixed_waiver_income(order, report.provider_account_id, report.provider_id, report=report, display_only=display_only)
     if mixed is not None:
         income = mixed['expected_income']
         try:
@@ -260,11 +279,12 @@ def _report_income(report, *, display_only=False):
     points_order = display_has_points(order) if display_only else needs_integrated_processing(order)
     if points_order and order.refund_records.exists():
         from .points_funding_plan import PointsFundingPlanError
-        from .points_report_test import verified_report_snapshot
+        from .points_report import verified_report_snapshot
         from .models import PointsNegotiationPosting
+        verified = terms.snapshot if terms and terms.matches(order, report) else None
         try:
             with transaction.atomic():
-                snapshot = verified_report_snapshot(order, report.provider_account_id, report.provider_id)
+                snapshot = verified or verified_report_snapshot(order, report.provider_account_id, report.provider_id)
                 postings = list(PointsNegotiationPosting.objects.filter(points_refund__redemption__order=order))
                 if len(postings) not in (1, 2):
                     return True, None
@@ -377,18 +397,31 @@ def _check_credit(tx, *, order, amount, account_id=None, user_id=None, kind='INC
                 raise SettlementError('收益缺少退款押金补差记录')
 
 
-def _credit(order, *, amount, kind, remark, event, trace_id, account_id=None, user_id=None, platform=False,
-            units=LEGACY_COIN_UNITS, posting_clock=None):
-    if not amount:
-        return None
-    wallet = get_platform_wallet(for_update=True) if platform else get_wallet(
-        user_id=user_id, account_id=account_id, for_update=True)
-    if not wallet.is_active or wallet.balance + amount > coin_amount_limit(units):
-        raise SettlementError('收益钱包不可用或余额超过系统范围')
+def require_principal_funding_locked(order):
+    # 赠送和赔付余额不能当作门店本金发放。
+    funding = list(order.funding_allocations.select_for_update().order_by('pk'))
+    if (not funding or sum(row.amount for row in funding) != order.amount
+            or any(row.kind in ('GIFT', 'COMPENSATION') and row.amount > row.refunded_amount for row in funding)):
+        raise SettlementError('订单赠送或赔付来源须先通过门店补资结算')
+
+
+def post_negotiated_income(order, assignment, profile, amount, units, now, posting_clock, trace_id):
     from .services import _credit_wallet
-    return _credit_wallet(order=order, amount=amount, tx_type=kind, remark=remark, event=event,
-                          trace_id=trace_id, user_id=user_id, account_id=account_id, platform=platform,
-                          coin_units_per_coin=units, log_after_commit=units == COIN_HUNDREDTHS, posting_clock=posting_clock)
+    from wallet.income import hold_provider_income
+
+    income = _credit_wallet(order=order, amount=amount, tx_type='INCOME', remark=f'订单收入：{order.order_no}',
+        event='order.settle.negotiated', trace_id=trace_id, account_id=assignment.provider_account_id,
+        user_id=assignment.provider_id, coin_units_per_coin=units, posting_clock=posting_clock)
+    if units == COIN_HUNDREDTHS:
+        if income:
+            from wallet.notifier import notify_wallet_update
+            transaction.on_commit(lambda: notify_wallet_update(income.wallet))
+    else:
+        hold_provider_income(income, profile=profile, hold_hours=0,
+                             deposit_percent=order.service_deposit_percent, apply_without_hold=True)
+    assignment.settled_at = now
+    assignment.save(update_fields=['settled_at'])
+    return income
 
 
 def negotiated_aftersale_start(order, execution, assignment, share):
@@ -400,7 +433,6 @@ def negotiated_aftersale_start(order, execution, assignment, share):
 
 def _verify_settled_assignment(order, execution, assignment, share, report):
     """Verify one already-paid share without releasing another participant."""
-    from .services import missing_report_evidence
     from .precise_team_negotiation import original_income, verify_person_credit
     account_id, user_id = assignment.provider_account_id, assignment.provider_id
     basis = execution.proposal.precise_basis
@@ -408,11 +440,10 @@ def _verify_settled_assignment(order, execution, assignment, share, report):
     amount = share.retained_income if share else original_income(basis, assignment)
     if not assignment.settled_at or not report or not report.submitted_at:
         raise SettlementError('陪玩结算凭证不完整')
-    if (report.status != ProviderReport.Status.APPROVED or report.provider_id != user_id
-            or report.provider_account_id != account_id or report.payout_amount != assignment.provider_income
-            or missing_report_evidence(report) or assignment.settled_at < order.completed_at
-            or assignment.settled_at < report.submitted_at + timedelta(hours=order.service_freeze_hours)):
-        raise SettlementError('已结算陪玩的报单或时限凭证异常')
+    if (report_wait_reason(order, report, assignment.settled_at)
+            or assignment_report_error(order, report, assignment, assignment.settled_at)
+            or assignment.settled_at < order.completed_at):
+        raise SettlementError('已结算陪玩的报单或时限凭证异常' if share else '未受影响陪玩的报单或时限凭证异常')
     if share:
         if (share.settled_at != assignment.settled_at or report.pk != share.settled_report_id
                 or report.submitted_at != share.report_submitted_at
@@ -512,7 +543,7 @@ def report_settlement_snapshot(report):
                         person = settlement.persons.filter(report_id=report.pk).first()
                     return ('SETTLED', person.settled_at) if person else ('WAITING', None)
             from .models import OrderOrdinaryRefundAddonSettlementEvidence
-            from .points_checkout_test import ordinary_refund_production_order
+            from .points_checkout import ordinary_refund_production_order
             if (((ordinary_refund_production_order(order) or _ordinary_addon_eligible(order)) or getattr(settings, 'ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING', False))
                     and OrderOrdinaryRefundAddonSettlementEvidence.objects.filter(settlement__order=order).exists()):
                 from .ordinary_refunded_addon_settlement import verify_recorded_locked
@@ -582,7 +613,7 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
         if not link:
             raise SettlementError('追加协商凭证缺失')
         return settle_followup_internal(order, link, now=now, trace_id=trace_id)
-    from .points_checkout_test import ordinary_refund_production_order
+    from .points_checkout import ordinary_refund_production_order
     if ordinary_refund_production_order(order) or _ordinary_addon_eligible(order):
         # All ordinary funded refunds share the same reservation and posting
         # path, including gift/compensation shortfalls and rounding proceeds.
@@ -612,10 +643,11 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
         raise SettlementError('协商终止或订单时限快照待核对')
     refund_amount = 0 if is_zero else execution.refund.amount
     recovered_amount = 0 if is_zero else execution.refund.recovered_amount
-    referral_rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    if order.inviter_commission != order.amount * referral_rate // 100:
+    from .referral import original as original_commission, after_refund
+    if order.inviter_commission != original_commission(order):
         raise SettlementError('主单推荐佣金快照待核对')
-    net_inviter_commission = (order.amount - refund_amount) * referral_rate // 100
+    net_inviter_commission = after_refund(order, refund_amount,
+        retained=order.provider_income - refund_amount - execution.rounding_to_store_units)
     net_store_income = order.shop_income + order.inviter_commission - net_inviter_commission
     burden_units = terms_unit(execution.proposal.precise_basis)
     from .legacy_negotiation_wallet import requires_proof as requires_cutover_proof
@@ -636,22 +668,15 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
     if order.refund_records.count() != (0 if is_zero else 1) or (
             order.funding_terms is None and not (precise or card_return)):
         raise SettlementError('协商退款后的历史付款或追加退款待核对')
-    # The fallback cannot infer cash from promotional balances. Such orders
-    # must use the funded settlement path, which reserves the whole shortfall
-    # (including the designated rounding surplus) before paying anyone.
     if not (precise or card_return):
-        funding = list(order.funding_allocations.select_for_update().order_by('pk'))
-        if (not funding or sum(row.amount for row in funding) != order.amount
-                or any(row.kind in ('GIFT', 'COMPENSATION') and row.amount > row.refunded_amount for row in funding)):
-            raise SettlementError('订单赠送或赔付来源须先通过门店补资结算')
+        require_principal_funding_locked(order)
     if OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists():
         raise SettlementError('协商退款后的转单收益待核对')
     rows = list(order.providers.select_for_update().order_by('pk'))
     allocations = execution.zero_allocation if is_zero else execution.refund.negotiated_allocation
     if (len(rows) != len(allocations) or [row.pk for row in rows] != [item.get('share_id') for item in allocations]
             or any(not row.provider_id or not row.provider_account_id for row in rows)
-            or sum(row.settlement_base for row in rows) != order.amount
-            or sum(row.provider_income for row in rows) != order.provider_income):
+            or not ordinary_income_matches(order, rows)):
         raise SettlementError('协商订单陪玩份额待核对')
     assert_order_conserved(order.amount, [row.provider_income for row in rows], order.inviter_commission, order.shop_income)
     by_account = {row.account_id: row for row in affected}
@@ -704,7 +729,6 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
             net_inviter_commission + execution.rounding_to_store_units,
             LEGACY_COIN_UNITS, burden_units) != net_funding + recovered_amount):
         raise SettlementError('协商退款后的收益不守恒')
-    from .aftersale_scope import applies_to
     open_cases = list(order.aftersales.filter(status='OPEN'))
     reports = {row.provider_account_id: row for row in order.provider_reports.select_for_update().filter(
         provider_account_id__in=[row.provider_account_id for row in rows])}
@@ -726,8 +750,7 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
         now = clock.at if clock else now or timezone.now()
     if now < order.completed_at:
         return []
-    from .services import missing_report_evidence, refresh_escort_status
-    from wallet.income import hold_provider_income
+    from .services import _credit_wallet, finish_provider_settlement
     settled_users, settled_accounts = [], []
     for assignment in rows:
         account_id, user_id = assignment.provider_account_id, assignment.provider_id
@@ -743,15 +766,11 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
         if not share and str(assignment.pk) in execution.unaffected_report_evidence:
             raise SettlementError('未受影响陪玩的结算状态不一致')
         start = negotiated_aftersale_start(order, execution, assignment, share)
-        if start + timedelta(hours=order.service_aftersale_hours) > now or any(applies_to(case, account_id) for case in open_cases):
-            continue
         report = reports.get(account_id)
-        if not report or report.status != ProviderReport.Status.APPROVED or not report.submitted_at:
+        if settlement_wait_reason(order, report, account_id=account_id, open_cases=open_cases, now=now,
+                deadline=start + timedelta(hours=order.service_aftersale_hours)):
             continue
-        if report.submitted_at + timedelta(hours=order.service_freeze_hours) > now:
-            continue
-        if (report.provider_id != user_id or report.payout_amount != assignment.provider_income
-                or missing_report_evidence(report)):
+        if assignment_report_error(order, report, assignment, now):
             raise SettlementError('陪玩报单或原收益凭证待核对')
         if clock:
             from .precise_negotiation import verify_precise_refund_report
@@ -770,17 +789,8 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
                     or (wallet.account_id, wallet.user_id, wallet.coin_units_per_coin) != (account_id, user_id, wallet_units)
                     or assignment.provider_business_cycle != assignment.provider_account.business_cycle):
                 raise SettlementError('陪玩百分位收益、押金或钱包归属待核对')
-        income = _credit(order, amount=convert_coin_units(amount, burden_units, wallet_units), kind='INCOME',
-            remark=f'订单收入：{order.order_no}', event='order.settle.negotiated', trace_id=trace_id,
-            account_id=account_id, user_id=user_id, units=wallet_units, posting_clock=posting_clock)
-        if wallet_units == COIN_HUNDREDTHS:
-            if income:
-                from wallet.notifier import notify_wallet_update
-                transaction.on_commit(lambda wallet=income.wallet: notify_wallet_update(wallet))
-        else:
-            hold_provider_income(income, profile=profile, hold_hours=0,
-                                 deposit_percent=order.service_deposit_percent, apply_without_hold=True)
-        assignment.settled_at = now; assignment.save(update_fields=['settled_at'])
+        income = post_negotiated_income(order, assignment, profile, convert_coin_units(amount, burden_units, wallet_units),
+                                        wallet_units, now, posting_clock, trace_id)
         if team:
             from wallet.settlement_clocks import record
             seat = next(seat for seat in team['seats'] if seat['assignment_id'] == assignment.pk)
@@ -810,8 +820,7 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
                 record_team_addon_fee(order, addon_row)
         settled_users.append(user_id); settled_accounts.append(account_id)
     if settled_users:
-        EscortProfile.objects.filter(user_id__in=settled_users).update(completed_order_count=F('completed_order_count') + 1)
-        refresh_escort_status(provider_ids=settled_users, account_ids=settled_accounts, exclude_order_ids=[order.pk])
+        finish_provider_settlement(order, settled_users, settled_accounts)
     if not open_cases and all(row.settled_at for row in rows):
         wallet_store_income = convert_coin_units(net_store_income, burden_units, wallet_units)
         rounding_income = convert_coin_units(execution.rounding_to_store_units, LEGACY_COIN_UNITS, wallet_units)
@@ -838,7 +847,7 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
                 raise SettlementError('门店或推荐收益已有未关联流水')
             if net_inviter_commission and not (order.inviter_id or order.inviter_account_id):
                 raise SettlementError('推荐收益身份待核对')
-            execution.inviter_transaction = _credit(order, amount=net_inviter_commission, kind='INCOME',
+            execution.inviter_transaction = _credit_wallet(order=order, amount=net_inviter_commission, tx_type='INCOME',
                 remark=f'推荐分佣：{order.order_no}', event='order.settle.inviter', trace_id=trace_id,
                 account_id=order.inviter_account_id, user_id=order.inviter_id)
             if execution.inviter_transaction and execution.inviter_transaction.wallet.account_id:
@@ -849,12 +858,12 @@ def settle_due_negotiated(order, execution, *, now=None, operator=None, operator
                     PointFundingLot.objects.create(account_id=execution.inviter_transaction.wallet.account_id,
                         source_key=f'negotiation-referral:{execution.pk}', kind=PointFundingLot.Kind.PREPAID,
                         remaining=net_inviter_commission)
-            execution.shop_transaction = _credit(order, amount=wallet_store_income,
-                kind='SHOP_INCOME', remark=f'平台收入：{order.order_no}', event='order.settle.platform',
-                trace_id=trace_id, platform=True, units=wallet_units, posting_clock=posting_clock)
-            execution.rounding_transaction = _credit(order, amount=rounding_income,
-                kind='SHOP_INCOME', remark=f'退款取整差额：{order.order_no}', event='order.settle.rounding',
-                trace_id=trace_id, platform=True, units=wallet_units, posting_clock=posting_clock)
+            execution.shop_transaction = _credit_wallet(order=order, amount=wallet_store_income,
+                tx_type='SHOP_INCOME', remark=f'平台收入：{order.order_no}', event='order.settle.platform',
+                trace_id=trace_id, platform=True, coin_units_per_coin=wallet_units, posting_clock=posting_clock)
+            execution.rounding_transaction = _credit_wallet(order=order, amount=rounding_income,
+                tx_type='SHOP_INCOME', remark=f'退款取整差额：{order.order_no}', event='order.settle.rounding',
+                trace_id=trace_id, platform=True, coin_units_per_coin=wallet_units, posting_clock=posting_clock)
             execution.finalized_at = now
             execution.save(update_fields=['inviter_transaction', 'shop_transaction', 'rounding_transaction', 'finalized_at'])
             order.settled_at = now; order.save(update_fields=['settled_at'])
@@ -902,7 +911,7 @@ def verify_finalized(order, execution):
         verify_finalized_locked(order, link)
         return
     from .models import OrderOrdinaryRefundAddonSettlementEvidence
-    from .points_checkout_test import ordinary_refund_production_order
+    from .points_checkout import ordinary_refund_production_order
     if (((ordinary_refund_production_order(order) or _ordinary_addon_eligible(order)) or getattr(settings, 'ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING', False))
             and OrderOrdinaryRefundAddonSettlementEvidence.objects.filter(settlement__order_id=order.pk).exists()):
         from .ordinary_refunded_addon_settlement import verify_recorded_locked

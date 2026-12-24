@@ -2,7 +2,7 @@ import * as React from "react"
 import { cn } from "cn"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { X as Cancel01Icon } from "lucide-react"
 import { dialogRegions, dialogContentStyle, dialogFooterStyle } from "@pilot/shared/ui"
 

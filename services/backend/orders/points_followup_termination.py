@@ -9,10 +9,10 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import APIException, ValidationError
 
 from stores.db import transaction
-from .financial_lock import lock_order_money
+from .financial_lock import lock_order_money, lock_payroll_if_enabled
 from .models import Order, OrderPointsFollowupFundingReleaseEvidence, PointsNegotiationPosting
 from .negotiation_proposals import _lock_case
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_followup_execution import post_followup_locked
 from .points_negotiation_execution import verify_posting_locked
 
@@ -25,7 +25,7 @@ class FollowupRefundRequestConflict(APIException):
 
 def endpoint_enabled():
     """The endpoint stays closed unless the whole isolated chain is enabled."""
-    from .points_checkout_test import points_consumption_enabled
+    from .points_checkout import points_consumption_enabled
     from .points_followup_settlement import enabled as settlement_enabled
     from .points_negotiation_termination import enabled as first_termination_enabled
     from wallet.refund_deposit import enabled as deficit_enabled
@@ -91,7 +91,7 @@ def addon_followup_available(order, previous, *, prior_paid):
     if (not getattr(settings, 'SERVICE_POINTS_FOLLOWUP_ADDON_REVISION_TESTING', False)
             or not getattr(settings, settlement_flag, False)):
         return False
-    from .points_checkout_test import require_isolated_checkout
+    from .points_checkout import require_isolated_checkout
     try:
         require_isolated_checkout()
     except ValidationError:
@@ -102,13 +102,23 @@ def addon_followup_available(order, previous, *, prior_paid):
 
 
 def verify_followup_termination_locked(posting):
+    return termination_and_revision_locked(posting)[0]
+
+
+def termination_and_revision_locked(posting):
     from .points_business_access import permits
     if not any(permits(posting.proposal.case.order, phase=phase, kind=kind)
                for kind in ('service', 'addon') for phase in ('funding', 'refund', 'report', 'settlement')):
         require_isolated_checkout()
     if not transaction.get_connection().in_atomic_block:
         raise ValidationError('后续积分售后须在门店事务内核对')
+    from .points_receipt_usage import order_facts_locked
     posting = verify_posting_locked(posting)
+    with order_facts_locked(posting.proposal.case.order):
+        return _verify_closed_locked(posting)
+
+
+def _verify_closed_locked(posting):
     proposal, proof = posting.proposal, posting.points_refund
     order, case, refund = proposal.case.order, proposal.case, proof.refund
     terms = proposal.points_terms
@@ -121,8 +131,8 @@ def verify_followup_termination_locked(posting):
         revision__posting=posting).first()
     if not release:
         raise ValidationError('后续积分售后的补资释放凭证缺失')
-    from .points_followup_release import verify_followup_release_locked
-    verify_followup_release_locked(release)
+    from .points_followup_release import release_and_revision_locked
+    _, revision = release_and_revision_locked(release)
     expected_status = 'REFUNDED' if proof.is_final else 'PARTIALLY_REFUNDED'
     entries = [entry for entry in case.history if isinstance(entry, dict)
                and entry.get('status') == expected_status
@@ -171,7 +181,7 @@ def verify_followup_termination_locked(posting):
     if (len(audits) != 1 or audits[0].request_body != expected or audits[0].operator_account_id != posting.operator_id
             or audits[0].operator_id != refund.operator_id or audits[0].method != 'POST' or audits[0].status_code != 200):
         raise ValidationError('后续积分协商退款审计凭证不一致')
-    return posting
+    return posting, revision
 
 
 def require_followup_request_locked(posting, request_id):
@@ -188,9 +198,7 @@ def execute_followup_and_close(case_id, proposal_id, *, operator, legacy_operato
         require_isolated_checkout()
     if not formal and not getattr(settings, 'SERVICE_POINTS_FOLLOWUP_TERMINATION_TESTING', False):
         raise ValidationError('后续积分协商结案尚未开放')
-    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-        from console.payroll_event_barrier import lock_payment_refund_events
-        lock_payment_refund_events()
+    lock_payroll_if_enabled()
     order, case = _lock_case(case_id)
     if formal and not any(permits(order, phase='refund', kind=kind) for kind in ('service', 'addon')):
         raise ValidationError('后续售后不属于当前订单资金事务')
@@ -227,7 +235,7 @@ def execute_followup_and_close(case_id, proposal_id, *, operator, legacy_operato
             raise ValidationError('原协商后的继续履约凭证待核对')
     posting, _ = post_followup_locked(case_id, proposal_id, operator=operator,
                                       legacy_operator=legacy_operator, request_id=request_id)
-    proposal, proof = posting.proposal, posting.points_refund
+    proposal = posting.proposal
     if ((not in_service and order.completed_at > proposal.case_opened_at)
             or proposal.accepted_at < proposal.case_opened_at
             or proposal.accepted_at > timezone.now()):
@@ -246,8 +254,8 @@ def execute_followup_and_close(case_id, proposal_id, *, operator, legacy_operato
                 or segments[0].started_at > proposal.case_opened_at
                 or (selected is not None and selected != [segments[0].pk])):
             raise ValidationError('继续履约段已变化，须重新核对')
-        segments[0].released_at = posting.accepted_at
-        segments[0].save(update_fields=['released_at'])
+        from .work_stints import terminate_segment_locked
+        terminate_segment_locked(order, segments[0], posting.accepted_at)
         active[0].released_at = posting.accepted_at
         active[0].save(update_fields=['released_at'])
         from .room_completion_review import invalidate_for_transfer_locked
@@ -261,40 +269,12 @@ def execute_followup_and_close(case_id, proposal_id, *, operator, legacy_operato
         from .services import refresh_escort_status
         refresh_escort_status(provider_ids=[active[0].provider_id], account_ids=[active[0].provider_account_id],
                               exclude_order_ids=[order.pk])
-    order.payment_status = order.PaymentStatus.REFUNDED if proof.is_final else order.PaymentStatus.PARTIALLY_REFUNDED
-    order.refunded_at = timezone.now()
-    order.save(update_fields=['payment_status', 'refunded_at', 'updated_at'])
-    refund = proof.refund
-    refund.benefit_effects = {'points_followup_termination_version': 1}
-    if proof.is_final:
-        from coupons.benefits import restore_order_coupons
-        from coupons.models import UserCoupon
-        coupons = list(UserCoupon.objects.select_for_update().filter(
-            order=order, status=UserCoupon.Status.USED).select_related('coupon').order_by('pk'))
-        refund.benefit_effects['restored_coupon_count'] = restore_order_coupons(order)
-        if coupons:
-            refund.benefit_effects['order_coupon_results'] = [
-                {'name': row.coupon.name, 'outcome': 'RETURNED' if row.restore_on_refund else 'NOT_RETURNED'}
-                for row in coupons]
-    refund.save(update_fields=['benefit_effects'])
-    from .aftersale import append_history, notify_aftersale_reports, schedule_aftersale_notices
-    case.status = 'REFUNDED' if proof.is_final else 'PARTIALLY_REFUNDED'
-    case.operator, case.resolution, case.resolved_at = operator, proposal.explanation, timezone.now()
-    append_history(case)
-    from wallet.income_priority_evidence import attach_closure
-    attach_closure(case)
-    case.save(update_fields=['status', 'operator', 'resolution', 'resolved_at', 'history'])
-    posting.termination_processed_at = timezone.now()
-    posting.termination_in_service = in_service
-    posting.completed_by_negotiation = in_service
-    posting.save(update_fields=['termination_processed_at', 'termination_in_service', 'completed_by_negotiation'])
-    from console.models import AdminAuditLog
-    AdminAuditLog.objects.create(operator=legacy_operator, operator_account=operator,
-        operator_name=(operator.nickname or operator.username)[:150], method='POST',
-        path=f'/api/admin/aftersales/{case.pk}/negotiation-execution/', resource='aftersales', object_id=str(case.pk),
-        request_body={'proposal_id': proposal.pk, 'refund_id': refund.pk, 'refund_units': refund.amount,
-            'refund_equivalent_units': proof.equivalent_units, 'points_hundredths': proof.points_hundredths,
-            'client_request_id': request_id}, status_code=200)
+    from .points_negotiation_termination import record_termination_locked
+    effects = {'points_followup_termination_version': 1}
+    record_termination_locked(order, case, proposal, posting, effects=effects,
+        termination_in_service=in_service, completed_by_negotiation=in_service,
+        operator=operator, legacy_operator=legacy_operator, request_id=request_id)
+    from .aftersale import notify_aftersale_reports, schedule_aftersale_notices
     verify_followup_termination_locked(posting)
     from .notifier import notify_order_update
     transaction.on_commit(lambda: notify_order_update(order))

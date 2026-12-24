@@ -5,12 +5,13 @@ import {
   useSession,
 } from "@pilot/shared"
 import { api as closureApi } from "./api"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { AlertCircle, Megaphone, RefreshCw } from "lucide-react"
-import { Badge } from "../components/ui/badge"
-import { Button } from "../components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import { Skeleton } from "@pilot/shared/ui"
 import {
+  beginStoreClosureLoad,
   completeStoreClosureLoad,
   emptyStoreClosureState,
   failStoreClosureLoad,
@@ -33,6 +34,38 @@ export function StoreClosureCardView({
   const snapshot = state.snapshot?.scope === state.scope ? state.snapshot : null
   const data = snapshot?.data
   const presentation = data ? storeClosurePresentation(data) : null
+  const refreshButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-label="刷新闭店公告"
+      disabled={state.loading}
+      onClick={onRefresh}
+    >
+      <RefreshCw size={14} className={state.loading ? "animate-spin" : ""} />
+      {state.loading ? "读取中" : "刷新"}
+    </Button>
+  )
+  if (
+    data?.status === "NOT_STARTED" &&
+    presentation &&
+    !state.loading &&
+    !state.stale &&
+    !state.error
+  ) {
+    return (
+      <section
+        className="boss-closure-card boss-closure-card-compact"
+        data-status={data.status}
+        data-stale="false"
+      >
+        <h2><Megaphone size={14} aria-hidden="true" />闭店公告</h2>
+        <p>{storeName} · {presentation.label} · {presentation.description}</p>
+        {refreshButton}
+      </section>
+    )
+  }
   return (
     <section className="boss-panel boss-detail-section boss-guarantee-card boss-closure-card">
       <h2><Megaphone size={16} />闭店公告</h2>
@@ -40,17 +73,7 @@ export function StoreClosureCardView({
         <Badge variant={data?.status === "NOTICE_ACTIVE" ? "secondary" : "outline"}>
           {presentation?.label || "状态待核"}
         </Badge>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label="刷新闭店公告"
-          disabled={state.loading}
-          onClick={onRefresh}
-        >
-          <RefreshCw size={14} className={state.loading ? "animate-spin" : ""} />
-          {state.loading ? "读取中" : "刷新"}
-        </Button>
+        {refreshButton}
       </div>
       <p className="mt-3 text-xs leading-5 text-muted-foreground">{storeName} · 本店闭店公示</p>
       {state.loading && !data && (
@@ -96,31 +119,26 @@ export function StoreClosureCardView({
   )
 }
 
+type StoreClosureLoad = {
+  scope: string
+  attempt: number
+  state: StoreClosureState
+}
+
 export function StoreClosureCard() {
   const store = useCurrentStore()
   const session = useSession("boss")
   const scope = storeClosureScope(store, session.revision)
   const [attempt, setAttempt] = useState(0)
-  const [state, setState] = useState<StoreClosureState>(() => emptyStoreClosureState(scope))
-  // 加载中与读取范围不匹配时按 beginStoreClosureLoad 的规则直接派生，不必在 effect 里同步置为加载中
-  const requestedRef = useRef(0)
-  const [, setRequestTick] = useState(0)
-  const loading = state.loading || state.scope !== scope
-  // 范围变化时旧快照不属于当前门店或登录态，不能展示
-  const sameScope = state.scope === scope
-  const snapshot = sameScope ? state.snapshot : null
-  const stale = sameScope ? state.stale : false
-  const visible: StoreClosureState = loading
-    ? { scope, snapshot, loading: true, stale, error: null }
-    : state.scope === scope
-      ? state
-      : emptyStoreClosureState(scope)
+  // 记录最近一次读取完成时的作用域与重试轮次；加载态在渲染期按纯状态函数派生，避免 effect 内同步 setState。
+  const [loaded, setLoaded] = useState<StoreClosureLoad>(() => ({
+    scope,
+    attempt,
+    state: emptyStoreClosureState(scope),
+  }))
   useEffect(() => {
-    if (requestedRef.current >= attempt) return
     const controller = new AbortController()
     const sessionRevision = session.revision
-    requestedRef.current = attempt
-    setRequestTick(attempt)
     const current = () => !controller.signal.aborted &&
       getStoreSlug() === store.slug &&
       getSession("boss").revision === sessionRevision
@@ -128,12 +146,35 @@ export function StoreClosureCard() {
       (path, query, options) => closureApi.get(path, query, options),
       { store, resolvedSlug: getStoreSlug(), signal: controller.signal },
     ).then(payload => {
-      if (current()) setState(previous => completeStoreClosureLoad(previous, scope, payload))
+      if (!current()) return
+      setLoaded(previous => ({
+        scope,
+        attempt,
+        state: completeStoreClosureLoad(
+          previous.state.scope === scope ? previous.state : emptyStoreClosureState(scope),
+          scope,
+          payload,
+        ),
+      }))
     }).catch(cause => {
-      if (current()) setState(previous => failStoreClosureLoad(previous, scope, cause))
+      if (!current()) return
+      setLoaded(previous => ({
+        scope,
+        attempt,
+        state: failStoreClosureLoad(
+          previous.state.scope === scope ? previous.state : emptyStoreClosureState(scope),
+          scope,
+          cause,
+        ),
+      }))
     })
     return () => controller.abort()
-  }, [scope, attempt, store, session.revision])
+  }, [attempt, scope, session.revision, store])
+  const sameScope = loaded.scope === scope
+  // 作用域或重试轮次变化时立即派生加载态；同作用域刷新保留上次快照。
+  const visible = sameScope && loaded.attempt === attempt
+    ? loaded.state
+    : beginStoreClosureLoad(sameScope ? loaded.state : emptyStoreClosureState(scope), scope)
   return (
     <StoreClosureCardView
       state={visible}

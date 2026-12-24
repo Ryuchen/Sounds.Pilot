@@ -3,7 +3,7 @@ from django.conf import settings
 from django.core import signing
 from rest_framework.exceptions import ValidationError
 
-from engagement.default_funding_refunds import verified_sources, verify_default_principal_posting
+from engagement.default_funding_refunds import has_precise_payment, verified_sources, verify_default_principal_posting
 from engagement.selected_funding_precision import fingerprint_rows, verified_source_rows, verify_principal_for_negotiation
 from stores.context import current_store
 from wallet.deposit_amounts import precise_cash_deposit_ready
@@ -21,12 +21,15 @@ SALT = 'orders.precise-discount.v1'
 PRICE_FIELDS = ('original_amount', 'boss_discount', 'promo_discount', 'coupon_discount', 'amount')
 
 
-def _original_principal(sources):
+def _available_cash(order, sources):
     # Default and explicit source snapshots both end with the kind and amount.
-    return sum(row[-1] for row in sources if row[-2] == 'PREPAID')
+    from .compensation import collected
+    compensation = sum(row[-1] for row in sources if row[-2] == 'COMPENSATION')
+    return (sum(row[-1] for row in sources if row[-2] == 'PREPAID')
+            + collected(order, compensation, units=COIN_HUNDREDTHS))
 
 
-def requires_proof(order, plan):
+def requires_proof(order, plan, *, funds=None):
     if plan and plan.discount_terms is not None:
         return True
     if (not 0 < order.amount < order.original_amount or order.is_gift_snapshot or order.experience_kind
@@ -36,7 +39,7 @@ def requires_proof(order, plan):
             and order.boss_discount and not (order.promo_discount or order.coupon_discount or order.promotion_id)):
         return False
     return (bool(plan and plan.coin_units_per_coin == COIN_HUNDREDTHS)
-            or order.transactions.filter(tx_type=Transaction.TxType.PAY, coin_units_per_coin=COIN_HUNDREDTHS).exists())
+            or has_precise_payment(order, funds))
 
 
 def checkout_entitlement(data, profiles):
@@ -142,7 +145,7 @@ def _facts(order, payment, assignment, token, coupon_facts, *, returned=0, full=
     base = convert_coin_units(order.original_amount, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
     income = compute_provider_income(base, commission_rate=assignment.commission_rate)
     from .precise_discount_funding import PRESTART_RELEASE_KEY, SHORTFALL_KEY, prestart_release_version, required_amount
-    shortfall = required_amount(order, max(income - _original_principal(original_sources), 0))
+    shortfall = required_amount(order, max(income - _available_cash(order, original_sources), 0))
     release_version = prestart_release_version(order)
     return {'version': 1, 'store': store.slug, 'payment_id': payment.pk, 'buyer_account_id': order.customer_account_id,
             'buyer_cycle': order.business_cycle, 'quote': token, 'coupon': coupon_facts, 'assignment_id': assignment.pk,
@@ -169,7 +172,7 @@ def capture_terms(order, payment, assignment, token, coupon):
     income = facts['provider_coin_hundredths']
     if any(not wallet or not wallet.is_active or wallet.coin_units_per_coin != COIN_HUNDREDTHS
            or wallet.balance + credit > coin_amount_limit(COIN_HUNDREDTHS)
-           for wallet, credit in ((recipient, income), (shop, max(_original_principal(facts['sources']) - income, 0)))):
+           for wallet, credit in ((recipient, income), (shop, max(_available_cash(order, facts['sources']) - income, 0)))):
         raise SettlementError('百分位优惠订单的收款钱包金额或单位待核对')
     return {**facts, 'signature': signing.dumps(facts, salt=SALT, compress=True)}
 
@@ -196,7 +199,7 @@ def verify_terms(order, plan, assignments, *, refund=None, lock_coupon=False, al
                    returned=returned, full=full, released_at=released_at,
                    allow_nonprincipal_return=allow_nonprincipal_return)
     if (signed != facts or saved != {**facts, 'signature': saved['signature']}
-            or plan.shop_income != max(_original_principal(facts['sources']) - facts['provider_coin_hundredths'], 0)):
+            or plan.shop_income != max(_available_cash(order, facts['sources']) - facts['provider_coin_hundredths'], 0)):
         raise SettlementError('百分位优惠订单的原分账或核销待核对')
     return facts
 

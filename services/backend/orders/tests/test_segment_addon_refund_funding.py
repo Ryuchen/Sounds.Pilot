@@ -14,7 +14,8 @@ from wallet.models import Transaction
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated store databases')
 @override_settings(ALLOWED_HOSTS=['*'], PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
     BOSS_FUNDING_SELECTION_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=True,
-    SERVICE_POINTS_FUNDING_TESTING=True, SERVICE_ORDINARY_TRANSFER_FUNDING_TESTING=True,
+    SERVICE_POINTS_FUNDING_TESTING=True, SERVICE_ORDINARY_FUNDING_TESTING=True, SERVICE_ORDINARY_TRANSFER_FUNDING_TESTING=True,
+    SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
     ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
     ADDON_SETTLEMENT_INTERNAL_TESTING=True, ADDON_SEGMENT_SETTLEMENT_INTERNAL_TESTING=True,
     ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True, ADDON_SEGMENT_REFUND_REVISION_INTERNAL_TESTING=True,
@@ -56,7 +57,8 @@ class SegmentAddonRefundFundingTest(TestCase):
         allocation = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 2000},
             format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
         self.assertEqual(allocation.status_code, 200, allocation.data)
-        with store_context(self.first):
+        from orders.tests.test_release_flow import settlement_time
+        with store_context(self.first), settlement_time(worker.settlement_time):
             from engagement.confirmation import process_order
             self.assertFalse(process_order(order.pk))
             first_income = Transaction.objects.get(order=order, tx_type='INCOME')
@@ -83,7 +85,8 @@ class SegmentAddonRefundFundingTest(TestCase):
                 {'resolution': '加购退款完成'}, format='json'))
             worker.submit_and_approve(order, current, replacement)
             worker.mature(order)
-            self.assertTrue(process_order(order.pk))
+            with settlement_time(worker.settlement_time):
+                self.assertTrue(process_order(order.pk))
             self.assertEqual(Transaction.objects.filter(pk=first_income.pk, amount=4000).count(), 1)
             order.refresh_from_db()
             self.assertEqual((order.provider_income, order.settlement_store_funding), (10000, 1000))

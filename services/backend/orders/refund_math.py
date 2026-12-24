@@ -5,12 +5,47 @@ These functions calculate a proposal only; they never change wallets, points,
 or order state and must be called with verified payment/participant snapshots.
 """
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Mapping
 
-from wallet.money import LEGACY_COIN_UNITS
+from wallet.money import LEGACY_COIN_UNITS as COIN_UNIT
 from .payment_calculation import SOURCE_ORDER, responsibility, waterfall
+from .settlement import SettlementError
 
-COIN_UNIT = LEGACY_COIN_UNITS
+
+class RefundError(SettlementError):
+    def __init__(self,message,*,code='REFUND_NOT_ALLOWED',data=None):
+        super().__init__(message)
+        self.code,self.data = code,data or {}
+
+
+def proportional_targets(weights,total):
+    """Exact monotone midpoint prefix, without floats or per-money-unit loops."""
+    weights = {key:value for key,value in weights.items() if value > 0}
+    if not 0 <= total <= sum(weights.values()):
+        raise RefundError('累计退款分摊金额异常',code='REFUND_LEDGER_INCOMPLETE')
+    if not weights or total == 0:
+        return {key:0 for key in weights}
+    if total == sum(weights.values()):
+        return dict(weights)
+    grid = 2*max(weights.values())**2+1
+    def counts(at):
+        return {key:min(value,(2*value*at+grid)//(2*grid)) for key,value in weights.items()}
+    lo,hi = 0,grid
+    while lo < hi:
+        mid = (lo+hi)//2
+        if sum(counts(mid).values()) >= total:
+            hi = mid
+        else:
+            lo = mid+1
+    result = counts(lo-1)
+    missing = total-sum(result.values())
+    positions = sorted((Fraction(2*result[key]+1,2*value),key) for key,value in weights.items() if result[key] < value)
+    if not 0 <= missing <= len(positions):
+        raise RefundError('累计退款整数分摊异常',code='REFUND_LEDGER_INCOMPLETE')
+    for _,key in positions[:missing]:
+        result[key] += 1
+    return result
 
 
 class RefundCalculationError(ValueError):

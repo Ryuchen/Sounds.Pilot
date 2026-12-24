@@ -26,6 +26,12 @@
 .boss-order-provider-selection > .boss-order-applicant { display: flex; align-items: center; gap: 16px; }
 .boss-order-applicant-identity { display: flex; align-items: center; flex: 1; min-width: 0; gap: 12px; }
 .boss-order-applicant-identity > div:last-child { min-width: 0; }
+.boss-delegation-candidate-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.boss-delegation-candidate-head > .boss-order-applicant-identity { flex: 1; }
+.boss-delegation-candidate-head > .boss-actions { flex-shrink: 0; }
+.boss-delegation-audio-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-width: 0; }
+.boss-delegation-audio-row > span { min-width: 0; overflow-wrap: anywhere; }
+.boss-delegation-audio-row > div { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .boss-order-applicant-avatars { display: flex; flex-shrink: 0; }
 .boss-order-applicant-avatars > span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: color-mix(in oklab, var(--primary) 10%, var(--card)); border: 1px solid var(--card); color: var(--boss-link); font-size: 14px; font-weight: 600; }
 .boss-order-applicant-avatars > span + span { margin-left: -12px; }

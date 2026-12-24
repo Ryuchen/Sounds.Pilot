@@ -1,4 +1,3 @@
-import os
 from types import SimpleNamespace
 from unittest.mock import patch
 from django.test import override_settings
@@ -7,6 +6,7 @@ from django.conf import settings
 from django.test import SimpleTestCase, TestCase
 from unittest import skipUnless
 
+from common import integration_gates
 from common.private_media import may_read
 from orders.models import Order, OrderParticipationSegment
 from orders.serializers import OrderSerializer
@@ -22,15 +22,16 @@ class TransferEntryActionTest(SimpleTestCase):
         request = SimpleNamespace(account=account, legacy_user=SimpleNamespace(pk=8))
         serializer = OrderSerializer(context={'request': request})
         order = SimpleNamespace(status=Order.Status.IN_SERVICE, provider_account_id=account.pk,
+                                refund_records=SimpleNamespace(count=lambda: 0),
                                 payment_status=Order.PaymentStatus.PAID)
-        segment = SimpleNamespace(attribution=SimpleNamespace(status='ACTIVE'), is_service_transfer=True,
+        segment = SimpleNamespace(pk=9, attribution=SimpleNamespace(status='ACTIVE'), is_service_transfer=True,
                                   released_at=None, started_at=None)
         assignment = SimpleNamespace(provider_id=8, provider_account_id=account.pk, released_at=None)
         with (patch.object(serializer, '_has_points_evidence', return_value=True),
-              patch('orders.points_checkout_test.assignment_enabled', return_value=False),
+              patch('orders.points_checkout.assignment_enabled', return_value=False),
               patch.object(serializer, '_my_participation', return_value=[segment]) as participation,
               patch.object(serializer, '_requester_assignment', return_value=assignment),
-              patch.object(serializer, '_points_fulfillment_available', return_value=False)):
+              patch.object(serializer, '_provider_fulfillment_available', return_value=False)):
             self.assertEqual(serializer.get_allowed_actions(order), ['START_PARTICIPATION'])
             participation.return_value.append(SimpleNamespace(attribution=segment.attribution,
                 is_service_transfer=False, released_at=None, started_at=object()))
@@ -75,8 +76,7 @@ class TransferParticipationEntryTest(APITransactionTestCase):
             {'segment_id': segment.pk, 'entry_image': flow.screenshot(),
              'client_request_id': request_id}, format='multipart')
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单参与入场/证据/回放被转入陪玩抽成快照能力闸门拦截属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_only_current_provider_can_record_entry_and_replay(self):
         order, replacement, segment = self.prepare_transfer()
         count = Transaction.objects.filter(order=order).count()
@@ -114,8 +114,7 @@ class TransferParticipationEntryTest(APITransactionTestCase):
         segment.refresh_from_db(); self.assertEqual(segment.started_at, started)
         self.assertEqual(Transaction.objects.filter(order=order).count(), count)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单参与入场/证据/回放被转入陪玩抽成快照能力闸门拦截属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_returning_provider_gets_new_entry_without_overwriting_old_report(self):
         order, replacement, segment = self.prepare_transfer()
         self.login(replacement); self.ok(self.entry(order, segment))
@@ -196,8 +195,7 @@ class TransferParticipationEntryTest(APITransactionTestCase):
         self.assertFalse(segment.completion_image)
 
     @override_settings(SEGMENT_ECONOMICS_CAPTURE_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单参与入场/证据/回放被转入陪玩抽成快照能力闸门拦截属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_released_provider_can_attach_private_evidence_to_exact_segment(self):
         order, replacement, _ = self.prepare_transfer()
         old = OrderParticipationSegment.objects.get(attribution__order=order,
@@ -245,8 +243,7 @@ class TransferTeamEntryTest(APITransactionTestCase):
     create = team_fixture.StaffTeamDispatchTest.create
     assign = team_fixture.StaffTeamDispatchTest.assign
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单参与入场/证据/回放被转入陪玩抽成快照能力闸门拦截属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_teammate_can_complete_while_incoming_provider_must_first_enter(self):
         self.service.price = 5000; self.service.save(update_fields=['price'])
         order = self.create(); self.assertEqual(self.assign(order).data['code'], 0)
@@ -299,8 +296,7 @@ class TransferTeamEntryTest(APITransactionTestCase):
 class TransferParticipationStoreTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '转单参与入场/证据/回放被转入陪玩抽成快照能力闸门拦截属正式契约深水区（18-盘点 转单/逐段结算待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_equal_identifiers_do_not_allow_cross_store_entry_or_image(self):
         from tempfile import TemporaryDirectory
         from club_accounts.services import get_or_create_account_for_legacy_user

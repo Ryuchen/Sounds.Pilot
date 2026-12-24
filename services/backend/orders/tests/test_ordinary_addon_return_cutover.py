@@ -339,6 +339,8 @@ class OrdinaryAddonReturnCutoverMySQLTest(TransactionTestCase):
         fixture.service.save(update_fields=['game_category', 'billing_provider_count', 'fulfillment_provider_count', 'commission_policy'])
         for user in (fixture.provider, original_user):
             user.escort_profile.service_items.add(fixture.service)
+            # 切换前必须已有旧钱包，不能依赖下单或协商顺便开户。
+            Wallet.objects.get_or_create(user=user)
         addon = make_service(name='两笔原付款', game_category=game, is_addon=True)
         config = ServiceAddonConfiguration.objects.create(service=fixture.service, addon=addon, enabled=True,
             condition_mode='NONE', conditions='', version=1)
@@ -348,6 +350,8 @@ class OrdinaryAddonReturnCutoverMySQLTest(TransactionTestCase):
         order_id = post('/api/orders/create/', {'service_id': fixture.service.pk,
             'provider_ids': [terminated.pk, original.pk], 'gift_balance_amount': 1000,
             'support_contact_id': fixture.card.pk, 'client_request_id': 'goal27-main'}, actor=fixture.boss)['id']
+        from orders.tests.factories import legacy_referral_order
+        legacy_referral_order(order_id)
         order_url = f'/api/orders/orders/{order_id}/'
         for user in (fixture.provider, original_user):
             login(user)

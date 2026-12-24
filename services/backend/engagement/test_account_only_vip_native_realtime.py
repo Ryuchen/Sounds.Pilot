@@ -1,18 +1,16 @@
 """Confirmed order maturation upgrades VIP, re-prices checkout and propagates tier edits."""
-from datetime import timedelta
 from tempfile import TemporaryDirectory
 
 from django.test import LiveServerTestCase, override_settings
-from django.utils import timezone
 from rest_framework.test import APIClient
 from club_accounts.models import ClubAccount
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
-from engagement.confirmation import process_order
-from engagement.models import MemberTag, VipTier
+from engagement.confirmation import aftersale_deadline, process_order
+from engagement.models import ClubOperationConfig, MemberTag, VipTier
 from orders.models import Order
 from orders.tests.factories import make_boss_type, make_console_user, make_provider, make_service
-from orders.tests.test_release_flow import screenshot
+from orders.tests.test_release_flow import screenshot, settlement_time
 from stores.context import resolve_store, store_context
 from wallet.models import ProviderReport
 
@@ -25,6 +23,7 @@ class AccountOnlyVipNativeRealtimeTest(LiveServerTestCase):
         self.enterContext(store_context(resolve_store()))
         media = TemporaryDirectory(prefix='pilot-vip-live-'); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
+        ClubOperationConfig.objects.get_or_create(pk=1)
         boss = ClubAccount.objects.create_account(username='native-vip-confirm', account_type='BOSS')
         staff = make_console_user(['wallet:recharge', 'order:view', 'report:view', 'report:audit', 'engagement:view', 'engagement:edit'])
         admin = get_or_create_account_for_legacy_user(staff); staff.admin_membership.account = admin; staff.admin_membership.save(update_fields=['account'])
@@ -50,14 +49,14 @@ class AccountOnlyVipNativeRealtimeTest(LiveServerTestCase):
         ok(worker.post(f'/api/wallet/reports/{report.pk}/images/', {'kind': 'RESULT', 'image': screenshot()}, format='multipart'))
         ok(worker.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
         ok(operator.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
-        old = timezone.now() - timedelta(hours=73)
-        Order.objects.filter(pk=order['id']).update(completed_at=old)
-        ProviderReport.objects.filter(pk=report.pk).update(submitted_at=old)
+        approved = Order.objects.get(pk=order['id'])
+        deadline = max(aftersale_deadline(approved), approved.consumption_ready_at)
         member = ok(owner.get('/api/club/me/'))
         self.assertIsNone(member['vip'])
         quote = ok(owner.post('/api/orders/quote/', {'service_id': service.pk, 'provider_id': player.pk}, format='json'))
         self.assertEqual(quote['amount'], 10000)
-        self.assertTrue(process_order(order['id']))
+        with settlement_time(deadline):
+            self.assertTrue(process_order(order['id']))
         member = ok(owner.get('/api/club/me/'))
         self.assertEqual(member['vip']['level'], 6)
         self.assertEqual(member['consumption_amount'], 10000)

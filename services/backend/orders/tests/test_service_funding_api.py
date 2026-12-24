@@ -1,5 +1,3 @@
-import os
-from unittest import skipUnless
 from datetime import timedelta
 from django.db import transaction
 from django.test import override_settings
@@ -62,13 +60,11 @@ class ServiceFundingApiTest(APITestCase):
     @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, ORIGINAL_ATTRIBUTION_ENABLED=True,
                        SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
                        PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '生产资金来源范围拒绝/来源跟踪结算等待核验/客服派单确认保留来源属正式资金契约深水区（18-盘点 资金来源/派单待联调）；最终联调启用')
     def test_production_funding_scope_rejects_aftersales_refund_transfer_and_addon(self):
         from rest_framework.exceptions import ValidationError
         from orders.models import (AfterSale, OrderAddonIntent, OrderParticipationSegment,
                                    OrderRefund, OrderStatusLog)
-        from orders.points_checkout_test import require_order_funding_access
+        from orders.points_checkout import require_order_funding_access
         response = self.boss.post('/api/orders/create/', self.payload(), format='json')
         self.assertEqual(response.data['code'], 0, response.data)
         order = Order.objects.get(pk=response.data['data']['id'])
@@ -86,7 +82,15 @@ class ServiceFundingApiTest(APITestCase):
                 addon=self.service, buyer=self.account, operator=self.staff, request_id='scope-addon',
                 request_hash='a' * 64, unit='ITEM', quantity=1, unit_price=10, amount=10,
                 principal=10, config_version=1, condition_mode='NONE', addon_name='scope', commission_snapshot={})
-        for change in (aftersale, refund, transfer, addon):
+        with transaction.atomic():
+            addon()
+            locked = Order.objects.select_for_update().get(pk=order.pk)
+            require_order_funding_access(locked)
+            self.assertEqual(OrderAddonIntent.payment_scope(locked, allow_unpaid=False, payment_intent_id=None), [])
+            with self.assertRaises(ValidationError):
+                require_order_funding_access(locked, ordinary_addon_refund_proposal_id=locked.addon_intents.get().pk)
+            transaction.set_rollback(True)
+        for change in (aftersale, refund, transfer):
             with self.subTest(case=change.__name__), transaction.atomic():
                 change()
                 with self.assertRaises(ValidationError):
@@ -131,6 +135,24 @@ class ServiceFundingApiTest(APITestCase):
         with transaction.atomic(), self.assertRaises(PointsFundingPlanError):
             plan_verified_ordinary_order(order.pk)
 
+    def test_original_share_above_payment_requires_verified_funding(self):
+        from rest_framework.exceptions import ValidationError
+        from orders.service_funding_plan import plan_verified_ordinary_order
+        from orders.tests.factories import make_boss_type
+        self.account.boss_type = make_boss_type(discount_rate=60)
+        self.account.save(update_fields=['boss_type'])
+        response = self.boss.post('/api/orders/create/', self.payload(gift_balance_amount=100), format='json')
+        self.assertEqual(response.data['code'], 0, response.data)
+        order = Order.objects.get(pk=response.data['data']['id'])
+        with transaction.atomic():
+            plan = plan_verified_ordinary_order(order.pk)
+        self.assertEqual((order.providers.get().settlement_base, order.amount, plan.principal_units,
+                          plan.provider_income_units, plan.additional_store_funding_units), (1000, 600, 500, 800, 300))
+        Order.objects.filter(pk=order.pk).update(wallet_split_snapshot=None)
+        with transaction.atomic(), self.assertRaisesMessage(ValidationError, '原付款'):
+            plan_verified_ordinary_order(order.pk)
+        self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
+
     def test_unknown_source_is_never_assumed_to_be_principal(self):
         from engagement.models import OrderPointAllocation
         from orders.points_funding_plan import PointsFundingPlanError
@@ -145,6 +167,24 @@ class ServiceFundingApiTest(APITestCase):
         OrderPointAllocation.objects.create(order=order, lot=lot, amount=500, points_amount=0, source_gift_amount=100)
         with transaction.atomic(), self.assertRaises(PointsFundingPlanError):
             plan_verified_ordinary_order(order.pk)
+
+    def test_unverified_compensation_cannot_credit_a_positive_referral(self):
+        from orders.services import _credit_wallet
+        from orders.settlement import SettlementError
+        inviter = get_or_create_account_for_legacy_user(make_user())
+        self.account.inviter = inviter
+        self.account.inviter_commission_rate = 10
+        self.account.save(update_fields=['inviter', 'inviter_commission_rate'])
+        self.service.commission_rate = 20
+        self.service.save(update_fields=['commission_rate'])
+        response = self.boss.post('/api/orders/create/', self.payload(compensation_balance_amount=100), format='json')
+        self.assertEqual(response.data['code'], 0, response.data)
+        order = Order.objects.get(pk=response.data['data']['id'])
+        self.assertEqual((order.provider_income, order.inviter_commission), (800, 10))
+        with self.assertRaisesMessage(SettlementError, '赔付扣收凭证'):
+            _credit_wallet(order=order, amount=order.inviter_commission, account_id=inviter.pk,
+                           tx_type='INCOME', remark=f'推荐分佣：{order.order_no}', event='order.settle.inviter', trace_id=None)
+        self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
 
     def test_ordinary_compensation_and_gift_both_count_towards_store_funding(self):
         from orders.service_funding_plan import plan_verified_ordinary_order
@@ -323,9 +363,11 @@ class ServiceFundingApiTest(APITestCase):
         retried = self.boss.post('/api/orders/create/', self.payload(gift_balance_amount=400), format='json')
         self.assertEqual(retried.data['code'], 0, retried.data)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '生产资金来源范围拒绝/来源跟踪结算等待核验/客服派单确认保留来源属正式资金契约深水区（18-盘点 资金来源/派单待联调）；最终联调启用')
+    @override_settings(GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
+                       GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
     def test_staff_dispatch_requires_confirmation_and_preserves_selected_sources(self):
+        from console.grab_config import save_grab_window
+        save_grab_window(30, 0, lambda *args: None)
         payload = {'customer_id': self.account.pk, 'service_id': self.service.pk,
                    'gift_balance_amount': 200,
                    'compensation_balance_amount': 100, 'client_request_id': 'funding-staff-dispatch'}
@@ -336,7 +378,7 @@ class ServiceFundingApiTest(APITestCase):
         self.assertEqual(denied.data['code'], 400, denied.data)
         self.assertFalse(Order.objects.exists())
         response = self.admin.post('/api/admin/orders/dispatch/', {**payload,
-            'boss_confirmation': '老板确认赠送20、赔付10，其余使用本金'}, format='json')
+            'boss_confirmation_method': '聊天记录', 'boss_confirmation': '老板确认赠送20、赔付10，其余使用本金'}, format='json')
         self.assertEqual(response.data['code'], 0, response.data)
         order = Order.objects.get(pk=response.data['data']['id'])
         self.assertEqual(order.customer_account_id, self.account.pk)
@@ -377,8 +419,6 @@ class ServiceFundingApiTest(APITestCase):
         self.assertEqual(MemberProfile.objects.get(account=self.account).points_balance, 750)
 
     @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '生产资金来源范围拒绝/来源跟踪结算等待核验/客服派单确认保留来源属正式资金契约深水区（18-盘点 资金来源/派单待联调）；最终联调启用')
     def test_source_tracked_settlement_waits_for_verified_funding_route(self):
         from orders.settlement import SettlementError
         response = self.boss.post('/api/orders/create/', self.payload(gift_balance_amount=200,
@@ -391,14 +431,22 @@ class ServiceFundingApiTest(APITestCase):
             status='APPROVED', game_name='隔离完整结算', amount=order.amount, payout_amount=order.provider_income,
             entry_image='test/entry.png', completion_image='test/completion.png', submitted_at=now)
         ProviderReportImage.objects.create(report=report, image='test/result.png')
-        with override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=False), self.assertRaises(SettlementError):
-            process_order(order.pk)
+        with override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=False):
+            self.assertFalse(process_order(order.pk))
+        self.assertFalse(order.transactions.filter(tx_type__in=['INCOME', 'SHOP_INCOME']).exists())
         order.refresh_from_db()
         self.assertIsNone(order.settled_at)
         self.assertFalse(PointLedger.objects.filter(order=order).exists())
         report.submitted_at = now - timedelta(hours=80); report.save(update_fields=['submitted_at'])
-        with override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=False), self.assertRaises(SettlementError):
-            process_order(order.pk)
+        from orders.points_settlement import settle_points_order
+        with override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=False):
+            self.assertFalse(process_order(order.pk))
+            with transaction.atomic():
+                self.assertEqual(settle_points_order(Order.objects.select_for_update().get(pk=order.pk)), [])
+            with self.assertRaises(SettlementError), transaction.atomic():
+                OrderFundingAllocation.objects.filter(order=order, kind='PREPAID').update(amount=701)
+                settle_points_order(Order.objects.select_for_update().get(pk=order.pk))
+        self.assertFalse(order.transactions.filter(tx_type__in=['INCOME', 'SHOP_INCOME']).exists())
         order.refresh_from_db()
         self.assertIsNone(order.settled_at)
         self.assertFalse(PointLedger.objects.filter(order=order, kind='CONSUMPTION').exists())

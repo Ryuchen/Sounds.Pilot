@@ -304,7 +304,7 @@ export function TierEditorDialog({
       </div>
       {canConfigurePoints && (
         <p className="text-xs text-muted-foreground">
-          礼物消费按付款时的会员倍率计算积分；服务订单的新版倍率尚待接入。
+          积分按付款时的实付本金、会员倍率和生日规则计算。礼物付款后计入，服务订单确认实销后计入。会员或积分发放停用期间不发分。
         </p>
       )}
       {canConfigureCouponTerms ? (

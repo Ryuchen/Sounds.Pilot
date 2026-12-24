@@ -1,5 +1,4 @@
 """Direct deposit liability used by a refund; all business data are isolated."""
-import os
 from datetime import timedelta
 from unittest.mock import patch
 from unittest import skipUnless
@@ -9,6 +8,7 @@ from django.test import override_settings
 from django.test import TestCase, skipUnlessDBFeature
 from django.utils import timezone
 from rest_framework.test import APITestCase
+from common import integration_gates
 from stores.db import transaction
 
 from club_accounts.services import get_or_create_account_for_legacy_user
@@ -103,7 +103,7 @@ class DirectRefundDepositTest(APITestCase):
             with patch('django.utils.timezone.now', return_value=posted_at - timedelta(seconds=30)):
                 income = _credit_wallet(order=self.order, amount=3005, tx_type=Transaction.TxType.INCOME,
                     remark=f'订单收入：{self.order.order_no}', event='order.settle.provider', trace_id='deposit-clock',
-                    account_id=self.account.pk, user_id=self.provider.pk, log_after_commit=True,
+                    account_id=self.account.pk, user_id=self.provider.pk,
                     coin_units_per_coin=100, posting_clock=clock)
                 profile = type(self.profile).objects.select_for_update().get(pk=self.profile.pk)
                 self.assertEqual(apply_released_income(source=income, profile=profile, wallet=income.wallet, now=clock), 2000)
@@ -243,8 +243,7 @@ class DirectRefundDepositTest(APITestCase):
             self.charge()
         self.assertFalse(RefundDepositDeficit.objects.exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '已配对退款冲正流水的押金来源核验分支属正式押金退款链深水区（18-盘点订单售后资金组合）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_existing_paired_refund_can_be_reconciled_before_direct_charge(self):
         from orders.models import RefundRecoveryLine
         from wallet.refund_deposit import register_refund_deficit
@@ -277,8 +276,7 @@ class DirectRefundDepositTest(APITestCase):
         self.assertEqual((deficit.amount, self.profile.deposit_paid), (200, 10000))
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '跨店押金退款来源配对凭证核验属正式押金退款链深水区（18-盘点订单售后资金组合）；最终联调启用')
+@integration_gates.ordinary_settlement
 @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
 class DirectRefundDepositStoreTest(TestCase):

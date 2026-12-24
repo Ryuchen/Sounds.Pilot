@@ -11,7 +11,7 @@ from rest_framework.exceptions import ValidationError
 
 from engagement.models import PointFundingLot
 from orders import addon_payment
-from orders.models import OrderAddonFundingAllocation, OrderAddonPayment, OrderSegmentFinancialSnapshot
+from orders.models import OrderAddonFundingAllocation, OrderAddonIntent, OrderAddonPayment, OrderSegmentFinancialSnapshot
 from orders.tests import test_addon_intents as intent_fixture
 from orders.tests.factories import make_user
 from wallet.models import Transaction
@@ -49,6 +49,18 @@ class AddonPaymentTests(TestCase):
     def setUp(self):
         self.fixture = intent_fixture.AddonIntentTests(methodName='test_boss_intent_records_sources_snapshot_and_idempotency_without_payment')
         self.intent_id, self.wallet = prepare(self.fixture)
+
+    def test_payment_scope_excludes_unrelated_drafts_and_requires_the_requested_intent(self):
+        order = self.fixture.order
+        self.assertEqual(OrderAddonIntent.payment_scope(order, allow_unpaid=False, payment_intent_id=None), [])
+        with self.assertNumQueries(1):
+            draft, = OrderAddonIntent.payment_scope(order, allow_unpaid=True, payment_intent_id=str(self.intent_id))
+            self.assertIsNone(getattr(draft, 'payment', None))
+        payment = addon_payment.pay(self.intent_id, actor=self.fixture.boss)
+        self.assertEqual(OrderAddonIntent.payment_scope(order, allow_unpaid=True, payment_intent_id=-1), [])
+        with self.assertNumQueries(1):
+            paid, = OrderAddonIntent.payment_scope(order, allow_unpaid=False, payment_intent_id=None)
+            self.assertEqual(paid.payment.pk, payment.pk)
 
     def test_wallet_sources_addon_has_no_referral_and_idempotent_receipt(self):
         first = addon_payment.pay(self.intent_id, actor=self.fixture.boss)
@@ -204,13 +216,21 @@ class AddonPaymentTests(TestCase):
         PointFundingLot.objects.filter(account=self.fixture.boss).delete()
         PointFundingLot.objects.create(account=self.fixture.boss, source_key='recharge:1', kind='RECHARGE',
                                        remaining=2500, gift_remaining=900)
-        PointFundingLot.objects.create(account=self.fixture.boss, source_key='compensation:1',
+        PointFundingLot.objects.create(account=self.fixture.boss, source_key='addon-test-COMPENSATION',
                                        kind='COMPENSATION', remaining=500)
         payment = addon_payment.pay(self.intent_id, actor=self.fixture.boss)
         lot = PointFundingLot.objects.get(source_key='recharge:1')
         self.assertEqual((lot.remaining, lot.gift_remaining), (1100, 700))
         self.assertEqual(dict(payment.allocations.values_list('kind', 'amount')),
                          {'PREPAID':1200, 'GIFT':200, 'COMPENSATION':100})
+
+    def test_compensation_without_approved_debit_cannot_back_addon_payment(self):
+        PointFundingLot.objects.filter(account=self.fixture.boss, kind='COMPENSATION').update(source_key='compensation:1')
+        with self.assertRaisesMessage(ValidationError, '赔付批次缺少审批和扣收凭证'):
+            addon_payment.pay(self.intent_id, actor=self.fixture.boss)
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, 3000)
+        self.assertFalse(OrderAddonPayment.objects.filter(intent_id=self.intent_id).exists())
 
     def test_staff_review_and_boss_confirmation_are_verified_before_debit(self):
         self.fixture.config.condition_mode = 'STAFF_REVIEW'; self.fixture.config.conditions = '客服核实玩法'

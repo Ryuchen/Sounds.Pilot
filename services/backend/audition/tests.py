@@ -3,7 +3,6 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
-from django.conf import settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
@@ -89,67 +88,43 @@ class AuditionPublicViewTest(APITestCase):
 
 class AuditionExchangeViewTest(APITestCase):
     def setUp(self):
-        self.boss = User.objects.create_user(
-            username='boss_bound', password='pass1234', role=User.Role.CUSTOMER, nickname='张老板'
-        )
-        self.provider = User.objects.create_user(
-            username='provider_bound', password='pass1234', role=User.Role.PROVIDER, nickname='小陪'
-        )
-        self.link = AuditionLink.objects.create(
-            title='春季招募', boss_user=self.boss, provider_user=self.provider
-        )
+        user = User.objects.create_user(username='invited', role=User.Role.PROVIDER)
+        self.provider = get_or_create_account_for_legacy_user(user)
+        self.link = AuditionLink.objects.create(title='春季招募', provider_account=self.provider)
 
-    def test_boss_invitation_cannot_bypass_wechat_login(self):
-        res = self.client.post(EXCHANGE_URL, {'token': self.link.boss_token, 'role': 'boss'})
-        self.assertEqual(res.status_code, 403)
-        self.assertNotIn('token', str(res.data))
+    def exchange(self, token, role='provider'):
+        return self.client.post(EXCHANGE_URL, {'token': token, 'role': role})
 
-    def test_provider_token_exchanges_jwt_for_bound_user(self):
-        res = self.client.post(EXCHANGE_URL, {'token': self.link.provider_token, 'role': 'provider'})
-        self.assertEqual(res.data['code'], 0)
-        account = get_or_create_account_for_legacy_user(self.provider)
-        expected_id = self.provider.id if settings.LEGACY_FORCE_AUTH_COMPAT else account.id
-        self.assertEqual(res.data['data']['userInfo']['id'], str(expected_id))
-        self.assertEqual(res.data['data']['userInfo']['role'], 'provider')
+    def test_invitation_never_creates_a_session(self):
+        for role in ('boss', 'provider'):
+            response = self.exchange(getattr(self.link, role + '_token'), role)
+            self.assertEqual(response.status_code, 401)
+            self.assertNotIn('token', str(response.data))
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(self.provider)[0])
+        result = self.exchange(self.link.provider_token)
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(result.data['data']['matched'])
+        self.assertNotIn('token', result.data['data'])
+        self.provider.is_active = False
+        self.provider.save(update_fields=['is_active'])
+        self.assertEqual(self.exchange(self.link.provider_token).status_code, 401)
+        other = User.objects.create_user(username='other', role=User.Role.PROVIDER)
+        authenticate_account(self.client, other)
+        self.assertEqual(self.exchange(self.link.provider_token).status_code, 403)
 
-    def test_unbound_entry_returns_409(self):
-        link = AuditionLink.objects.create(title='未绑定活动')
-        res = self.client.post(EXCHANGE_URL, {'token': link.boss_token, 'role': 'boss'})
-        self.assertEqual(res.data['code'], 409)
-
-    def test_inactive_link_returns_410(self):
+    def test_authenticated_invitation_rejects_invalid_links(self):
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(self.provider)[0])
+        token = self.link.provider_token
+        self.assertEqual(self.exchange(token, 'admin').status_code, 400)
+        self.assertEqual(self.exchange('nope').status_code, 404)
+        self.assertEqual(self.exchange(self.link.boss_token, 'boss').status_code, 409)
         self.link.is_active = False
         self.link.save(update_fields=['is_active'])
-        res = self.client.post(EXCHANGE_URL, {'token': self.link.boss_token, 'role': 'boss'})
-        self.assertEqual(res.data['code'], 410)
-
-    def test_expired_link_returns_410(self):
+        self.assertEqual(self.exchange(token).status_code, 410)
+        self.link.is_active = True
         self.link.expire_at = timezone.now() - timedelta(hours=1)
-        self.link.save(update_fields=['expire_at'])
-        res = self.client.post(EXCHANGE_URL, {'token': self.link.provider_token, 'role': 'provider'})
-        self.assertEqual(res.data['code'], 410)
-
-    def test_unknown_token_returns_404(self):
-        res = self.client.post(EXCHANGE_URL, {'token': 'nope', 'role': 'boss'})
-        self.assertEqual(res.data['code'], 404)
-
-    def test_invalid_params_returns_400(self):
-        res = self.client.post(EXCHANGE_URL, {'token': self.link.boss_token, 'role': 'admin'})
-        self.assertEqual(res.data['code'], 400)
-
-    def test_disabled_bound_user_returns_403(self):
-        self.boss.is_active = False
-        self.boss.save(update_fields=['is_active'])
-        res = self.client.post(EXCHANGE_URL, {'token': self.link.boss_token, 'role': 'boss'})
-        self.assertEqual(res.data['code'], 403)
-
-    def test_issued_token_authenticates_subsequent_request(self):
-        res = self.client.post(EXCHANGE_URL, {'token': self.link.provider_token, 'role': 'provider'})
-        token = res.data['data']['token']
-        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
-        me = self.client.get('/api/users/escorts/me/')
-        # provider 绑定用户可访问陪玩资料接口（非 401）
-        self.assertNotEqual(me.status_code, 401)
+        self.link.save(update_fields=['is_active', 'expire_at'])
+        self.assertEqual(self.exchange(token).status_code, 410)
 
 
 class AuditionSignupViewTest(APITestCase):

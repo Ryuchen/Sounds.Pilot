@@ -3,6 +3,8 @@
 This is only one part of receipt-local release verification.  In particular,
 it does not prove the add-on history or the released funding allocation.
 """
+from .referral import provider_basis
+from .settlement import ordinary_income_matches
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
@@ -303,8 +305,8 @@ def verified_funding(run, *, verify_snapshot=True):
         assignments = list(order.providers.order_by('pk'))
     if (not assignments or any(not row.provider_account_id for row in assignments)
             or len({row.provider_account_id for row in assignments}) != len(assignments)
-            or sum(row.settlement_base for row in assignments) != order.amount
-            or (not positive_pretransfer and sum(row.provider_income for row in assignments) != order.provider_income)
+            or (positive_pretransfer and sum(row.settlement_base for row in assignments) != provider_basis(order, order.amount))
+            or (not positive_pretransfer and not ordinary_income_matches(order, assignments))
             or any(row.commission_type not in ('PERCENT', 'FIXED') or row.provider_income !=
                    compute_provider_income(row.settlement_base, row.commission_type,
                                            row.commission_rate, row.commission_fixed) for row in assignments)):
@@ -317,14 +319,14 @@ def verified_funding(run, *, verify_snapshot=True):
     totals = {kind: sum(row.amount for row in sources if row.kind == kind)
               for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
     returned = {kind: sum(expected[row.pk] for row in sources if row.kind == kind) for kind in totals}
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    if order.inviter_commission != order.amount * rate // 100:
+    from .referral import original as original_commission
+    if order.inviter_commission != original_commission(order):
         raise ValidationError('普通退款推荐佣金快照异常')
     main = funding_after_refund(principal_units=totals['PREPAID'], gift_units=totals['GIFT'],
         compensation_units=totals['COMPENSATION'], returned_prepaid_units=returned['PREPAID'],
         returned_gift_units=returned['GIFT'], returned_compensation_units=returned['COMPENSATION'],
         provider_income_units=sum(row.provider_income for row in assignments), pending_deduction_units=sum(pending.values()),
-        provider_external_units=refund.recovered_amount, inviter_rate=rate, allocated_units=run.allocated_before)
+        provider_external_units=refund.recovered_amount, order=order, allocated_units=run.allocated_before)
     segment_shares = [(row.pk, row.provider_account_id, 0, 0, retained[row.provider_account_id])
                       for row in assignments]
     if order.addon_intents.filter(payment__buyer_transaction__created_at__lte=run.created_at).exists():
@@ -357,17 +359,13 @@ def verified_release(run, witness_receipt_id):
     This restricted proof does not post the current RELEASE event.  Writers
     must append it atomically before it can be accepted by the usage ledger.
     """
-    from uuid import UUID
     from stores.context import current_store
-    from stores.models import PlatformPointsFundingOperation
-    from stores.platform_pass_repayment import _sha
+    from .points_funding_evidence import InvalidAllocationKey, legacy_allocation_records
     from users.models import PassReceiptUsageState
     from users.receipt_usage_sources import _addon_release_facts, order_facts
-    from .models import (OrderAddonFundingRelease, OrderPointsFundingAction,
-                         OrderPointsFundingAllocation, OrderPointsFundingRelease,
+    from .models import (OrderAddonFundingRelease, OrderPointsFundingAllocation, OrderPointsFundingRelease,
                          OrderPointsTransferFundingRelease, PointsPostRefundTransferRelease)
     from .points_funding_allocation import plan_release
-    import json
 
     verified_funding(run)
     order_id = run.negotiation.refund.order_id
@@ -393,23 +391,10 @@ def verified_release(run, witness_receipt_id):
                 or (allocation.receipt_id == witness_receipt_id and not has_event(order_facts(allocation)))):
             raise ValidationError('普通退款到账分配用途异常')
         try:
-            key = allocation.request_key
-            if not key.startswith('points:') or len(key) != 39:
-                raise ValueError('invalid allocation key')
-            operation_id = UUID(hex=key[7:])
-        except (AttributeError, TypeError, ValueError) as exc:
+            operation, _ = legacy_allocation_records(allocation, order_id)
+        except InvalidAllocationKey as exc:
             raise ValidationError('普通退款补资操作编号异常') from exc
-        operation = PlatformPointsFundingOperation.objects.using('default').select_related('claim').filter(
-            pk=operation_id, claim__store__slug=current_store().slug).first()
-        action = OrderPointsFundingAction.objects.filter(request_key=key).first()
-        expected = {'receipt_id': allocation.receipt_id, 'allocation_id': allocation.pk,
-                    'order_id': order_id, 'amount': allocation.amount}
-        if (not operation or not operation.completed_at or operation.rejected_at or operation.voided_at
-                or not action or operation.tenant_action_id != action.pk or action.allocation_id != allocation.pk
-                or operation.claim.tenant_receipt_id != allocation.receipt_id
-                or action.actor != str(operation.actor_id) or allocation.allocated_by != str(operation.actor_id)
-                or action.result != expected or operation.payload_digest != _sha(json.dumps(
-                    [str(operation.claim_id), order_id, allocation.amount], separators=(',', ':')))):
+        if not operation:
             raise ValidationError('普通退款补资平台凭证异常')
         # This reader can run while only one shared receipt is locked.  The
         # platform helper's ledger check would acquire other receipt locks.

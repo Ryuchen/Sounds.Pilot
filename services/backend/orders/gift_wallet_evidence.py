@@ -147,7 +147,7 @@ def _gift_flows(transactions):
 
 def precise_gift_posting(order, *, draft_refund_id=None, posted_refunds=(), allow_legacy=False):
     """Verify the original payment and split in the gift's recorded unit."""
-    from .refunds import proportional_targets
+    from .refund_math import proportional_targets
 
     units = gift_wallet_units(order)
     immediate = allow_legacy and legacy_immediate_gift(order)

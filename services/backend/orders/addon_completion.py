@@ -20,7 +20,7 @@ from wallet.money import LEGACY_COIN_UNITS
 from common.canonical_json import digest
 from .addon_handover import _payment_locked, assert_no_pending_handover, current_responsibilities
 from .models import OrderAddonCompletion
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from common.api_envelope import error_from_status
 
 
@@ -134,16 +134,12 @@ def _snapshot(order, payment):
         posting = matches[0]
         if posting == postings[0]:
             verify_termination_locked(posting, allow_verified_later_final=len(postings) > 1)
-        elif len(postings) >= 3 and posting == postings[2]:
-            from .points_third_refund_termination import _verify_completed_locked
-            refund = posting.points_refund.refund
-            _verify_completed_locked(order, posting.proposal.case, posting, operator=posting.operator,
-                legacy_operator=refund.operator, request_id=refund.client_request_id, allow_later=len(postings) > 3)
-        elif posting in postings[3:]:
+        elif posting in postings[2:]:
             from .points_round_refund_termination import verify_completed_locked
             refund = posting.points_refund.refund
             verify_completed_locked(order, posting.proposal.case, posting, operator=posting.operator,
-                legacy_operator=refund.operator, request_id=refund.client_request_id)
+                legacy_operator=refund.operator, request_id=refund.client_request_id,
+                later=posting != postings[2], allow_later=len(postings) > 3)
         else:
             from .points_transfer_followup_termination import _verify_followup_closure_facts_locked
             _verify_followup_closure_facts_locked(posting)

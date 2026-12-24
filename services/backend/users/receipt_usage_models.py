@@ -13,6 +13,8 @@ class PassReceiptUsageState(models.Model):
     referral_units = models.PositiveBigIntegerField(default=0)
     referral_released_units = models.PositiveBigIntegerField(default=0)
     released_units = models.PositiveBigIntegerField(default=0)
+    # 分配键关联本店原始订单分配。旧行留空，下一次写入前先从事件核清。
+    funding_snapshot = models.JSONField(null=True, editable=False)
     chain_hash = models.CharField(max_length=64, default='0' * 64)
 
     class Meta:

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from django.conf import settings
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user
@@ -56,8 +56,8 @@ class PointsCheckoutIntegrationTests(TestCase):
                                         'test_verified_funding_counts_gift_and_compensation_as_store_cost'):
             quote_tests.seed_recharge(self.wallet)
 
-    def quoted_payload(self):
-        payload = self.payload()
+    def quoted_payload(self, **funding):
+        payload = {**self.payload(), **funding}
         response = self.client.post('/api/orders/quote/', payload, format='json')
         self.assertEqual(response.data['code'], 0, response.data)
         points = response.data['data']['points_preview']
@@ -277,35 +277,30 @@ class PointsCheckoutIntegrationTests(TestCase):
 
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                        SERVICE_POINTS_ASSIGN_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_POINTS_GRAB_RECEIPT_FORMAL') == '1',
-                '抢单收件时钟链须独立最外层事务（18-盘点正式 MySQL 收件时钟待最终联调）；断言保留')
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True, ORIGINAL_ATTRIBUTION_ENABLED=True)
+    def test_platform_fee_reprices_coin_and_points_together_before_referral(self):
+        from orders.referral import commission
+        from orders.refund_math import payment_refund
+        self.account.inviter = get_or_create_account_for_legacy_user(make_user())
+        self.account.inviter_commission_rate = 10
+        self.account.save(update_fields=['inviter', 'inviter_commission_rate'])
+        order, _ = self.create_assigned_points_order()
+        receipt = order.points_redemption
+        assets = payment_refund(paid_coin_units=receipt.paid_units, paid_point_hundredths=receipt.points_hundredths,
+                                point_value_units=receipt.discount_units, refund_equivalent_units=3000)
+        self.assertEqual((assets.coin_units, assets.point_hundredths), (2000, 5000))
+        self.assertEqual(commission(order, paid=2000, principal=2000, retained=1000, proposed=assets), (930, 93))
+
+    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SERVICE_POINTS_ASSIGN_TESTING=True)
     def test_verified_funding_counts_gift_and_compensation_as_store_cost(self):
         from orders.points_funding_plan import plan_verified_order
         for kind, amount in (('PREPAID', 7000), ('GIFT', 600), ('COMPENSATION', 400)):
             PointFundingLot.objects.create(account=self.account, source_key=f'funding-cost-{kind}', kind=kind, remaining=amount)
-        save_points_terms(group_point_hundredths=10000, group_coin_units=2000,
-                          max_ratio_basis_points=5000, version=1, audit=lambda *_: None)
-        quote_data = {**self.payload(), 'gift_balance_amount': 600, 'compensation_balance_amount': 400}
-        quote = self.client.post('/api/orders/quote/', quote_data, format='json')
-        self.assertEqual(quote.data['code'], 0, quote.data)
-        create_data = {key: value for key, value in quote_data.items() if key != 'preview_points_hundredths'}
-        create_data['points_checkout_test_token'] = quote.data['data']['points_preview']['checkout_test_token']
-        created = self.client.post('/api/orders/create/', create_data, format='json')
-        self.assertEqual(created.data['code'], 0, created.data)
-        order = Order.objects.get()
-        Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(hours=1))
-        provider = make_provider(deposit_mode='EARNINGS')
-        account = get_or_create_account_for_legacy_user(provider)
-        EscortProfile.objects.filter(user=provider).update(account=account)
-        player = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
-        self.assertEqual(player.post(f'/api/orders/orders/{order.pk}/grab/', {'recording_id': upload_recording(player)}, format='json').data['code'], 0)
-        application = OrderApplication.objects.get(order=order, applicant=account)
-        selected = self.client.post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/select/', {}, format='json')
-        self.assertEqual(selected.data['code'], 0, selected.data)
+        order, _ = self.create_assigned_points_order(gift_balance_amount=600, compensation_balance_amount=400)
         with transaction.atomic():
             plan = plan_verified_order(order.pk)
         self.assertEqual((plan.customer_coin_units, plan.principal_units, plan.gift_units, plan.compensation_units,
-                          plan.provider_income_units, plan.additional_store_funding_units), (4000, 3000, 600, 400, 4800, 1800))
+                          plan.provider_income_units, plan.additional_store_funding_units), (4000, 3000, 600, 400, 8000, 5000))
 
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True)
     def test_segment_funding_basis_uses_verified_pre_points_deal_amount(self):
@@ -325,7 +320,7 @@ class PointsCheckoutIntegrationTests(TestCase):
             receipt = original(**kwargs)
             Transaction.objects.filter(pk=receipt.payment_id).update(amount=-1)
             return receipt
-        with patch('orders.views.record_locked', side_effect=tamper):
+        with patch('orders.points_service_payment.record_locked', side_effect=tamper):
             result = self.client.post('/api/orders/create/', payload, format='json')
         self.assertEqual(result.status_code, 400)
         self.wallet.refresh_from_db(); self.profile.refresh_from_db()
@@ -334,7 +329,7 @@ class PointsCheckoutIntegrationTests(TestCase):
         self.assertFalse(OrderSegmentFinancialCoverage.objects.exists())
 
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True)
-    def test_personal_snapshot_uses_deal_even_when_income_exceeds_coin_payment(self):
+    def test_personal_snapshot_uses_original_even_when_income_exceeds_coin_payment(self):
         from orders.original_attribution import assigned
         from orders.points_funding_plan import plan_points_funding
         from orders.settlement import ProviderShare
@@ -352,12 +347,12 @@ class PointsCheckoutIntegrationTests(TestCase):
             assigned(order, at=timezone.now())
         coverage = OrderSegmentFinancialCoverage.objects.get(attribution__order=order)
         snap = OrderSegmentFinancialSnapshot.objects.get(segment__attribution__order=order)
-        self.assertEqual((coverage.status, snap.incoming_basis, snap.income_at_entry), ('ACTIVE', 6000, 4800))
+        self.assertEqual((coverage.status, snap.incoming_basis, snap.income_at_entry), ('ACTIVE', 10000, 8000))
         share = ProviderShare(snap.incoming_basis, snap.commission_type, snap.commission_rate,
                               snap.commission_fixed, snap.income_at_entry)
-        plan = plan_points_funding(deal_units=6000, point_discount_units=2000, shares=[share], inviter_rate=10)
+        plan = plan_points_funding(deal_units=6000, point_discount_units=2000, shares=[share], order=order)
         self.assertEqual((plan.customer_coin_units, plan.provider_income_units,
-                          plan.additional_store_funding_units, plan.inviter_income_units), (4000, 4800, 1200, 400))
+                          plan.additional_store_funding_units, plan.inviter_income_units), (4000, 8000, 4000, 0))
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
 
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True)
@@ -375,10 +370,10 @@ class PointsCheckoutIntegrationTests(TestCase):
         self.assertEqual(coverage.status, 'REVIEW')
         self.assertFalse(OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order=order).exists())
 
-    def create_assigned_points_order(self):
+    def create_assigned_points_order(self, **funding):
         save_points_terms(group_point_hundredths=10000, group_coin_units=2000,
                           max_ratio_basis_points=5000, version=1, audit=lambda *_: None)
-        result = self.client.post('/api/orders/create/', self.quoted_payload(), format='json')
+        result = self.client.post('/api/orders/create/', self.quoted_payload(**funding), format='json')
         self.assertEqual(result.data['code'], 0, result.data)
         order = Order.objects.get()
         Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(hours=1))
@@ -409,14 +404,14 @@ class PointsCheckoutIntegrationTests(TestCase):
         order.refresh_from_db(); application.refresh_from_db()
         self.assertEqual((order.status, application.status), ('GRABBED', 'SELECTED'))
         snapshot = OrderSegmentFinancialSnapshot.objects.get(segment__attribution__order=order)
-        self.assertEqual((snapshot.incoming_basis, snapshot.income_at_entry), (6000, 4800))
+        self.assertEqual((snapshot.incoming_basis, snapshot.income_at_entry), (10000, 8000))
         with transaction.atomic():
             plan = plan_verified_order(order.pk)
         self.assertEqual((plan.customer_coin_units, plan.provider_income_units,
-                          plan.additional_store_funding_units), (4000, 4800, 800))
+                          plan.additional_store_funding_units), (4000, 8000, 4000))
         player = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(application.applicant)[0])
         detail = player.get(f'/api/orders/orders/{order.pk}/')
-        self.assertEqual(detail.data['data']['expected_income'], 4800)
+        self.assertEqual(detail.data['data']['expected_income'], 8000)
         self.assertNotIn('START', detail.data['data']['allowed_actions'])
         self.assertFalse(detail.data['data']['report_entry']['available'])
         self.assertFalse(detail.data['data']['can_operate'])
@@ -476,7 +471,7 @@ class PointsCheckoutIntegrationTests(TestCase):
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                        SERVICE_POINTS_ASSIGN_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
                        ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    def test_points_service_real_report_uses_deal_share_and_does_not_pay(self):
+    def test_points_service_real_report_uses_original_share_and_does_not_pay(self):
         import tempfile
         from django.test import override_settings
         from engagement.confirmation import process_order
@@ -490,7 +485,7 @@ class PointsCheckoutIntegrationTests(TestCase):
             self.assertIn('START', detail['allowed_actions'])
             choices = player.get('/api/wallet/report-order-choices/').data['data']['list']
             self.assertEqual([item['id'] for item in choices], [order.pk])
-            with patch('orders.points_checkout_test.os.environ.get', return_value='config.settings'):
+            with patch('orders.points_checkout.os.environ.get', return_value='config.settings'):
                 denied = player.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart')
                 self.assertNotEqual(denied.data['code'], 0)
             self.assertFalse(ProviderReport.objects.filter(order=order).exists())
@@ -500,11 +495,11 @@ class PointsCheckoutIntegrationTests(TestCase):
             self.assertNotEqual(blocked.data['code'], 0)
             self.assertFalse(ProviderReport.objects.filter(order=order).exists())
             order.refresh_from_db(); self.assertEqual(order.status, 'GRABBED')
-            OrderSegmentFinancialSnapshot.objects.filter(pk=financial.pk).update(income_at_entry=4800)
+            OrderSegmentFinancialSnapshot.objects.filter(pk=financial.pk).update(income_at_entry=8000)
             started = player.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart')
             self.assertEqual(started.data['code'], 0, started.data)
             report = ProviderReport.objects.get(order=order)
-            self.assertEqual((report.amount, report.commission_rate), (6000, 20))
+            self.assertEqual((report.amount, report.commission_rate), (10000, 20))
             completed = player.post(f'/api/orders/orders/{order.pk}/complete/',
                                     {'completion_image': screenshot()}, format='multipart')
             self.assertEqual(completed.data['code'], 0, completed.data)
@@ -514,8 +509,8 @@ class PointsCheckoutIntegrationTests(TestCase):
             submitted = player.post(f'/api/wallet/reports/{report.pk}/submit/', {'commission_rate': 0}, format='json')
             self.assertEqual(submitted.data['code'], 0, submitted.data)
             report.refresh_from_db()
-            self.assertEqual((report.amount, report.commission_rate, report.status), (6000, 20, 'PENDING'))
-            self.assertEqual(submitted.data['data']['expected_income'], 4800)
+            self.assertEqual((report.amount, report.commission_rate, report.status), (10000, 20, 'PENDING'))
+            self.assertEqual(submitted.data['data']['expected_income'], 8000)
             admin = make_console_user(['report:view', 'report:audit'])
             admin_account = get_or_create_account_for_legacy_user(admin)
             admin.admin_membership.account = admin_account; admin.admin_membership.save(update_fields=['account'])
@@ -533,11 +528,11 @@ class PointsCheckoutIntegrationTests(TestCase):
             blocked = reviewer.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json')
             self.assertNotEqual(blocked.data['code'], 0)
             report.refresh_from_db(); self.assertEqual(report.status, 'PENDING')
-            OrderSegmentFinancialSnapshot.objects.filter(pk=financial.pk).update(income_at_entry=4800)
+            OrderSegmentFinancialSnapshot.objects.filter(pk=financial.pk).update(income_at_entry=8000)
             approved = reviewer.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json')
             self.assertEqual(approved.data['code'], 0, approved.data)
             report.refresh_from_db()
-            self.assertEqual((report.payout_amount, report.status), (4800, 'APPROVED'))
+            self.assertEqual((report.payout_amount, report.status), (8000, 'APPROVED'))
             with transaction.atomic(), patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):
                 self.assertFalse(process_order(order.pk))
             order.refresh_from_db()
@@ -547,7 +542,7 @@ class PointsCheckoutIntegrationTests(TestCase):
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                        SERVICE_POINTS_ASSIGN_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
                        ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    def test_two_points_players_submit_and_audit_their_own_deal_shares(self):
+    def test_two_points_players_submit_and_audit_their_own_original_shares(self):
         import tempfile
         from django.test import override_settings
         from orders.tests.factories import make_console_user
@@ -593,8 +588,8 @@ class PointsCheckoutIntegrationTests(TestCase):
                 self.assertEqual(response.data['code'], 0, response.data)
             order.refresh_from_db(); self.assertEqual(order.status, 'COMPLETED')
             reports = [ProviderReport.objects.get(order=order, provider_account=account) for account in accounts]
-            self.assertEqual([(report.amount, report.commission_rate) for report in reports], [(7500, 20), (7500, 30)])
-            for player, report, income in zip(players, reports, (6000, 5250)):
+            self.assertEqual([(report.amount, report.commission_rate) for report in reports], [(10000, 20), (10000, 30)])
+            for player, report, income in zip(players, reports, (8000, 7000)):
                 upload = player.post(f'/api/wallet/reports/{report.pk}/images/',
                                      {'kind': 'RESULT', 'image': screenshot()}, format='multipart')
                 self.assertEqual(upload.data['code'], 0, upload.data)
@@ -605,7 +600,7 @@ class PointsCheckoutIntegrationTests(TestCase):
             account = get_or_create_account_for_legacy_user(admin)
             admin.admin_membership.account = account; admin.admin_membership.save(update_fields=['account'])
             reviewer = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
-            for report, income in zip(reports, (6000, 5250)):
+            for report, income in zip(reports, (8000, 7000)):
                 approved = reviewer.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json')
                 self.assertEqual(approved.data['code'], 0, approved.data)
                 report.refresh_from_db(); self.assertEqual(report.payout_amount, income)
@@ -613,7 +608,7 @@ class PointsCheckoutIntegrationTests(TestCase):
 
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                        SERVICE_POINTS_ASSIGN_TESTING=True)
-    def test_two_providers_keep_individual_rates_and_share_full_deal(self):
+    def test_two_providers_keep_individual_rates_and_share_full_original(self):
         from orders.points_funding_plan import plan_verified_order
         self.wallet.balance = 25000; self.wallet.save(update_fields=['balance'])
         quote_tests.seed_recharge(self.wallet, principal=17000)
@@ -645,9 +640,9 @@ class PointsCheckoutIntegrationTests(TestCase):
         snapshots = list(OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order=order)
                          .order_by('segment__slot'))
         self.assertEqual([(s.incoming_basis, s.commission_rate, s.income_at_entry) for s in snapshots],
-                         [(7500, 20, 6000), (7500, 30, 5250)])
+                         [(10000, 20, 8000), (10000, 30, 7000)])
         self.assertEqual([client.get(f'/api/orders/orders/{order.pk}/').data['data']['expected_income']
-                          for client in clients], [6000, 5250])
+                          for client in clients], [8000, 7000])
         from orders.tests.test_release_flow import screenshot
         from wallet.models import ProviderReport
         blocked = clients[0].post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart')
@@ -657,15 +652,15 @@ class PointsCheckoutIntegrationTests(TestCase):
         self.assertEqual(order.amount, 11000)
         with transaction.atomic():
             plan = plan_verified_order(order.pk)
-        self.assertEqual((plan.provider_income_units, plan.additional_store_funding_units), (11250, 250))
+        self.assertEqual((plan.provider_income_units, plan.additional_store_funding_units), (15000, 4000))
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
 
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                        SERVICE_POINTS_ASSIGN_TESTING=True)
-    def test_fixed_commission_is_based_on_deal_not_capped_by_coin_payment(self):
+    def test_fixed_commission_is_based_on_original_not_capped_by_coin_payment(self):
         from orders.points_funding_plan import plan_verified_order
         self.service.commission_override = True; self.service.commission_type = 'FIXED'
-        self.service.commission_fixed = 5000
+        self.service.commission_fixed = 7000
         self.service.save(update_fields=['commission_override', 'commission_type', 'commission_fixed'])
         save_points_terms(group_point_hundredths=10000, group_coin_units=2000,
                           max_ratio_basis_points=5000, version=1, audit=lambda *_: None)
@@ -684,10 +679,10 @@ class PointsCheckoutIntegrationTests(TestCase):
         self.assertEqual(result.data['code'], 0, result.data)
         snap = OrderSegmentFinancialSnapshot.objects.get(segment__attribution__order=order)
         self.assertEqual((snap.incoming_basis, snap.commission_type, snap.commission_fixed, snap.income_at_entry),
-                         (6000, 'FIXED', 5000, 1000))
+                         (10000, 'FIXED', 7000, 3000))
         with transaction.atomic():
             plan = plan_verified_order(order.pk)
-        self.assertEqual((plan.provider_income_units, plan.additional_store_funding_units), (1000, 0))
+        self.assertEqual((plan.provider_income_units, plan.additional_store_funding_units), (3000, 0))
 
     @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                        SERVICE_POINTS_ASSIGN_TESTING=True)
@@ -715,7 +710,6 @@ class PointsCheckoutIntegrationTests(TestCase):
     def test_verified_shared_receipts_partially_cover_actual_order_shortfall(self):
         from django.core.exceptions import ValidationError
         from orders.points_funding_write import allocate as allocate_points
-        from orders.points_funding_allocation import order_funding_is_complete
         from orders.models import OrderPointsFundingAllocation
         from users import test_pass_repayment as pass_tests
         from users.pass_repayment import allocate as allocate_pass, verify_receipt
@@ -741,28 +735,28 @@ class PointsCheckoutIntegrationTests(TestCase):
             with self.assertRaises(ValidationError):
                 allocate_points(actor='platform-finance', request_key='points-use', receipt_id=receipt.pk,
                                 order_id=order.pk, amount=500)
-            self.assertFalse(order_funding_is_complete(order_required=800, order_allocated=600))
+            allocations = OrderPointsFundingAllocation.objects.filter(redemption__order=order)
+            self.assertEqual(list(allocations.values_list('amount', flat=True)), [600])
             with self.assertRaises(ValidationError):
                 allocate_points(actor='platform-finance', request_key='too-much', receipt_id=receipt.pk,
                                 order_id=order.pk, amount=1)
-            second = pass_tests.PassRefundRepaymentTests.receipt(other, key='receipt-2', reference='bank-2', amount=300)
+            second = pass_tests.PassRefundRepaymentTests.receipt(other, key='receipt-2', reference='bank-2', amount=3500)
             verify_receipt(actor='platform-finance', receipt_id=second.pk)
             with patch('orders.points_funding_write.OrderPointsFundingAllocation.objects.create', side_effect=RuntimeError('failure')):
                 with self.assertRaises(RuntimeError):
                     allocate_points(actor='platform-finance', request_key='failed', receipt_id=second.pk,
-                                    order_id=order.pk, amount=200)
-            self.assertEqual(OrderPointsFundingAllocation.objects.filter(redemption__order=order).count(), 1)
+                                    order_id=order.pk, amount=3400)
+            self.assertEqual(allocations.count(), 1)
             allocate_points(actor='platform-finance', request_key='points-rest', receipt_id=second.pk,
-                            order_id=order.pk, amount=200)
-            self.assertTrue(order_funding_is_complete(order_required=800, order_allocated=800))
+                            order_id=order.pk, amount=3400)
             with self.assertRaises(ValidationError):
                 allocate_points(actor='platform-finance', request_key='over-order', receipt_id=second.pk,
                                 order_id=order.pk, amount=1)
-            self.assertEqual(OrderPointsFundingAllocation.objects.filter(redemption__order=order).count(), 2)
+            self.assertCountEqual(allocations.values_list('amount', flat=True), [600, 3400])
             OrderPointsFundingAllocation.objects.filter(pk=first.pk).update(amount=601)
             with self.assertRaises(ValidationError):
                 allocate_points(actor='platform-finance', request_key='points-rest', receipt_id=second.pk,
-                                order_id=order.pk, amount=200)
+                                order_id=order.pk, amount=3400)
             self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
 
 
@@ -854,7 +848,7 @@ class PointsReportTwoStoreTests(TestCase):
                     self.assertEqual(uploaded.data['code'], 0, uploaded.data)
                     submitted = player.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json')
                     self.assertEqual(submitted.data['code'], 0, submitted.data)
-                    self.assertEqual(submitted.data['data']['expected_income'], 4800)
+                    self.assertEqual(submitted.data['data']['expected_income'], 8000)
                     observed.append((order.pk, application.applicant_id, report.pk, token))
                     self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
             self.assertEqual(observed[0][:3], observed[1][:3])
@@ -873,6 +867,8 @@ class PointsReportTwoStoreTests(TestCase):
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
 class PointsFundingTwoStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
+    if settings.ISOLATED_CONTROL_PLANE and 'store_a' in settings.DATABASES:
+        databases.add('store_a')
 
     @skipUnless(os.environ.get('PILOT_POINTS_GRAB_RECEIPT_FORMAL') == '1',
                 '抢单收件时钟链须独立最外层事务（18-盘点正式 MySQL 收件时钟待最终联调）；断言保留')
@@ -945,11 +941,13 @@ class PointsFundingTwoStoreTests(TestCase):
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
 class PointsFundingPlatformRecoveryTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
+    if settings.ISOLATED_CONTROL_PLANE and 'store_a' in settings.DATABASES:
+        databases.add('store_a')
     payload = quote_tests.PointsServiceQuoteTest.payload
     quoted_payload = PointsCheckoutIntegrationTests.quoted_payload
     create_assigned_points_order = PointsCheckoutIntegrationTests.create_assigned_points_order
 
-    def setUp(self, *, principal=None, gift=0, commission_rate=None):
+    def setUp(self, *, principal=None, gift=0, commission_rate=52):
         from stores import test_platform_pass_repayment as platform_tests
         from uuid import uuid4
         platform_tests.PlatformPassRepaymentTests.setUp(self)
@@ -957,6 +955,7 @@ class PointsFundingPlatformRecoveryTests(TestCase):
         with store_context(self.second):
             quote_tests.PointsServiceQuoteTest.setUp(self)
             quote_tests.seed_recharge(self.wallet, principal=principal, gift=gift)
+            # 资金分配场景固定原价 10000、收益 4800、实扣 4000，保留 800 缺口。
             if commission_rate is not None:
                 self.service.commission_override = True
                 self.service.commission_rate = commission_rate
@@ -964,7 +963,8 @@ class PointsFundingPlatformRecoveryTests(TestCase):
             self.client = APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(self.account)[0])
             self.order, _ = self.create_assigned_points_order()
         self.client = self.platform_client
-        registered = platform_tests.PlatformPassRepaymentTests.post(self, 'xinan')
+        registered = platform_tests.PlatformPassRepaymentTests.post(self, 'xinan',
+            {**self.data, 'amount': getattr(self, 'receipt_amount', self.data['amount'])})
         self.assertEqual(registered.status_code, 200, registered.data)
         self.claim = registered.data['data']['claim_id']
         self.receipt_id = registered.data['data']['receipt_id']
@@ -1303,6 +1303,7 @@ class PointsFundingPlatformRecoveryTests(TestCase):
                    GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, GRAB_TEAM_WINDOW_ENABLED=True)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
 class PointsSettlementTwoStoreTests(TestCase):
+    receipt_amount = 4000
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     payload = quote_tests.PointsServiceQuoteTest.payload
     quoted_payload = PointsCheckoutIntegrationTests.quoted_payload
@@ -1367,7 +1368,7 @@ class PointsSettlementTwoStoreTests(TestCase):
                 self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
                 self.assertTrue(player.get('/api/wallet/reports/').data['data'][0]['platform_funding_insufficient'])
             url = f'/api/admin/platform/pass-refund-repayments/xinan/{self.claim}/service-allocation'
-            funding_data = {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 500}
+            funding_data = {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 200}
             unauthorized = self.client.post(url, funding_data, format='json')
             self.assertNotEqual(unauthorized.status_code, 200)
             unverified = self.client.post(url, funding_data, format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
@@ -1405,7 +1406,7 @@ class PointsSettlementTwoStoreTests(TestCase):
                 self.assertFalse(OrderPointsSettlement.objects.filter(order=order).exists())
                 self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
                 snapshot.income_at_entry = original_income; snapshot.save(update_fields=['income_at_entry'])
-                with patch('orders.points_settlement_test.OrderPointsSettlementPerson.objects.create',
+                with patch('orders.points_settlement.OrderPointsSettlementPerson.objects.create',
                            side_effect=RuntimeError('simulated settlement failure')):
                     with self.assertRaises(RuntimeError):
                         process_order(order.pk)
@@ -1416,8 +1417,9 @@ class PointsSettlementTwoStoreTests(TestCase):
                 self.assertIsNone(settlement.redemption_id)
                 self.assertEqual((settlement.paid_units, settlement.principal_units, settlement.gift_units,
                                   settlement.funding_units, settlement.provider_units, settlement.store_units),
-                                 (1000, 600, 400, 500, 800, 0))
-                self.assertEqual((settlement.inviter_units, Wallet.objects.get(account=inviter).balance), (300, 300))
+                                 (1000, 600, 400, 200, 800, 0))
+                self.assertEqual((settlement.inviter_units, settlement.inviter_transaction_id), (0, None))
+                self.assertFalse(Wallet.objects.filter(account=inviter).exclude(balance=0).exists())
                 person = OrderPointsSettlementPerson.objects.get(settlement=settlement)
                 self.assertEqual((person.amount, person.income_transaction.amount), (800, 800))
                 self.assertEqual(Wallet.objects.get(account=self.provider).balance, 800)
@@ -1428,7 +1430,7 @@ class PointsSettlementTwoStoreTests(TestCase):
                 self.assertIsNotNone(displayed['settled_at'])
                 self.assertFalse(displayed['platform_funding_insufficient'])
                 self.assertFalse(process_order(order.pk))
-                self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME').count(), 2)
+                self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME').count(), 1)
             with store_context(self.first):
                 self.assertFalse(OrderPointsSettlement.objects.exists())
 
@@ -1476,7 +1478,7 @@ class PointsSettlementTwoStoreTests(TestCase):
                                     SERVICE_POINTS_SETTLEMENT_TESTING=False, SERVICE_ORDINARY_FUNDING_TESTING=False),
                       patch('orders.points_business_access.configured', return_value=True)):
                     pending = reviewer.get(report_url).data['data']
-                    self.assertEqual([pending[key] for key in money_fields], [6000, 20, 4800, None])
+                    self.assertEqual([pending[key] for key in money_fields], [10000, 52, 4800, None])
                     self.assertEqual(pending['order_approval_block_reason'], '')
                     self.assertEqual(review_queue(), ([], 0))
                     for field, value, message in (
@@ -1507,10 +1509,10 @@ class PointsSettlementTwoStoreTests(TestCase):
                     formal = player.get('/api/wallet/reports/', {'order_id': self.order.pk}).data['data'][0]
                     self.assertEqual((formal['id'], formal['amount'], formal['commission_rate'],
                                       formal['expected_income'], formal['payout_amount']),
-                                     (report.pk, 6000, 20, 4800, 4800))
+                                     (report.pk, 10000, 52, 4800, 4800))
                     self.assertIs(formal['platform_funding_insufficient'], True)
                     console = reviewer.get(report_url).data['data']
-                    self.assertEqual([console[key] for key in money_fields], [6000, 20, 4800, 4800])
+                    self.assertEqual([console[key] for key in money_fields], [10000, 52, 4800, 4800])
                     self.assertIs(console['platform_funding_insufficient'], True)
                     with transaction.atomic():
                         ProviderReport.objects.filter(pk=report.pk).update(payout_amount=4801)
@@ -1542,7 +1544,7 @@ class PointsSettlementTwoStoreTests(TestCase):
             self.assertEqual(result.status_code, 200, result.data)
             with store_context(self.second), patch('django.utils.timezone.now', return_value=matured):
                 operation = config(); operation.vip_enabled = False; operation.save(update_fields=['vip_enabled'])
-                with patch('orders.points_settlement_test.OrderPointsSettlementPerson.objects.create',
+                with patch('orders.points_settlement.OrderPointsSettlementPerson.objects.create',
                            side_effect=RuntimeError('simulated settlement failure')):
                     with self.assertRaises(RuntimeError):
                         process_order(self.order.pk)
@@ -1655,7 +1657,7 @@ class PointsSettlementTwoStoreTests(TestCase):
                     self.assertEqual(response.data['code'], 0, response.data)
             self.client = self.platform_client
             self.assertEqual(self.verify().status_code, 200)
-            funded = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 249})
+            funded = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 3999})
             self.assertEqual(funded.status_code, 200, funded.data)
             with store_context(self.second), patch('django.utils.timezone.now', return_value=first + timedelta(hours=73)):
                 self.assertFalse(process_order(order.pk))
@@ -1666,7 +1668,7 @@ class PointsSettlementTwoStoreTests(TestCase):
             with store_context(self.second), patch('django.utils.timezone.now', return_value=first + timedelta(hours=73)):
                 self.assertFalse(process_order(order.pk))
                 people = OrderPointsSettlementPerson.objects.filter(settlement__order_id=order.pk)
-                self.assertEqual(list(people.values_list('amount', flat=True)), [6000])
+                self.assertEqual(list(people.values_list('amount', flat=True)), [8000])
                 order.refresh_from_db(); self.assertIsNone(order.settled_at)
                 self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
                 self.assertFalse(PointLedger.objects.filter(order=order, kind='CONSUMPTION').exists())
@@ -1683,7 +1685,7 @@ class PointsSettlementTwoStoreTests(TestCase):
                 self.assertEqual(people.count(), 1)
                 OrderPointsFundingAction.objects.filter(pk=action.pk).update(result=result)
                 self.assertTrue(process_order(order.pk))
-                self.assertEqual(sorted(people.values_list('amount', flat=True)), [5250, 6000])
+                self.assertEqual(sorted(people.values_list('amount', flat=True)), [7000, 8000])
                 order.refresh_from_db(); self.assertIsNotNone(order.settled_at)
                 self.assertIsNotNone(order.consumption_confirmed_at)
                 self.assertEqual(ConsumptionConfirmation.objects.get(order=order).amount, 11000)
@@ -1714,7 +1716,7 @@ class PointsSettlementTwoStoreTests(TestCase):
             self.wallet.balance = 8000; self.wallet.save(update_fields=['balance'])
             quote_tests.seed_recharge(self.wallet)
             MemberProfile.objects.update_or_create(account=self.account, defaults={'points_balance': 15000})
-            self.service = make_service(price=10000)
+            self.service = make_service(price=10000, commission_override=True, commission_rate=52)
             save_points_terms(group_point_hundredths=10000, group_coin_units=30,
                               max_ratio_basis_points=5000, version=current_rules()['version'], audit=lambda *_: None)
             self.client = APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(self.account)[0])
@@ -1764,13 +1766,31 @@ class PointsSettlementTwoStoreTests(TestCase):
                 self.assertFalse(process_order(order.pk))
                 settlement = OrderPointsSettlement.objects.get(order=order)
                 self.assertEqual((settlement.paid_units, settlement.funding_units, settlement.provider_units,
-                                  settlement.inviter_units, settlement.store_units), (5970, 0, 4800, 597, 573))
+                                  settlement.inviter_units, settlement.store_units), (5970, 0, 4800, 117, 1053))
                 inviter_wallet = Wallet.objects.get(account=inviter_account)
-                self.assertEqual((inviter_wallet.balance, wallet_funding_parts(inviter_wallet)['prepaid_balance']), (597, 597))
+                self.assertEqual((inviter_wallet.balance, wallet_funding_parts(inviter_wallet)['prepaid_balance']), (117, 117))
                 lot = PointFundingLot.objects.get(source_key=f'points-settlement-referral:{settlement.pk}')
-                self.assertEqual((lot.account_id, lot.kind, lot.remaining), (inviter_account.pk, 'PREPAID', 597))
-                self.assertEqual(settlement.inviter_transaction.amount, 597)
-                self.assertEqual(settlement.store_transaction.amount, 573)
+                self.assertEqual((lot.account_id, lot.kind, lot.remaining), (inviter_account.pk, 'PREPAID', 117))
+                self.assertEqual(settlement.inviter_transaction.amount, 117)
+                from orders.reconciliation import reconcile_order
+                from orders.referral import terms
+                from rest_framework.exceptions import ValidationError
+                report = reconcile_order(self.second.slug, order_id=order.pk)
+                self.assertNotIn('inviter.net_store_income', report['rules']['unknown'])
+                for section in ('rules', 'ledger'):
+                    self.assertFalse([item for item in report[section]['differences'] if item['key'].startswith('inviter.')])
+                order.refresh_from_db()
+                with store_context(self.first), self.assertRaises(ValidationError):
+                    terms(order)
+                payment = order.points_redemption.payment
+                payment.tx_no += 'x'
+                with self.assertRaises(ValidationError):
+                    terms(order, payment=payment)
+                order.wallet_split_snapshot = None
+                with self.assertRaises(ValidationError):
+                    terms(order)
+                order.refresh_from_db()
+                self.assertEqual(settlement.store_transaction.amount, 1053)
                 row = player.get('/api/wallet/reports/').data['data'][0]
                 self.assertEqual(row['settlement_status'], 'SETTLED')
                 self.assertIsNotNone(row['settled_at'])
@@ -1788,9 +1808,29 @@ class PointsSettlementTwoStoreTests(TestCase):
                 self.assertEqual(player.get('/api/wallet/reports/').data['data'][0]['settlement_status'], 'REVIEW')
                 assert_formal_display('REVIEW', None)
 
-    @override_settings(SERVICE_POINTS_CONSUMPTION_TESTING=True)
-    @skipUnless(os.environ.get('PILOT_POINTS_GRAB_RECEIPT_FORMAL') == '1',
-                '抢单收件时钟链须独立最外层事务（18-盘点正式 MySQL 收件时钟待最终联调）；断言保留')
+
+@skipUnless(settings.DATABASES.get('store_b', {}).get('ENGINE') == 'django.db.backends.mysql', '需要独立双店 MySQL')
+@override_settings(ALLOWED_HOSTS=['*'], PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
+                   SERVICE_POINTS_MYSQL_ENABLED=True, RECEIPT_USAGE_LEDGER_ENABLED=True,
+                   POINTS_REDEMPTION_PREVIEW_ENABLED=True, DISCOUNT_OPTIONS_PREVIEW_ENABLED=True,
+                   DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
+                   SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=True,
+                   ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+                   ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
+                   LEGACY_FORCE_AUTH_COMPAT=False, CELERY_TASK_ALWAYS_EAGER=False)
+class MixedReferralMySQLTests(TransactionTestCase):
+    databases = {'default', 'store_b', 'store_a'} if settings.ISOLATED_CONTROL_PLANE else {'default', 'store_b'}
+    fund = PointsFundingPlatformRecoveryTests.fund
+    verify = PointsFundingPlatformRecoveryTests.verify
+
+    def setUp(self):
+        from stores import test_platform_pass_repayment as platform_tests
+        platform_tests.PlatformPassRepaymentTests.setUp(self)
+        registered = platform_tests.PlatformPassRepaymentTests.post(self, 'xinan')
+        self.assertEqual(registered.status_code, 200, registered.data)
+        self.claim = registered.data['data']['claim_id']
+        self.url = f'/api/admin/platform/pass-refund-repayments/xinan/{self.claim}/points-allocation'
+
     def test_gift_funding_and_referral_conserve_real_order_sources(self):
         import tempfile
         from uuid import uuid4
@@ -1800,7 +1840,8 @@ class PointsSettlementTwoStoreTests(TestCase):
         from orders.models import OrderPointsSettlement
         from orders.points_redemption_config import current_rules
         from orders.tests.factories import make_boss_type, make_console_user
-        from orders.tests.test_release_flow import screenshot
+        from orders.tests.test_release_flow import screenshot, settlement_time
+        from support.models import SupportContactCard
         from stores import test_platform_pass_repayment as platform_tests
         from wallet.models import ProviderReport, Wallet
         with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
@@ -1813,10 +1854,10 @@ class PointsSettlementTwoStoreTests(TestCase):
                 account.save(update_fields=['boss_type', 'inviter', 'inviter_commission_rate'])
                 operation = config(); operation.base_points_rate = 150; operation.save(update_fields=['base_points_rate'])
                 wallet = get_wallet(user=buyer, account=account)
-                wallet.balance = 8000; wallet.save(update_fields=['balance'])
+                wallet.balance = 7800; wallet.save(update_fields=['balance'])
                 PointFundingLot.objects.create(account=account, source_key='mixed-principal', kind='PREPAID', remaining=7400)
                 PointFundingLot.objects.create(account=account, source_key='mixed-gift', kind='GIFT', remaining=400)
-                PointFundingLot.objects.create(account=account, source_key='mixed-compensation', kind='COMPENSATION', remaining=200)
+
                 MemberProfile.objects.update_or_create(account=account, defaults={'points_balance': 15000})
                 service = make_service(price=3000, commission_rate=20)
                 coupon = Coupon.objects.create(name='混合支付减免', discount_type='DIRECT', amount=700)
@@ -1829,24 +1870,42 @@ class PointsSettlementTwoStoreTests(TestCase):
                 payload = {'service_id': service.pk, 'discount_selection_token': options.data['data']['options'][0]['selection_token'],
                            'preview_points_hundredths': 10000, 'gift_balance_amount': 400, 'compensation_balance_amount': 200,
                            'client_request_id': 'mixed-points-settlement'}
+                provider = make_provider(deposit_mode='EARNINGS')
+                provider_account = get_or_create_account_for_legacy_user(provider)
+                EscortProfile.objects.filter(user=provider).update(account=provider_account)
+                get_wallet(account=provider_account, user=provider)
+                support = make_console_user(['support:edit', 'wallet:adjust'])
+                staff = get_or_create_account_for_legacy_user(support)
+                support.admin_membership.account = staff
+                support.admin_membership.save(update_fields=['account'])
+                cashier = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
+                adjusted = cashier.post(f'/api/admin/wallets/{wallet.pk}/adjust/', {
+                    'amount': 200, 'balance_kind': 'COMPENSATION', 'remark': '隔离赔付入账',
+                    'client_request_id': str(uuid4())}, format='json')
+                self.assertEqual(adjusted.data['code'], 0, adjusted.data)
+                credit = Transaction.objects.get(wallet=wallet, tx_type='ADJUST')
+                card = SupportContactCard.objects.create(name='隔离售后客服', staff_account=staff,
+                    wecom_corp_id='wwtest', wecom_service_url='https://work.weixin.qq.com/kfid/kf-test')
+                payload.update(support_contact_id=card.pk, dispatch_route='PUBLIC', dispatch_mode='BOSS_SELECT')
+                denied = boss.post('/api/orders/quote/', payload, format='json')
+                self.assertFalse(denied.data.get('data', {}).get('points_preview', {}).get('checkout_test_token'))
+                self.assertFalse(Order.objects.filter(customer_account=account).exists())
+                payload['provider_ids'] = [provider_account.pk]
                 quote = boss.post('/api/orders/quote/', payload, format='json')
                 self.assertEqual(quote.data['code'], 0, quote.data)
+                self.assertTrue(quote.data['data']['points_preview']['payment_available'])
                 payload.pop('preview_points_hundredths')
+                payload['expected_amount'] = 2000
                 payload['points_checkout_test_token'] = quote.data['data']['points_preview']['checkout_test_token']
+                rejected = boss.post('/api/orders/create/', {k: v for k, v in payload.items() if k != 'provider_ids'}, format='json')
+                self.assertEqual(rejected.status_code, 400, rejected.data)
+                self.assertFalse(Order.objects.filter(customer_account=account).exists())
                 created = boss.post('/api/orders/create/', payload, format='json')
                 self.assertEqual(created.data['code'], 0, created.data)
                 order = Order.objects.get(pk=created.data['data']['id'])
                 self.assertEqual((order.original_amount - order.boss_discount - order.coupon_discount, order.amount), (2000, 1700))
-                Order.objects.filter(pk=order.pk).update(created_at=timezone.now() - timedelta(hours=1))
-                provider = make_provider(deposit_mode='EARNINGS')
-                provider_account = get_or_create_account_for_legacy_user(provider)
-                EscortProfile.objects.filter(user=provider).update(account=provider_account)
+                self.assertEqual(order.provider_account_id, provider_account.pk)
                 player = APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(provider_account)[0])
-                result = player.post(f'/api/orders/orders/{order.pk}/grab/', {'recording_id': upload_recording(player)}, format='json')
-                self.assertEqual(result.data['code'], 0, result.data)
-                application = OrderApplication.objects.get(order=order, applicant=provider_account)
-                result = boss.post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/select/', {}, format='json')
-                self.assertEqual(result.data['code'], 0, result.data)
                 for action, key in (('start', 'entry_image'), ('complete', 'completion_image')):
                     result = player.post(f'/api/orders/orders/{order.pk}/{action}/', {key: screenshot()}, format='multipart')
                     self.assertEqual(result.data['code'], 0, result.data)
@@ -1863,35 +1922,46 @@ class PointsSettlementTwoStoreTests(TestCase):
                 reviewer = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
                 result = reviewer.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json')
                 self.assertEqual(result.data['code'], 0, result.data)
-            self.client = self.platform_client
-            self.assertEqual(self.verify().status_code, 200)
-            result = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 500})
+            verified = self.verify()
+            self.assertEqual(verified.status_code, 200, verified.data)
+            result = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 400})
             self.assertEqual(result.status_code, 200, result.data)
             mature = report.submitted_at + timedelta(hours=73)
-            with store_context(self.second), patch('django.utils.timezone.now', return_value=mature):
+            with store_context(self.second), settlement_time(mature):
                 self.assertFalse(process_order(order.pk))
                 self.assertFalse(OrderPointsSettlement.objects.filter(order_id=order.pk).exists())
                 self.assertFalse(ConsumptionConfirmation.objects.filter(order_id=order.pk).exists())
                 self.assertTrue(player.get('/api/wallet/reports/').data['data'][0]['platform_funding_insufficient'])
             registered = platform_tests.PlatformPassRepaymentTests.post(self, 'xinan',
-                {**self.data, 'request_id': str(uuid4()), 'external_reference': 'TX-MIXED-GIFT', 'amount': 200})
+                {**self.data, 'request_id': str(uuid4()), 'external_reference': 'TX-MIXED-GIFT', 'amount': 900})
             self.assertEqual(registered.status_code, 200, registered.data)
             claim = registered.data['data']['claim_id']
             self.assertEqual(platform_tests.PlatformPassRepaymentTests.action(self, claim, 'verify',
                              {'request_id': str(uuid4())}).status_code, 200)
             result = self.client.post(f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation',
-                {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 170},
+                {'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 900},
                 format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
             self.assertEqual(result.status_code, 200, result.data)
-            with store_context(self.second), patch('django.utils.timezone.now', return_value=mature):
+            with store_context(self.second), settlement_time(mature):
                 self.assertTrue(process_order(order.pk))
                 settlement = OrderPointsSettlement.objects.get(order_id=order.pk)
                 self.assertEqual((settlement.paid_units, settlement.principal_units, settlement.gift_units,
                                   settlement.compensation_units, settlement.funding_units, settlement.provider_units,
-                                  settlement.inviter_units, settlement.store_units), (1700, 1100, 400, 200, 670, 1600, 170, 0))
-                self.assertEqual(Wallet.objects.get(account=inviter_account).balance, 170)
+                                  settlement.inviter_units, settlement.store_units), (1700, 1100, 400, 200, 1300, 2400, 0, 0))
+                self.assertIsNone(settlement.inviter_transaction_id)
+                self.assertFalse(Wallet.objects.filter(account=inviter_account).exclude(balance=0).exists())
                 self.assertEqual(ConsumptionConfirmation.objects.get(order_id=order.pk).amount, 1700)
                 self.assertEqual(PointLedger.objects.get(order_id=order.pk, kind='CONSUMPTION').amount, 1650)
                 self.assertFalse(process_order(order.pk))
                 self.assertEqual(PointLedger.objects.filter(order_id=order.pk, kind='CONSUMPTION').count(), 1)
                 self.assertEqual(player.get('/api/wallet/reports/').data['data'][0]['settlement_status'], 'SETTLED')
+                from orders.reconciliation import reconcile_order
+                report = reconcile_order(self.second.slug, order_id=order.pk)
+                source = next(row for row in report['sources'] if row['kind'] == 'COMPENSATION')
+                self.assertEqual(source['adjustment'], credit.pk)
+                self.assertEqual(report['settlement']['people'][0]['recorded_base'], 30000)
+                self.assertEqual(report['summary']['differences'], [])
+                self.assertIn('payment.compensation.collection', report['ledger']['unknown'])
+                Transaction.objects.filter(pk=credit.pk).update(balance_after=credit.balance_after + 1)
+                damaged = reconcile_order(self.second.slug, order_id=order.pk)
+                self.assertIn('payment.compensation.credit', damaged['ledger']['unknown'])

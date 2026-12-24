@@ -1,6 +1,4 @@
 """The real provider TSX controllers use the actual API for invitation actions."""
-import os
-from unittest import skipUnless
 import base64
 import json
 import subprocess
@@ -11,6 +9,7 @@ from django.test import LiveServerTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.models import OrderApplication
@@ -33,8 +32,7 @@ class InvitationFrontendHTTPTest(LiveServerTestCase):
     ok = release_flow.ReleaseFlowTest.ok
     recharge = release_flow.ReleaseFlowTest.recharge
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'KOOK派单卡片原价核验/旧时钟切换冻结口径/旧团队报单/旧报单归属/邀请前端真实HTTP属正式契约深水区（18-盘点 KOOK派单/旧旅程切换/试音待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_actual_message_and_application_pages_through_real_http(self):
         partner = make_provider(display_name='验收队友')
         second = make_provider(display_name='另一发起人')

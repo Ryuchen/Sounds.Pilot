@@ -279,7 +279,7 @@ def verify_partial_waiver_settlement(refund, receipt, share, proof):
     from django.conf import settings
     from wallet.models import Transaction
     from wallet.precise_earnings_deposit import verify_order_deposits
-    from .points_settlement_test import _verify_person
+    from .points_settlement import _verify_person
     from .settlement import SettlementError
 
     order = refund.order

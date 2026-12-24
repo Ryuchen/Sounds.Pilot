@@ -72,6 +72,19 @@ export function RecordsPage({ kind }: { kind: RecordKind }) {
     total: result.total,
   })
   const meta = RECORD_PAGE_META[kind]
+  const isTransactions = kind === "transactions"
+  const transactionMetrics = isTransactions
+    ? statistics.map((item, index) => ({
+        label: item.label,
+        value: (
+          <>
+            {item.value}
+            {item.unit && <span className="fin-metric-unit">{item.unit}</span>}
+            {index === 0 && <small className="fin-metric-note">{item.note}</small>}
+          </>
+        ),
+      }))
+    : undefined
 
   return (
     <DataPageState
@@ -88,6 +101,7 @@ export function RecordsPage({ kind }: { kind: RecordKind }) {
             tag={meta.tag}
             title={meta.title}
             description={meta.description}
+            metrics={transactionMetrics}
           >
             {kind === "recharge-records" ? (
               auth.hasPerm("transaction:view") && (
@@ -106,33 +120,39 @@ export function RecordsPage({ kind }: { kind: RecordKind }) {
                 </Button>
               )
             ) : (
-              <div className="fin-header-readonly">
-                <span>
-                  <ShieldCheck size={20} />
-                </span>
-                <div>
-                  <p>账务留痕</p>
-                  <small>
-                    {kind === "transactions"
-                      ? "只读记录 · 不在此页修改资金"
-                      : "金额方向明确 · 操作人可追溯"}
-                  </small>
+              kind !== "transactions" && (
+                <div className="fin-header-readonly">
+                  <span>
+                    <ShieldCheck size={20} />
+                  </span>
+                  <div>
+                    <p>账务留痕</p>
+                    <small>金额方向明确 · 操作人可追溯</small>
+                  </div>
                 </div>
-              </div>
+              )
             )}
             {kind === "recharge-records" && auth.hasPerm("wallet:recharge") && (
               <WeChatRechargeReview onPosted={result.reload} />
             )}
             <RefreshButton loading={result.loading} reload={result.reload} />
           </PageHeader>
-          <FinancialStats items={statistics} />
-          <section className="fin-policy">
-            <ShieldCheck size={16} />
-            <div>
-              <h2>{meta.policyTitle}</h2>
-              <p>{meta.policyBody}</p>
-            </div>
-          </section>
+          {isTransactions ? (
+            <p className="fin-transactions-note">
+              {meta.policyBody}
+            </p>
+          ) : (
+            <>
+              <FinancialStats items={statistics} />
+              <section className="fin-policy">
+                <ShieldCheck size={16} />
+                <div>
+                  <h2>{meta.policyTitle}</h2>
+                  <p>{meta.policyBody}</p>
+                </div>
+              </section>
+            </>
+          )}
 
           <Feedback message={result.error} retry={result.reload} />
           <div className="fin-records-group">
@@ -218,7 +238,7 @@ export function RecordsPage({ kind }: { kind: RecordKind }) {
                         </>
                       }
                       actions={
-                        <Button type="submit" size="sm" variant="outline">
+                        <Button type="submit">
                           查询
                         </Button>
                       }
@@ -263,7 +283,7 @@ export function RecordsPage({ kind }: { kind: RecordKind }) {
                 kind === "dispose-records" ? <AdminPageSkeleton page="disposes" /> : undefined
               }
               description={`本页 ${result.data ? result.rows.length : "—"} 条`}
-              minWidth={1120}
+              minWidth={1080}
               rows={result.rows}
               error={result.error}
               retry={result.reload}

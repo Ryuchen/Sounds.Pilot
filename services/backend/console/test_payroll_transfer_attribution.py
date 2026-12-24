@@ -1,9 +1,8 @@
-import os
-from unittest import skipUnless
 
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from console import test_payroll_late_activity as salary_fixture
 from orders.tests import test_segment_financial_capture as transfer_fixture
 from orders.tests.test_staff_team_dispatch import screenshot
@@ -15,8 +14,7 @@ from wallet.models import Transaction
                    PRESTART_SCOPE_SNAPSHOT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-@skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-            '转单工资归属依赖正式逐段转单链与客服多人指派夹具（18-盘点转单分段收敛／客服安排抢单），门禁保持关闭；最终联调启用')
+@integration_gates.segment_transfer
 class TransferPayrollAttributionTest(TestCase):
     def test_two_player_transfer_keeps_one_dispatch_attribution_and_actual_paid_basis(self):
         salary = salary_fixture.LateActivityPayrollTest(

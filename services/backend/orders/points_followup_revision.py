@@ -13,7 +13,7 @@ from common.canonical_json import digest
 from .models import (OrderPointsFollowupFundingRevision, OrderPointsFundingAllocation, OrderPointsFundingRelease,
                      OrderPointsRefundSettlement, OrderPointsRefundSettlementPerson,
                      OrderProvider, PointsNegotiationPosting)
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_funding_allocation import PointsFundingAllocationError
 from .points_funding_evidence import verified_order_allocations_locked
 from .points_funding_plan import PointsFundingPlanError
@@ -23,11 +23,13 @@ from .points_negotiation_preview import funding_after_refund
 
 FIELDS = ('net_paid_units', 'principal_units', 'gift_units', 'compensation_units', 'recovered_units',
           'provider_units', 'paid_provider_units', 'remaining_provider_units', 'inviter_units', 'store_units',
-          'prior_required_units', 'allocated_units', 'required_units', 'release_units', 'shortfall_units')
+          'prior_required_units', 'allocated_units', 'required_units', 'release_units', 'shortfall_units', 'collected_units')
 
 
 def _digest(posting, prior_settlement_id, paid_person_id, allocations, releases, values, addon_snapshot=None,
             *, sort_keys=True):
+    if len(values) == len(FIELDS) and values[-1] == 0:
+        values = values[:-1]  # Preserve the original no-collection receipt digest.
     payload = [posting.pk, posting.terms_hash, posting.points_refund_id, prior_settlement_id,
                paid_person_id, allocations, releases, values]
     if addon_snapshot is not None:
@@ -53,7 +55,7 @@ def _facts(projected, revision, prior_required):
             projected.net_compensation_units, projected.planned_provider_external_units,
             projected.provider_income_units, revision.paid_provider_units, revision.remaining_provider_units,
             projected.inviter_income_units, projected.store_income_units, prior_required,
-            revision.allocated_units, revision.required_units, revision.release_units, revision.shortfall_units)
+            revision.allocated_units, revision.required_units, revision.release_units, revision.shortfall_units, projected.collected_units)
 
 
 def _with_addons(order, main, snapshots, shares, boundary):
@@ -81,6 +83,7 @@ def verify_followup_revision_locked(row):
         require_isolated_checkout()
     if not transaction.get_connection().in_atomic_block:
         raise ValidationError('后续退款资金版本须在门店事务内核对')
+    receipt_ids = ()
     if formal or getattr(settings, 'SERVICE_POINTS_FOLLOWUP_RECEIPT_USAGE_TESTING', False):
         from .models import Order
         from .financial_lock import lock_order_money
@@ -92,12 +95,13 @@ def verify_followup_revision_locked(row):
                               for phase in ('funding', 'refund', 'report', 'settlement')):
             raise ValidationError('后续退款资金版本不属于当前订单')
         lock_order_money()
-        prelock_followup_receipts(order)
+        receipt_ids = prelock_followup_receipts(order)
     row = OrderPointsFollowupFundingRevision.objects.select_for_update().select_related(
         'posting__proposal__case__order', 'posting__points_refund__redemption', 'prior_settlement__posting',
         'paid_person__segment', 'paid_person__report', 'paid_person__income_transaction__wallet').get(pk=row.pk)
     from .points_followup_context import checking
-    with checking(row.posting_id):
+    from .points_receipt_usage import order_facts_locked
+    with checking(row.posting_id), order_facts_locked(row.posting.proposal.case.order, receipt_ids):
         return _verify_followup_revision_locked(row)
 
 
@@ -188,8 +192,10 @@ def _verify_followup_revision_locked(row):
     for _, allocation_id, _, amount in _prior_addon_releases(allocations, second.created_at):
         prior_addon[allocation_id] += amount
     allocation_rows = []
+    from .points_receipt_usage import releases_by_allocation
+    released = releases_by_allocation(allocations, OrderPointsFundingRelease.objects.select_related('posting'))
     for allocation in allocations:
-        releases = list(OrderPointsFundingRelease.objects.filter(allocation=allocation))
+        releases = released[allocation.pk]
         if any(item.posting_id not in (first.pk, second.pk)
                and item.posting.created_at <= second.created_at for item in releases):
             raise ValidationError('后续退款存在未核对的补资释放')
@@ -203,11 +209,10 @@ def _verify_followup_revision_locked(row):
             for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
     if sum(paid.values()) != proof.redemption.paid_units:
         raise ValidationError('后续退款原付款来源不一致')
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     common = dict(principal_units=paid['PREPAID'], gift_units=paid['GIFT'], compensation_units=paid['COMPENSATION'],
-                  provider_income_units=sum(item.income_at_entry for item in snapshots), inviter_rate=rate,
+                  provider_income_units=sum(item.income_at_entry for item in snapshots), order=order,
                   allocated_units=sum(amount - released for _, _, amount, released in allocation_rows))
-    first_plan = funding_after_refund(**common, returned_prepaid_units=prior_proof.prepaid_units,
+    first_plan = funding_after_refund(through=prior_proof, **common, returned_prepaid_units=prior_proof.prepaid_units,
         returned_gift_units=prior_proof.gift_units, returned_compensation_units=prior_proof.compensation_units,
         pending_deduction_units=sum(item.pending_deduction for item in first_shares),
         provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in first_shares),
@@ -238,7 +243,7 @@ def _verify_followup_revision_locked(row):
             settlement.addon_paid_units, settlement.addon_principal_units, settlement.addon_gift_units,
             settlement.addon_compensation_units, settlement.addon_recovered_units, settlement.addon_provider_units)):
         raise ValidationError('原退款结算资金快照不一致')
-    actual = funding_after_refund(**common,
+    actual = funding_after_refund(through=proof, **common,
         returned_prepaid_units=prior_proof.prepaid_units + proof.prepaid_units,
         returned_gift_units=prior_proof.gift_units + proof.gift_units,
         returned_compensation_units=prior_proof.compensation_units + proof.compensation_units,

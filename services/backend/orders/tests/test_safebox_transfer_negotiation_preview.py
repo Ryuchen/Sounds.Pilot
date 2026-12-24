@@ -29,9 +29,10 @@ class SafeBoxTransferNegotiationPreviewTest(TestCase):
     prepare = capture_fixture.SafeBoxSegmentCaptureTest.prepare
 
     def returned(self):
-        _, players, staff, order_id = self.prepare()
+        _, players, staff, order_id = self.prepare(select_provider=True)
         first, second = (self.client_for(player) for player in players)
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
+        self.assertTrue(OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order_id=order_id).exists())
         self.ok(first.post(f'/api/orders/orders/{order_id}/start/', {'entry_image':screenshot()}, format='multipart'))
         self.ok(staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'首次转单', 'transfers':[
             {'old_provider_id':players[0].pk, 'new_provider_id':players[1].pk, 'split_value':0,

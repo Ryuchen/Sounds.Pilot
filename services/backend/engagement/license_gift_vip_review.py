@@ -76,7 +76,7 @@ def resolve_locked(decision_id, *, request_id, actor_id, outcome, reason):
     if LicenseGiftVipReview.objects.filter(request_id=request_id).exists():
         raise ValidationError('请求编号已用于其他核对')
     if (not order.is_gift_snapshot or not order.completed_at or not order.settled_at
-            or order.payment_status not in ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')
+            or order.payment_status not in order.PAYMENT_HISTORY_STATES
             or order.gift_vip_enabled_snapshot is not True
             or not isinstance(order.gift_points_snapshot, dict)
             or order.gift_points_snapshot.get('vip_enabled') is not True

@@ -334,24 +334,26 @@ class WithdrawalNoticeRecoveryTest(TestCase):
                          ('PENDING', debit_id, 'PENDING', 80000, 20000))
 
     def test_paid_notice_requires_the_exact_original_payout_receipt(self):
-        pk, account_id, _, debit_id = self.make_withdrawal()
-        actor, paid_at = uuid4(), timezone.now()
-        with store_context(self.second):
-            self.mark_store_auditor(pk)
-            event = WithdrawalPlatformEvent.objects.create(withdrawal_id=pk,
-                platform_actor_id=actor, actor_name='隔离财务', action='paid', request_id='paid-wrong-receipt',
-                request_fingerprint='f' * 64, from_status='PLATFORM_APPROVED', to_status='PAID',
-                detail={'payout_reference': 'WRONG-RECEIPT', 'paid_at': paid_at.isoformat(), 'paid_amount_fen': 19000})
-            WithdrawRequest.objects.filter(pk=pk).update(status=WithdrawRequest.Status.PAID,
-                audited_at=paid_at, platform_reviewer_id=actor, platform_reviewed_at=paid_at,
-                platform_payer_id=actor, payout_recorded_at=paid_at, payout_reference='ORIGINAL-RECEIPT', paid_at=paid_at)
-            Transaction.objects.filter(pk=debit_id).update(status=Transaction.Status.SUCCESS)
-            self.assertEqual(recover_withdrawal_messages(), 3)
-            self.assertEqual([row.title for row in self.messages(account_id)], ['提现申请已提交', '提现门店初审通过'])
-            delivery = WithdrawalNoticeDelivery.objects.get(platform_event_id=event.pk)
-            self.assertEqual(delivery.skipped_reason, '提现原始申请或解冻凭证待核对')
-            self.assertIsNone(delivery.message_id)
-            self.assertEqual(recover_withdrawal_messages(), 0)
+        for case, original, received in (('wrong', 'ORIGINAL-RECEIPT', 'WRONG-RECEIPT'), ('empty', '', '')):
+            with self.subTest(case=case):
+                pk, account_id, _, debit_id = self.make_withdrawal(username=f'recovery-{case}')
+                actor, paid_at = uuid4(), timezone.now()
+                with store_context(self.second):
+                    self.mark_store_auditor(pk)
+                    event = WithdrawalPlatformEvent.objects.create(withdrawal_id=pk,
+                        platform_actor_id=actor, actor_name='隔离财务', action='paid', request_id=f'paid-{case}-receipt',
+                        request_fingerprint='f' * 64, from_status='PLATFORM_APPROVED', to_status='PAID',
+                        detail={'payout_reference': received, 'paid_at': paid_at.isoformat(), 'paid_amount_fen': 19000})
+                    WithdrawRequest.objects.filter(pk=pk).update(status=WithdrawRequest.Status.PAID,
+                        audited_at=paid_at, platform_reviewer_id=actor, platform_reviewed_at=paid_at,
+                        platform_payer_id=actor, payout_recorded_at=paid_at, payout_reference=original, paid_at=paid_at)
+                    Transaction.objects.filter(pk=debit_id).update(status=Transaction.Status.SUCCESS)
+                    self.assertEqual(recover_withdrawal_messages(), 3)
+                    self.assertEqual([row.title for row in self.messages(account_id)], ['提现申请已提交', '提现门店初审通过'])
+                    delivery = WithdrawalNoticeDelivery.objects.get(platform_event_id=event.pk)
+                    self.assertEqual(delivery.skipped_reason, '提现原始申请或解冻凭证待核对')
+                    self.assertIsNone(delivery.message_id)
+                    self.assertEqual(recover_withdrawal_messages(), 0)
 
     def test_duplicate_paid_events_do_not_create_duplicate_payout_notices(self):
         pk, account_id, _, debit_id = self.make_withdrawal()
@@ -444,26 +446,6 @@ class WithdrawalNoticeRecoveryTest(TestCase):
             self.assertIsNone(delivery.message_id)
             self.assertEqual(delivery.skipped_reason, '提现原始申请或解冻凭证待核对')
             self.assertEqual(self.messages(account_id), [])
-
-    def test_paid_notice_rejects_an_empty_payout_receipt(self):
-        pk, account_id, _, debit_id = self.make_withdrawal()
-        actor, paid_at = uuid4(), timezone.now()
-        with store_context(self.second):
-            self.mark_store_auditor(pk)
-            event = WithdrawalPlatformEvent.objects.create(withdrawal_id=pk,
-                platform_actor_id=actor, actor_name='隔离财务', action='paid', request_id='paid-empty-receipt',
-                request_fingerprint='3' * 64, from_status='PLATFORM_APPROVED', to_status='PAID',
-                detail={'payout_reference': '', 'paid_at': paid_at.isoformat(), 'paid_amount_fen': 19000})
-            WithdrawRequest.objects.filter(pk=pk).update(status=WithdrawRequest.Status.PAID,
-                audited_at=paid_at, platform_reviewer_id=actor, platform_reviewed_at=paid_at,
-                platform_payer_id=actor, payout_recorded_at=paid_at, payout_reference='', paid_at=paid_at)
-            Transaction.objects.filter(pk=debit_id).update(status=Transaction.Status.SUCCESS)
-            self.assertEqual(recover_withdrawal_messages(), 3)
-            self.assertEqual([row.title for row in self.messages(account_id)], ['提现申请已提交', '提现门店初审通过'])
-            delivery = WithdrawalNoticeDelivery.objects.get(platform_event_id=event.pk)
-            self.assertEqual(delivery.skipped_reason, '提现原始申请或解冻凭证待核对')
-            self.assertIsNone(delivery.message_id)
-            self.assertEqual(recover_withdrawal_messages(), 0)
 
     def test_platform_review_rechecks_the_repaired_original_release_reference(self):
         pk, account_id, wallet_id, debit_id = self.make_withdrawal()

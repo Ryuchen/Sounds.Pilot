@@ -53,7 +53,7 @@ class SpecifiedPointsFundingTests(TestCase):
 
     @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_ORDER_FUNDING_INTERNAL_TESTING=True,
                        ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True, ADDON_SETTLEMENT_INTERNAL_TESTING=True)
-    def test_points_order_addon_refund_uses_deal_basis_in_operating_cost(self):
+    def test_points_order_addon_refund_uses_original_price_basis_in_operating_cost(self):
         from django.utils import timezone
         from console.test_operating_workflow import seed_payroll_fixture
         from orders.models import GameCategory, ServiceAddonConfiguration, ServiceAddonPriceOption
@@ -93,7 +93,7 @@ class SpecifiedPointsFundingTests(TestCase):
             roi = admin.get('/api/admin/operating-roi/', params)
             self.assertEqual(roi.status_code, 200, roi.data)
             self.assertEqual((roi.data['data']['operating']['net_consumption_fen'],
-                              roi.data['data']['operating']['provider_cost_fen']), (8500, 12400), roi.data)
+                              roi.data['data']['operating']['provider_cost_fen']), (8500, 16400), roi.data)
             for player in self.clients:
                 completed = player.post(f'/api/orders/orders/{order_id}/complete/',
                                         {'completion_image': screenshot()}, format='multipart')
@@ -116,7 +116,7 @@ class SpecifiedPointsFundingTests(TestCase):
             roi = admin.get('/api/admin/operating-roi/', params)
             self.assertEqual(roi.status_code, 200, roi.data)
             self.assertEqual((roi.data['data']['operating']['net_consumption_fen'],
-                              roi.data['data']['operating']['provider_cost_fen']), (8000, 11900), roi.data)
+                              roi.data['data']['operating']['provider_cost_fen']), (8000, 15900), roi.data)
 
     def test_finance_partially_then_fully_funds_specified_double_order(self):
         with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
@@ -138,6 +138,7 @@ class SpecifiedPointsFundingTests(TestCase):
                 self.assertEqual(roi.status_code, 200, roi.data)
                 expected_income = sum(OrderSegmentFinancialSnapshot.objects.filter(
                     segment__attribution__order=self.order).values_list('income_at_entry', flat=True))
+                self.assertEqual(expected_income, 16000)
                 self.assertGreater(expected_income, self.order.provider_income)
                 self.assertEqual((roi.data['data']['operating']['net_consumption_fen'],
                                   roi.data['data']['operating']['provider_cost_fen']), (8000, expected_income), roi.data)
@@ -176,14 +177,14 @@ class SpecifiedPointsFundingTests(TestCase):
 
             self.client = self.platform_client
             registered = test_platform_pass_repayment.PlatformPassRepaymentTests.post(self, 'xinan', {
-                **self.data, 'request_id': str(uuid4()), 'external_reference': 'SPECIFIED-DOUBLE', 'amount': 4000})
+                **self.data, 'request_id': str(uuid4()), 'external_reference': 'SPECIFIED-DOUBLE', 'amount': 8000})
             self.assertEqual(registered.status_code, 200, registered.data)
             claim = registered.data['data']['claim_id']
             verified = test_platform_pass_repayment.PlatformPassRepaymentTests.action(self, claim, 'verify', {'request_id': str(uuid4())})
             self.assertEqual(verified.status_code, 200, verified.data)
             url = f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation'
             for index in range(2):
-                payload = {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 2000}
+                payload = {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 4000}
                 result = self.client.post(url, payload, format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
                 self.assertEqual(result.status_code, 200, result.data)
                 self.assertEqual(self.client.post(url, payload, format='json',
@@ -198,7 +199,7 @@ class SpecifiedPointsFundingTests(TestCase):
                         self.assertFalse(process_order(order_id))
             with store_context(self.second):
                 self.assertEqual(sum(OrderPointsFundingAllocation.objects.filter(
-                    redemption__order_id=order_id).values_list('amount', flat=True)), 4000)
+                    redemption__order_id=order_id).values_list('amount', flat=True)), 8000)
                 snapshots = OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order_id=order_id)
                 incomes = dict(Transaction.objects.filter(order_id=order_id, tx_type='INCOME').values_list(
                     'wallet__account_id', 'amount'))
@@ -235,13 +236,13 @@ class SpecifiedPointsFundingTests(TestCase):
             order_id = self.order.pk
         self.client = self.platform_client
         registered = test_platform_pass_repayment.PlatformPassRepaymentTests.post(self, 'xinan', {
-            **self.data, 'request_id': str(uuid4()), 'external_reference': 'BOTH-PRESTART', 'amount': 4000})
+            **self.data, 'request_id': str(uuid4()), 'external_reference': 'BOTH-PRESTART', 'amount': 8000})
         self.assertEqual(registered.status_code, 200, registered.data)
         claim = registered.data['data']['claim_id']
         verified = test_platform_pass_repayment.PlatformPassRepaymentTests.action(self, claim, 'verify', {'request_id': str(uuid4())})
         self.assertEqual(verified.status_code, 200, verified.data)
         url = f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation'
-        response = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 4000},
+        response = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 8000},
                                     format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
         self.assertEqual(response.status_code, 200, response.data)
         with store_context(self.second):
@@ -255,11 +256,11 @@ class SpecifiedPointsFundingTests(TestCase):
             self.assertEqual(OrderPrestartHandoff.objects.filter(order_id=order_id).count(), 2)
             release = OrderAddonFundingReleaseRun.objects.get(prestart_handoff__order_id=order_id)
             self.assertEqual((release.required_amount, release.allocated_before, release.released_amount),
-                             (2500, 4000, 1500))
+                             (6000, 8000, 2000))
             self.assertEqual(len(release.prestart_snapshot['events']), 2)
             with transaction.atomic():
                 self.assertEqual((verify_order_funding(order_id).allocated, verify_order_funding(order_id).required),
-                                 (2500, 2500))
+                                 (6000, 6000))
 
     def test_prestart_change_preserves_allocated_funds_and_finance_completes_shortfall(self):
         self._prestart_addon_journey()
@@ -330,13 +331,13 @@ class SpecifiedPointsFundingTests(TestCase):
                 admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(actor)[0])
             self.client = self.platform_client
             registered = test_platform_pass_repayment.PlatformPassRepaymentTests.post(self, 'xinan', {
-                **self.data, 'request_id': str(uuid4()), 'external_reference': 'TWO-REFUNDS-PRESTART', 'amount': 4000})
+                **self.data, 'request_id': str(uuid4()), 'external_reference': 'TWO-REFUNDS-PRESTART', 'amount': 8000})
             self.assertEqual(registered.status_code, 200, registered.data)
             claim = registered.data['data']['claim_id']
             self.assertEqual(test_platform_pass_repayment.PlatformPassRepaymentTests.action(self, claim, 'verify',
                 {'request_id': str(uuid4())}).status_code, 200)
             url = f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation'
-            allocated = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 4000},
+            allocated = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 8000},
                                          format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
             self.assertEqual(allocated.status_code, 200, allocated.data)
             with store_context(self.second):
@@ -345,7 +346,7 @@ class SpecifiedPointsFundingTests(TestCase):
                 changed = admin.post(f'/api/admin/orders/{order_id}/transfer/', {'reason': '改派', 'transfers': [
                     {'old_provider_id': self.accounts[0].pk, 'new_provider_id': replacement.pk}]}, format='json')
                 self.assertEqual(changed.data['code'], 0, changed.data)
-                self.assertEqual(OrderAddonFundingReleaseRun.objects.get(prestart_handoff__order_id=order_id).released_amount, 750)
+                self.assertEqual(OrderAddonFundingReleaseRun.objects.get(prestart_handoff__order_id=order_id).released_amount, 1000)
                 for player in (player_a, player_b):
                     response = player.post(f'/api/orders/orders/{order_id}/start/',
                                            {'entry_image': screenshot()}, format='multipart')
@@ -357,7 +358,7 @@ class SpecifiedPointsFundingTests(TestCase):
                 case_id = opened.data['data']['id']
                 first = admin.post(f'/api/admin/aftersales/{case_id}/negotiation-proposal/', {
                     'request_id': 'first-prestart-plan', 'expected_version': 0, 'refund_units': 1000,
-                    'provider_terms': [{'account_id': replacement.pk, 'retained_units': 4250}],
+                    'provider_terms': [{'account_id': replacement.pk, 'retained_units': 6000}],
                     'explanation': '首位陪玩协商终止'}, format='json')
                 self.assertEqual(first.status_code, 200, first.data)
                 for client in (boss, player_a):
@@ -390,7 +391,7 @@ class SpecifiedPointsFundingTests(TestCase):
                 follow_case = opened.data['data']['id']
                 second = admin.post(f'/api/admin/aftersales/{follow_case}/negotiation-proposal/', {
                     'request_id': 'second-prestart-plan', 'expected_version': 1, 'refund_units': 1000,
-                    'provider_terms': [{'account_id': self.accounts[1].pk, 'retained_units': 5000}],
+                    'provider_terms': [{'account_id': self.accounts[1].pk, 'retained_units': 7000}],
                     'explanation': '第二位服务部分退款'}, format='json')
                 self.assertEqual(second.status_code, 200, second.data)
                 for client in (boss, player_b):
@@ -406,13 +407,14 @@ class SpecifiedPointsFundingTests(TestCase):
                 self.assertEqual(OrderPointsRefund.objects.filter(redemption__order_id=order_id).count(), 2)
                 with transaction.atomic():
                     funded = verify_followup_funding(order_id)
-                self.assertEqual((funded.required, funded.allocated, funded.remaining), (2310, 2310, 0))
+                self.assertEqual((funded.required, funded.allocated, funded.remaining), (6060, 6060, 0))
                 with patch('django.utils.timezone.now', return_value=max(r.submitted_at for r in reports) + timedelta(hours=73)):
                     self.assertTrue(process_order(order_id))
                     self.assertFalse(process_order(order_id))
                 settlement = OrderPointsRefundSettlement.objects.get(posting__proposal_id=second.data['data']['id'])
                 self.assertEqual(set(settlement.persons.values_list('segment__provider_account_id', 'amount')),
-                                 {(replacement.pk, 4250), (self.accounts[1].pk, 5000)})
+                                 {(replacement.pk, 6000), (self.accounts[1].pk, 7000)})
+                self.assertEqual(settlement.paid_units, 6940)
                 confirmation = ConsumptionConfirmation.objects.get(order_id=order_id)
                 self.assertEqual((confirmation.amount, confirmation.refunded_amount), (8000, 1060))
 
@@ -463,16 +465,20 @@ class SpecifiedPointsFundingTests(TestCase):
                 order_id = self.order.pk
             self.client = self.platform_client
             registered = test_platform_pass_repayment.PlatformPassRepaymentTests.post(self, 'xinan', {
-                **self.data, 'request_id': str(uuid4()), 'external_reference': 'SPECIFIED-PRESTART', 'amount': 4750})
+                **self.data, 'request_id': str(uuid4()), 'external_reference': 'SPECIFIED-PRESTART', 'amount': 9000})
             self.assertEqual(registered.status_code, 200, registered.data)
             claim = registered.data['data']['claim_id']
             verified = test_platform_pass_repayment.PlatformPassRepaymentTests.action(self, claim, 'verify', {'request_id': str(uuid4())})
             self.assertEqual(verified.status_code, 200, verified.data)
             url = f'/api/admin/platform/pass-refund-repayments/xinan/{claim}/points-allocation'
-            initial = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 4000},
+            # 每席原价 10000，实付 8000。改派前后两席收入合计 16000 → 15000 → 17000。
+            initial = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 8000},
                                        format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
             self.assertEqual(initial.status_code, 200, initial.data)
+            self.assertEqual(initial.data['code'], 0, initial.data)
             with store_context(self.second):
+                self.assertEqual(list(OrderPointsFundingAllocation.objects.filter(
+                    redemption__order_id=order_id).values_list('amount', flat=True)), [8000])
                 self.service.commission_override = True
                 self.service.commission_rate = 30
                 self.service.save(update_fields=['commission_override', 'commission_rate'])
@@ -496,14 +502,14 @@ class SpecifiedPointsFundingTests(TestCase):
                 self.assertEqual(OrderPrestartHandoff.objects.filter(order_id=order_id).count(), 1)
                 self.assertEqual(OrderSegmentFinancialCoverage.objects.get(attribution__order_id=order_id).status, 'ACTIVE')
                 self.assertEqual(sum(OrderPointsFundingAllocation.objects.filter(
-                    redemption__order_id=order_id).values_list('amount', flat=True)), 4000)
+                    redemption__order_id=order_id).values_list('amount', flat=True)), 8000)
                 release = OrderAddonFundingReleaseRun.objects.get(prestart_handoff__order_id=order_id)
                 self.assertEqual((release.required_amount, release.allocated_before, release.released_amount),
-                                 (3250, 4000, 750))
-                self.assertEqual(sum(release.releases.values_list('amount', flat=True)), 750)
+                                 (7000, 8000, 1000))
+                self.assertEqual(sum(release.releases.values_list('amount', flat=True)), 1000)
                 with transaction.atomic():
                     self.assertEqual((verify_order_funding(order_id).allocated, verify_order_funding(order_id).required),
-                                     (3250, 3250))
+                                     (7000, 7000))
                 original_hash = release.prestart_hash
                 OrderAddonFundingReleaseRun.objects.filter(pk=release.pk).update(prestart_hash='0' * 64)
                 with transaction.atomic(), self.assertRaises(PointsFundingPlanError):
@@ -515,7 +521,7 @@ class SpecifiedPointsFundingTests(TestCase):
                 transferred = admin.post(f'/api/admin/orders/{order_id}/transfer/', body, format='json')
                 self.assertEqual(transferred.data['code'], 0, transferred.data)
                 with transaction.atomic():
-                    self.assertEqual(plan_verified_order(order_id).additional_store_funding_units, 4750)
+                    self.assertEqual(plan_verified_order(order_id).additional_store_funding_units, 9000)
                     from orders.points_receipt_usage import followup_eligible
                     from orders.points_service_participation import service_snapshots
                     self.assertEqual(self.order.providers.count(), 3)
@@ -524,7 +530,7 @@ class SpecifiedPointsFundingTests(TestCase):
                     with override_settings(SERVICE_POINTS_FIRST_REFUND_USAGE_TESTING=True,
                                            SERVICE_POINTS_FOLLOWUP_RECEIPT_USAGE_TESTING=True):
                         self.assertFalse(followup_eligible(self.order))
-            extra = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 1500},
+            extra = self.client.post(url, {'request_id': str(uuid4()), 'order_id': order_id, 'amount': 2000},
                                      format='json', HTTP_AUTHORIZATION='Bearer ' + self.token)
             self.assertEqual(extra.status_code, 200, extra.data)
             with store_context(self.second):
@@ -556,7 +562,7 @@ class SpecifiedPointsFundingTests(TestCase):
                 self.assertEqual(boss.post(pay_url, {}, format='json').data['data']['payment_id'], payment_id)
                 addon_release = OrderAddonFundingReleaseRun.objects.get(payment_id=payment_id)
                 self.assertEqual((addon_release.allocated_before, addon_release.required_amount,
-                                  addon_release.released_amount), (4750, 4700, 50))
+                                  addon_release.released_amount), (9000, 8950, 50))
                 if paid_first or addon_deduction_after_first:
                     second_intent = boss.post(addon_url, {'addon_id': addon.pk, 'unit': 'HOUR', 'quantity': 1,
                         'configuration_version': 1, 'provider_account_id': self.accounts[1].pk,
@@ -568,7 +574,7 @@ class SpecifiedPointsFundingTests(TestCase):
                     second_payment_id = second_paid.data['data']['payment_id']
                     release_second = OrderAddonFundingReleaseRun.objects.get(payment_id=second_payment_id)
                     self.assertEqual((release_second.allocated_before, release_second.required_amount,
-                                      release_second.released_amount), (4700, 4600, 100))
+                                      release_second.released_amount), (8950, 8850, 100))
                 if refund_main:
                     opened = admin.post('/api/admin/aftersales/open-negotiation/', {'order_id': order_id,
                         'reason': '单席协商终止', 'affected_provider_account_ids': [self.accounts[0].pk],
@@ -577,7 +583,7 @@ class SpecifiedPointsFundingTests(TestCase):
                     case_id = opened.data['data']['id']
                     proposal = admin.post(f'/api/admin/aftersales/{case_id}/negotiation-proposal/', {
                         'request_id': 'prestart-main-proposal', 'expected_version': 0, 'refund_units': 1000,
-                        'provider_terms': [{'account_id': self.accounts[0].pk, 'retained_units': 5750}],
+                        'provider_terms': [{'account_id': self.accounts[0].pk, 'retained_units': 8000}],
                         'explanation': '双方确认单席终止'}, format='json')
                     self.assertEqual(proposal.status_code, 200, proposal.data)
                     proposal_id = proposal.data['data']['id']
@@ -673,7 +679,7 @@ class SpecifiedPointsFundingTests(TestCase):
                     from orders.points_funding_evidence import verify_order_funding
                     with transaction.atomic():
                         funding = verify_order_funding(order_id)
-                    expected_funding = 4130 if paid_first or addon_deduction_after_first else 4230
+                    expected_funding = 8380 if paid_first or addon_deduction_after_first else 8480
                     self.assertEqual((funding.required, funding.allocated, funding.remaining),
                                      (expected_funding, expected_funding, 0))
                 if preview_addon_followup:
@@ -692,7 +698,7 @@ class SpecifiedPointsFundingTests(TestCase):
                         self.assertFalse(process_order(order_id))
                         from orders.models import OrderPointsRefundSettlement
                         prior_settlement = OrderPointsRefundSettlement.objects.get(posting__proposal_id=proposal_id)
-                        self.assertEqual(prior_settlement.persons.get().amount, 5750)
+                        self.assertEqual(prior_settlement.persons.get().amount, 8000)
                         self.assertEqual(prior_settlement.addon_settlements.get(payment_id=payment_id).amount, 450)
                     if full_main_refund:
                         ranking = boss.get('/api/orders/rankings/?period=month')
@@ -753,19 +759,21 @@ class SpecifiedPointsFundingTests(TestCase):
                             # Main refund 1,000 equivalent; only A's 500 add-on remains.
                             self.assertEqual(row['total_amount'], self.order.original_amount - 500)
                     refund_units = 14000 if full_main_refund else 1000
-                    retained_units = 0 if full_main_refund else 4900 if addon_deduction_after_first else 5000
+                    retained_units = 0 if full_main_refund else 6900 if addon_deduction_after_first else 7000
                     preview = admin.get(f'/api/admin/aftersales/{next_case}/negotiation-preview/', {'refund_units': refund_units})
                     self.assertEqual(preview.status_code, 200, preview.data)
                     details = preview.data['data']
                     self.assertEqual((details['has_addons'], details['read_only'], details['agreement_available'],
                                       details['execution_available']), (True, True, False, False))
                     estimate = details['conditional_funding']
+                    expected_revision = (
+                        (1000, 8850, 1850, 8380, 6530) if full_main_refund else
+                        (7440, 15350, 7910, 8380, 470) if addon_deduction_after_first else
+                        (7940, 15850, 7910, 8380, 470) if paid_first else
+                        (7440, 15450, 8010, 8480, 470))
                     self.assertEqual((estimate['net_coin_units'], estimate['provider_income_units'],
                                       estimate['required_units'], estimate['allocated_units'], estimate['release_units']),
-                                     (1000, 6600, 0, 4130, 4130) if full_main_refund else
-                                     (7440, 11100, 3660, 4130, 470) if addon_deduction_after_first else
-                                     (7940, 11600, 3660, 4130, 470) if paid_first else
-                                     (7440, 11200, 3760, 4230, 470))
+                                     expected_revision)
                     refused = admin.post(f'/api/admin/aftersales/{next_case}/negotiation-proposal/', {
                         'request_id': 'addon-followup-not-open', 'expected_version': 1, 'refund_units': refund_units,
                         'provider_terms': [{'account_id': self.accounts[1].pk,
@@ -814,12 +822,9 @@ class SpecifiedPointsFundingTests(TestCase):
                         revision = posting.followup_funding_revision
                         self.assertEqual((revision.net_paid_units, revision.provider_units, revision.required_units,
                                           revision.allocated_units, revision.release_units),
-                                         (1000, 6600, 0, 4130, 4130) if full_main_refund else
-                                         (7440, 11100, 3660, 4130, 470) if addon_deduction_after_first else
-                                         (7940, 11600, 3660, 4130, 470) if paid_first else
-                                         (7440, 11200, 3760, 4230, 470))
+                                         expected_revision)
                         self.assertEqual(revision.addon_snapshot['addon_history'][0]['payment_id'], payment_id)
-                        self.assertEqual(verify_followup_revision_locked(revision).release_units, 4130 if full_main_refund else 470)
+                        self.assertEqual(verify_followup_revision_locked(revision).release_units, expected_revision[-1])
                         self.assertEqual(OrderPointsRefund.objects.filter(redemption__order_id=order_id).count(), 2)
                         with patch('django.utils.timezone.now', return_value=max(r.submitted_at for r in reports) + timedelta(hours=73)):
                             failure_target = ('orders.services._credit_wallet' if addon_deduction_after_first
@@ -836,7 +841,7 @@ class SpecifiedPointsFundingTests(TestCase):
                         settlement = OrderPointsRefundSettlement.objects.get(posting=posting)
                         self.assertEqual(set(settlement.persons.values_list('segment__provider_account_id', 'amount')),
                                          {(self.accounts[1].pk, retained_units)} if paid_first else
-                                         {(self.accounts[0].pk, 5750), (self.accounts[1].pk, 4900 if addon_deduction_after_first else 5000)})
+                                         {(self.accounts[0].pk, 8000), (self.accounts[1].pk, 6900 if addon_deduction_after_first else 7000)})
                         if paid_first:
                             second_addon = settlement.addon_settlements.get(payment_id=second_payment_id)
                             if addon_deduction_after_first:
@@ -848,15 +853,15 @@ class SpecifiedPointsFundingTests(TestCase):
                         else:
                             self.assertEqual(settlement.addon_settlements.get(payment_id=payment_id).amount, 450)
                         self.assertEqual((settlement.paid_units, settlement.addon_paid_units, settlement.funding_units),
-                                         (0, 1000, 0) if full_main_refund else
-                                         (6940, 500, 3660) if addon_deduction_after_first else
-                                         (6940, 1000, 3660) if paid_first else (6940, 500, 3760))
+                                         (0, 1000, 1850) if full_main_refund else
+                                         (6940, 500, 7910) if addon_deduction_after_first else
+                                         (6940, 1000, 7910) if paid_first else (6940, 500, 8010))
                         if full_main_refund:
                             from wallet.models import RefundDepositDeficit
                             deficit = RefundDepositDeficit.objects.get(refund=posting.points_refund.refund, profile=profile)
-                            self.assertEqual((deficit.amount, deficit.remaining), (8000, 7600))
+                            self.assertEqual((deficit.amount, deficit.remaining), (6000, 5600))
                             profile.refresh_from_db()
-                            self.assertEqual(profile.deposit_paid, 400)
+                            self.assertEqual(profile.deposit_paid, 2400)
                             self.assertTrue(posting.points_refund.is_final)
                             self.assertEqual((posting.points_refund.coin_units, posting.points_refund.points_hundredths),
                                              (7470, 9334))
@@ -880,8 +885,8 @@ class SpecifiedPointsFundingTests(TestCase):
                     self.assertFalse(process_order(order_id))
                 incomes = dict(Transaction.objects.filter(order_id=order_id, tx_type='INCOME',
                     remark=f'订单收入：{self.order.order_no}').values_list('wallet__account_id', 'amount'))
-                self.assertEqual(incomes, {self.accounts[0].pk: 5750 if refund_main else 6700 if refund_addon else 6750,
-                                           self.accounts[1].pk: 5900 if addon_deduction_after_first else 6000})
+                self.assertEqual(incomes, {self.accounts[0].pk: 8000 if refund_main else 8950 if refund_addon else 9000,
+                                           self.accounts[1].pk: 7900 if addon_deduction_after_first else 8000})
                 if refund_addon:
                     self.assertFalse(OrderAddonSettlement.objects.filter(payment_id=payment_id).exists())
                 else:

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  COMPLIANCE_FIELDS,
+  complianceFieldLabels,
   complianceRulesSha256,
   complianceWriteFailure,
   parseComplianceDraftResult,
@@ -12,6 +14,7 @@ import {
   parseComplianceRulesJson,
   normalizeComplianceText,
   nextComplianceDraftVersion,
+  type ComplianceField,
   type ComplianceReceiptPageContext,
   type ComplianceRule,
   type ComplianceRuleDirectoryContext,
@@ -25,6 +28,15 @@ const rule: ComplianceRule = {
   applies_to: ["PROVIDER_DISPLAY_NAME", "PROVIDER_REGISTRATION_DISPLAY_NAME"],
   terms: ["官方", "客服"],
   message: "昵称不得冒用官方或客服身份",
+  enabled: true,
+}
+
+const feedRule: ComplianceRule = {
+  code: "EXTREME_WORD_COMMON",
+  category: "EXTREME_WORD",
+  applies_to: ["STORE_NAME", "PROVIDER_FEED_TEXT", "PROVIDER_FEED_EVALUATION_TEXT"],
+  terms: ["第一", "最好"],
+  message: "内容不得使用极限词或无法核实的绝对化宣传",
   enabled: true,
 }
 
@@ -408,4 +420,79 @@ void test("回执分页链接只接受同门店、同字段、同 page_size 的�
   assert.throws(() => parseComplianceReceiptPage({
     count: 41, next: null, previous: receiptLink(0), results: [receipt],
   }, receiptContext), /分页链接/)
+})
+
+void test("动态正文和动态评价规则只允许通用极限词规则覆盖，普通字段规则不变", () => {
+  assert.deepEqual(parseComplianceRulesJson(JSON.stringify([feedRule])), [feedRule])
+  assert.deepEqual(parseComplianceRules([{ ...feedRule, code: " EXTREME_WORD_COMMON " }]), [feedRule])
+  assert.deepEqual(parseComplianceRules([{ ...feedRule, applies_to: ["PROVIDER_FEED_EVALUATION_TEXT"], enabled: false }]), [
+    { ...feedRule, applies_to: ["PROVIDER_FEED_EVALUATION_TEXT"], enabled: false },
+  ])
+  assert.deepEqual(parseComplianceRules([{ ...feedRule, applies_to: ["STORE_NAME"] }]), [{ ...feedRule, applies_to: ["STORE_NAME"] }])
+  assert.deepEqual(parseComplianceRules([rule]), [rule])
+  for (const applies_to of [
+    ["PROVIDER_FEED_TEXT"],
+    ["PROVIDER_FEED_EVALUATION_TEXT"],
+    ["PROVIDER_DISPLAY_NAME", "PROVIDER_FEED_TEXT"],
+    ["PROVIDER_FEED_TEXT", "PROVIDER_FEED_EVALUATION_TEXT"],
+  ]) {
+    assert.throws(() => parseComplianceRules([{ ...rule, applies_to }]), /适用字段无效/)
+    assert.throws(() => parseComplianceRules([{ ...feedRule, category: "NICKNAME_RESERVED", applies_to }]), /适用字段无效/)
+    assert.throws(() => parseComplianceRules([{ ...feedRule, code: "EXTREME_WORD_OTHER", applies_to }]), /适用字段无效/)
+  }
+  assert.throws(() => parseComplianceRules([{ ...feedRule, applies_to: ["PROVIDER_FEED_TEXT", "PROVIDER_FEED_TEXT"] }]), /适用字段无效/)
+  assert.throws(() => parseComplianceRules([{ ...feedRule, applies_to: ["PROVIDER_FEED_COMMENT"] }]), /适用字段无效/)
+})
+
+void test("动态正文和动态评价字段有中文标签并纳入回执解析与筛选", () => {
+  assert.ok(COMPLIANCE_FIELDS.includes("PROVIDER_FEED_TEXT"))
+  assert.ok(COMPLIANCE_FIELDS.includes("PROVIDER_FEED_EVALUATION_TEXT"))
+  assert.equal(complianceFieldLabels.PROVIDER_FEED_TEXT, "陪玩动态正文")
+  assert.equal(complianceFieldLabels.PROVIDER_FEED_EVALUATION_TEXT, "陪玩动态评价")
+  const feedFields: ComplianceField[] = ["PROVIDER_FEED_TEXT", "PROVIDER_FEED_EVALUATION_TEXT"]
+  for (const fieldName of feedFields) {
+    const parsed = parseComplianceReceiptPage({
+      count: 1, next: null, previous: null, results: [{ ...receipt, fieldName }],
+    }, { ...receiptContext, fieldName })
+    assert.equal(parsed.results[0]?.fieldName, fieldName)
+    const allFields = parseComplianceReceiptPage({
+      count: 1, next: null, previous: null, results: [{ ...receipt, fieldName }],
+    }, { ...receiptContext, fieldName: "" })
+    assert.equal(allFields.results[0]?.fieldName, fieldName)
+  }
+  const feedContext: ComplianceReceiptPageContext = { ...receiptContext, fieldName: "PROVIDER_FEED_TEXT" }
+  const paged = parseComplianceReceiptPage({
+    count: 41, next: receiptLink(2, "PROVIDER_FEED_TEXT"), previous: null,
+    results: [{ ...receipt, fieldName: "PROVIDER_FEED_TEXT" }],
+  }, feedContext)
+  assert.equal(paged.next, receiptLink(2, "PROVIDER_FEED_TEXT"))
+  assert.throws(() => parseComplianceReceiptPage({
+    count: 1, next: null, previous: null, results: [{ ...receipt, fieldName: "PROVIDER_FEED_COMMENT" }],
+  }, { ...receiptContext, fieldName: "" }), /结构待核对/)
+})
+
+void test("动态字段规则的摘要计算与旧规则摘要契约保持一致", () => {
+  assert.equal(complianceRulesSha256([rule]), "cbe48a676e89eee995e83cd977bd702cf3fd697369a0d37dff36227a6e591834")
+  assert.equal(complianceRulesSha256([feedRule]), "b40ec779ad53a6a33d0ac8220e9c87f20c2b15f0df658df99856fe77d8ce064e")
+  const feedVersion: ComplianceRuleVersion = {
+    ...version,
+    version: 2,
+    rules: [rule, feedRule],
+    ruleCount: 2,
+    rulesSha256: complianceRulesSha256([rule, feedRule]),
+  }
+  assert.deepEqual(parseComplianceRuleVersion(feedVersion), feedVersion)
+  assert.throws(() => parseComplianceRuleVersion({ ...feedVersion, rulesSha256: "f".repeat(64) }), /摘要与规则内容不一致/)
+  const draft: ComplianceRuleVersion = {
+    ...feedVersion,
+    status: "DRAFT",
+    createdAt: "2026-11-25T00:00:00Z",
+    publishedAt: null,
+  }
+  assert.deepEqual(parseComplianceDraftResult(draft, { version: 2, rules: [rule, feedRule] }), draft)
+  assert.throws(() => parseComplianceDraftResult(draft, { version: 2, rules: [feedRule, rule] }), /响应与请求不一致/)
+  const directory = parseComplianceRuleDirectory({
+    current: feedVersion, versions: [feedVersion], count: 1, latestVersion: 2, next: null, previous: null,
+  }, { ...directoryContext, page: 1 })
+  assert.equal(directory.current?.rules[1]?.code, "EXTREME_WORD_COMMON")
 })

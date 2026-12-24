@@ -129,6 +129,7 @@ class PlatformOrdersTests(TestCase):
         self.assertEqual(profile.status_code, 200, profile.data)
         capabilities = profile.data['data']['capabilities']
         self.assertIn('PLATFORM_ORDERS_V1', capabilities)
+        self.assertIn('SAAS_MODULES_V1', capabilities)
         self.assertNotIn('PLATFORM_DISPATCH_V1', capabilities)
 
     def test_super_admin_sees_both_stores_without_crossing_equal_numeric_ids(self):

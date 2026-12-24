@@ -395,133 +395,31 @@ class TestPrivateMediaRegistry(unittest.TestCase):
         self.assertEqual(offenders, [], '判定函数必须放在所属 app 的 media_access.py 里。')
 
 
-class TestConsoleViewsSplit(unittest.TestCase):
-    """`console/views.py` 只做 re-export：类定义必须留在 `console/views_*.py`。"""
+class TestFacadeExports(unittest.TestCase):
+    """入口模块只转出原类，保留调用方的导入路径。"""
 
-    LIMIT = 120
-    MODULES = (
-        'views_dashboard', 'views_people', 'views_wallet', 'views_catalog',
-        'views_growth', 'views_engagement', 'views_orders',
-    )
+    def test_domain_exports(self):
+        from importlib import import_module
 
-    def test_console_views_has_no_class_definitions(self):
-        tree = ast.parse((BASE_DIR / 'console' / 'views.py').read_text(encoding='utf-8'))
-        classes = [node.name for node in tree.body if isinstance(node, ast.ClassDef)]
-        self.assertEqual(classes, [], '后台视图类请放进对应 console/views_*.py，views.py 只保留 re-export。')
-
-    def test_every_module_class_is_reexported(self):
-        import importlib
-        from console import views as facade
-        missing = []
-        for module in self.MODULES:
-            mod = importlib.import_module(f'console.{module}')
-            for name, value in vars(mod).items():
-                if not isinstance(value, type) or value.__module__ != mod.__name__:
-                    continue
-                if getattr(facade, name, None) is not value:
-                    missing.append(f'{module}.{name}')
-        self.assertEqual(missing, [], '这些类没有在 console/views.py 重新导出，旧 import 路径会断。')
-
-    def test_console_views_does_not_grow(self):
-        path = BASE_DIR / 'console' / 'views.py'
-        lines = len(path.read_text(encoding='utf-8').splitlines())
-        self.assertLessEqual(lines, self.LIMIT,
-                             f'console/views.py 已 {lines} 行，超过门面基线 {self.LIMIT} 行；新视图请按领域另开模块。')
-
-
-class TestConsoleSerializersSplit(unittest.TestCase):
-    """`console/serializers.py` 只做 re-export：序列化器定义必须留在 `console/serializers_*.py`。"""
-
-    LIMIT = 120
-    MODULES = (
-        'serializers_orders', 'serializers_people', 'serializers_catalog',
-        'serializers_wallet', 'serializers_growth', 'serializers_engagement',
-    )
-
-    def test_console_serializers_has_no_class_definitions(self):
-        tree = ast.parse((BASE_DIR / 'console' / 'serializers.py').read_text(encoding='utf-8'))
-        classes = [node.name for node in tree.body if isinstance(node, ast.ClassDef)]
-        self.assertEqual(classes, [], '序列化器请放进对应 console/serializers_*.py，serializers.py 只保留 re-export。')
-
-    def test_every_serializer_is_reexported(self):
-        import importlib
-        from console import serializers as facade
-        missing = []
-        for module in self.MODULES:
-            mod = importlib.import_module(f'console.{module}')
-            for name, value in vars(mod).items():
-                if not isinstance(value, type) or value.__module__ != mod.__name__:
-                    continue
-                if getattr(facade, name, None) is not value:
-                    missing.append(f'{module}.{name}')
-        self.assertEqual(missing, [], '这些序列化器没有在 console/serializers.py 重新导出，旧 import 路径会断。')
-
-    def test_console_serializers_does_not_grow(self):
-        path = BASE_DIR / 'console' / 'serializers.py'
-        lines = len(path.read_text(encoding='utf-8').splitlines())
-        self.assertLessEqual(lines, self.LIMIT,
-                             f'console/serializers.py 已 {lines} 行，超过门面基线 {self.LIMIT} 行；新序列化器请按领域另开模块。')
-
-
-class TestUsersViewsSplit(unittest.TestCase):
-    """`users/views.py` 只做 re-export：视图定义必须留在 `users/views_*.py`。"""
-
-    LIMIT = 120
-    MODULES = ('views_auth', 'views_profile', 'views_escort', 'views_checkin')
-
-    def _defined(self, module_name):
-        import importlib
-        mod = importlib.import_module(f'users.{module_name}')
-        return {n: v for n, v in vars(mod).items()
-                if getattr(v, '__module__', None) == mod.__name__
-                and isinstance(v, (type,))}
-
-    def test_users_views_has_no_class_definitions(self):
-        tree = ast.parse((BASE_DIR / 'users' / 'views.py').read_text(encoding='utf-8'))
-        classes = [node.name for node in tree.body if isinstance(node, ast.ClassDef)]
-        self.assertEqual(classes, [], '视图请放进对应 users/views_*.py，views.py 只保留 re-export。')
-
-    def test_every_view_is_reexported(self):
-        from users import views as facade
-        missing = [f'{m}.{n}' for m in self.MODULES for n, v in self._defined(m).items()
-                   if getattr(facade, n, None) is not v]
-        self.assertEqual(missing, [], '这些视图没有在 users/views.py 重新导出，旧 import 路径会断。')
-
-    def test_users_views_does_not_grow(self):
-        path = BASE_DIR / 'users' / 'views.py'
-        lines = len(path.read_text(encoding='utf-8').splitlines())
-        self.assertLessEqual(lines, self.LIMIT,
-                             f'users/views.py 已 {lines} 行，超过门面基线 {self.LIMIT} 行；新视图请按领域另开模块。')
-
-
-class TestOrdersSerializersSplit(unittest.TestCase):
-    """`orders/serializers.py` 只做 re-export：序列化器定义必须留在 `orders/serializers_*.py`。"""
-
-    LIMIT = 120
-    MODULES = ('serializers_catalog', 'serializers_orders', 'serializers_create', 'serializers_evaluations')
-
-    def _defined(self, module_name):
-        import importlib
-        mod = importlib.import_module(f'orders.{module_name}')
-        return {n: v for n, v in vars(mod).items()
-                if getattr(v, '__module__', None) == mod.__name__ and isinstance(v, type)}
-
-    def test_orders_serializers_has_no_class_definitions(self):
-        tree = ast.parse((BASE_DIR / 'orders' / 'serializers.py').read_text(encoding='utf-8'))
-        classes = [node.name for node in tree.body if isinstance(node, ast.ClassDef)]
-        self.assertEqual(classes, [], '序列化器请放进对应 orders/serializers_*.py，serializers.py 只保留 re-export。')
-
-    def test_every_order_serializer_is_reexported(self):
-        from orders import serializers as facade
-        missing = [f'{m}.{n}' for m in self.MODULES for n, v in self._defined(m).items()
-                   if getattr(facade, n, None) is not v]
-        self.assertEqual(missing, [], '这些序列化器没有在 orders/serializers.py 重新导出，旧 import 路径会断。')
-
-    def test_orders_serializers_does_not_grow(self):
-        path = BASE_DIR / 'orders' / 'serializers.py'
-        lines = len(path.read_text(encoding='utf-8').splitlines())
-        self.assertLessEqual(lines, self.LIMIT,
-                             f'orders/serializers.py 已 {lines} 行，超过门面基线 {self.LIMIT} 行；新序列化器请按用途另开模块。')
+        modules = {
+            'console.views': ('dashboard', 'people', 'wallet', 'catalog', 'growth', 'engagement', 'orders'),
+            'console.serializers': ('orders', 'people', 'catalog', 'wallet', 'growth', 'engagement'),
+            'users.views': ('auth', 'profile', 'escort', 'checkin'),
+            'orders.serializers': ('catalog', 'orders', 'create', 'evaluations'),
+        }
+        for name, domains in modules.items():
+            source = (BASE_DIR.joinpath(*name.split('.')).with_suffix('.py')).read_text(encoding='utf-8')
+            with self.subTest(module=name, check='definitions'):
+                self.assertEqual([n.name for n in ast.parse(source).body if isinstance(n, ast.ClassDef)], [])
+            with self.subTest(module=name, check='lines'):
+                self.assertLessEqual(len(source.splitlines()), 120)
+            facade = import_module(name)
+            for domain in domains:
+                module = import_module(f'{name}_{domain}')
+                with self.subTest(module=module.__name__, check='exports'):
+                    self.assertEqual([key for key, value in vars(module).items()
+                                      if isinstance(value, type) and value.__module__ == module.__name__
+                                      and getattr(facade, key, None) is not value], [])
 
 
 class TestViewModuleImports(unittest.TestCase):
@@ -566,13 +464,60 @@ class TestViewModuleImports(unittest.TestCase):
 class TestSiteMessagesNoticeDelivery(unittest.TestCase):
     """`site_messages/*_notice.py` 统一经由 `site_messages.delivery` 投递，不得回退到各自手写样板。"""
 
+    # 39 条通知路径 = 以下 37 个模块文件 + grab_result_notice 的 team 分支 + aftersale_open_notice 的 LOW_RATING 分支。
+    REQUIRED_NOTICE_MODULES = frozenset({
+        'addon_completion_notice.py',
+        'addon_handover_notice.py',
+        'addon_handover_proposal_notice.py',
+        'addon_payment_notice.py',
+        'addon_refund_notice.py',
+        'addon_refund_proposal_notice.py',
+        'aftersale_closure_notice.py',
+        'aftersale_open_notice.py',
+        'audition_notice.py',
+        'checkin_notice.py',
+        'deposit_application_notice.py',
+        'deposit_event_notice.py',
+        'evaluation_notice.py',
+        'evaluation_reply_notice.py',
+        'gift_receipt_notice.py',
+        'grab_disqualification_notice.py',
+        'grab_result_notice.py',
+        'negotiation_proposal_notice.py',
+        'order_application_notice.py',
+        'order_assignment_notice.py',
+        'order_completion_notice.py',
+        'order_customer_cancel_notice.py',
+        'order_refund_notice.py',
+        'order_timeout_notice.py',
+        'points_aftersale_refund_notice.py',
+        'prestart_handoff_notice.py',
+        'recharge_gift_decision_notice.py',
+        'recharge_receipt_notice.py',
+        'report_approval_notice.py',
+        'reservation_seat_timeout_notice.py',
+        'room_confirmation_notice.py',
+        'room_objection_notice.py',
+        'room_review_notice.py',
+        'service_transfer_assignment_notice.py',
+        'service_transfer_notice.py',
+        'staff_start_notice.py',
+        'zero_refund_closure_notice.py',
+    })
+
     def _notice_modules(self):
         notice_dir = BASE_DIR / 'site_messages'
         return sorted(notice_dir.glob('*_notice.py'))
 
+    @staticmethod
+    def _parse_notice(filename):
+        return ast.parse((BASE_DIR / 'site_messages' / filename).read_text(encoding='utf-8'))
+
     def test_notice_modules_exist_and_delegate_to_delivery(self):
         modules = self._notice_modules()
-        self.assertGreaterEqual(len(modules), 39)
+        present_names = {path.name for path in modules}
+        missing_modules = sorted(self.REQUIRED_NOTICE_MODULES - present_names)
+        self.assertEqual(missing_modules, [], '通知路径缺失，请核对投递入口及其承接用例。')
         missing_delivery_import = []
         raw_notifier_users = []
         direct_message_creators = []
@@ -599,3 +544,47 @@ class TestSiteMessagesNoticeDelivery(unittest.TestCase):
         self.assertEqual(missing_delivery_import, [], '所有 *_notice.py 必须委托给 site_messages.delivery。')
         self.assertEqual(raw_notifier_users, [], '*_notice.py 不得直接导入或调用 notify_messages_after_commit。')
         self.assertEqual(direct_message_creators, [], '*_notice.py 不得直接调用 Message.objects.create，请走 delivery。')
+
+    @staticmethod
+    def _team_branch_selects_team_model(tree):
+        """团队分支必须以 team 为条件、且分支体引用团队模型；注释和文件数不算分派。"""
+        team_models = {'GrabTeamResultNoticeBatch', 'OrderGrabTeamRoundState'}
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.If, ast.IfExp)):
+                continue
+            if not (isinstance(node.test, ast.Name) and node.test.id == 'team'):
+                continue
+            statements = node.body if isinstance(node.body, list) else [node.body]
+            for statement in statements:
+                if any(isinstance(item, ast.Name) and item.id in team_models for item in ast.walk(statement)):
+                    return True
+        return False
+
+    @staticmethod
+    def _has_event_branch(tree, event_name):
+        """必须存在 `<表达式>.get('event') == event_name` 的事件分支比较。"""
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Compare) or len(node.comparators) != 1:
+                continue
+            operands = [node.left, *node.comparators]
+            named = next((item for item in operands
+                          if isinstance(item, ast.Constant) and item.value == event_name), None)
+            if named is None:
+                continue
+            other = operands[1] if operands[0] is named else operands[0]
+            if (isinstance(other, ast.Call) and isinstance(other.func, ast.Attribute)
+                    and other.func.attr == 'get'
+                    and any(isinstance(arg, ast.Constant) and arg.value == 'event' for arg in other.args)):
+                return True
+        return False
+
+    def test_merged_notice_paths_have_real_dispatch(self):
+        """原 grab_team_result_notice / low_rating_notice 已合并，两条路径必须仍有真实分派。"""
+        grab_tree = self._parse_notice('grab_result_notice.py')
+        self.assertTrue(
+            self._team_branch_selects_team_model(grab_tree),
+            'grab_result_notice.py 没有按 team 选择团队模型的分支，团队抢单结果通知分派已丢失。')
+        aftersale_tree = self._parse_notice('aftersale_open_notice.py')
+        self.assertTrue(
+            self._has_event_branch(aftersale_tree, 'LOW_RATING'),
+            'aftersale_open_notice.py 没有 LOW_RATING 事件分支，低分评价售后通知分派已丢失。')

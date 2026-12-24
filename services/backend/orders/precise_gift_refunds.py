@@ -18,7 +18,8 @@ from .gift_refund_deposit import CASH_DEPOSIT
 from .gift_refund_rounding import ROUNDING, amount_in_hundredths
 from .gift_wallet_evidence import (GIFT_REFUND_CUTOVER, GiftRecovery, gift_recipient_cycle, gift_source_evidence,
                                    gift_wallet_units, precise_gift_history, precise_gift_posting)
-from .refunds import PLAN_SALT, RefundError, parse_refund_amount, proportional_targets, request_fingerprint
+from .refund_math import proportional_targets
+from .refunds import PLAN_SALT, RefundError, parse_refund_amount, request_fingerprint
 
 
 def _original_amount(order):

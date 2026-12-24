@@ -36,14 +36,16 @@ def record(order, scope):
 
 
 def acceptance_error(profile, order, *, club_rules_enabled=None, allow_refund_recovery=False, refund_recovery_order_id=None,
-                     deposit_required_override=None, lock_refund_recovery=False, refund_deficits=None):
+                     deposit_required_override=None, lock_refund_recovery=False, refund_deficits=None,
+                     roster_recruitment_error=None):
     """Use captured payment facts for new orders, preserving legacy behavior."""
     if not enabled():
         return profile.order_acceptance_error(order, provider_gender=order.provider_gender,
                                               club_rules_enabled=club_rules_enabled, allow_refund_recovery=allow_refund_recovery,
                                               refund_recovery_order_id=refund_recovery_order_id,
                                               deposit_required_override=deposit_required_override,
-                                              lock_refund_recovery=lock_refund_recovery, refund_deficits=refund_deficits)
+                                              lock_refund_recovery=lock_refund_recovery, refund_deficits=refund_deficits,
+                                              roster_recruitment_error=roster_recruitment_error)
     from django.core.exceptions import ObjectDoesNotExist
     try:
         # 只用来判断关联记录是否存在，不取值。
@@ -53,7 +55,8 @@ def acceptance_error(profile, order, *, club_rules_enabled=None, allow_refund_re
                                               club_rules_enabled=club_rules_enabled, allow_refund_recovery=allow_refund_recovery,
                                               refund_recovery_order_id=refund_recovery_order_id,
                                               deposit_required_override=deposit_required_override,
-                                              lock_refund_recovery=lock_refund_recovery, refund_deficits=refund_deficits)
+                                              lock_refund_recovery=lock_refund_recovery, refund_deficits=refund_deficits,
+                                              roster_recruitment_error=roster_recruitment_error)
     from copy import copy
     from .prestart_handoff import _purchased_service
     from .state_machine import IllegalTransitionError
@@ -68,7 +71,8 @@ def acceptance_error(profile, order, *, club_rules_enabled=None, allow_refund_re
                                              club_rules_enabled=club_rules_enabled, allow_refund_recovery=allow_refund_recovery,
                                              refund_recovery_order_id=refund_recovery_order_id,
                                              deposit_required_override=deposit_required_override,
-                                             lock_refund_recovery=lock_refund_recovery, refund_deficits=refund_deficits)
+                                             lock_refund_recovery=lock_refund_recovery, refund_deficits=refund_deficits,
+                                             roster_recruitment_error=roster_recruitment_error)
     if reason:
         return reason
     fields = ('game_category_id', 'provider_kind', 'platform', 'security_level',

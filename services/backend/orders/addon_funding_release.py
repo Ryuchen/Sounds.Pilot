@@ -345,9 +345,41 @@ def addon_release_totals(allocations, *, _verified_rows=None):
     return totals
 
 
+def release_inputs(allocations, transfers=(), *later):
+    """沿用凭证列序，按分配归集转单、主单退款和后续转单的释放明细。"""
+    used = addon_release_totals(allocations)
+    groups = (transfers, *later)
+    rows = {a.pk: [a.pk, a.amount, used[a.pk], *([] for _ in groups)] for a in allocations}
+    for column, releases in enumerate(groups, 3):
+        for release in releases:
+            rows[release.allocation_id][column].append([release.pk, release.amount])
+            used[release.allocation_id] += release.amount
+    normalized = [[a.pk, a.amount, used[a.pk]] for a in allocations]
+    return list(rows.values()), normalized, sum(amount - total for _, amount, total in normalized)
+
+
+def record_release_usage(run, *related):
+    from users.receipt_usage_sources import record_first_addon_release_locked, record_release_usage_locked
+
+    record_release_usage_locked(run.releases, record_first_addon_release_locked,
+        *related, versioned_only=True)
+
+
 def receipt_addon_released(receipt):
     allocations = list(receipt.points_funding_allocations.all())
     return sum(addon_release_totals(allocations).values())
+
+
+def record_precise_releases_locked(run, release_facts):
+    from users.receipt_usage_ledger import append_locked
+
+    conn = transaction.get_connection()
+    if not conn.in_atomic_block or run._state.db != conn.alias:
+        raise ValidationError('加购补资释放须在本店事务内执行')
+    for row in run.releases.select_related('allocation').order_by('allocation__receipt_id', 'pk'):
+        kind, key, request, amount, digest = release_facts(row)
+        append_locked(row.allocation.receipt_id, request_key=request, kind=kind,
+                      allocation_key=key, amount=amount, source_digest=digest)
 
 
 def record_addon_funding_release(order, refund):
@@ -470,10 +502,7 @@ def record_prestart_funding_release(order, handoff, plan):
     allocations = verified_order_allocations_locked(order)
     if not allocations:
         return None
-    prior = addon_release_totals(allocations)
-    snapshot = [[row.pk, row.amount, prior[row.pk], []] for row in allocations]
-    normalized = [[row[0], row[1], row[2]] for row in snapshot]
-    before = sum(row[1] - row[2] for row in normalized)
+    snapshot, normalized, before = release_inputs(allocations)
     amount = max(before - plan.additional_store_funding_units, 0)
     if not amount:
         return None
@@ -489,14 +518,13 @@ def record_prestart_funding_release(order, handoff, plan):
         released_amount=amount, allocation_snapshot=snapshot, prestart_snapshot=facts)
     run.prestart_hash = digest(run, facts)
     run.save(update_fields=['prestart_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
+    run.record_parts(parts)
     if (transaction.get_connection().vendor == 'sqlite'
             and getattr(settings, 'SERVICE_POINTS_PRESTART_TESTING', False) is True
             and not getattr(settings, 'RECEIPT_USAGE_LEDGER_ENABLED', False)
             and not getattr(settings, 'RECEIPT_USAGE_LEDGER_INTERNAL_TESTING', False)
             and all(row.receipt.usage_version is None for row in allocations)):
-        from .points_checkout_test import require_isolated_checkout
+        from .points_checkout import require_isolated_checkout
         require_isolated_checkout()
         return verify_run(run)
 
@@ -542,13 +570,13 @@ def _record_funding_release(order, *, refund=None, handover=None, payment=None):
     if handover is not None and getattr(settings, 'ORDINARY_ZERO_ADDON_HANDOVER_FUNDING_INTERNAL_TESTING', False):
         from .negotiation_zero import ordinary_funding_enabled
         if ordinary_funding_enabled(order, has_addons=True):
-            from .points_checkout_test import require_isolated_checkout
+            from .points_checkout import require_isolated_checkout
             from .zero_addon_handover_release import record_locked
             require_isolated_checkout()
             return record_locked(order, handover)
     if (handover is not None and not needs_integrated_processing(order) and order.refund_records.count() == 1
             and getattr(settings, 'ORDINARY_REFUNDED_ADDON_HANDOVER_FUNDING_INTERNAL_TESTING', False)):
-        from .points_checkout_test import require_isolated_checkout
+        from .points_checkout import require_isolated_checkout
         from .zero_addon_handover_release import record_locked
         require_isolated_checkout()
         return record_locked(order, handover)
@@ -599,7 +627,6 @@ def _record_funding_release(order, *, refund=None, handover=None, payment=None):
         if (OrderPointsFundingRelease.objects.filter(allocation__in=allocations).exists()
                 or ReservationPointsCancelFundingRelease.objects.filter(allocation__in=allocations).exists()):
             raise ValidationError('主单或预约已有补资释放，须先使用对应退款结算流程')
-        previous = addon_release_totals(allocations)
         transfer_rows = list(OrderPointsTransferFundingRelease.objects.filter(allocation__in=allocations)
                              .select_related('revision').order_by('pk'))
         if transfer_rows:
@@ -611,11 +638,7 @@ def _record_funding_release(order, *, refund=None, handover=None, payment=None):
                 actual = sum(row.amount for row in transfer_rows if row.allocation_id == allocation.pk)
                 if verified.get(allocation.pk, 0) != actual:
                     raise ValidationError('转单补资释放与版本凭证不一致')
-        snapshot = [[item.pk, item.amount, previous[item.pk],
-                     [[row.pk, row.amount] for row in transfer_rows if row.allocation_id == item.pk]]
-                    for item in allocations]
-        normalized = [[item[0], item[1], item[2] + sum(row[1] for row in item[3])] for item in snapshot]
-        before = sum(item[1] - item[2] for item in normalized)
+        snapshot, normalized, before = release_inputs(allocations, transfer_rows)
         amount = max(before - plan.additional_store_funding_units, 0)
         parts = plan_release(allocations=normalized, amount=amount)
     except (PointsFundingPlanError, PointsFundingAllocationError) as exc:
@@ -674,47 +697,11 @@ def _record_funding_release(order, *, refund=None, handover=None, payment=None):
         frozen = facts(run, receipt_id)
         run.points_handover_snapshot, run.points_handover_hash = frozen, digest(frozen)
         run.save(update_fields=['points_handover_snapshot', 'points_handover_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount)
-        for part in parts])
+    run.record_parts(parts)
     verified = verify_run(run)
-    if use_ordinary_prestart_ledger or use_ordinary_transfer_ledger:
-        from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
-        touched = set()
-        for row in run.releases.select_related('allocation__receipt').order_by('allocation__receipt_id', 'pk'):
-            if row.allocation.receipt.usage_version is not None:
-                record_first_addon_release_locked(row)
-                touched.add(row.allocation.receipt_id)
-        for receipt_id in sorted(touched):
-            verify_allocations_locked(receipt_id)
-    if use_handover_ledger:
-        from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
-        touched = set()
-        for row in run.releases.select_related('allocation__receipt').order_by('allocation__receipt_id', 'pk'):
-            if row.allocation.receipt.usage_version is not None:
-                record_first_addon_release_locked(row)
-                touched.add(row.allocation.receipt_id)
-        for receipt_id in sorted(touched):
-            verify_allocations_locked(receipt_id)
-    if use_payment_ledger:
-        from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
-        touched = set()
-        for row in run.releases.select_related('allocation__receipt').order_by('allocation__receipt_id', 'pk'):
-            if row.allocation.receipt.usage_version is not None:
-                record_first_addon_release_locked(row)
-                touched.add(row.allocation.receipt_id)
-        for receipt_id in sorted(touched):
-            verify_allocations_locked(receipt_id)
-    if use_receipt_ledger:
-        from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
-        touched = set()
-        rows = run.releases.select_related('allocation__receipt').order_by('allocation__receipt_id', 'pk')
-        for row in rows:
-            if row.allocation.receipt.usage_version is not None:
-                record_first_addon_release_locked(row)
-                touched.add(row.allocation.receipt_id)
-        for receipt_id in sorted(touched):
-            verify_allocations_locked(receipt_id)
+    if (use_ordinary_prestart_ledger or use_ordinary_transfer_ledger
+            or use_handover_ledger or use_payment_ledger or use_receipt_ledger):
+        record_release_usage(run)
     return verified
 
 
@@ -759,7 +746,7 @@ def _record_after_main_refund(order, *, refund=None, handover=None, payment=None
     if not formal and not getattr(settings, 'SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING', False):
         raise ValidationError('主单退款后的加购资金版本尚未开放')
     if not formal:
-        from .points_checkout_test import require_isolated_checkout
+        from .points_checkout import require_isolated_checkout
         require_isolated_checkout()
     from .models import (OrderOriginalShareTransfer, OrderPointsFundingRelease,
                          OrderPointsFundingReleaseEvidence, PointsNegotiationPosting)
@@ -780,22 +767,14 @@ def _record_after_main_refund(order, *, refund=None, handover=None, payment=None
     verify_release_locked(evidence)
     from .points_funding_evidence import verified_order_allocations_locked
     allocations = verified_order_allocations_locked(order)
-    previous = addon_release_totals(allocations)
     main_rows = list(OrderPointsFundingRelease.objects.filter(allocation__in=allocations).order_by('pk'))
     if any(row.posting_id != posting.pk for row in main_rows):
         raise ValidationError('主单退款补资释放归属待核对')
     from .models import OrderPointsTransferFundingRelease, PointsPostRefundTransferRelease
     transfer_rows = list(OrderPointsTransferFundingRelease.objects.filter(allocation__in=allocations).order_by('pk')) if transferred else []
     post_rows = list(PointsPostRefundTransferRelease.objects.filter(allocation__in=allocations).order_by('pk')) if transferred else []
-    snapshot = [[item.pk, item.amount, previous[item.pk],
-                 [[row.pk, row.amount] for row in transfer_rows if row.allocation_id == item.pk],
-                 [[row.pk, row.amount] for row in main_rows if row.allocation_id == item.pk]]
-                + ([[[row.pk, row.amount] for row in post_rows if row.allocation_id == item.pk]] if transferred else [])
-                for item in allocations]
-    normalized = [[item[0], item[1], item[2] + sum(row[1] for row in item[3])
-                   + sum(row[1] for row in item[4]) + (sum(row[1] for row in item[5]) if transferred else 0)]
-                  for item in snapshot]
-    before = sum(item[1] - item[2] for item in normalized)
+    groups = (transfer_rows, main_rows, post_rows) if transferred else ((), main_rows)
+    snapshot, normalized, before = release_inputs(allocations, *groups)
     net = [[item[0], item[1] - item[2], allocation.receipt_id]
            for item, allocation in zip(normalized, allocations)]
     from django.utils import timezone
@@ -833,8 +812,7 @@ def _record_after_main_refund(order, *, refund=None, handover=None, payment=None
                 run.points_handover_snapshot = postmain_facts(run, allocations[0].receipt_id if allocations else None)
             run.points_handover_hash = addon_digest(run.points_handover_snapshot)
             run.save(update_fields=['points_handover_snapshot', 'points_handover_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
+    run.record_parts(parts)
     if _voluntary:
         from .points_voluntary_handover_event import write_locked
         verified = write_locked(run)

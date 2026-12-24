@@ -52,7 +52,7 @@ def capture_locked(order, case, accounts):
     from .service_funding_plan import plan_verified_ordinary_order
     from .addon_settlement import combined_terms, settlement_facts, verify_addon_records
     from .points_funding_evidence import verify_order_funding
-    from .points_settlement_test import _verify_person
+    from .points_settlement import _verify_person
     from .settlement import SettlementError
     from engagement.confirmation import aftersale_deadline
     settlement = OrderPointsSettlement.objects.select_for_update().filter(order=order, redemption__isnull=True).first()
@@ -140,7 +140,7 @@ def verify_recorded(evidence):
                 p.segment.provider_account_id for p in people)):
         raise ValidationError('退款改变了已付陪玩或其加购收益')
     from .models import OrderSegmentFinancialSnapshot
-    from .points_settlement_test import _verify_person
+    from .points_settlement import _verify_person
     from .addon_settlement import verify_addon_records
     from .addon_funding import AddonFundingPart
     from .settlement import SettlementError

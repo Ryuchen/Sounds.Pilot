@@ -5,7 +5,7 @@ import {
   type PendingFundRequest,
 } from "@pilot/shared"
 import { useRef, useState } from "react"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { api, date, Panel, useConfirm, useLoad } from "./ui"
 
 type Completion = {

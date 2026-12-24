@@ -110,14 +110,6 @@ export function canOpenReservationReplacement(
     reservationSeat(reservation, seatNumber)?.status === "VACANT"
 }
 
-export function vacantReservationReplacementSeats(
-  reservation: ReservationLike | null | undefined,
-): ReservationSeatLike[] {
-  return reservationSeats(reservation).filter(seat =>
-    (seat.number === 1 || seat.number === 2) &&
-    canOpenReservationReplacement(reservation, seat.number))
-}
-
 export function reservationReplacementCandidatePath(reservationId: number, seatNumber: number): string {
   if (!positiveId(reservationId) || (seatNumber !== 1 && seatNumber !== 2))
     throw new Error("预约或席位编号无效，无法读取补位候选")

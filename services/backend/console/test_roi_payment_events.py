@@ -15,6 +15,14 @@ from orders.tests.test_provider_aftersale_status import image
 from wallet.models import Transaction
 
 
+DEPOSIT_RECOVERY_SETTINGS = dict(
+    REFUND_DEPOSIT_DEFICIT_ENABLED=True,
+    REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
+    REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False,
+    BOSS_FUNDING_SELECTION_ENABLED=False,
+)
+
+
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
                    BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
                    ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
@@ -396,8 +404,7 @@ class RoiPaymentEventsTest(APITransactionTestCase):
     def test_precise_full_refund_uses_pending_and_available_before_cash_deposit(self):
         self.exercise_native_cash_debit(available=30, finish=True)
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_order_already_assigned_replenishes_a_later_native_cash_gap_without_a_new_permit(self):
         self.exercise_native_cash_debit(available=0, preexisting_service=True)
 
@@ -406,57 +413,47 @@ class RoiPaymentEventsTest(APITransactionTestCase):
     def test_preexisting_service_clears_a_later_orders_permit_when_it_repays_all(self):
         self.exercise_native_cash_debit(available=0, preexisting_service=True, admit_recovery=True)
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_cash_gap_recovers_from_the_first_mature_service_instead_of_first_order_number(self):
         self.exercise_native_cash_debit(available=0, competing_services=True)
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_cash_gap_service_priority_accounts_for_an_applicable_case_closure(self):
         self.exercise_native_cash_debit(available=0, competing_services=True, close_priority_case=True)
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_already_mature_service_repays_the_gap_before_a_later_instant_gift(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(hours=1))
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_service_and_instant_gift_at_the_same_maturity_follow_one_priority(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta())
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_earlier_timed_gift_repays_before_later_service_even_when_service_worker_runs_first(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         service_worker_first=True)
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_earlier_timed_gift_repays_first_only_with_its_original_debit_intact(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90))
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_partially_refunded_gift_repays_before_later_service(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         service_worker_first=True, partial_gift_case='early')
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_late_gift_case_closure_yields_to_already_mature_service(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         service_worker_first=False, partial_gift_case='late')
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_overlapping_gift_and_service_maturity_does_not_reorder_by_worker_time(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         partial_gift_case='overlap')
 
-    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_ENFORCE_ENABLED=True,
-                       REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
     def test_reopened_partially_refunded_gift_yields_to_the_first_ready_gift(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         partial_gift_case='reopened')
@@ -1002,8 +999,8 @@ class RoiPaymentEventsTest(APITransactionTestCase):
         self.assertEqual((current['operating']['paid_consumption_fen'], current['operating']['refunded_consumption_fen']), (0, 2500))
         self.assertEqual(previous['operating']['provider_cost_fen'], 8000, previous)
         self.assertEqual(current['operating']['provider_cost_fen'], -2500, current)
-        self.assertEqual(previous['operating']['referral_cost_fen'], 1000, previous)
-        self.assertEqual(current['operating']['referral_cost_fen'], -250, current)
+        self.assertEqual(previous['operating']['referral_cost_fen'], 200, previous)
+        self.assertEqual(current['operating']['referral_cost_fen'], 0, current)
         self.assertFalse(previous['operating']['complete'])
         self.assertFalse(current['operating']['complete'])
         self.assertIsNone(previous['operating']['profit_fen'])
@@ -1042,8 +1039,8 @@ class RoiPaymentEventsTest(APITransactionTestCase):
             'start_date': today.isoformat(), 'end_date': today.isoformat()}))['provisional']
         self.assertTrue(prior_estimate['complete'], prior_estimate)
         self.assertTrue(refund_estimate['complete'], refund_estimate)
-        self.assertEqual((prior_estimate['total_cost_fen'], prior_estimate['profit_fen']), (9000, 1000))
-        self.assertEqual((refund_estimate['total_cost_fen'], refund_estimate['profit_fen']), (-2750, 250))
+        self.assertEqual((prior_estimate['total_cost_fen'], prior_estimate['profit_fen']), (8200, 1800))
+        self.assertEqual((refund_estimate['total_cost_fen'], refund_estimate['profit_fen']), (-2500, 0))
         # Once the original service is actually settled, the same historical
         # event periods and the unrecovered net referral liability stay stable.
         from unittest.mock import patch
@@ -1066,9 +1063,9 @@ class RoiPaymentEventsTest(APITransactionTestCase):
         refund_after_settlement = self.ok(self.client.get('/api/admin/operating-roi/', {
             'start_date': today.isoformat(), 'end_date': today.isoformat()}))
         self.assertEqual((prior_after_settlement['operating']['provider_cost_fen'],
-                          prior_after_settlement['operating']['referral_cost_fen']), (8000, 1000))
+                          prior_after_settlement['operating']['referral_cost_fen']), (8000, 200))
         self.assertEqual((refund_after_settlement['operating']['provider_cost_fen'],
-                          refund_after_settlement['operating']['referral_cost_fen']), (-2500, -250))
+                          refund_after_settlement['operating']['referral_cost_fen']), (-2500, 0))
 
 
 @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,

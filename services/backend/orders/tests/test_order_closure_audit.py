@@ -1,4 +1,3 @@
-from orders.tests import test_release_flow
 """Cross-entry regressions for the boss → dispatch → fulfillment → report flow."""
 from datetime import timedelta
 import tempfile
@@ -8,22 +7,30 @@ from unittest.mock import patch, AsyncMock
 from django.test import override_settings
 from django.db import transaction
 from django.utils import timezone
-from rest_framework.test import APITestCase
+from rest_framework.exceptions import ValidationError
+from rest_framework.test import APITransactionTestCase
 
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.models import Order, OrderProvider
 from orders.services import count_active_orders
 from orders.notifier import notify_order_update
-from orders.state_machine import IllegalTransitionError
 from orders.tests.factories import make_console_user, make_provider, make_service, make_user, make_wallet
+from orders.tests import test_prestart_handoff, test_release_flow
 from orders.tests.test_release_flow import screenshot
+from wallet.services import get_wallet
 from wallet.models import ProviderReport, Transaction, Wallet
 
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-class OrderClosureAuditTest(APITestCase):
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
+                   REQUIRE_ORDER_EVIDENCE_IMAGES=True, PRESTART_HANDOFF_ENABLED=True,
+                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+class OrderClosureAuditTest(APITransactionTestCase):
+    # 保留验收编号。已接单由客服改派，旧拒单请求只能被拒绝。
+    transfer = test_prestart_handoff.PrestartHandoffTest.transfer
+
     def setUp(self):
+        from orders.tests.test_points_redemption_preview import seed_recharge
         from engagement.services import config as membership_config
         membership_config()
         media = tempfile.TemporaryDirectory()
@@ -32,13 +39,19 @@ class OrderClosureAuditTest(APITestCase):
         for target in ('orders.views._schedule_auto_cancel', 'orders.views.enqueue_kook_dispatch', 'orders.views.enqueue_wecom_dispatch', 'orders.views.notify_order_update'):
             self.enterContext(patch(target))
         self.boss = make_user()
-        self.first, self.second = make_provider(), make_provider()
+        self.first, self.second = [make_provider(deposit_paid=40000, wechat_avatar_legacy_exempt=True)
+                                   for _ in range(2)]
         self.admin = make_console_user(['order:view', 'order:dispatch', 'order:refund', 'order:settle', 'report:audit'])
         self.accounts = {}
         for user in (self.boss, self.first, self.second, self.admin):
             self.register(user)
-        self.service = make_service(price=10000, commission_rate=20)
-        make_wallet(self.boss, balance=100000)
+        self.service = make_service(price=10000, commission_override=True, commission_rate=20)
+        for player in (self.first, self.second):
+            get_wallet(account=self.accounts[player.pk], user=player)
+        wallet = make_wallet(self.boss, balance=100000)
+        wallet.account = self.accounts[self.boss.pk]
+        wallet.save(update_fields=['account'])
+        seed_recharge(wallet)
 
     def register(self, user):
         account = get_or_create_account_for_legacy_user(user)
@@ -47,6 +60,10 @@ class OrderClosureAuditTest(APITestCase):
             if record:
                 record.account = account
                 record.save(update_fields=['account'])
+        if getattr(user, 'escort_profile', None):
+            account.openid = f'closure-{account.pk}'
+            account.is_openid_bound = True
+            account.save(update_fields=['openid', 'is_openid_bound'])
         self.accounts[user.pk] = account
         return account
 
@@ -59,41 +76,56 @@ class OrderClosureAuditTest(APITestCase):
         self.assertEqual(response.data['code'], 0, response.data)
         return response.data.get('data')
 
+    def apply_for_order(self, order):
+        from orders.tests.test_points_checkout_integration import upload_recording
+        data = self.ok(self.client.post(f'/api/orders/orders/{order.pk}/grab/',
+                                        {'recording_id': upload_recording(self.client)}, format='json'))
+        return data['my_applications'][0]['id']
+
     def grab_and_choose(self, order):
-        credentials=dict(self.client._credentials)
-        data=self.ok(self.client.post(f'/api/orders/orders/{order.pk}/grab/'))
+        credentials = dict(self.client._credentials)
+        application = self.apply_for_order(order)
         self.login(self.boss)
-        self.ok(self.client.post(f"/api/orders/orders/{order.pk}/applications/{data['my_applications'][0]['id']}/select/"))
+        self.ok(self.client.post(f'/api/orders/orders/{order.pk}/applications/{application}/select/'))
         self.client.credentials(**credentials)
 
     def new_order(self):
         self.login(self.boss)
-        row = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk, 'client_request_id': str(uuid4())}, format='json'))
+        row = self.ok(self.client.post('/api/orders/create/', {
+            'service_id': self.service.pk, 'client_request_id': str(uuid4()),
+            'dispatch_route': 'PUBLIC', 'dispatch_mode': 'BOSS_SELECT'}, format='json'))
         Order.objects.filter(pk=row['id']).update(created_at=timezone.now() - timedelta(hours=1))
         return Order.objects.get(pk=row['id'])
 
     def test_assigned_then_rejected_then_grabbed_order_only_pays_the_final_provider(self):
         order = self.new_order()
-        self.login(self.admin)
-        self.ok(self.client.post(f'/api/admin/orders/{order.pk}/assign/', {'provider_id': self.accounts[self.first.pk].pk}))
         self.login(self.first)
-        draft = self.ok(self.client.post('/api/wallet/reports/', {'order_id': order.pk}))
-        self.ok(self.client.post(f'/api/orders/orders/{order.pk}/reject/', {'reason': '档期变更'}))
+        self.grab_and_choose(order)
+        denied = self.client.post(f'/api/orders/orders/{order.pk}/reject/', {'reason': '档期变更'})
+        self.assertEqual(denied.data['errorCode'], 'ORDER_SELF_REJECTION_DISABLED')
+        # 已有报单须先核对，不能靠改派撤销凭证。
+        with transaction.atomic():
+            self.ok(self.client.post('/api/wallet/reports/', {'order_id': order.pk}))
+            refused = self.transfer(order.pk, self.first, self.second)
+            self.assertEqual(refused.status_code, 400)
+            self.assertIn('已有履约报单', refused.data['msg'])
+            self.assertFalse(order.prestart_handoffs.exists())
+            transaction.set_rollback(True)
+        self.ok(self.transfer(order.pk, self.first, self.second))
         old = OrderProvider.objects.get(order=order, provider=self.first)
         self.assertEqual(old.provider_income, 0)
         self.assertIsNotNone(old.released_at)
         self.assertEqual(count_active_orders(self.accounts[self.first.pk]), 0)
         self.login(self.second)
-        self.grab_and_choose(order)
         self.ok(self.client.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart'))
         self.ok(self.client.post(f'/api/orders/orders/{order.pk}/complete/', {'completion_image': screenshot()}, format='multipart'))
         report = ProviderReport.objects.get(order=order, provider=self.second)
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/images/', {'kind': 'RESULT', 'image': screenshot()}, format='multipart'))
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/'))
         self.login(self.first)
-        report_data = next(row for row in self.ok(self.client.get('/api/wallet/reports/')) if row['id'] == draft['id'])
-        self.assertFalse(report_data['can_edit'])
-        self.assertEqual(self.client.post(f"/api/wallet/reports/{draft['id']}/submit/").data['code'], 400)
+        denied = self.client.post('/api/wallet/reports/', {'order_id': order.pk})
+        self.assertEqual(denied.status_code, 400, denied.data)
+        self.assertFalse(order.provider_reports.filter(provider=self.first).exists())
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
         test_release_flow.ReleaseFlowTest.settle_after_window(self)
@@ -107,10 +139,13 @@ class OrderClosureAuditTest(APITestCase):
         order = self.new_order()
         self.login(self.first)
         self.grab_and_choose(order)
-        self.ok(self.client.post(f'/api/orders/orders/{order.pk}/reject/'))
-        self.grab_and_choose(order)
-        self.assertEqual(order.providers.count(), 1)
         share = order.providers.get()
+        denied = self.client.post(f'/api/orders/orders/{order.pk}/reject/')
+        self.assertEqual(denied.data['errorCode'], 'ORDER_SELF_REJECTION_DISABLED')
+        self.ok(self.transfer(order.pk, self.first, self.second))
+        self.ok(self.transfer(order.pk, self.second, self.first))
+        self.assertEqual(order.providers.get(released_at__isnull=True).pk, share.pk)
+        share.refresh_from_db()
         self.assertIsNone(share.released_at)
         self.assertEqual(share.provider_income, 8000)
 
@@ -147,8 +182,7 @@ class OrderClosureAuditTest(APITestCase):
                 self.login(self.boss)
                 self.assertEqual(self.client.post('/api/orders/create/', {'service_id': self.service.pk, 'provider_id': self.accounts[self.first.pk].pk}).data['code'], 400)
                 self.login(self.admin)
-                for path in (f'/api/admin/orders/{order.pk}/assign/', f'/api/orders/orders/{order.pk}/assign/'):
-                    self.assertEqual(self.client.post(path, {'provider_id': self.accounts[self.first.pk].pk}).data['code'], 400)
+                self.assert_direct_assignment_closed(order)
                 self.assertEqual(self.client.post('/api/admin/orders/dispatch/', {'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk, 'provider_id': self.accounts[self.first.pk].pk}).data['code'], 400)
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 90000)
 
@@ -175,10 +209,23 @@ class OrderClosureAuditTest(APITestCase):
 
     def test_expired_order_cannot_be_assigned_before_timeout_worker_runs(self):
         order = self.new_order()
+        self.login(self.first)
+        application = self.apply_for_order(order)
         Order.objects.filter(pk=order.pk).update(auto_cancel_at=timezone.now() - timedelta(seconds=1))
+        self.login(self.boss)
+        refused = self.client.post(f'/api/orders/orders/{order.pk}/applications/{application}/select/')
+        self.assertEqual(refused.status_code, 400, refused.data)
         self.login(self.admin)
+        self.assert_direct_assignment_closed(order)
+
+    def assert_direct_assignment_closed(self, order):
         for path in (f'/api/admin/orders/{order.pk}/assign/', f'/api/orders/orders/{order.pk}/assign/'):
-            self.assertEqual(self.client.post(path, {'provider_id': self.accounts[self.first.pk].pk}).data['code'], 400)
+            response = self.client.post(path, {'provider_id': self.accounts[self.first.pk].pk})
+            self.assertEqual(response.status_code, 409, response.data)
+            self.assertIn('不能直接指定陪玩', response.data['msg'])
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PENDING)
+        self.assertFalse(order.providers.exists())
 
     def test_admin_cannot_start_or_complete_an_unpaid_order(self):
         order = self.new_order()
@@ -202,12 +249,17 @@ class OrderClosureAuditTest(APITestCase):
         order.refresh_from_db()
         self.assertEqual(order.status, Order.Status.GRABBED)
 
-    def test_admin_dispatch_rejects_stale_quote_before_debit_then_accepts_reconfirmed_price(self):
+    def dispatch_payload(self):
+        from console.grab_config import save_grab_window
+
+        self.enterContext(override_settings(GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
+                                            GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True))
+        save_grab_window(30, 0, lambda *_: None)
         self.login(self.admin)
-        payload = {
-            'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk,
-            'expected_amount': 10000, 'client_request_id': str(uuid4()),
-        }
+        return {'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk, 'client_request_id': str(uuid4())}
+
+    def test_admin_dispatch_rejects_stale_quote_before_debit_then_accepts_reconfirmed_price(self):
+        payload = {**self.dispatch_payload(), 'expected_amount': 10000}
         self.service.price = 15000
         self.service.save(update_fields=['price'])
         response = self.client.post('/api/admin/orders/dispatch/', payload, format='json')
@@ -219,13 +271,11 @@ class OrderClosureAuditTest(APITestCase):
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 85000)
 
     def test_admin_dispatch_sends_order_updates_and_timeout_only_after_commit(self):
-        self.login(self.admin)
-        payload = {'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk,
-                   'client_request_id': str(uuid4())}
+        payload = self.dispatch_payload()
         with patch('console.views_orders.notify_order_update') as notify, \
              patch('console.views_orders._schedule_auto_cancel') as schedule, \
              patch('console.views_orders.enqueue_kook_dispatch'), patch('console.views_orders.enqueue_wecom_dispatch'):
-            with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
                 order = self.ok(self.client.post('/api/admin/orders/dispatch/', payload, format='json'))
                 notify.assert_not_called()
                 schedule.assert_not_called()
@@ -233,42 +283,49 @@ class OrderClosureAuditTest(APITestCase):
             self.assertEqual(schedule.call_args.args[0].pk, order['id'])
 
     def test_admin_dispatch_rollback_does_not_send_order_update_or_timeout(self):
-        self.login(self.admin)
-        payload = {'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk,
-                   'client_request_id': str(uuid4())}
+        payload = self.dispatch_payload()
         with patch('console.views_orders.notify_order_update') as notify, \
              patch('console.views_orders._schedule_auto_cancel') as schedule, \
              patch('console.views_orders.enqueue_kook_dispatch'), patch('console.views_orders.enqueue_wecom_dispatch'):
-            with self.captureOnCommitCallbacks(execute=True):
-                with transaction.atomic():
-                    self.ok(self.client.post('/api/admin/orders/dispatch/', payload, format='json'))
-                    transaction.set_rollback(True)
+            with transaction.atomic():
+                self.ok(self.client.post('/api/admin/orders/dispatch/', payload, format='json'))
+                transaction.set_rollback(True)
             notify.assert_not_called()
             schedule.assert_not_called()
         self.assertFalse(Order.objects.exists())
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 100000)
 
     def test_admin_dispatch_assignment_failure_rolls_back_and_same_request_can_retry(self):
-        self.login(self.admin)
-        payload = {'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk,
-                   'provider_id': self.accounts[self.first.pk].pk, 'client_request_id': str(uuid4())}
-        with patch('console.views_orders.transition', side_effect=IllegalTransitionError('指派状态已变化')), \
+        payload = self.dispatch_payload()
+        refused = self.client.post('/api/admin/orders/dispatch/',
+            {**payload, 'provider_id': self.accounts[self.first.pk].pk}, format='json')
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn('请勿指定陪玩', refused.data['msg'])
+
+        def reject_opening(order, payment, pool):
+            self.assertIsNotNone(pool)
+            self.assertEqual(order.transactions.get(tx_type='PAY').pk, payment.pk)
+            raise ValidationError('开池失败')
+
+        with patch('orders.grab_opening_intent.capture_isolated_payment', side_effect=reject_opening) as opening, \
              patch('console.views_orders.notify_order_update') as notify, \
              patch('console.views_orders._push_message_safe') as push:
-            with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
                 response = self.client.post('/api/admin/orders/dispatch/', payload, format='json')
             self.assertEqual(response.data['code'], 400)
+            opening.assert_called_once()
             notify.assert_not_called()
             push.assert_not_called()
         self.assertFalse(Order.objects.exists())
         self.assertFalse(Transaction.objects.filter(tx_type='PAY').exists())
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 100000)
         with patch('console.views_orders.notify_order_update') as notify:
-            with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
                 order = self.ok(self.client.post('/api/admin/orders/dispatch/', payload, format='json'))
                 notify.assert_not_called()
             notify.assert_called_once()
-        self.assertEqual(order['status'], Order.Status.GRABBED)
+        self.assertEqual(order['status'], Order.Status.PENDING)
+        self.assertFalse(OrderProvider.objects.filter(order_id=order['id']).exists())
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 90000)
         self.assertEqual(Transaction.objects.filter(order_id=order['id'], tx_type='PAY').count(), 1)
 
@@ -279,7 +336,7 @@ class OrderClosureAuditTest(APITestCase):
             layer.group_send = AsyncMock()
             notify_order_update(order)
             public_events = [call.args[1]['data'] for call in layer.group_send.call_args_list if call.args[0] == 'providers']
-        self.assertEqual(public_events, [{'id': order.pk, 'status': order.status}])
+        self.assertEqual(public_events, [{}])
 
     def test_broken_notification_channel_does_not_fail_committed_order(self):
         order = self.new_order()

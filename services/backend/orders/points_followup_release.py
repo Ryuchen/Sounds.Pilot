@@ -4,7 +4,7 @@ from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
 from .models import OrderPointsFollowupFundingReleaseEvidence, OrderPointsFundingRelease
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_followup_revision import verify_followup_revision_locked
 
 
@@ -52,6 +52,10 @@ def _usage_scope_locked(revision, *, verify_ledger):
 
 
 def verify_followup_release_locked(evidence):
+    return release_and_revision_locked(evidence)[0]
+
+
+def release_and_revision_locked(evidence):
     formal = _formal()
     if not formal:
         require_isolated_checkout()
@@ -78,20 +82,22 @@ def verify_followup_release_locked(evidence):
     # A shared receipt may lead back to the revision already being verified by
     # an outer frame. In that case validate its release shape here; the outer
     # frame still has to complete the full economic and platform proof.
+    verified = None
     if is_active(revision.posting_id):
         expected = revision.releases
         if (not isinstance(expected, list) or any(not isinstance(item, list) or len(item) != 3
                 or any(type(value) is not int or value <= 0 for value in item) for item in expected)):
             raise ValidationError('后续退款补资释放快照异常')
     else:
-        expected = list(verify_followup_revision_locked(revision).releases)
+        verified = verify_followup_revision_locked(revision)
+        expected = list(verified.releases)
     rows = list(OrderPointsFundingRelease.objects.select_for_update().filter(posting=revision.posting)
                 .order_by('-allocation_id').values_list('allocation_id', 'allocation__receipt_id', 'amount'))
     if (rows != [tuple(item) for item in expected] or evidence.created_at < revision.created_at
             or sum(row[2] for row in rows) != revision.release_units):
         raise ValidationError('后续退款补资释放凭证不一致')
     _usage_scope_locked(revision, verify_ledger=True)
-    return evidence
+    return evidence, verified
 
 
 def record_followup_release_locked(revision):
@@ -113,20 +119,12 @@ def record_followup_release_locked(revision):
         calculated = verify_followup_revision_locked(revision)
         if OrderPointsFundingRelease.objects.select_for_update().filter(posting=revision.posting).exists():
             raise ValidationError('后续退款已有未核对的补资释放')
-        OrderPointsFundingRelease.objects.bulk_create([
-            OrderPointsFundingRelease(posting=revision.posting, allocation_id=allocation_id, amount=amount)
-            for allocation_id, _, amount in calculated.releases])
+        OrderPointsFundingRelease.record_parts(revision.posting, ((pk, amount) for pk, _, amount in calculated.releases))
         evidence = OrderPointsFollowupFundingReleaseEvidence.objects.create(revision=revision)
         _usage_scope_locked(revision, verify_ledger=False)
         if formal or getattr(settings, 'SERVICE_POINTS_FOLLOWUP_RECEIPT_USAGE_TESTING', False):
-            from users.receipt_usage_sources import record_followup_release_locked as record_usage, verify_allocations_locked
-            rows = list(OrderPointsFundingRelease.objects.filter(posting=revision.posting)
-                .select_related('allocation__receipt').order_by('allocation__receipt_id', 'pk'))
-            touched = set()
-            for row in rows:
-                if row.allocation.receipt.usage_version is not None:
-                    record_usage(row)
-                    touched.add(row.allocation.receipt_id)
-            for receipt_id in sorted(touched):
-                verify_allocations_locked(receipt_id)
+            from users.receipt_usage_sources import record_followup_release_locked, record_release_usage_locked
+            record_release_usage_locked(
+                OrderPointsFundingRelease.objects.filter(posting=revision.posting), record_followup_release_locked,
+                versioned_only=True)
         return verify_followup_release_locked(evidence)

@@ -4,7 +4,7 @@ from unittest.mock import call, patch
 
 from django.test import override_settings, skipUnlessDBFeature
 from django.utils import timezone
-from rest_framework.test import APIClient, APITestCase
+from rest_framework.test import APIClient, APITestCase, APITransactionTestCase
 
 from club_accounts.tokens import issue_account_tokens
 from engagement.models import ConsumptionConfirmation
@@ -12,6 +12,38 @@ from engagement.tasks import confirm_due_consumption
 from orders.models import Order
 from orders.tests import test_release_flow as flow
 from wallet.models import ProviderReport, SettlementClockEvidence, SystemConfig, Transaction, WALLET_COIN_UNITS_KEY, Wallet
+
+
+SERVICE_FUNDING_SETTINGS = dict(
+    ORIGINAL_ATTRIBUTION_ENABLED=True,
+    SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+    ORDINARY_SERVICE_FUNDING_ENABLED=True,
+    BOSS_FUNDING_SELECTION_ENABLED=False,
+)
+
+PLATFORM_FEE_SETTLEMENT_SETTINGS = dict(
+    **SERVICE_FUNDING_SETTINGS,
+    PLATFORM_IDENTITY_ENABLED=True,
+    ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
+)
+
+PLATFORM_FUNDING_SETTINGS = dict(
+    BOSS_FUNDING_SELECTION_ENABLED=True,
+    ORDINARY_SERVICE_FUNDING_ENABLED=True,
+    ORIGINAL_ATTRIBUTION_ENABLED=True,
+    SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+    PLATFORM_IDENTITY_ENABLED=True,
+    PLATFORM_PASS_REPAYMENT_ENABLED=True,
+    NEGOTIATION_PROPOSAL_ENABLED=True,
+    NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+)
+
+DISCOUNT_SETTLEMENT_SETTINGS = dict(
+    **PLATFORM_FUNDING_SETTINGS,
+    DISCOUNT_OPTIONS_PREVIEW_ENABLED=True,
+    DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True,
+    ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
+)
 
 
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
@@ -382,9 +414,16 @@ class MaturedSettlementRealTest(APITestCase):
 
         def withdraw(provider, key='withdraw-during-aftersale-hold'):
             self.login(provider)
+            quote = self.ok(self.client.get('/api/wallet/withdraw/', {
+                'amount': 100000, 'coin_units_per_coin': 100}))
             return self.client.post('/api/wallet/withdraw/', {
-                'amount': 100000, 'coin_units_per_coin': 100, 'payee_method': 'WECHAT',
-                'payee_account': 'isolated-hold-payee', 'payee_name': '隔离测试', 'client_request_id': key,
+                'amount': 100000, 'coin_units_per_coin': 100,
+                'expected_config_version': quote['config_version'],
+                'expected_tax_rate': quote['tax_rate'],
+                'expected_tax_amount': quote['tax_amount'],
+                'expected_actual_amount': quote['actual_amount'],
+                'payee_method': 'WECHAT', 'payee_account': 'isolated-hold-payee',
+                'payee_name': '隔离测试', 'client_request_id': key,
             }, format='json')
 
         previous = self.ok(withdraw(self.provider, 'pending-before-hold'))['request']['id']
@@ -447,7 +486,7 @@ class MaturedSettlementRealTest(APITestCase):
         self.assertEqual(self.ok(finance.post(review_path, review_body, format='json'))['status'], 'PLATFORM_APPROVED')
         self.ok(withdraw(self.provider))
 
-    def _prepare_settled_income_adjustment(self):
+    def _prepare_settled_income_adjustment(self, *, compensation=False, award=300):
         from wallet.settlement_clocks import CONFIG_KEY
 
         SystemConfig.objects.update_or_create(key=WALLET_COIN_UNITS_KEY, defaults={'value': '100'})
@@ -477,13 +516,15 @@ class MaturedSettlementRealTest(APITestCase):
         original = order.transactions.get(wallet=wallet, tx_type='INCOME')
         self.assertEqual((wallet.balance, original.amount), (1395, 1395))
         before_count = order.transactions.count()
-        submit = case_path + '/income-adjustments/'
+        submit = case_path + ('/compensations/' if compensation else '/income-adjustments/')
         choices = self.ok(self.client.get(case_path + '/income-adjustment-sources/'))
         self.assertEqual([(row['provider_account_id'], row['income_transaction_id'], row['recoverable_amount'])
                           for row in choices], [(first_account, original.pk, 1395)])
         body = {'provider_account_id': first_account, 'income_transaction_id': original.pk,
                 'amount': 205, 'coin_units_per_coin': 100, 'offline_reference': 'OFFLINE-CASE-20261129-A',
                 'reason': '线下核对完成，按实际差额追回', 'client_request_id': 'offline-adjustment-application'}
+        if compensation:
+            body['amount'] = award
         pending = self.ok(self.client.post(submit, body, format='json'))
         self.assertEqual(pending['status'], 'PENDING')
         self.assertEqual(self.ok(self.client.post(submit, body, format='json')), pending)
@@ -492,6 +533,125 @@ class MaturedSettlementRealTest(APITestCase):
         self.assertEqual(self.client.post(submit, {**body, 'amount': 206}, format='json').status_code, 409)
 
         return order, wallet, original, before_count, case_path, submit, body, pending
+
+    @override_settings(PLATFORM_IDENTITY_ENABLED=True, ALLOWED_HOSTS=['*'])
+    def test_compensation_pays_buyer_once_from_the_approved_debit(self):
+        from engagement.models import PointFundingLot
+        from orders.tests.test_order_reconciliation import read
+        from stores.context import resolve_store
+
+        order, provider, income, _, path, submit, body, pending = self._prepare_settled_income_adjustment(compensation=True)
+        buyer = Wallet.objects.get(account_id=order.customer_account_id)
+        before = buyer.balance
+        self.assertEqual(pending['customer_account_id'], buyer.account_id)
+        self.assertIsNone(pending['compensation_transaction_id'])
+        self.assertEqual(self.client.post(path + '/income-adjustments/', body, format='json').status_code, 409)
+        slug, finance, grant = self._aftersale_finance_client()
+        queue = f'/api/admin/platform/aftersale-compensations/{slug}'
+        review = f'{queue}/{pending["id"]}/review'
+        decision = {'decision': 'APPROVE', 'reason': '核对赔付原凭证', 'client_request_id': 'compensate-once'}
+        self.assertEqual(self.ok(finance.get(queue))['results'], [pending])
+        self.assertEqual(finance.post(review.replace('compensations', 'adjustments'), decision, format='json').status_code, 404)
+        Wallet.objects.filter(pk=buyer.pk).update(is_active=False)
+        self.assertEqual(finance.post(review, decision, format='json').status_code, 409)
+        provider.refresh_from_db()
+        self.assertEqual(provider.balance, 1395)
+        Wallet.objects.filter(pk=buyer.pk).update(is_active=True)
+        result = self.ok(finance.post(review, decision, format='json'))
+        self.assertEqual(self.ok(finance.post(review, decision, format='json')), result)
+        self.assertEqual(self.ok(self.client.post(submit, body, format='json')), result)
+        self.assertEqual(finance.post(review, {**decision, 'client_request_id': 'another'}, format='json').status_code, 409)
+        provider.refresh_from_db(); buyer.refresh_from_db()
+        debit = provider.transactions.get(pk=result['adjustment_transaction_id'])
+        credit = buyer.transactions.get(pk=result['compensation_transaction_id'])
+        lot = PointFundingLot.objects.get(pk=result['compensation_lot_id'], account_id=buyer.account_id)
+        self.assertEqual((provider.balance, debit.amount, buyer.balance, credit.amount, lot.kind, lot.remaining),
+                         (1095, -300, before + 300, 300, 'COMPENSATION', 300))
+        proof, = read(resolve_store(), order_id=order.pk)['adjustments']
+        self.assertEqual((proof['income'], proof['debit'], proof['compensation_credit'], proof['collected']),
+                         (income.pk, debit.pk, credit.pk, 300))
+        with override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
+                               ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+                               PLATFORM_PASS_REPAYMENT_ENABLED=True):
+            self.service.fulfillment_provider_count = self.service.billing_provider_count = 1
+            self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count'])
+            self.login(self.boss)
+            payload = {'service_id': self.service.pk, 'provider_id': provider.account_id, 'support_contact_id': self.card.pk,
+                       'coin_units_per_coin': 100, 'expected_amount': 1500, 'compensation_balance_amount': 300,
+                       'client_request_id': 'spend-approved-compensation'}
+            paid = self.ok(self.client.post('/api/orders/create/', payload, format='json'))
+            purchase = Order.objects.get(pk=paid['id'])
+            evidence = read(resolve_store(), order_id=purchase.pk)
+            source, = [r for r in evidence['sources'] if r['kind'] == 'COMPENSATION']
+            self.assertEqual((source['adjustment'], source['collection']), (credit.pk, debit.pk))
+            self.assertNotIn('payment.compensation.collection', evidence['ledger']['unknown'])
+            lot.refresh_from_db()
+            self.assertEqual(lot.remaining, 0)
+            from orders.compensation import promotion_sources
+            self.assertFalse(promotion_sources(purchase.funding_allocations.all(), buyer.pk))
+            PointFundingLot.objects.filter(pk=lot.pk).update(remaining=1)
+            mismatch = read(resolve_store(), order_id=purchase.pk)
+            self.assertIn('payment.compensation.collection', mismatch['ledger']['unknown'])
+            PointFundingLot.objects.filter(pk=lot.pk).update(remaining=0)
+            self.login(self.admin)
+            url = f'/api/admin/orders/{purchase.pk}'
+            preview = self.ok(self.client.get(url + '/refund-preview/'))
+            self.ok(self.client.post(url + '/refund/', {'reason': '核对原赔付批次退回', 'plan_token': preview['plan_token'],
+                'client_request_id': 'return-approved-compensation'}, format='json'))
+            lot.refresh_from_db(); buyer.refresh_from_db(); provider.refresh_from_db()
+            self.assertEqual((lot.remaining, buyer.balance, provider.balance), (300, before + 300, 1095))
+            self.assertEqual(purchase.precise_settlement.shop_income, 285)
+        Transaction.objects.filter(pk=debit.pk).update(balance_after=debit.balance_after + 1)
+        self.assertEqual(finance.post(review, decision, format='json').status_code, 409)
+        self.assertIsNone(read(resolve_store(), order_id=order.pk)['adjustments'][0]['collected'])
+
+    @override_settings(PLATFORM_IDENTITY_ENABLED=True, ALLOWED_HOSTS=['*'])
+    def test_addon_uses_two_precise_compensation_lots_without_store_funding(self):
+        from console.roi_period import _verified_addon_costs
+        from datetime import timedelta
+        from orders.models import GameCategory, OrderAddonPayment, ServiceAddonConfiguration, ServiceAddonPriceOption
+        from orders.tests.factories import make_service
+
+        _, provider, _, _, _, submit, body, first = self._prepare_settled_income_adjustment(compensation=True, award=105)
+        second = self.ok(self.client.post(submit, {**body, 'amount': 195, 'offline_reference': 'paired-second',
+            'client_request_id': 'second-award'}, format='json'))
+        slug, finance, _ = self._aftersale_finance_client()
+        for item in (first, second):
+            self.ok(finance.post(f'/api/admin/platform/aftersale-compensations/{slug}/{item["id"]}/review',
+                {'decision': 'APPROVE', 'reason': '两笔赔付', 'client_request_id': f'approve-{item["id"]}'}, format='json'))
+        self.enterContext(override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
+            ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True))
+        self.service.fulfillment_provider_count = self.service.billing_provider_count = 1
+        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count'])
+        payload = {'service_id': self.service.pk, 'provider_id': provider.account_id, 'support_contact_id': self.card.pk,
+                   'coin_units_per_coin': 100, 'expected_amount': 1500}
+        game = GameCategory.objects.create(name='赔付加购')
+        self.service.game_category = game
+        self.service.save(update_fields=['game_category'])
+        self.provider.escort_profile.service_items.add(self.service)
+        addon = make_service(is_addon=True, game_category=game)
+        option = ServiceAddonConfiguration.objects.create(service=self.service, addon=addon, enabled=True,
+            condition_mode='NONE', conditions='', version=1)
+        ServiceAddonPriceOption.objects.create(configuration=option, unit='HOUR', price=100)
+        self.login(self.boss)
+        order = self.ok(self.client.post('/api/orders/create/', {**payload, 'compensation_balance_amount': 0,
+            'client_request_id': 'main-before-compensation-addon'}, format='json'))
+        path = f'/api/orders/orders/{order["id"]}/'
+        self.login(self.provider)
+        self.ok(self.client.post(path + 'start/', {'entry_image': flow.screenshot()}, format='multipart'))
+        self.login(self.boss)
+        intent = self.ok(self.client.post(path + 'addons/intents/', {'addon_id': addon.pk,
+            'provider_account_id': provider.account_id, 'unit': 'HOUR', 'quantity': 1, 'configuration_version': 1,
+            'expected_amount': 1000, 'coin_units_per_coin': 100, 'gift_balance_amount': 0,
+            'compensation_balance_amount': 300, 'request_id': 'paired-addon'}, format='json'))
+        result = self.ok(self.client.post(path + f'addons/intents/{intent["id"]}/pay/', {}, format='json'))
+        payment = OrderAddonPayment.objects.get(pk=result['payment_id'])
+        self.assertEqual(list(payment.allocations.filter(kind='COMPENSATION').order_by('pk')
+                              .values_list('amount', 'lot__remaining')), [(105, 0), (195, 0)])
+        self.assertEqual((payment.principal, payment.collected_units, payment.provider_income, payment.store_income,
+                          payment.funding_required), (70, 30, 81, 19, 0))
+        costs = _verified_addon_costs([payment], payment.paid_at, payment.paid_at + timedelta(seconds=1))
+        self.assertEqual(costs, {'provider': 81, 'gift_compensation': 0})
 
     @override_settings(PLATFORM_IDENTITY_ENABLED=True, ALLOWED_HOSTS=['*'])
     def test_aftersale_settled_income_adjustment_posts_only_after_scoped_finance_review(self):
@@ -556,9 +716,9 @@ class MaturedSettlementRealTest(APITestCase):
             'value': '{"aftersale_hours": 0, "income_freeze_hours": 0, "version": 1}',
         })
         provider, buyer = self.accounts[self.provider.pk], self.accounts[self.boss.pk]
-        buyer.inviter, buyer.inviter_commission_rate = provider, 10
+        buyer.inviter, buyer.inviter_commission_rate = provider, 100
         buyer.save(update_fields=['inviter', 'inviter_commission_rate'])
-        self.service.commission_rate = 90
+        self.service.commission_rate = 50
         self.service.save(update_fields=['commission_rate'])
         order = self.new_order()
         role = self.admin.admin_membership.roles.first()
@@ -590,8 +750,7 @@ class MaturedSettlementRealTest(APITestCase):
         self.assertEqual((pending['status'], pending['income_transaction_id']), ('PENDING', service.pk))
 
     @skipUnlessDBFeature('has_select_for_update')
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_aftersale_adjustment_distinguishes_equal_addon_and_service_credits(self):
         order, payment, _, _, _, _, _ = self._buy_precise_addon(addon_price=150)
         provider = self.accounts[self.provider.pk]
@@ -1347,9 +1506,7 @@ class MaturedSettlementRealTest(APITestCase):
                                         mixed_teammate=True, mixed_supporting=True,
                                         followup_returned=2700, independent_followup=True)
 
-    @override_settings(PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def exercise_precise_team_addon(self, *, returned=0, other_already_paid=False, both_buy=False, late_returned=0,
                                    mixed_teammate=False, share_pending=False, mixed_supporting=False,
                                    intermediate_returned=0, followup_returned=0, independent_followup=False):
@@ -3152,12 +3309,7 @@ class MaturedSettlementRealTest(APITestCase):
                 self.assertIsNone(record['coupon_results'])
                 transaction.set_rollback(True)
 
-    @override_settings(DISCOUNT_OPTIONS_PREVIEW_ENABLED=True, DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True,
-                       BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       ORDER_PLATFORM_SERVICE_FEE_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
-                       NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**DISCOUNT_SETTLEMENT_SETTINGS)
     def test_signed_mixed_discount_first_negotiation_refunds_only_original_principal(self):
         self.exercise_precise_discount_refund(selected=True, mixed=True)
 
@@ -3173,39 +3325,19 @@ class MaturedSettlementRealTest(APITestCase):
     def test_precise_signed_discount_full_refund_restores_coupon_and_records_zero_fee(self):
         self.exercise_precise_discount_refund(full=True)
 
-    @override_settings(DISCOUNT_OPTIONS_PREVIEW_ENABLED=True, DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_PASS_REPAYMENT_ENABLED=True)
+    @override_settings(**DISCOUNT_SETTLEMENT_SETTINGS)
     def test_precise_signed_discount_partial_selected_principal_refund(self):
         self.exercise_precise_discount_refund(selected=True)
 
-    @override_settings(DISCOUNT_OPTIONS_PREVIEW_ENABLED=True, DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_PASS_REPAYMENT_ENABLED=True)
+    @override_settings(**DISCOUNT_SETTLEMENT_SETTINGS)
     def test_precise_signed_discount_full_selected_principal_refund(self):
         self.exercise_precise_discount_refund(selected=True, full=True)
 
-    @override_settings(DISCOUNT_OPTIONS_PREVIEW_ENABLED=True, DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_PASS_REPAYMENT_ENABLED=True)
+    @override_settings(**DISCOUNT_SETTLEMENT_SETTINGS)
     def test_precise_signed_discount_full_mixed_refund_restores_all_original_sources(self):
         self.exercise_precise_discount_refund(selected=True, full=True, mixed=True)
 
-    @override_settings(DISCOUNT_OPTIONS_PREVIEW_ENABLED=True, DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_PASS_REPAYMENT_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True)
+    @override_settings(**DISCOUNT_SETTLEMENT_SETTINGS, REFUND_DEPOSIT_DEFICIT_ENABLED=True)
     def test_precise_signed_discount_full_mixed_refund_uses_verified_cash_deposit(self):
         self.exercise_precise_discount_refund(selected=True, full=True, cash=True, mixed=True)
 
@@ -3216,12 +3348,7 @@ class MaturedSettlementRealTest(APITestCase):
     def test_precise_signed_discount_full_default_refund_uses_verified_cash_deposit(self):
         self.exercise_precise_discount_refund(full=True, cash=True)
 
-    @override_settings(DISCOUNT_OPTIONS_PREVIEW_ENABLED=True, DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_PASS_REPAYMENT_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True)
+    @override_settings(**DISCOUNT_SETTLEMENT_SETTINGS, REFUND_DEPOSIT_DEFICIT_ENABLED=True)
     def test_precise_signed_discount_full_selected_refund_uses_verified_cash_deposit(self):
         self.exercise_precise_discount_refund(selected=True, full=True, cash=True)
 
@@ -3521,25 +3648,15 @@ class MaturedSettlementRealTest(APITestCase):
         self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
         self.assertEqual(list(order.transactions.order_by('pk').values()), before)
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS)
     def test_precise_selected_principal_partial_refund_preserves_sources_and_awards_net_points(self):
         self.exercise_selected_principal_refund()
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS)
     def test_precise_selected_principal_fixed_full_refund_preserves_original_shop_income(self):
         self.exercise_selected_principal_refund(fixed_commission=73)
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_negotiated_main_refund_before_settlement_accrues_on_the_cash_net(self):
         from stores.db import transaction
 
@@ -3564,11 +3681,7 @@ class MaturedSettlementRealTest(APITestCase):
             self.assertEqual((unreadable['fee_coin_hundredths'], unreadable['status']), (None, 'REVIEW'))
             transaction.set_rollback(True)
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_negotiated_main_full_refund_has_no_fee_on_provider_compensation(self):
         self.authorize_platform_service_fee_store()
         order = self.exercise_selected_principal_refund(fixed_commission=73)
@@ -3579,11 +3692,7 @@ class MaturedSettlementRealTest(APITestCase):
         detail = self._platform_service_fee_detail(order)
         self.assertEqual((detail['fee_coin_hundredths'], detail['status']), (0, 'NOT_DUE'))
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_negotiated_mixed_main_fee_uses_original_price_less_actual_refund(self):
         self.authorize_platform_service_fee_store()
         order = self.exercise_selected_principal_refund(mixed=True)
@@ -3594,33 +3703,19 @@ class MaturedSettlementRealTest(APITestCase):
         detail = self._platform_service_fee_detail(order)
         self.assertEqual((detail['fee_coin_hundredths'], detail['status']), (25, 'ACCRUED'))
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS)
     def test_precise_selected_mixed_payment_partial_refund_retains_original_nonprincipal_sources(self):
         self.exercise_selected_principal_refund(mixed=True, verify_compensation_source=True)
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       WALLET_HUNDREDTHS_API_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS, WALLET_HUNDREDTHS_API_ENABLED=True)
     def test_legacy_signed_partial_refund_posts_in_hundredths_after_wallet_cutover(self):
         self.exercise_legacy_partial_refund_after_cutover()
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-                       WALLET_HUNDREDTHS_API_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS, WALLET_HUNDREDTHS_API_ENABLED=True)
     def test_legacy_payment_new_proposal_accepts_the_switched_api_amounts(self):
         self.exercise_legacy_partial_refund_after_cutover(propose_after_cutover=True)
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS)
     def test_legacy_partial_refund_rechecks_current_staff_on_receipt(self):
         from console.models import AdminAuditLog
         from orders import negotiation_termination
@@ -3655,10 +3750,7 @@ class MaturedSettlementRealTest(APITestCase):
         self.assertEqual(AdminAuditLog.objects.filter(path=url, method='POST', status_code=200).count(), 1)
         self.assertEqual(order.refund_records.count(), 1)
 
-    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-                       NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**PLATFORM_FUNDING_SETTINGS)
     def test_legacy_partial_refund_rechecks_original_staff_sms_session(self):
         from console.models import AdminAuditLog
         from django.db import DatabaseError, InterfaceError
@@ -4307,8 +4399,7 @@ class MaturedSettlementRealTest(APITestCase):
         return order, payment, buyer, recipient, shop, payment_path, result
 
     @skipUnlessDBFeature('has_select_for_update')
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_addon_case_cannot_cross_its_deadline_while_opening(self):
         from unittest.mock import Mock
 
@@ -4347,9 +4438,7 @@ class MaturedSettlementRealTest(APITestCase):
                          [0, 0, 0])
 
     @skipUnlessDBFeature('has_select_for_update')
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def test_timely_precise_addon_case_keeps_the_original_fee_pending_until_next_month(self):
         from common.mysql_test_support import mysql_settlement_time
         from console.payroll_calculation import month_bounds
@@ -4439,8 +4528,7 @@ class MaturedSettlementRealTest(APITestCase):
                 self.assertNotEqual(self.client.post(execute, {}, format='json').data['code'], 0)
                 transaction.set_rollback(True)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_mixed_addon_returns_original_principal_and_posts_net_income(self):
         from rest_framework.exceptions import ValidationError
         from console.payroll_refund_performance import monthly_payment_refund_events
@@ -4542,15 +4630,11 @@ class MaturedSettlementRealTest(APITestCase):
         events = [event['amount_fen'] for event in monthly_payment_refund_events(month) if event['origin'] == 'ADDON']
         self.assertEqual(events, [400, -50])
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def test_precise_mixed_addon_refunds_all_original_sources_across_case_rounds(self):
         self._verify_mixed_addon_across_case_rounds()
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def test_selected_principal_main_and_mixed_addon_keep_separate_refund_basis(self):
         self._verify_mixed_addon_across_case_rounds(selected_main=True)
 
@@ -4681,16 +4765,12 @@ class MaturedSettlementRealTest(APITestCase):
             self.assertNotEqual(self.client.post(receipts[0][0], {}, format='json').data['code'], 0)
             transaction.set_rollback(True)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def test_precise_mixed_addon_wallet_pays_exact_remainder_after_its_old_refund(self):
         self._exercise_precise_mixed_addon_refund(use_deposit=False)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True,
-                       REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
+         REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
     def test_precise_mixed_addon_cash_deposit_pays_exact_tail_after_its_old_refund(self):
         self._exercise_precise_mixed_addon_refund(use_deposit=True)
 
@@ -4874,13 +4954,16 @@ class MaturedSettlementRealTest(APITestCase):
             original_fees = fee_period(original_month)
             self.assertEqual((original_fees['status'], original_fees['net_coin_hundredths']), ('VERIFIED', 15))
             with transaction.atomic():
-                orphan = Transaction.objects.create(wallet=shop, order=order, amount=-1, coin_units_per_coin=100,
-                    balance_before=1, balance_after=0, tx_type='DEPOSIT_INCOME',
-                    deposit_owner_id=gap.account_id, deposit_business_cycle=gap.account_business_cycle,
-                    remark=cash_tx.remark)
                 next_month = (original_month + timedelta(days=32)).replace(day=1)
-                posted_at = orphan.created_at + (next_month + timedelta(days=1) - timezone.localdate(orphan.created_at))
-                Transaction.objects.filter(pk=orphan.pk).update(created_at=posted_at)
+                base_at = timezone.now()
+                posted_at = base_at + (next_month + timedelta(days=1) - timezone.localdate(base_at))
+                with patch('django.utils.timezone.now', return_value=posted_at):
+                    orphan = Transaction.objects.create(wallet=shop, order=order, amount=-1, coin_units_per_coin=100,
+                        balance_before=1, balance_after=0, tx_type='DEPOSIT_INCOME',
+                        deposit_owner_id=gap.account_id, deposit_business_cycle=gap.account_business_cycle,
+                        remark=cash_tx.remark)
+                self.assertEqual(orphan.created_at, posted_at)
+                self.assertEqual(orphan.fund_entry.occurred_at, posted_at)
                 self.assertEqual(period_revenue(posted_at, posted_at + timedelta(seconds=1))['invalid_order_ids'], [order.pk])
                 self.assertEqual(fee_period(original_month), original_fees)
                 month = fee_period(next_month)
@@ -4890,9 +4973,7 @@ class MaturedSettlementRealTest(APITestCase):
                 self.assertNotEqual(self.client.post(final_path, {}, format='json').data['code'], 0)
                 transaction.set_rollback(True)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def test_precise_main_and_addon_each_accrue_on_their_own_payment(self):
         from orders.models import PlatformServiceFeeAccrual
         from stores.db import transaction
@@ -4929,9 +5010,7 @@ class MaturedSettlementRealTest(APITestCase):
                 self.assertEqual((missing['status'], missing['fee_coins']), ('REVIEW', None), missing)
                 transaction.set_rollback(True)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def test_precise_main_with_two_addons_accrues_each_original_payment(self):
         from orders.models import OrderAddonConsumption
         from stores.db import transaction
@@ -5018,9 +5097,7 @@ class MaturedSettlementRealTest(APITestCase):
     def test_precise_multi_addon_full_refund_is_zero_fee_when_own_pending_covers_it(self):
         self.exercise_first_precise_multi_addon_refund(price=100, commission_rate=0, returned=1000)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def exercise_first_precise_multi_addon_refund(self, *, price, commission_rate=7, returned=400, renewed_license=False):
         from stores.db import transaction
 
@@ -5149,9 +5226,7 @@ class MaturedSettlementRealTest(APITestCase):
     def test_precise_addon_can_refund_again_after_contributing_to_another_payment(self):
         self.exercise_precise_addon_cross_refund(later_amounts=(1900, 700))
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def exercise_precise_addon_cross_refund(self, *, later_amounts=()):
         from console.deposit_addon_clearance import addon_clearance
         from orders.models import OrderAddonConsumption, OrderAddonRefundProposal
@@ -5314,9 +5389,7 @@ class MaturedSettlementRealTest(APITestCase):
                                   ['net_coin_hundredths'])
                 transaction.set_rollback(True)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def exercise_precise_addon_refund_sequence(self, *, repeat_first=False):
         from orders.models import AfterSale, OrderAddonConsumption
         from stores.db import transaction
@@ -5445,9 +5518,7 @@ class MaturedSettlementRealTest(APITestCase):
             return mysql_settlement_time(instant)
         return patch('django.utils.timezone.now', return_value=instant)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def test_precise_addon_fee_uses_actual_refund_before_accrual(self):
         from stores.db import transaction
 
@@ -5477,9 +5548,7 @@ class MaturedSettlementRealTest(APITestCase):
             self.assertEqual((missing['status'], missing['fee_coin_hundredths']), ('REVIEW', None))
             transaction.set_rollback(True)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
-                       PLATFORM_IDENTITY_ENABLED=True, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PLATFORM_FEE_SETTLEMENT_SETTINGS)
     def test_precise_addon_fee_is_zero_when_fully_refunded_before_accrual(self):
         self.authorize_platform_service_fee_store()
         order, payment = self._exercise_precise_addon_refund(1000)
@@ -5921,7 +5990,7 @@ class MaturedSettlementRealTest(APITestCase):
         with transaction.atomic():
             signed.decisions.filter(role='BOSS').update(decided_at=signed.created_at - timedelta(seconds=1))
             rejected = self.client.post(path, payload, format='json')
-            self.assertIn('双方确认时点待核对', rejected.data['msg'])
+            self.assertIn('百分位退款的参与方确认时点待核对', rejected.data['msg'])
             self.assertFalse(order.refund_records.exists())
             transaction.set_rollback(True)
         funding = self.ok(self.client.get(base + 'negotiation-funding/', query))['providers'][0]
@@ -6135,8 +6204,7 @@ class MaturedSettlementRealTest(APITestCase):
         self.assertEqual(self._platform_service_fee_detail(order)['fee_coin_hundredths'], 0)
         self.assertEqual(award_continuations(), 0)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_single_addon_settles_actual_principal_and_original_commission(self):
         from console.deposit_addon_clearance import addon_clearance
         from console.roi_period import period_revenue
@@ -6195,33 +6263,27 @@ class MaturedSettlementRealTest(APITestCase):
         detail = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
         self.assertIsNone(detail['precise_income']['posted_income'])
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_single_addon_returns_exact_principal_and_settles_net_main_share(self):
         self._exercise_precise_addon_refund(1000)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_single_addon_partial_refund_preserves_main_and_shop_earnings(self):
         self._exercise_precise_addon_refund(500)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_addon_partial_refund_charges_original_main_pending_for_remainder(self):
         self._exercise_precise_addon_refund(900, commission_rate=20)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_addon_refund_keeps_fractional_original_commission(self):
         self._exercise_precise_addon_refund(1400, addon_price=150)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_addon_full_refund_preserves_original_fractional_commission(self):
         self._exercise_precise_addon_refund(1500, addon_price=150)
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_addon_posts_fractional_original_commission_after_catalog_change(self):
         from console.deposit_addon_clearance import addon_clearance
         from console.roi_period import service_payment_cost
@@ -6260,13 +6322,11 @@ class MaturedSettlementRealTest(APITestCase):
         type(payment).objects.filter(pk=payment.pk).update(benefit_terms=terms)
         self.assertEqual(self.ok(self.client.get(detail_url))['settlement_status'], 'REVIEW')
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_addon_two_separate_refunds_replay_and_settle_one_payment(self):
         self._exercise_addon_refund_rounds(addon_price=100, refund_amounts=(400, 600))
 
-    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                       ORDINARY_SERVICE_FUNDING_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False)
+    @override_settings(**SERVICE_FUNDING_SETTINGS)
     def test_precise_addon_two_refunds_keep_fractional_pending_between_rounds(self):
         self._exercise_addon_refund_rounds(addon_price=150, refund_amounts=(1300, 100))
 
@@ -6974,3 +7034,43 @@ class MaturedSettlementRealTest(APITestCase):
         self.assertIsNotNone(self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))['consumption_confirmed_at'])
         self.login(self.admin)
         self.assertIsNotNone(self.ok(self.client.get(f'/api/admin/orders/{order.pk}/'))['consumption_confirmed_at'])
+
+
+@override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
+                   REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False, PLATFORM_IDENTITY_ENABLED=True,
+                   ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+class CompensationApprovalRaceTest(APITransactionTestCase):
+    setUp = MaturedSettlementRealTest.setUp
+    ok = MaturedSettlementRealTest.ok
+    login = MaturedSettlementRealTest.login
+    _prepare_settled_income_adjustment = MaturedSettlementRealTest._prepare_settled_income_adjustment
+    _selected_two_person_order = MaturedSettlementRealTest._selected_two_person_order
+    _approve_precise_report = MaturedSettlementRealTest._approve_precise_report
+    _aftersale_finance_client = MaturedSettlementRealTest._aftersale_finance_client
+
+    @skipUnlessDBFeature('has_select_for_update')
+    def test_concurrent_approval_returns_one_pair(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from django.db import connections
+
+        order, provider, _, _, _, _, _, pending = self._prepare_settled_income_adjustment(compensation=True)
+        slug, client, _ = self._aftersale_finance_client()
+        buyer = Wallet.objects.get(account_id=order.customer_account_id)
+        before = buyer.balance
+        gate = Barrier(2, timeout=20)
+
+        def approve():
+            try:
+                finance = APIClient(**client.defaults)
+                gate.wait()
+                return self.ok(finance.post(f'/api/admin/platform/aftersale-compensations/{slug}/{pending["id"]}/review',
+                    {'decision': 'APPROVE', 'reason': '原服务赔付', 'client_request_id': 'concurrent-award'}, format='json'))
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(2) as pool:
+            first, second = [job.result(timeout=40) for job in [pool.submit(approve), pool.submit(approve)]]
+        self.assertEqual(first, second)
+        buyer.refresh_from_db(); provider.refresh_from_db()
+        self.assertEqual((provider.balance, buyer.balance), (1095, before + 300))

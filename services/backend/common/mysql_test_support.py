@@ -32,28 +32,33 @@ def require_disposable_mysql(connection):
 
 
 @contextmanager
-def mysql_settlement_time(instant):
+def mysql_session_time(instant):
     """Advance only the current isolated connection to a fixture's deadline."""
     from stores.db import connections
-    from wallet import settlement_clocks
 
     store_connection = connections['default']
     require_disposable_mysql(store_connection)
     elapsed = instant.astimezone(dt_timezone.utc) - datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
     timestamp = Decimal(elapsed.days * 86400 + elapsed.seconds) + Decimal(elapsed.microseconds).scaleb(-6)
+    with store_connection.cursor() as cursor:
+        cursor.execute('SET SESSION timestamp = %s', [timestamp])
+    try:
+        yield
+    finally:
+        with store_connection.cursor() as cursor:
+            cursor.execute('SET SESSION timestamp = DEFAULT')
+
+@contextmanager
+def mysql_settlement_time(instant):
+    from wallet import settlement_clocks
+
     # Simulate the same elapsed time for the anomaly bound and legacy consumers.
     # The actual sample still reads UTC_TIMESTAMP(6), UUID and connection ID.
     elapsed_wait = max(instant - datetime.now(dt_timezone.utc), timedelta(0))
     simulated_skew = settlement_clocks.MAX_FUTURE_SKEW + elapsed_wait
-    with store_connection.cursor() as cursor:
-        cursor.execute('SET SESSION timestamp = %s', [timestamp])
-    try:
-        with (patch('django.utils.timezone.now', return_value=instant),
-              patch.object(settlement_clocks, 'MAX_FUTURE_SKEW', simulated_skew)):
-            yield
-    finally:
-        with store_connection.cursor() as cursor:
-            cursor.execute('SET SESSION timestamp = DEFAULT')
+    with (mysql_session_time(instant), patch('django.utils.timezone.now', return_value=instant),
+          patch.object(settlement_clocks, 'MAX_FUTURE_SKEW', simulated_skew)):
+        yield
 
 
 def mysql_locking_statements(observer, table, *, session_id=None, include_shared=False):

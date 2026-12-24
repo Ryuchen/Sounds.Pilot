@@ -197,7 +197,7 @@ async function evaluationConflict(input) {
   const original = (await read()).list[0]; assert.ok(original);
   const draft = '陪玩原有草稿';
   if (input.deleted) {
-    await raw(input.staffToken, `/admin/evaluations/${input.reviewId}/`, 'DELETE', { reply_version: original.reply_version });
+    await raw(input.staffToken, `/admin/evaluations/${input.reviewId}/`, 'DELETE', { reply_version: original.reply_version, void_reason: '重复评价核实后作废' });
   } else if (!input.lost) {
     await raw(input.staffToken, `/admin/evaluations/${input.reviewId}/reply/`, 'POST', { reply_content: '客服先行回复', reply_version: original.reply_version });
   }
@@ -507,13 +507,34 @@ async function applicationReturn(input) {
   const initial = await client.get(path);
   assert.equal(initial.application.status, 'NOT_SELECTED');
   assert.match(ui.providerApplicationPresentation(initial).notice, /其他陪玩|未被选中/);
-  await raw(input.assignedToken, `/orders/orders/${input.orderId}/reject/`, 'POST', { reason: '隔离档期变化' });
-  const reopened = await client.get(path);
-  assert.equal(reopened.order.status, 'PENDING');
-  assert.match(ui.providerApplicationPresentation(reopened).notice, /待接单|重新/);
-  await raw(input.bossToken, `/orders/orders/${input.orderId}/cancel/`, 'POST', { reason: '隔离取消' });
+  const message = rows(await client.get('/messages/')).find(row =>
+    row.title === '报名结果已更新' && row.related_order_id === input.orderId);
+  assert.ok(message, '落选陪玩应收到报名结果通知');
+  assert.equal(message.action_url, `/pages/orders/index?application_id=${id}`);
+  assert.match(message.preview, /其他陪玩|未被选中/);
+  await assert.rejects(
+    raw(input.assignedToken, `/orders/orders/${input.orderId}/reject/`, 'POST', { reason: '隔离档期变化' }),
+    error => error instanceof shared.ApiError && error.code === 400 &&
+      error.errorCode === 'ORDER_SELF_REJECTION_DISABLED',
+  );
+  const stillUnselected = await client.get(path);
+  assert.equal(stillUnselected.order.status, 'GRABBED');
+  assert.equal(stillUnselected.application.status, 'NOT_SELECTED');
+  assert.equal(stillUnselected.can_confirm, false);
+  const stillUnselectedView = ui.providerApplicationPresentation(stillUnselected);
+  assert.equal(stillUnselectedView.canConfirm, false);
+  assert.equal(stillUnselectedView.canWithdraw, false);
+  assert.match(stillUnselectedView.notice, /其他陪玩|未被选中/);
+  const preview = await raw(input.staffToken, `/admin/orders/${input.orderId}/refund-preview/`);
+  assert.equal(preview.eligible, true);
+  assert.equal(preview.full_refund, true);
+  assert.ok(preview.plan_token);
+  await raw(input.staffToken, `/admin/orders/${input.orderId}/refund/`, 'POST', {
+    reason: '试音确认后档期冲突', client_request_id: key(), plan_token: preview.plan_token,
+  });
   const cancelled = await client.get(path);
   assert.equal(cancelled.order.status, 'CANCELLED');
+  assert.equal(cancelled.application.status, 'NOT_SELECTED');
   assert.match(ui.providerApplicationPresentation(cancelled).notice, /取消/);
 }
 
@@ -595,7 +616,7 @@ async function accountEvaluation(input) {
   login(input.token);
   const read = () => ui.loadProviderEvaluations({ page: 1 });
   assert.equal((await read()).total, 0);
-  const reviewed = await raw(input.bossToken, '/orders/evaluate/', 'POST', { order_id: input.orderId, score: 5, content: '隔离真实评价' });
+  const reviewed = await raw(input.bossToken, '/orders/evaluate/', 'POST', { order_id: input.orderId, provider_account_id: input.id, score: 5, skill_score: 5, attitude_score: 5, communication_score: 5, content: '隔离真实评价' });
   const update = await refresh(read);
   assert.equal((await update.event('order_status_update')).total, 1);
   assert.equal((await read()).pending_total, 1);
@@ -717,11 +738,14 @@ async function giftPages(input) {
 }
 
 async function teamApplicationJourney(input) {
+  assert.ok(Number.isInteger(input.first.recordingId) && input.first.recordingId > 0, '申请者录音 id 必须是正整数');
+  assert.ok(Number.isInteger(input.partner.recordingId) && input.partner.recordingId > 0, '队友录音 id 必须是正整数');
+  assert.notEqual(input.first.recordingId, input.partner.recordingId, '申请者与队友必须使用各自的录音');
   const picture = (await readFile(input.image)).toString('base64');
   const first = login(input.first.token), boss = login(input.bossToken, 'boss'), admin = login(input.staffToken, 'admin');
   const base = `/orders/orders/${input.orderId}/applications/`;
   async function apply() {
-    await first.post(`/orders/orders/${input.orderId}/grab/`, { team_size: 2, partner_id: input.partner.id });
+    await first.post(`/orders/orders/${input.orderId}/grab/`, { team_size: 2, partner_id: input.partner.id, recording_id: input.first.recordingId });
     return (await ui.loadProviderApplications(1)).list.find(row => row.order_id === input.orderId && row.status === 'PENDING').id;
   }
   const firstId = await apply();
@@ -731,14 +755,14 @@ async function teamApplicationJourney(input) {
   await raw(input.partner.token, base + firstId + '/action/', 'POST', { action: 'WITHDRAW' });
   assert.equal((await order(boss, input.orderId)).applications.length, 0);
   const secondId = await apply();
-  await raw(input.partner.token, base + secondId + '/action/', 'POST', { action: 'CONFIRM_TEAM' });
+  await raw(input.partner.token, base + secondId + '/action/', 'POST', { action: 'CONFIRM_TEAM', recording_id: input.partner.recordingId });
   assert.equal((await order(boss, input.orderId)).applications[0].ready, true);
   await raw(input.partner.token, base + secondId + '/action/', 'POST', { action: 'WITHDRAW' });
   const stale = await ui.mutateAndReload({ role: 'boss', mutate: () => boss.post(base + secondId + '/select/', {}), reload: () => order(boss, input.orderId) });
   assert.ok(stale.error); assert.match(stale.error.message, /撤回/);
   assert.equal((await order(boss, input.orderId)).status, 'PENDING');
   const selected = await apply();
-  await raw(input.partner.token, base + selected + '/action/', 'POST', { action: 'CONFIRM_TEAM' });
+  await raw(input.partner.token, base + selected + '/action/', 'POST', { action: 'CONFIRM_TEAM', recording_id: input.partner.recordingId });
   await boss.post(base + selected + '/select/', {});
   assert.equal((await order(boss, input.orderId)).status, 'GRABBED');
   for (const [provider, action, count] of [[input.first, 'start', 1], [input.partner, 'start', 0], [input.first, 'complete', 1], [input.partner, 'complete', null]]) {
@@ -750,7 +774,7 @@ async function teamApplicationJourney(input) {
     else assert.equal(after.team_progress.submitted_count, count);
   }
   for (const [provider, score, content, reply] of [[input.first, 5, '双陪独立评价甲', '甲的独立回复'], [input.partner, 4, '双陪独立评价乙', '乙的独立回复']]) {
-    await boss.post('/orders/evaluate/', { order_id: input.orderId, provider_account_id: provider.id, score, content });
+    await boss.post('/orders/evaluate/', { order_id: input.orderId, provider_account_id: provider.id, score, skill_score: score, attitude_score: score, communication_score: score, content });
     login(provider.token);
     const own = await ui.loadProviderEvaluations({ page: 1, orderId: String(input.orderId) });
     assert.equal(own.list.length, 1); assert.equal(own.list[0].content, content);

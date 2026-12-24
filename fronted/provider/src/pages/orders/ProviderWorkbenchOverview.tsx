@@ -1,5 +1,5 @@
 import { coinUnit } from "@pilot/shared"
-import { Badge } from "@/components/ui/badge"
+import { Badge } from "@pilot/shared/ui/badge"
 import { AvailabilityControl, LoadState, Stat } from "@/components/provider-ui"
 import { money } from "@/lib/provider"
 import type { Stats } from "./order-types"

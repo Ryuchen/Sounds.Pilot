@@ -1,6 +1,4 @@
 """Real two-database authorization through store-bound HTTP/ASGI hosts."""
-import os
-from unittest import skipUnless
 from io import StringIO
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
@@ -14,6 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
+from common import integration_gates
 from club_accounts.models import ClubAccount
 from club_accounts.tokens import issue_account_tokens
 
@@ -37,16 +36,14 @@ class BoundStoreLinkTest(TestCase):
         self.assertEqual(store_entry_url('http://xa.esports.club/player?store=xinan', 'xinan'),
                          'http://xa.esports.club/player')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_integration_base_is_rebound_to_the_current_store_origin(self):
         self.assertEqual(store_entry_url('https://sl.esports.club/player#/orders', 'xinan'),
                          'https://xa.esports.club/player#/orders')
         self.assertEqual(store_entry_url('http://localhost:13101/#/home', 'xinan'),
                          'http://xa.esports.club/#/home')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_domain_is_canonical_and_unknown_esports_subdomains_never_fall_back(self):
         self.assertEqual(request_store_slug('XA.ESPORTS.CLUB.:80'), 'xinan')
         self.assertEqual(request_store_slug('sl.esports.club', 'shenglang', ['shenglang']), 'shenglang')
@@ -76,8 +73,7 @@ class BoundStoreHttpTest(TestCase):
                 self.accounts[store.slug] = account
                 self.tokens[store.slug] = issue_account_tokens(account)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_host_selects_its_database_without_a_selector_or_existing_login(self):
         original = current_store()
         for host, store in [('sl.esports.club', self.first), ('xa.esports.club', self.second)]:
@@ -183,8 +179,7 @@ class BoundStoreHttpTest(TestCase):
         self.assertFalse(disabled.data['data']['is_active'])
         self.assertEqual(self.client.get('/api/stores/current/', HTTP_HOST='sl.esports.club').status_code, 200)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_public_and_tenant_directories_never_list_the_other_store(self):
         for host, slug in [('sl.esports.club', 'shenglang'), ('xa.esports.club', 'xinan')]:
             response = self.client.get('/api/stores/available/', HTTP_HOST=host)
@@ -216,8 +211,7 @@ class PlatformSuperAdministratorTest(TestCase):
                            HTTP_HOST='sl.esports.club' if store.slug == 'shenglang' else 'xa.esports.club')
         return client
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_both_real_super_role_and_explicit_default_platform_grant_are_required(self):
         owner_client = self.client_for(self.owner, self.first)
         self.assertEqual(owner_client.get('/api/stores/manage/').status_code, 403)
@@ -278,8 +272,7 @@ class BoundStoreWebsocketTest(TransactionTestCase):
                     id=809001, account_no='PILOT809001')
                 self.tokens[store.slug] = issue_account_tokens(account)[0]
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                'License控制库故障边界/多店隔离/平台财务提现/门店上下文路由属正式契约深水区（18-盘点 License控制库/多店隔离/平台财务待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_http_host_binding_also_applies_to_real_websocket_handshakes_and_groups(self):
         from channels.layers import get_channel_layer
         from channels.testing import WebsocketCommunicator

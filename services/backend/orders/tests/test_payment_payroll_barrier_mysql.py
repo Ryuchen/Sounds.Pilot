@@ -11,7 +11,6 @@ from rest_framework.test import APIClient
 from club_accounts.tokens import issue_account_tokens
 from common.mysql_test_support import require_disposable_mysql
 from console.payroll_event_barrier import lock_payroll_events
-from console.grab_config import save_grab_window
 from console.payroll_models import PayrollEventBarrier
 from orders.models import Order, Reservation, ServiceItem
 from orders.tests import test_dispatch_real_workflow, test_reservation_api
@@ -69,7 +68,6 @@ class PaymentPayrollBarrierMySQLTest(TransactionTestCase):
         store = resolve_store()
         with store_context(store):
             PayrollEventBarrier.objects.get_or_create(pk=1)
-            save_grab_window(30, 0, lambda *_: None)
             dispatch = test_dispatch_real_workflow.DispatchRealWorkflowTest(
                 methodName='test_quote_then_dispatch_to_lobby_debits_once')
             dispatch.client = APIClient()

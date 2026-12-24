@@ -64,7 +64,7 @@ class PointsTransferRevisionScopeTests(SimpleTestCase):
         from stores import models
         from stores.platform_pass_repayment import RepaymentError
 
-        store = SimpleNamespace(slug='scoped-store')
+        store = SimpleNamespace(slug='scoped-store', database_alias='default')
         order = SimpleNamespace(pk=1)
         receipts = [SimpleNamespace(pk=pk, usage_version=1) for pk in (3, 3, 4)]
         claims = {pk: SimpleNamespace(pk=uuid4(), tenant_receipt_id=pk) for pk in (3, 4)}
@@ -78,17 +78,19 @@ class PointsTransferRevisionScopeTests(SimpleTestCase):
             operations.append(SimpleNamespace(claim=claim, claim_id=claim.pk, actor_id=number,
                 completed_at=number, rejected_at=None, voided_at=None, tenant_action_id=number,
                 payload_digest=hashlib.sha256(payload.encode()).hexdigest()))
-            actions.append(SimpleNamespace(pk=number, allocation_id=number, actor=str(number), result={
+            actions.append(SimpleNamespace(pk=number, allocation_id=number, actor=str(number),
+                request_key=key, _state=SimpleNamespace(db=store.database_alias), result={
                 'receipt_id': receipt.pk, 'allocation_id': number, 'order_id': order.pk, 'amount': amount}))
             allocations.append(SimpleNamespace(pk=number, receipt=receipt, receipt_id=receipt.pk, amount=amount,
-                request_key=key, allocated_by=str(number), redemption_id=1, service_order_id=None,
+                request_key=key, _state=SimpleNamespace(db=store.database_alias),
+                allocated_by=str(number), redemption_id=1, service_order_id=None,
                 redemption=SimpleNamespace(order_id=order.pk)))
 
         proof_a, proof_b = object(), object()
         cache = {}
-        with (patch('orders.points_transfer_revision.current_store', return_value=store),
+        with (store_context(store),
               patch.object(models.PlatformPointsFundingOperation.objects, 'using') as platform,
-              patch('orders.points_transfer_revision.OrderPointsFundingAction.objects.filter') as tenant,
+              patch('orders.models.OrderPointsFundingAction.objects.filter') as tenant,
               patch('stores.platform_pass_repayment._claimed_receipt') as claimed,
               patch('stores.platform_points_funding._verified_receipt') as verified,
               patch('users.receipt_usage_guard.capture_allocation_usage_locked',
@@ -124,6 +126,7 @@ class PointsTransferRevisionScopeTests(SimpleTestCase):
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
 class PointsTransferRevisionTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
+    # 以原价 10000 核算，依次保留补资缺口 800、440、560，核对到账释放和复用。
     setUp = fixture.PointsFundingPlatformRecoveryTests.setUp
     payload = fixture.PointsFundingPlatformRecoveryTests.payload
     quoted_payload = fixture.PointsFundingPlatformRecoveryTests.quoted_payload
@@ -157,7 +160,7 @@ class PointsTransferRevisionTests(TestCase):
                 staff_user.admin_membership.account = staff; staff_user.admin_membership.save(update_fields=['account'])
                 admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
                 service = order.service
-                service.commission_override = True; service.commission_rate = 50
+                service.commission_override = True; service.commission_rate = 70
                 service.save(update_fields=['commission_override', 'commission_rate'])
                 response = admin.post(f'/api/admin/orders/{order.pk}/transfer/', {'reason': '双方同意',
                     'transfers': [{'old_provider_id': old.pk, 'new_provider_id': new.pk,
@@ -207,7 +210,7 @@ class PointsTransferRevisionTests(TestCase):
                 staff_user.admin_membership.account = staff; staff_user.admin_membership.save(update_fields=['account'])
                 admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
                 service = order.service
-                service.commission_override = True; service.commission_rate = 30
+                service.commission_override = True; service.commission_rate = 58
                 service.save(update_fields=['commission_override', 'commission_rate'])
                 url = f'/api/admin/orders/{order.pk}/transfer/'
                 def body(source, target, retained, transferred):
@@ -296,7 +299,7 @@ class PointsTransferRevisionTests(TestCase):
                 response = player.post(f'/api/orders/orders/{order.pk}/participation-start/',
                     {'segment_id': new_segment.pk, 'entry_image': screenshot()}, format='multipart')
                 self.assertEqual(response.data['code'], 0, response.data)
-                service.commission_rate = 25; service.save(update_fields=['commission_rate'])
+                service.commission_rate = 55; service.save(update_fields=['commission_rate'])
                 returned = admin.post(url, body(new, old, 2000, 4000), format='json')
                 self.assertEqual(returned.data['code'], 0, returned.data)
                 self.assertEqual(OrderPointsTransferFundingRevision.objects.filter(order=order).count(), 2)

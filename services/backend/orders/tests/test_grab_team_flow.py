@@ -1,4 +1,3 @@
-import os
 from unittest import skipUnless
 import time
 from datetime import timedelta
@@ -9,6 +8,7 @@ from django.test import override_settings, skipUnlessDBFeature
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
 
+from common import integration_gates
 from console.capacity_config import save_capacity
 from console.grab_config import save_grab_window
 from orders.grab_team_flow import resolve
@@ -251,6 +251,12 @@ class GrabTeamFlowTest(APITransactionTestCase):
                                  (receipt.pk, refund.pk, wallet_entry.pk))
                 self.assertIsNotNone(notice.message_id)
                 self.assertFalse(order.providers.exists())
+                state.round.receipt_probes.filter(pk=receipt.pk).update(
+                    upper_observed_at=receipt.lower_at - timedelta(seconds=1))
+                regressed = self.client.post(endpoint, payload, format='json')
+                self.assertEqual(regressed.status_code, 409, regressed.data)
+                self.assertEqual(regressed.data.get('errorCode'), 'GRAB_CANCEL_RECEIPT_REVIEW')
+                self.assertEqual(order.refund_records.count(), 1)
 
     def test_proven_late_request_keeps_its_result_through_round_and_review_changes(self):
         from orders.grab_receipt_probe import _db_clock
@@ -462,7 +468,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.service.fulfillment_provider_count = 2
         self.service.save(update_fields=['fulfillment_provider_count'])
         save_grab_window(30, current_rules()['version'], lambda *args: None)
-        with patch('orders.views.initialize_entry', return_value=None):
+        with patch('orders.grab_pool_snapshot.initialize_entry', return_value=None):
             bought = self.create(dispatch_mode='AUTO_GRAB', client_request_id=client_request_id)
         self.assertEqual(bought.data['code'], 0, bought.data)
         order = Order.objects.get(pk=bought.data['data']['id'])
@@ -764,8 +770,15 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.assertEqual(new_round.receipt_probes.get().request_key, 'cancel-reopened-round')
         self.assertEqual(order.refund_records.count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+        stale_probe = state.round.receipt_probes.filter(request_key=payload['client_request_id']).first()
+        self.assertIsNotNone(stale_probe)
+        type(stale_probe).objects.filter(pk=stale_probe.pk).update(upper_observed_at=state.round.opened_at)
+        tampered_replay = self.client.post(endpoint, payload, format='json')
+        self.assertEqual(tampered_replay.status_code, 409, tampered_replay.data)
+        self.assertEqual(tampered_replay.data.get('errorCode'), 'GRAB_CANCEL_RECEIPT_REVIEW', tampered_replay.data)
+        self.assertEqual(order.refund_records.count(), 1)
+
+    @integration_gates.ordinary_settlement
     def test_disabled_clock_keeps_existing_team_round_from_legacy_cancel_or_timeout(self):
         from orders.tasks import auto_cancel_pending_order
         self.prepare()
@@ -957,9 +970,9 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.assertEqual(list(self.order.transactions.values_list('tx_type', 'amount', 'coin_units_per_coin')),
                          [('PAY', -3000, 100)])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
+    @override_settings(GRAB_RESULT_NOTICE_RECOVERY_ENABLED=True, PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True)
     def test_full_team_is_ranked_and_both_members_receive_the_order(self):
         self.prepare()
         team_id = self.invite()
@@ -975,10 +988,15 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.assertEqual(self.order.status, Order.Status.GRABBED)
         self.assertEqual(set(self.order.providers.values_list('provider_account_id', flat=True)),
                          {self.accounts[0].pk, self.accounts[1].pk})
-        self.assertEqual(OrderGrabTeamRoundState.objects.get(round__pool__order=self.order).winner_id, team_id)
+        state = OrderGrabTeamRoundState.objects.get(round__pool__order=self.order)
+        self.assertEqual(state.winner_id, team_id)
+        recipients = [self.order.customer_account_id, self.accounts[0].pk, self.accounts[1].pk]
+        from site_messages.tasks import recover_grab_team_result_notices
+        self.assertCountEqual(state.notice_deliveries.values_list('message__recipient_account_id', flat=True), recipients)
+        self.assertIsNotNone(state.notice_batch.completed_at)
+        self.assertEqual(recover_grab_team_result_notices.run(), 0)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_invitee_cannot_see_order_before_delay_and_may_complete_after_empty_round(self):
         self.prepare(partner_delay=2)
@@ -1000,8 +1018,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, Order.Status.GRABBED)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_first_winning_team_loses_eligibility_and_reopens(self):
         self.prepare()
@@ -1019,10 +1036,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.assertEqual(list(states.values_list('status', flat=True)), ['REOPENED', 'OPEN'])
         self.assertTrue(states.last().round.simultaneous_visibility)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
-    @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
-    def test_two_full_teams_are_ranked_and_both_winning_members_notified(self):
+    def prepare_two_full_teams(self):
         self.prepare()
         for index, tier in enumerate(('GOLD', 'SILVER'), start=2):
             user = make_provider(deposit_mode='EARNINGS', pass_tier=tier,
@@ -1048,6 +1062,11 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.auth(self.accounts[3])
         self.assertEqual(self.client.post(f'/api/orders/grab-team/invitations/{second_team}/confirm/',
             {'client_request_id': 'second-team-confirm'}, format='json').status_code, 200)
+
+    @integration_gates.ordinary_settlement
+    @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
+    def test_two_full_teams_are_ranked_and_both_winning_members_notified(self):
+        self.prepare_two_full_teams()
         time.sleep(1.05)
         self.assertEqual(resolve(self.order.pk), 'ASSIGNED')
         self.order.refresh_from_db()
@@ -1061,8 +1080,27 @@ class GrabTeamFlowTest(APITransactionTestCase):
             self.assertTrue(Message.objects.filter(recipient_account=account, related_order_id=self.order.pk,
                                                    title='本次未抢到订单').exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
+    @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
+    def test_disqualified_winner_reopens_without_promoting_the_second_team(self):
+        self.prepare_two_full_teams()
+        profile = self.providers[1].escort_profile
+        profile.status = 'OFFLINE'
+        profile.save(update_fields=['status'])
+        time.sleep(1.05)
+        self.assertEqual(resolve(self.order.pk), 'REOPENED')
+        states = OrderGrabTeamRoundState.objects.filter(round__pool__order=self.order).order_by('round__number')
+        self.assertEqual(list(states.values_list('status', flat=True)), ['REOPENED', 'OPEN'])
+        self.assertTrue(states.last().round.simultaneous_visibility)
+        self.order.refresh_from_db()
+        self.assertFalse(self.order.providers.exists())
+        self.assertCountEqual(self.order.transactions.values_list('tx_type', 'amount'),
+                              [('PAY', -self.order.amount)])
+        from site_messages.models import Message
+        self.assertFalse(Message.objects.filter(recipient_account__in=list(self.accounts),
+                                                related_order_id=self.order.pk, title='抢单成功').exists())
+
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_boss_cancellation_refunds_a_pending_team(self):
         self.prepare()
@@ -1079,8 +1117,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.wallet.refresh_from_db()
         self.assertEqual((self.order.status, self.wallet.balance), ('CANCELLED', 100000))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_boss_cancel_after_empty_window_does_not_depend_on_worker(self):
         self.prepare()
         time.sleep(1.05)
@@ -1091,8 +1128,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.order.refresh_from_db(); self.wallet.refresh_from_db()
         self.assertEqual((self.order.status, self.wallet.balance), ('CANCELLED', 100000))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_team_member_withdraws_before_switching_to_another_team(self):
         self.prepare()
@@ -1127,8 +1163,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
                                   {'client_request_id': 'confirm-new-team'}, format='json')
         self.assertEqual(result.status_code, 200, result.data)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_invitation_never_reveals_order_to_currently_ineligible_partner(self):
         self.prepare()
@@ -1142,8 +1177,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.assertFalse(result.data['data'][0]['order_visible'])
         self.assertNotIn('order_id', result.data['data'][0])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_incomplete_team_does_not_block_timeout_refund(self):
         from orders.models import OrderGrabPoolSnapshot, OrderGrabRound
@@ -1160,8 +1194,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.order.refresh_from_db()
         self.assertEqual((self.order.status, self.wallet.balance), ('CANCELLED', 100000))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_persisted_withdrawal_is_applied_before_allocating_team(self):
         from orders.grab_receipt_probe import record_intent
@@ -1194,8 +1227,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, Order.Status.PENDING)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_parked_disqualified_team_can_form_again_after_eligibility_recovers(self):
         from orders.grab_receipt_probe import record_intent
@@ -1228,8 +1260,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, Order.Status.GRABBED)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_staff_arranged_and_staff_created_double_orders_enter_team_pool(self):
         from orders.models import OrderGrabPoolSnapshot
@@ -1265,8 +1296,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.assertTrue(self.order.requires_boss_selection)
 
     @override_settings(GAME_COMMISSION_PAYMENT_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '抢单池窗口决议/绑定排名/团队抢单/分组派单/入场快照属正式契约深水区（18-盘点 抢单池/陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     def test_double_assignment_uses_payment_time_game_commission_snapshot(self):
         self.prepare(with_game=True)

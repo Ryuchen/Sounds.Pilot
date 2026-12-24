@@ -1,4 +1,4 @@
-"""Isolated proof of the existing team attribution without service transfer."""
+"""组队订单按门店核对原价归属、转单份额与实际履约。"""
 from django.conf import settings
 from django.test import override_settings
 from django.utils import timezone
@@ -12,16 +12,43 @@ from orders.tests import test_release_flow as flow
 from wallet.models import Transaction
 
 
+PRINCIPAL_SETTINGS = dict(
+    ORIGINAL_ATTRIBUTION_ENABLED=False, SEGMENT_ECONOMICS_CAPTURE_ENABLED=False,
+    PRESTART_SCOPE_SNAPSHOT_ENABLED=False, DEFAULT_PRINCIPAL_SEGMENTS_ENABLED=True,
+    DEFAULT_PRINCIPAL_SERVICE_FUNDING_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
+    PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
+    BOSS_FUNDING_SELECTION_ENABLED=False, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
+)
+
+
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
     ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
     REQUIRE_RECHARGE_PROOF=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class TeamOfficialAttributionTest(APITestCase):
-    setUp = fixture.UnknownTeamTransferRankingTest.setUp
+    databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     auth = fixture.UnknownTeamTransferRankingTest.auth
     ok = fixture.UnknownTeamTransferRankingTest.ok
     create_specified = fixture.UnknownTeamTransferRankingTest.create_specified
 
+    def _in_stores(self, check):
+        from stores.context import resolve_store, store_context
+        from stores.tests_hosts import xinan_store
+
+        if 'store_b' not in settings.DATABASES:
+            fixture.UnknownTeamTransferRankingTest.setUp(self)
+            check()
+            return
+        with override_settings(ALLOWED_HOSTS=['*']):
+            for store in (resolve_store(), xinan_store()):
+                with self.subTest(store=store.slug), store_context(store):
+                    fixture.UnknownTeamTransferRankingTest.setUp(self)
+                    self.client.defaults['HTTP_HOST'] = 'xa.esports.club' if store.slug == 'xinan' else 'sl.esports.club'
+                    check()
+
     def test_odd_price_uses_existing_original_attribution_without_transfer(self):
+        self._in_stores(self._check_attribution)
+
+    def _check_attribution(self):
         self.service.price = 505
         self.service.commission_type = 'PERCENT'
         self.service.commission_rate = 20
@@ -56,40 +83,16 @@ class TeamOfficialAttributionTest(APITestCase):
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='PAY').count(), 1)
         self.assertEqual(Transaction.objects.filter(order=order).count(), 1)
 
-
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
-    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
-    REQUIRE_RECHARGE_PROOF=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, ALLOWED_HOSTS=['*'])
-class TeamOfficialAttributionStoresTest(APITestCase):
-    databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
-    auth = TeamOfficialAttributionTest.auth
-    ok = TeamOfficialAttributionTest.ok
-    create_specified = TeamOfficialAttributionTest.create_specified
-
-    def test_odd_price_and_actual_entry_in_both_stores(self):
-        if 'store_b' not in settings.DATABASES:
-            self.skipTest('requires two isolated stores')
-        from stores.context import resolve_store, store_context
-        from stores.tests_hosts import xinan_store
-        for store in (resolve_store(), xinan_store()):
-            with self.subTest(store=store.slug), store_context(store):
-                fixture.UnknownTeamTransferRankingTest.setup_fixture.setUp(self)
-                self.client.defaults['HTTP_HOST'] = 'xa.esports.club' if store.slug == 'xinan' else 'sl.esports.club'
-                TeamOfficialAttributionTest.test_odd_price_uses_existing_original_attribution_without_transfer(self)
-
-
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-    SEGMENT_STANDARD_TRANSFER_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
-    LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
-    REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=False,
-    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-class TeamOfficialTransferAlignmentTest(APITestCase):
-    setUp = fixture.UnknownTeamTransferRankingTest.setUp
-    auth = fixture.UnknownTeamTransferRankingTest.auth
-    ok = fixture.UnknownTeamTransferRankingTest.ok
-    create_specified = fixture.UnknownTeamTransferRankingTest.create_specified
-
+    @override_settings(SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
+                       PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
     def test_real_transfer_entry_keeps_one_price_source_and_matching_times(self):
+        self._in_stores(self._check_transfer)
+
+    @override_settings(**PRINCIPAL_SETTINGS)
+    def test_default_principal_segment_path_uses_same_work_stints(self):
+        self._in_stores(self._check_transfer)
+
+    def _check_transfer(self):
         from orders.models import OrderOriginalShareTransfer, OrderTransferSeatEvent
         first, second, incoming = self.providers
         order = self.create_specified([first, second])
@@ -170,89 +173,9 @@ class TeamOfficialTransferAlignmentTest(APITestCase):
         self.assertEqual([facts[self.accounts[player.pk].pk].amount for player in self.providers], [4000, 5000, 1000])
         self.assertFalse(OrderWorkOriginalShare.objects.filter(stint__order=order).exists())
 
-
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-    SEGMENT_STANDARD_TRANSFER_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
-    LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
-    REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=False,
-    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, ALLOWED_HOSTS=['*'])
-class TeamOfficialTransferAlignmentStoresTest(APITestCase):
-    databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
-    auth = TeamOfficialTransferAlignmentTest.auth
-    ok = TeamOfficialTransferAlignmentTest.ok
-    create_specified = TeamOfficialTransferAlignmentTest.create_specified
-
-    def test_real_transfer_alignment_in_each_store(self):
-        if 'store_b' not in settings.DATABASES:
-            self.skipTest('requires two isolated stores')
-        from stores.context import resolve_store, store_context
-        from stores.tests_hosts import xinan_store
-        for store in (resolve_store(), xinan_store()):
-            with self.subTest(store=store.slug), store_context(store):
-                fixture.UnknownTeamTransferRankingTest.setup_fixture.setUp(self)
-                self.client.defaults['HTTP_HOST'] = 'xa.esports.club' if store.slug == 'xinan' else 'sl.esports.club'
-                TeamOfficialTransferAlignmentTest.test_real_transfer_entry_keeps_one_price_source_and_matching_times(self)
-
-
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, SEGMENT_ECONOMICS_CAPTURE_ENABLED=False,
-    PRESTART_SCOPE_SNAPSHOT_ENABLED=False, DEFAULT_PRINCIPAL_SEGMENTS_ENABLED=True,
-    DEFAULT_PRINCIPAL_SERVICE_FUNDING_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-    PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-    BOSS_FUNDING_SELECTION_ENABLED=False, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
-    LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
-    REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=False,
-    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-class TeamPrincipalTransferAlignmentTest(APITestCase):
-    setUp = TeamOfficialTransferAlignmentTest.setUp
-    auth = TeamOfficialTransferAlignmentTest.auth
-    ok = TeamOfficialTransferAlignmentTest.ok
-    create_specified = TeamOfficialTransferAlignmentTest.create_specified
-
-    def test_default_principal_segment_path_uses_same_work_stints(self):
-        TeamOfficialTransferAlignmentTest.test_real_transfer_entry_keeps_one_price_source_and_matching_times(self)
-
-
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, SEGMENT_ECONOMICS_CAPTURE_ENABLED=False,
-    PRESTART_SCOPE_SNAPSHOT_ENABLED=False, DEFAULT_PRINCIPAL_SEGMENTS_ENABLED=True,
-    DEFAULT_PRINCIPAL_SERVICE_FUNDING_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-    PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-    BOSS_FUNDING_SELECTION_ENABLED=False, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
-    LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
-    REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=False,
-    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, ALLOWED_HOSTS=['*'])
-class TeamPrincipalTransferAlignmentStoresTest(APITestCase):
-    databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
-    auth = TeamOfficialTransferAlignmentTest.auth
-    ok = TeamOfficialTransferAlignmentTest.ok
-    create_specified = TeamOfficialTransferAlignmentTest.create_specified
-
-    def test_default_principal_segment_path_in_both_stores(self):
-        if 'store_b' not in settings.DATABASES:
-            self.skipTest('requires two isolated stores')
-        from stores.context import resolve_store, store_context
-        from stores.tests_hosts import xinan_store
-        for store in (resolve_store(), xinan_store()):
-            with self.subTest(store=store.slug), store_context(store):
-                fixture.UnknownTeamTransferRankingTest.setup_fixture.setUp(self)
-                self.client.defaults['HTTP_HOST'] = 'xa.esports.club' if store.slug == 'xinan' else 'sl.esports.club'
-                TeamOfficialTransferAlignmentTest.test_real_transfer_entry_keeps_one_price_source_and_matching_times(self)
-
-
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, SEGMENT_ECONOMICS_CAPTURE_ENABLED=False,
-    PRESTART_SCOPE_SNAPSHOT_ENABLED=False, DEFAULT_PRINCIPAL_SEGMENTS_ENABLED=True,
-    DEFAULT_PRINCIPAL_SERVICE_FUNDING_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
-    PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
-    BOSS_FUNDING_SELECTION_ENABLED=False, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
-    LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
-    REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=False,
-    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-class TeamPrincipalSwitchOffTest(APITestCase):
-    setUp = TeamOfficialTransferAlignmentTest.setUp
-    auth = TeamOfficialTransferAlignmentTest.auth
-    ok = TeamOfficialTransferAlignmentTest.ok
-    create_specified = TeamOfficialTransferAlignmentTest.create_specified
-
+    @override_settings(**PRINCIPAL_SETTINGS)
     def test_paid_order_keeps_stint_and_segment_after_new_order_switch_off(self):
+        fixture.UnknownTeamTransferRankingTest.setUp(self)
         from orders.models import OrderOriginalShareTransfer
         first, second, incoming = self.providers
         order = self.create_specified([first, second])

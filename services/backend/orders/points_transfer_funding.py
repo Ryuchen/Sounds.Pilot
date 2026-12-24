@@ -103,9 +103,8 @@ def plan_points_transfer(order_id, *, now=None, allow_recorded=False, preview_un
             provider_income=line.income))
     sources = {item['kind']: item['total'] for item in order.funding_allocations.values('kind')
                .annotate(total=Sum('amount'))}
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     funding = plan_service_funding(deal_units=deal, point_discount_units=receipt.discount_units, shares=shares,
-        inviter_rate=rate, principal_units=sources.get('PREPAID', 0), gift_units=sources.get('GIFT', 0),
+        order=order, principal_units=sources.get('PREPAID', 0), gift_units=sources.get('GIFT', 0),
         compensation_units=sources.get('COMPENSATION', 0))
     # The generic segment plan calculates gross pre-points store shares. The
     # points view must instead expose only the recomputed net destinations.

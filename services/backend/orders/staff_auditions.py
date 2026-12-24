@@ -128,15 +128,19 @@ def end(audition, status, now, actor=None):
     notify_ended_candidates(audition)
 
 
-def notify_ended_candidates(audition, *, excluding=()):
-    excluded = set(excluding)
+def candidate_recipients(audition):
     recipients = set()
     for lead, lead_cycle, partner, partner_cycle in audition.candidates.filter(withdrawn_at__isnull=True).values_list(
             'lead_id', 'lead_cycle', 'partner_id', 'partner_cycle'):
         recipients.add((lead, lead_cycle))
         if partner:
             recipients.add((partner, partner_cycle))
-    for account_id, cycle in sorted(recipients):
+    return sorted(recipients)
+
+
+def notify_ended_candidates(audition, *, excluding=()):
+    excluded = set(excluding)
+    for account_id, cycle in candidate_recipients(audition):
         if account_id not in excluded:
             notice(audition, account_id, '客服代派试音已结束', cycle=cycle)
 

@@ -1,4 +1,5 @@
 """Original positive agreement, verified from facts preceding a later transfer."""
+from .referral import provider_basis
 from django.core.exceptions import ValidationError
 from rest_framework.exceptions import ValidationError as RestValidationError
 
@@ -34,7 +35,7 @@ def verify(order, *, before):
         segment__accepted_at__lt=execution.accepted_at).select_related('segment'))
     if (len(snapshots) != order.required_provider_count
             or len({row.segment.provider_account_id for row in snapshots}) != len(snapshots)
-            or sum(row.incoming_basis for row in snapshots) != order.amount):
+            or sum(row.incoming_basis for row in snapshots) != provider_basis(order, order.amount)):
         raise ValidationError('转单前原履约段快照异常')
     from .addon_main_deduction import deductions_at
     prior = deductions_at(order, before=execution.created_at)

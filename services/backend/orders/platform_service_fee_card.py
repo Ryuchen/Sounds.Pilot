@@ -31,8 +31,8 @@ def _basis(order, cancellation):
     else:
         payment, _, refunded = verified_card_settlement(order)
         at = order.settled_at
-        if refunded and order.amount != order.original_amount:
-            raise ValueError('折扣卡部分退款的原价基数待核对')
+        if not 0 <= refunded < order.amount <= order.original_amount:
+            raise ValueError('平台服务费基数待核对')
         net = order.original_amount - refunded
     original = convert_coin_units(order.original_amount, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
     return payment, at, original, convert_coin_units(net, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)

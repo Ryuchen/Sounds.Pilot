@@ -2,6 +2,8 @@
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 
+from . import segment_paid_evidence as paid_evidence
+
 
 def capture_locked(order, plan, scope):
     if not transaction.get_connection().in_atomic_block:
@@ -28,15 +30,8 @@ def capture_locked(order, plan, scope):
     if any(row.segment_id not in paid_segments for row in addons):
         raise ValidationError('已付加购不属于已结算履约段')
     return {'manifest_id': manifest.pk, 'plan': manifest.plan, 'plan_hash': manifest.plan_hash,
-            'people': [{'id': row.pk, 'account_id': row.account_id, 'amount': row.amount,
-                        'segment_ids': row.segment_ids, 'report_versions': row.report_versions,
-                        'income_transaction_id': row.income_transaction_id,
-                        'deposit_debit_id': row.deposit_debit_id, 'deposit_credit_id': row.deposit_credit_id,
-                        'settled_at': row.settled_at.isoformat()} for row in people],
-            'addons': [{'id': row.pk, 'payment_id': row.payment_id, 'segment_id': row.segment_id,
-                        'account_id': row.segment.provider_account_id, 'report_id': row.report_id,
-                        'amount': row.amount, 'income_transaction_id': row.income_transaction_id,
-                        'settled_at': row.settled_at.isoformat()} for row in addons]}
+            'people': [paid_evidence.person_snapshot(row) for row in people],
+            'addons': [paid_evidence.addon_snapshot(row) for row in addons]}
 
 
 def verify_receipt_snapshot(order, execution):
@@ -50,10 +45,8 @@ def verify_saved_snapshot(order, snapshot, affected_accounts):
         return
     if not isinstance(snapshot, dict):
         raise ValidationError('首轮协商已付快照异常')
-    from .models import OrderSegmentPersonSettlement, OrderSegmentSettlementManifest
-    from .segment_settlement import _hash, _report_versions, _valid_tx
-    from .settlement import SettlementError
-    from types import SimpleNamespace
+    from .models import OrderSegmentSettlementManifest
+    from .segment_settlement import _hash, _valid_tx
     manifest = OrderSegmentSettlementManifest.objects.filter(pk=snapshot.get('manifest_id'), order=order).first()
     people = snapshot.get('people')
     if (not manifest or not isinstance(snapshot.get('plan'), dict)
@@ -61,23 +54,16 @@ def verify_saved_snapshot(order, snapshot, affected_accounts):
             or not isinstance(people, list) or not people):
         raise ValidationError('首轮协商已付快照异常')
     ids = {item.get('id') for item in people if isinstance(item, dict)}
-    rows = list(OrderSegmentPersonSettlement.objects.filter(manifest=manifest, pk__in=ids).select_related(
-        'income_transaction__wallet', 'deposit_debit__wallet', 'deposit_credit__wallet__user').order_by('pk'))
+    rows = paid_evidence.paid_rows(manifest.pk, pk__in=ids)
     if len(rows) != len(people):
         raise ValidationError('首轮协商已付记录缺失')
-    for row, saved in zip(rows, people):
-        current = {'id': row.pk, 'account_id': row.account_id, 'amount': row.amount,
-                   'segment_ids': row.segment_ids, 'report_versions': row.report_versions,
-                   'income_transaction_id': row.income_transaction_id,
-                   'deposit_debit_id': row.deposit_debit_id, 'deposit_credit_id': row.deposit_credit_id,
-                   'settled_at': row.settled_at.isoformat()}
-        if current != saved or row.account_id in affected_accounts:
-            raise ValidationError('首轮协商已付记录已变化')
-        try:
-            if row.report_versions != _report_versions(SimpleNamespace(segment_ids=row.segment_ids)):
-                raise ValidationError('首轮协商已付报单已变化')
-        except SettlementError as exc:
-            raise ValidationError('首轮协商已付报单待核对') from exc
+    if any(paid_evidence.person_snapshot(row) != saved or row.account_id in affected_accounts
+           for row, saved in zip(rows, people)):
+        raise ValidationError('首轮协商已付记录已变化')
+    reports = paid_evidence.reports_for(order, rows, error=ValidationError, message='首轮协商已付报单待核对')
+    for row in rows:
+        if row.report_versions != reports[row.account_id]:
+            raise ValidationError('首轮协商已付报单已变化')
         if row.amount and not _valid_tx(row.income_transaction, order=order, account_id=row.account_id,
                                         amount=row.amount, kind='INCOME'):
             raise ValidationError('首轮协商已付收益流水异常')
@@ -104,10 +90,7 @@ def verify_saved_snapshot(order, snapshot, affected_accounts):
     if len(actual) != len(addons):
         raise ValidationError('首轮协商已付加购记录缺失')
     for row, saved in zip(actual, addons):
-        value = {'id': row.pk, 'payment_id': row.payment_id, 'segment_id': row.segment_id,
-                 'account_id': row.segment.provider_account_id, 'report_id': row.report_id,
-                 'amount': row.amount, 'income_transaction_id': row.income_transaction_id,
-                 'settled_at': row.settled_at.isoformat()}
+        value = paid_evidence.addon_snapshot(row)
         if (value != saved or row.payment.intent.order_id != order.pk
                 or row.segment.provider_account_id in affected_accounts
                 or (row.amount and not _valid_tx(row.income_transaction, order=order,

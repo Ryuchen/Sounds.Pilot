@@ -9,5 +9,5 @@ def use_order_funding_allocation(*, amount, funding_selection_enabled):
     """
     if amount <= 0:
         return False
-    from orders.points_checkout_test import ordinary_settlement_enabled
+    from orders.points_checkout import ordinary_settlement_enabled
     return bool(funding_selection_enabled or ordinary_settlement_enabled())

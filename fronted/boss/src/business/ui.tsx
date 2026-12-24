@@ -33,18 +33,18 @@ import {
   type CoinUnitsPerCoin,
 } from "@pilot/shared"
 import { api } from "./api"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { EmptySurface, PageSkeleton, pageLabel } from "./visual-states"
-import { Input } from "@/components/ui/input"
+import { Input } from "@pilot/shared/ui/input"
 import { Label } from "@pilot/shared/ui"
-import { Textarea } from "@/components/ui/textarea"
+import { Textarea } from "@pilot/shared/ui/textarea"
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select"
+} from "@pilot/shared/ui/select"
 import {
   Dialog,
   DialogContent,

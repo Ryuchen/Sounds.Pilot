@@ -278,9 +278,17 @@ export function PlatformCompliance({ stores }: { stores: Store[] }) {
         <form onSubmit={createDraft} className="mt-4 space-y-3">
           <label htmlFor="compliance-rules-json" className="block text-sm font-medium">规则 JSON</label>
           <Textarea id="compliance-rules-json" value={draftRaw} onChange={event => setDraftRaw(event.target.value)} disabled={draftBusy || draftUncertain || writeDenied} spellCheck={false} className="min-h-96 font-mono text-xs" aria-describedby="compliance-rules-help" />
-          <div id="compliance-rules-help" className="grid gap-2 text-xs leading-5 text-muted-foreground md:grid-cols-2">
-            <p>每条规则包含 code、category、applies_to、terms、message、enabled。code 必须唯一，terms 为 1–30 个 100 字以内的非空字面匹配词，message 不超过 300 字。</p>
-            <p>类别：{Object.values(complianceCategoryLabels).join("、")}。昵称保留词仅 content:official_name 权限可豁免。</p>
+          <div id="compliance-rules-help" className="space-y-2 text-xs leading-5 text-muted-foreground">
+            <p>每条规则包含 code、category、applies_to、terms、message、enabled。code 不能重复，terms 填 1–30 个不超过 100 字的非空字面匹配词，message 不超过 300 字。</p>
+            <p>类别：{Object.values(complianceCategoryLabels).join("、")}。昵称保留词命中时，仅持有官方职能昵称使用权限的账号可豁免。</p>
+            <p>“动态正文”指陪玩发布的动态内容，“动态评价”指老板提交的动态评价。两者只能由通用极限词规则覆盖，不会自动纳入；是否已覆盖以当前版本该规则是否启用并包含这两个字段为准，需要时在该规则的适用字段中显式加入并保持启用。</p>
+            <details>
+              <summary className="cursor-pointer">查看动态字段、类别与昵称权限标识</summary>
+              <div className="mt-2 space-y-1">
+                <p>动态正文：<code>PROVIDER_FEED_TEXT</code>；动态评价：<code>PROVIDER_FEED_EVALUATION_TEXT</code>。两者仅允许 code 为 <code>EXTREME_WORD_COMMON</code>、category 为 <code>EXTREME_WORD</code> 的规则覆盖。</p>
+                <p>类别代码：{Object.entries(complianceCategoryLabels).map(([code, label]) => `${code}（${label}）`).join("、")}。昵称豁免权限：<code>content:official_name</code>。</p>
+              </div>
+            </details>
           </div>
           {draftError && <p role="alert" className="text-sm text-destructive">{draftError}</p>}
           {draftUncertain && <p role="alert" className="text-sm text-muted-foreground">草稿创建结果尚未确认。请先刷新规则版本列表，确认是否已创建后再继续。</p>}

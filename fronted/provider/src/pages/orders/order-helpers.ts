@@ -1,9 +1,11 @@
 import {
+  ApiError,
   orderBusinessDetails,
   orderStatusText,
   providerOrderActions,
   type ReservationRequestSnapshot,
 } from "@pilot/shared"
+import { resolveTransferStartTarget } from "./order-action-recovery"
 import type {
   Application,
   Order,
@@ -77,6 +79,12 @@ export function filterPendingPoolOrders(orders: Order[], search: string): Order[
   )
 }
 
+export function getOrderVisibleNumber(
+  order: Pick<Order, "entity_no" | "order_no">,
+): string {
+  return order.entity_no || order.order_no
+}
+
 export function buildOrderListRequest({
   focus,
   activeTab,
@@ -131,6 +139,23 @@ export function isOrderReportRelevant(
         ),
       ))
   )
+}
+
+export function getOrderReportRecordDestination(
+  order: Order,
+  userId: string | number | undefined,
+): string {
+  if (
+    order.status !== "COMPLETED" ||
+    (order.payment_status !== "PARTIALLY_REFUNDED" &&
+      order.payment_status !== "REFUNDED") ||
+    order.report_entry?.available !== false ||
+    !Number.isSafeInteger(order.id) ||
+    order.id <= 0 ||
+    !isOrderReportRelevant(order, userId)
+  )
+    return ""
+  return `/reports?order=${order.id}`
 }
 
 export function getOrderDepartureNotice(order: Order): string | null {
@@ -298,6 +323,10 @@ export async function executeProviderOrderAction({
   post: (path: string, init: { method: "POST"; data: unknown }) => Promise<unknown>
 }): Promise<string> {
   const { order, kind } = action
+  const requireImage = (label: string): File => {
+    if (!file) throw new ApiError(`请选择${label}后重试。`, 400)
+    return file
+  }
   if (kind === "grab") {
     await post(`/orders/orders/${order.id}/grab/`, {
       method: "POST",
@@ -330,10 +359,13 @@ export async function executeProviderOrderAction({
     return kind === "confirm_team" ? "组队已确认" : "已撤回报名"
   }
   if (kind === "transfer_start") {
-    const targetSegment = findPendingTransferSegment(order)
+    const target = resolveTransferStartTarget(order)
+    const image = requireImage("本次入队截图")
     const form = new FormData()
-    form.append("entry_image", file!)
-    form.append("segment_id", String(targetSegment.id))
+    if (target.kind === "segment")
+      form.append("segment_id", String(target.segmentId))
+    else form.append("work_stint_id", String(target.workStintId))
+    form.append("entry_image", image)
     form.append("client_request_id", action.requestId)
     await post(`/orders/orders/${order.id}/participation-start/`, {
       method: "POST",
@@ -341,8 +373,9 @@ export async function executeProviderOrderAction({
     })
     return "本次入队已记录。"
   }
+  const image = requireImage(kind === "start" ? "入队截图" : "结单截图")
   const form = new FormData()
-  form.append(kind === "start" ? "entry_image" : "completion_image", file!)
+  form.append(kind === "start" ? "entry_image" : "completion_image", image)
   form.append("client_request_id", action.requestId)
   await post(
     `/orders/orders/${order.id}/${kind === "start" ? "start-service" : "complete"}/`,

@@ -19,6 +19,7 @@ export * from "./addon-refund-scope";
 export * from "./addon-refund-proposals";
 export * from "./order-lifecycle";
 export * from "./dual-hourly-completion";
+export { SingleEarlyCompletion } from "./single-early-completion";
 export * from "./order-journey";
 export * from "./reservation-requests";
 export * from "./service-funding";
@@ -28,4 +29,3 @@ export * from "./saas";
 export * from "./ui";
 export * from "@pilot/money";
 export { formatPilotCoin as formatMoney } from "@pilot/money";
-

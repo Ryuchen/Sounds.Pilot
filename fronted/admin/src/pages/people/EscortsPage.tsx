@@ -137,11 +137,10 @@ export function EscortsPage() {
                 }
                 actions={
                   <>
-                    <Button className="h-11">查询</Button>
+                    <Button>查询</Button>
                     <Button
                       type="button"
                       variant="ghost"
-                      className="h-11"
                       onClick={resetFilters}
                     >
                       清除条件
@@ -185,7 +184,7 @@ export function EscortsPage() {
               清除全部条件
             </Button>
           }
-          minWidth={1120}
+          minWidth={1080}
           rows={list.rows}
           error={list.error}
           retry={list.reload}

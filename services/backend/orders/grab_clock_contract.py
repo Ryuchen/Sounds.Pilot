@@ -21,6 +21,19 @@ def production_enabled():
              or getattr(settings, 'GRAB_TEAM_WINDOW_ENABLED', False)))
 
 
+def grab_window_available(seats):
+    if seats == 1:
+        enabled = getattr(settings, 'GRAB_SINGLE_WINDOW_ENABLED', False)
+    elif seats == 2:
+        enabled = getattr(settings, 'GRAB_TEAM_WINDOW_ENABLED', False)
+    else:
+        return False
+    return bool(enabled and (
+        (getattr(settings, 'GRAB_POOL_ENTRY_SNAPSHOT_ENABLED', False)
+         and getattr(settings, 'GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY', False))
+        or production_enabled()))
+
+
 def database_id():
     with connection.cursor() as cursor:
         cursor.execute('SELECT @@server_uuid')

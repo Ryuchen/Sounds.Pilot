@@ -20,8 +20,7 @@ def post(order, store_units, trace_id):
         if row.rounding_to_store_units:
             row.rounding_transaction = _credit_wallet(order=order, amount=row.rounding_to_store_units,
                 tx_type=Transaction.TxType.SHOP_INCOME, remark=f'积分退款取整差额：{order.order_no}',
-                event='order.points_refund_settle.rounding', trace_id=trace_id, platform=True,
-                log_after_commit=True)
+                event='order.points_refund_settle.rounding', trace_id=trace_id, platform=True)
             row.save(update_fields=['rounding_transaction'])
     return total
 

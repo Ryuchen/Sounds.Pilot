@@ -7,7 +7,7 @@ All amounts use integer wallet units (ten units = one store coin).
 """
 from dataclasses import dataclass
 
-from .payment_calculation import funding, waterfall
+from .payment_calculation import distribute, funding, waterfall
 
 
 class PointsFundingAllocationError(ValueError):
@@ -55,6 +55,41 @@ def plan_rebalance(*, allocations, required):
     return RebalanceResult(net, required, parts, net - released, balance.remaining)
 
 
+def plan_round_change(before, allocations, *, provider_delta, coin_delta=0, principal_delta=0,
+                      gift_delta=0, compensation_delta=0, collected_delta=0, external_delta=0, rounding_delta=0):
+    """按本次变动重算补资。历史佣金和已释放金额沿用原凭证。"""
+    principal = before['net_principal_units'] + principal_delta
+    gift = before['net_gift_units'] + gift_delta
+    compensation = before['net_compensation_units'] + compensation_delta
+    collected = before.get('collected_units', 0) + collected_delta
+    coin = before['net_coin_units'] + coin_delta
+    provider = before['provider_income_units'] + provider_delta
+    external = before['planned_provider_external_units'] + external_delta
+    reserved = before['rounding_reserved_units'] + rounding_delta
+    if (min(principal, gift, compensation, provider, external, reserved) < 0
+            or not 0 <= collected <= compensation or coin != principal + gift + compensation):
+        raise PointsFundingAllocationError('多轮退款后原付款构成异常')
+    try:
+        totals = distribute(principal=principal + collected, income=provider, referral=before['inviter_income_units'],
+                            recovered=external, reserved=reserved, allocated=before['allocated_units'])
+    except ValueError as exc:
+        raise PointsFundingAllocationError('多轮退款后资金构成异常') from exc
+    balance = plan_rebalance(allocations=allocations, required=totals.required)
+    if balance.allocated_before != before['allocated_units']:
+        raise PointsFundingAllocationError('多轮退款后补资余额已变化')
+    after = dict(before, net_coin_units=coin, net_principal_units=principal, net_gift_units=gift,
+        net_compensation_units=compensation, provider_income_units=provider, planned_provider_external_units=external,
+        rounding_reserved_units=reserved, store_income_units=totals.shop, required_units=totals.required,
+        release_units=totals.release, remaining_units=totals.remaining)
+    if collected:
+        after['collected_units'] = collected
+    else:
+        after.pop('collected_units', None)
+    if principal + collected + external + totals.required != provider + before['inviter_income_units'] + totals.shop:
+        raise PointsFundingAllocationError('多轮退款后资金不守恒')
+    return after, balance.release_parts
+
+
 def plan_allocation(*, receipt_amount, receipt_allocated, order_required, order_allocated, amount):
     values = (receipt_amount, receipt_allocated, order_required, order_allocated, amount)
     if any(type(value) is not int or value < 0 or value > 2147483647 for value in values):
@@ -84,16 +119,6 @@ def plan_shared_receipt_allocation(*, receipt_amount, pass_allocated, points_all
             raise PointsFundingAllocationError('补资金额必须是有效的整数记账单位')
     return plan_allocation(receipt_amount=receipt_amount, receipt_allocated=pass_allocated + points_allocated,
                            order_required=order_required, order_allocated=order_allocated, amount=amount)
-
-
-def order_funding_is_complete(*, order_required, order_allocated):
-    """Check whole-order funding only; this does not authorize any payout."""
-    for value in (order_required, order_allocated):
-        if type(value) is not int or value < 0 or value > 2147483647:
-            raise PointsFundingAllocationError('订单补资金额无效')
-    if order_allocated > order_required:
-        raise PointsFundingAllocationError('订单已分配资金异常，需要核对')
-    return order_allocated == order_required
 
 
 def plan_release(*, allocations, amount):

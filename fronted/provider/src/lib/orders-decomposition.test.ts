@@ -559,6 +559,40 @@ void test("SSR rendering preserves RefundSummary, OrderGamePoster, ProviderOrder
   assert.match(cardHtml, />报名抢单</)
   assert.match(cardHtml, />咨询客服</)
 
+  const refundedCardHtml = renderToStaticMarkup(
+    createElement(
+      routerMod.MemoryRouter,
+      null,
+      createElement(orderCardMod.ProviderOrderCard, {
+        order: {
+          id: 10,
+          order_no: "ORD-10",
+          status: "COMPLETED",
+          payment_status: "PARTIALLY_REFUNDED",
+          amount: 1000,
+          expected_income: 800,
+          game_rounds: 5,
+          quantity_unit: "局",
+          my_assignment_released: false,
+          report_entry: {
+            available: false,
+            reason:
+              "订单已退款或未支付，无法创建报单；已有报单可在报单记录中查看",
+          },
+        },
+        userId: 5,
+        statsData: null,
+        busy: false,
+        onSelectDetail: () => {},
+        onOpenAction: () => {},
+      }),
+    ),
+  )
+  assert.match(refundedCardHtml, /查看报单记录/)
+  assert.match(refundedCardHtml, /href="\/reports\?order=10"/)
+  assert.match(refundedCardHtml, /已有报单可在报单记录中查看/)
+  assert.doesNotMatch(refundedCardHtml, /查看\/创建报单/)
+
   const sidebarHtml = renderToStaticMarkup(
     createElement(
       routerMod.MemoryRouter,
@@ -574,4 +608,32 @@ void test("SSR rendering preserves RefundSummary, OrderGamePoster, ProviderOrder
   assert.match(sidebarHtml, /接下来服务/)
   assert.match(sidebarHtml, /暂无待服务预约/)
   assert.match(sidebarHtml, /核对待提交报单/)
+})
+
+void test("ProviderOrderCard uses the visible order number in its accessible labels", () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      routerMod.MemoryRouter,
+      null,
+      createElement(orderCardMod.ProviderOrderCard, {
+        order: {
+          id: 11,
+          order_no: "ORD-11",
+          entity_no: "SLOD-11",
+          status: "PENDING",
+          amount: 1000,
+          expected_income: 800,
+          game_rounds: 1,
+        },
+        userId: 5,
+        statsData: null,
+        busy: false,
+        onSelectDetail: () => {},
+        onOpenAction: () => {},
+      }),
+    ),
+  )
+  assert.match(html, /aria-label="查看订单 SLOD-11 详情"/)
+  assert.match(html, /aria-label="订单详情 SLOD-11"/)
+  assert.doesNotMatch(html, /aria-label="[^"]*ORD-11/)
 })

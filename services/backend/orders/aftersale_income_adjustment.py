@@ -16,7 +16,7 @@ from wallet.services import WalletAddressingError, get_wallet
 from .payment_calculation import recoverable, waterfall
 from .financial_lock import lock_order_money
 from .models import AfterSale, AfterSaleIncomeAdjustment, Order
-from .refunds import request_fingerprint
+from .refunds import RefundError, request_fingerprint, reverse_order_entry_locked
 
 
 STORE_PERMISSION = 'aftersale:income_adjustment'
@@ -93,7 +93,7 @@ def _original_credit(order, provider_id, income_id, *, refund_id=None):
     if precise is None:
         # A partial refund puts the general display in REVIEW. Only the signed
         # refund flow can continue, after _refund_limit verifies every prior debit.
-        continuation = (refund_id and order.wallet_split_snapshot is not None and order.settled_at
+        continuation = (refund_id and order.has_wallet_split and order.settled_at
                         and order.status == 'COMPLETED' and order.payment_status == 'PARTIALLY_REFUNDED'
                         and order.refund_records.exists())
         valid = bool(credit.coin_units_per_coin == LEGACY_COIN_UNITS
@@ -110,8 +110,10 @@ def _original_credit(order, provider_id, income_id, *, refund_id=None):
     return credit, cycle, original
 
 
-def _intent(case_id, case_key, provider_id, income_id, amount, reason, reference, refund_id=None, refund_amount=None):
+def _intent(case_id, case_key, provider_id, income_id, amount, reason, reference, refund_id=None, refund_amount=None, customer=None):
     facts = [case_id, case_key, provider_id, income_id, reference]
+    if customer is not None:
+        facts.extend(['COMPENSATION', *customer])
     if refund_id is not None:
         facts.append(refund_id)
         if refund_amount is not None:
@@ -120,13 +122,14 @@ def _intent(case_id, case_key, provider_id, income_id, amount, reason, reference
 
 
 def _refund_limit(order, case, case_key, credit, amount, refund_id, refund_amount, *, current=None):
+    from .order_funds import OrderFunds
     from .wallet_split import refund_approval
     from .settlement import SettlementError
 
     if refund_amount is None:
         refund_amount = amount
     if (not isinstance(refund_id, str) or not refund_id.strip() or len(refund_id) > 64
-            or order.wallet_split_snapshot is None or type(amount) is not int or amount <= 0
+            or not order.has_wallet_split or type(amount) is not int or amount <= 0
             or type(refund_amount) is not int or refund_amount <= 0 or refund_amount % COIN_HUNDREDTHS
             or order.status != 'COMPLETED' or not order.settled_at or order.payment_status not in ('PAID', 'PARTIALLY_REFUNDED')
             or case.status != 'OPEN' or case.client_request_id != case_key or case.resolved_at is not None
@@ -135,7 +138,7 @@ def _refund_limit(order, case, case_key, credit, amount, refund_id, refund_amoun
         raise AdjustmentConflict('原退款请求或金额无效')
     try:
         coins = convert_coin_units(refund_amount, COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
-        outstanding, part, _ = refund_approval(order, order.refund_records.order_by('pk'), coins,
+        outstanding, part, _ = refund_approval(OrderFunds(order), coins,
                                                writing=True, exclude=current, applying=True)
         if part.provider_due != amount:
             raise AdjustmentConflict('陪玩追缴金额与原付款赔偿比例不一致')
@@ -166,12 +169,11 @@ def _collect_shop_return(order, row):
         raise ApprovalRefused('门店受保护押金精度待核对') from exc
     if not shop.is_active or debit <= 0 or shop.balance - max(protected, 0) < debit:
         raise ApprovalRefused('门店扣除受保护押金后余额不足，追缴仍待审核')
-    before = shop.balance
-    shop.balance -= debit
-    shop.save(update_fields=['balance'])
-    row.shop_reversal = Transaction.objects.create(wallet=shop, order=order, tx_type='SHOP_INCOME',
-        amount=-debit, coin_units_per_coin=LEGACY_COIN_UNITS, reversal_of=original,
-        balance_before=before, balance_after=shop.balance, remark=f'售后门店分账冲回 #{row.pk}')
+    try:
+        row.shop_reversal = reverse_order_entry_locked(order, original, shop, -debit,
+            source='COMMISSION', remark=f'售后门店分账冲回 #{row.pk}')
+    except RefundError as exc:
+        raise ApprovalRefused(str(exc)) from exc
 
 
 def verify_refund_approval(row, order, credit, cycle):
@@ -184,6 +186,49 @@ def verify_refund_approval(row, order, credit, cycle):
             or row.request_fingerprint != _intent(row.case_id, row.case_request_id, row.provider_account_id,
                     credit.pk, row.amount_hundredths, row.reason, row.offline_reference, row.refund_request_id, row.refund_amount_hundredths)):
         raise AdjustmentConflict('原申请、财务审批与责任追缴不符')
+
+
+def _request_proof(row, order):
+    customer = None
+    if row.compensation_customer_id:
+        if row.compensation_customer_id != order.customer_account_id or row.refund_request_id is not None:
+            raise AdjustmentConflict('原订单与赔付收款人不符')
+        customer = (order.pk, order.customer_account_id, order.business_cycle)
+    return _intent(row.case_id, row.case_request_id, row.provider_account_id, row.original_income_id,
+                   row.amount_hundredths, row.reason, row.offline_reference, row.refund_request_id,
+                   row.refund_amount_hundredths, customer)
+
+
+def _pay_compensation(row, order):
+    from engagement.models import PointFundingLot
+    from wallet.money import coin_amount_limit
+    from wallet.notifier import notify_wallet_update
+
+    try:
+        buyer = get_wallet(account_id=order.customer_account_id, user_id=order.customer_id,
+                           for_update=True, create=False, bind_missing=False)
+    except WalletAddressingError as exc:
+        raise AdjustmentConflict('老板钱包归属待核对') from exc
+    if (not buyer or not buyer.is_active or buyer.account_id != order.customer_account_id
+            or buyer.user_id != order.customer_id or buyer.account.account_type != ClubAccount.AccountType.BOSS
+            or buyer.account.business_cycle != order.business_cycle):
+        raise ApprovalRefused('老板钱包或原业务周期待核对')
+    units = buyer.coin_units_per_coin
+    try:
+        amount = convert_coin_units(row.amount_hundredths, COIN_HUNDREDTHS, units)
+    except ValueError as exc:
+        raise ApprovalRefused('老板钱包无法精确登记赔付金额') from exc
+    before = buyer.balance
+    if before + amount > coin_amount_limit(units):
+        raise ApprovalRefused('赔付后余额超过系统范围')
+    buyer.balance += amount
+    buyer.save(update_fields=['balance'])
+    row.compensation_credit = Transaction.objects.create(wallet=buyer, tx_type=Transaction.TxType.ADJUST,
+        amount=amount, coin_units_per_coin=units, balance_before=before, balance_after=buyer.balance,
+        remark=f'售后赔付 #{row.pk}')
+    row.compensation_lot = PointFundingLot.objects.create(account_id=buyer.account_id,
+        source_key=f'compensation:{row.pk}', remaining=amount, coin_units_per_coin=units, kind='COMPENSATION')
+    transaction.on_commit(lambda: notify_wallet_update(buyer))
 
 
 def verify_adjustment_transaction(row):
@@ -214,16 +259,43 @@ def verify_adjustment_transaction(row):
             or posted.balance_before + posted.amount != posted.balance_after
             or convert_coin_units(posted.amount, posted.coin_units_per_coin, COIN_HUNDREDTHS) != -row.amount_hundredths):
         raise AdjustmentConflict('已审批调账的实扣流水待核对')
+    if not row.compensation_customer_id:
+        return
+    order = row.case.order
+    original, credit, lot = row.original_income, row.compensation_credit, row.compensation_lot
+    if (not credit or not lot or row.request_fingerprint != _request_proof(row, order)
+            or not row.platform_reviewer_id or not row.decision_request_id
+            or original.order_id != order.pk or original.wallet.account_id != row.provider_account_id
+            or original.tx_type != 'INCOME' or original.status != 'SUCCESS' or original.reversal_of_id
+            or original.remark != f'订单收入：{order.order_no}' or original.reversals.exists()
+            or original.balance_before + original.amount != original.balance_after
+            or original.coin_units_per_coin not in (LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
+            or convert_coin_units(original.amount, original.coin_units_per_coin, COIN_HUNDREDTHS) < row.amount_hundredths
+            or credit.wallet.account_id != row.compensation_customer_id or credit.wallet.user_id != order.customer_id
+            or credit.tx_type != 'ADJUST' or credit.status != 'SUCCESS' or credit.reversal_of_id or credit.order_id
+            or credit.reversals.exists() or credit.operator_id or credit.operator_account_id
+            or not posted.created_at <= credit.created_at <= row.decided_at or credit.remark != f'售后赔付 #{row.pk}'
+            or credit.balance_before + credit.amount != credit.balance_after
+            or credit.coin_units_per_coin not in (LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
+            or convert_coin_units(credit.amount, credit.coin_units_per_coin, COIN_HUNDREDTHS) != row.amount_hundredths
+            or lot.kind != 'COMPENSATION' or lot.account_id != row.compensation_customer_id
+            or lot.source_key != f'compensation:{row.pk}' or lot.coin_units_per_coin not in (credit.coin_units_per_coin, COIN_HUNDREDTHS)
+            or convert_coin_units(lot.remaining, lot.coin_units_per_coin, COIN_HUNDREDTHS) > row.amount_hundredths):
+        raise AdjustmentConflict('赔付发放与责任人实扣不一致')
 
 
 def serialize(row):
     verify_adjustment_transaction(row)
-    return {'id': row.pk, 'case_id': row.case_id, 'order_id': row.case.order_id,
+    result = {'id': row.pk, 'case_id': row.case_id, 'order_id': row.case.order_id,
             'provider_account_id': row.provider_account_id, 'income_transaction_id': row.original_income_id,
             'amount': row.amount_hundredths, 'coin_units_per_coin': COIN_HUNDREDTHS,
             'status': row.status, 'offline_reference': row.offline_reference, 'reason': row.reason,
             'case_opened_at': row.case_opened_at, 'created_at': row.created_at,
             'decision_reason': row.decision_reason, 'decided_at': row.decided_at, 'adjustment_transaction_id': row.adjustment_id}
+    if row.compensation_customer_id:
+        result.update(customer_account_id=row.compensation_customer_id,
+                      compensation_transaction_id=row.compensation_credit_id, compensation_lot_id=row.compensation_lot_id)
+    return result
 
 
 def _confirmed_amount(credit):
@@ -265,7 +337,7 @@ def original_service_sources(case, case_key):
 
 @transaction.atomic
 def submit(case, *, actor, provider_id, income_id, amount, reference, reason, key, case_key=None, refund_request_id=None,
-           refund_amount_hundredths=None):
+           refund_amount_hundredths=None, compensation=False):
     alias = transaction.get_connection().alias
     if case._state.db != alias or actor._state.db != alias:
         raise AdjustmentConflict('工单与经办账号须属于本店')
@@ -288,7 +360,11 @@ def submit(case, *, actor, provider_id, income_id, amount, reference, reason, ke
         reason = f'退款追缴 [{refund_request_id}] {reason}'
         if len(reason) > 255:
             raise AdjustmentConflict('退款说明过长')
-    fingerprint = _intent(case.pk, case_key, provider_id, income_id, amount, reason, reference, refund_request_id, refund_amount_hundredths)
+    if compensation and (not order.customer_account_id or refund_request_id is not None):
+        raise AdjustmentConflict('赔付须有原订单老板，不能同时用于退款追缴')
+    customer = (order.pk, order.customer_account_id, order.business_cycle) if compensation else None
+    fingerprint = _intent(case.pk, case_key, provider_id, income_id, amount, reason, reference,
+                          refund_request_id, refund_amount_hundredths, customer)
     if saved:
         if (saved.request_fingerprint, saved.requested_by_id, saved.requester_business_cycle) != (
                 fingerprint, current.pk, current.business_cycle):
@@ -298,7 +374,7 @@ def submit(case, *, actor, provider_id, income_id, amount, reference, reason, ke
     credit, cycle, original = _original_credit(order, provider_id, income_id, refund_id=refund_request_id)
     if refund_request_id is not None:
         original = _refund_limit(order, case, case_key, credit, amount, refund_request_id, refund_amount_hundredths)
-    elif order.wallet_split_snapshot is not None:
+    elif order.has_wallet_split:
         raise AdjustmentConflict('该试切单须明确关联原退款请求')
     if amount > _remaining(credit, original):
         raise AdjustmentConflict('申请金额超过此笔原到账可追回金额')
@@ -307,6 +383,7 @@ def submit(case, *, actor, provider_id, income_id, amount, reference, reason, ke
     return AfterSaleIncomeAdjustment.objects.create(case=case, case_opened_at=opened_at, case_request_id=case_key,
         provider_account_id=provider_id, provider_business_cycle=cycle, original_income=credit, amount_hundredths=amount,
         refund_request_id=refund_request_id, refund_amount_hundredths=refund_amount_hundredths,
+        compensation_customer_id=order.customer_account_id if compensation else None,
         request_fingerprint=fingerprint, offline_reference=reference, reason=reason, requested_by=current,
         requester_business_cycle=current.business_cycle, client_request_id=key)
 
@@ -324,6 +401,8 @@ def review(candidate, *, current_reviewer, decision, reason, key):
                 raise
     order = Order.objects.select_for_update().get(pk=candidate.case.order_id)
     row = AfterSaleIncomeAdjustment.objects.select_for_update().get(pk=candidate.pk, case__order=order)
+    if row.compensation_customer_id != candidate.compensation_customer_id:
+        raise AdjustmentConflict('审批用途或收款账号已变化')
     actor = current_reviewer()
     target = AfterSaleIncomeAdjustment.Status.APPROVED if decision == 'APPROVE' else AfterSaleIncomeAdjustment.Status.REJECTED
     if row.status != AfterSaleIncomeAdjustment.Status.PENDING:
@@ -336,11 +415,10 @@ def review(candidate, *, current_reviewer, decision, reason, key):
     if AfterSaleIncomeAdjustment.objects.filter(platform_reviewer_id=actor.pk, decision_request_id=key).exists():
         raise AdjustmentConflict('操作编号已用于其他调账审批')
     if target == AfterSaleIncomeAdjustment.Status.APPROVED:
-        if row.refund_request_id is not None:
+        if row.refund_request_id is not None or row.compensation_customer_id:
             lock_order_money()
         case = AfterSale.objects.select_for_update().get(pk=row.case_id, order=order)
-        fingerprint = _intent(case.pk, row.case_request_id, row.provider_account_id, row.original_income_id,
-                              row.amount_hundredths, row.reason, row.offline_reference, row.refund_request_id, row.refund_amount_hundredths)
+        fingerprint = _request_proof(row, order)
         if (row.request_fingerprint != fingerprint or row.case_opened_at != _scope(case, row.case_request_id, row.provider_account_id)):
             raise AdjustmentConflict('原调账申请或售后轮次待核对')
         credit, cycle, original = _original_credit(order, row.provider_account_id, row.original_income_id,
@@ -348,7 +426,7 @@ def review(candidate, *, current_reviewer, decision, reason, key):
         if row.refund_request_id is not None:
             original = _refund_limit(order, case, row.case_request_id, credit, row.amount_hundredths,
                                      row.refund_request_id, row.refund_amount_hundredths, current=row.pk)
-        elif order.wallet_split_snapshot is not None:
+        elif order.has_wallet_split:
             raise AdjustmentConflict('该试切单缺少退款请求')
         if cycle != row.provider_business_cycle or row.amount_hundredths > _remaining(credit, original):
             raise AdjustmentConflict('原业务周期或可追回金额已变化')
@@ -379,9 +457,14 @@ def review(candidate, *, current_reviewer, decision, reason, key):
             amount=-amount, coin_units_per_coin=wallet.coin_units_per_coin, balance_before=before,
             balance_after=wallet.balance, remark=f'售后收益调账 #{row.pk}')
         from wallet.notifier import notify_wallet_update
+        if row.compensation_customer_id:
+            _pay_compensation(row, order)
+            if current_reviewer().pk != actor.pk:
+                raise PermissionDenied('赔付审批人已变化')
         transaction.on_commit(lambda: notify_wallet_update(wallet))
     row.status, row.platform_reviewer_id, row.decision_request_id = target, actor.pk, key
     row.decision_reason, row.decided_at = reason, timezone.now()
-    row.save(update_fields=['status', 'platform_reviewer_id', 'decision_request_id', 'decision_reason', 'decided_at', 'adjustment', 'shop_reversal'])
+    row.save(update_fields=['status', 'platform_reviewer_id', 'decision_request_id', 'decision_reason', 'decided_at', 'adjustment', 'shop_reversal',
+                            'compensation_credit', 'compensation_lot'])
     verify_adjustment_transaction(row)
     return row

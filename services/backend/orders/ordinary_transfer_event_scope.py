@@ -32,6 +32,8 @@ def segment_lines_at(order, boundary, *, allow_unstarted=False):
     from .transfer_economics import allocate_same_rule_fixed_seat, allocate_transfer_basis
     events = transfers_at(order, boundary)
     attribution = order.original_attribution
+    from .referral import provider_basis
+    denominator = provider_basis(order, order.amount)
     coverage = attribution.financial_coverage
     all_events = list(OrderOriginalShareTransfer.objects.filter(previous_segment__attribution=attribution)
         .select_related('previous_segment', 'next_segment').order_by('pk'))
@@ -66,7 +68,7 @@ def segment_lines_at(order, boundary, *, allow_unstarted=False):
             raise ValidationError('转单成交基数凭证异常')
         if old.commission_type == 'FIXED' and new.commission_type == 'FIXED' and old.fixed_rule_total == new.fixed_rule_total:
             try:
-                _, fee, shortfall = allocate_same_rule_fixed_seat(coverage.deal_amount, old.fixed_rule_total,
+                _, fee, shortfall = allocate_same_rule_fixed_seat(denominator, old.fixed_rule_total,
                     old.commission_fixed, expected.retained, expected.transferred)
             except (TypeError, ValueError) as exc:
                 raise ValidationError('转单固定抽成异常') from exc
@@ -76,7 +78,7 @@ def segment_lines_at(order, boundary, *, allow_unstarted=False):
             raise ValidationError('转单固定抽成差额来源异常')
         elif new.commission_type == 'FIXED':
             if (new.fixed_rule_total is None or new.commission_fixed !=
-                    (new.fixed_rule_total * expected.transferred + coverage.deal_amount - 1) // coverage.deal_amount):
+                    (new.fixed_rule_total * expected.transferred + denominator - 1) // denominator):
                 raise ValidationError('转入固定抽成异常')
     segments = list(attribution.segments.filter(accepted_at__lt=boundary).order_by('pk'))
     snapshots = all_snapshots
@@ -112,7 +114,7 @@ def segment_lines_at(order, boundary, *, allow_unstarted=False):
             if not allow_unstarted or segment.pk not in {event.next_segment_id for event in events}:
                 raise ValidationError('历史收益缺少本人开始履约')
         if snap.commission_type == 'FIXED':
-            fee = (snap.fixed_rule_total * basis // coverage.deal_amount if event else
+            fee = (snap.fixed_rule_total * basis // denominator if event else
                    0 if not basis else snap.commission_fixed)
         else:
             fee = basis * snap.commission_rate // 100

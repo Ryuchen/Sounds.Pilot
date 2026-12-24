@@ -27,6 +27,13 @@ def _connection():
     return transaction.get_connection()
 
 
+def provider_read_sql(connection, count):
+    table = connection.ops.quote_name(ClubAccount._meta.db_table)
+    placeholders = ', '.join(['%s'] * count)
+    return (f'SELECT id, account_type, business_cycle, is_active, can_login, license_membership_active FROM {table} '
+            f'WHERE id IN ({placeholders}) AND account_type = %s ORDER BY id LOCK IN SHARE MODE')
+
+
 def lock_provider_accounts_for_read(account_ids):
     """Read current provider identity fields without excluding foreign-key locks."""
     connection = _connection()
@@ -37,13 +44,7 @@ def lock_provider_accounts_for_read(account_ids):
         return {}
     providers = ClubAccount.objects.using(connection.alias)
     if connection.vendor == 'mysql':
-        table = connection.ops.quote_name(ClubAccount._meta.db_table)
-        placeholders = ', '.join(['%s'] * len(ids))
-        accounts = providers.raw(
-            f'SELECT id, account_type, business_cycle, is_active, can_login, license_membership_active FROM {table} '
-            f'WHERE id IN ({placeholders}) AND account_type = %s ORDER BY id LOCK IN SHARE MODE',
-            [*ids, ClubAccount.AccountType.PROVIDER],
-        )
+        accounts = providers.raw(provider_read_sql(connection, len(ids)), [*ids, ClubAccount.AccountType.PROVIDER])
     else:
         accounts = providers.select_for_update().filter(
             pk__in=ids, account_type=ClubAccount.AccountType.PROVIDER).order_by('pk')

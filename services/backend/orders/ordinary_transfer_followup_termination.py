@@ -3,13 +3,12 @@ from django.conf import settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
+from .financial_lock import lock_payroll_if_enabled
 
 
 @transaction.atomic
 def execute_and_close(case_id, proposal_id, *, operator, legacy_operator, request_id):
-    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-        from console.payroll_event_barrier import lock_payment_refund_events
-        lock_payment_refund_events()
+    lock_payroll_if_enabled()
     from .negotiation_proposals import _lock_case
     from .financial_lock import lock_order_money
     from .models import NegotiationProposal, OrderParticipationSegment, OrderWorkStint, OrdinaryTransferFollowupRound
@@ -136,8 +135,8 @@ def execute_and_close(case_id, proposal_id, *, operator, legacy_operator, reques
         from .ordinary_transfer_followup_zero import verify_termination as verify_termination_evidence
     verify_termination_evidence(receipt)
     if receipt.refund_id:
-        from .ordinary_transfer_followup_release import record_locked as release_funding
-        release_funding(order, receipt)
+        from .ordinary_transfer_refund_release import record_locked as release_funding
+        release_funding(order, receipt, followup=True)
     from .notifier import notify_order_update
     transaction.on_commit(lambda: notify_order_update(order))
     transaction.on_commit(lambda: notify_aftersale_reports(order))

@@ -329,14 +329,14 @@
 }
 
 
-/* Selected direction: six acrylic VIP levels, driven by member.vip.level. */
+/* Six acrylic VIP levels keep their identity; accounts without a level use a neutral card. */
 .boss-member-summary {
-  --vip-bg: linear-gradient(135deg, #e1efff9c, #7dd3fc70);
-  --vip-fg: #10285b;
-  --vip-muted: #486581;
-  --vip-edge: #ffffffa0;
-  --vip-orb: #7dd3fc66;
-  --vip-accent: #2563eb;
+  --vip-bg: var(--card);
+  --vip-fg: var(--foreground);
+  --vip-muted: var(--muted-foreground);
+  --vip-edge: var(--border);
+  --vip-orb: transparent;
+  --vip-accent: var(--primary);
   position: relative;
   overflow: hidden;
   padding: 24px;
@@ -348,10 +348,19 @@
   backdrop-filter: blur(18px);
   transition: transform 240ms cubic-bezier(.16, 1, .3, 1), box-shadow 240ms, border-color 240ms;
 }
+.boss-member-summary.vip-level-1 {
+  --vip-bg: linear-gradient(135deg, #e1efff9c, #7dd3fc70);
+  --vip-fg: #10285b;
+  --vip-muted: #486581;
+  --vip-edge: #ffffffa0;
+  --vip-orb: #7dd3fc66;
+  --vip-accent: #2563eb;
+}
 .boss-member-summary.vip-level-2 {
   --vip-bg: linear-gradient(135deg, #f4f6f9a8, #b6c1d170);
   --vip-fg: #1e293b;
   --vip-muted: #475569;
+  --vip-edge: #ffffffa0;
   --vip-orb: #94a3b866;
   --vip-accent: #64748b;
 }
@@ -359,6 +368,7 @@
   --vip-bg: linear-gradient(135deg, #fff3c4a8, #eac87365);
   --vip-fg: #4a3509;
   --vip-muted: #6b4f16;
+  --vip-edge: #ffffffa0;
   --vip-orb: #facc1566;
   --vip-accent: #a16207;
 }
@@ -366,6 +376,7 @@
   --vip-bg: linear-gradient(135deg, #f8fbffb8, #d4dce880);
   --vip-fg: #1e293b;
   --vip-muted: #475569;
+  --vip-edge: #ffffffa0;
   --vip-orb: #cbd5e166;
   --vip-accent: #64748b;
 }
@@ -373,6 +384,7 @@
   --vip-bg: linear-gradient(135deg, #e0f2fea8, #93c5fd70, #c4b5fd55);
   --vip-fg: #172554;
   --vip-muted: #3f4f78;
+  --vip-edge: #ffffffa0;
   --vip-orb: #818cf866;
   --vip-accent: #4f46e5;
 }
@@ -408,7 +420,6 @@
 .boss-member-summary .boss-member-orbit { display: none; }
 .boss-member-summary .boss-member-waves { right: 16px; top: 48px; width: 112px; height: 112px; color: var(--vip-muted); opacity: .12; }
 .boss-member-brand-mark { position: absolute; left: 24px; top: 24px; width: 32px; height: 32px; }
-.boss-member-card-material { position: absolute; right: 24px; top: 24px; font-size: 12px; color: var(--vip-muted); }
 .boss-member-card-chip {
   position: absolute;
   left: 24px;
@@ -425,22 +436,21 @@
 .boss-member-summary .boss-member-level h2 { margin-top: 8px; font-size: 32px; line-height: 1.2; letter-spacing: -.05em; }
 .boss-member-summary :is(p, span, small, dt) { color: var(--vip-muted); }
 .boss-member-summary :is(h2, h3, strong, dd) { color: var(--vip-fg); }
-.boss-member-summary [data-slot="badge"] { border-color: var(--vip-edge); background: #ffffff26; color: var(--vip-muted); }
+.boss-member-summary [data-slot="badge"] { border-color: var(--vip-edge); background: color-mix(in oklab, var(--vip-fg) 8%, transparent); color: var(--vip-muted); }
 .boss-member-summary .boss-member-growth,
 .boss-member-summary .boss-info > div { border-color: var(--vip-edge); }
-.boss-member-summary .boss-member-benefit > a { border-color: var(--vip-edge); background: #ffffff20; color: var(--vip-fg); }
+.boss-member-summary .boss-member-benefit > a { border-color: var(--vip-edge); background: color-mix(in oklab, var(--vip-fg) 6%, transparent); color: var(--vip-fg); }
 .boss-member-summary .boss-member-related-links > a { color: var(--vip-muted); }
 .boss-member-summary .boss-member-benefit > a:hover,
-.boss-member-summary .boss-member-related-links > a:hover { background: #ffffff30; color: var(--vip-fg); }
-.boss-member-summary .boss-member-progress { background: #ffffff38; }
+.boss-member-summary .boss-member-related-links > a:hover { background: color-mix(in oklab, var(--vip-fg) 12%, transparent); color: var(--vip-fg); }
+.boss-member-summary .boss-member-progress { background: color-mix(in oklab, var(--vip-fg) 16%, transparent); }
 .boss-member-summary .boss-member-progress > div { background: var(--vip-accent); }
 @media (hover: hover) {
-  .boss-member-summary:hover { transform: translateY(-3px); box-shadow: inset 0 1px 0 #ffffff90, 0 22px 44px #1e3a8a1f; }
+  .boss-member-summary:not(.boss-member-plain):hover { transform: translateY(-3px); box-shadow: inset 0 1px 0 #ffffff90, 0 22px 44px #1e3a8a1f; }
 }
 @media (max-width: 767px) {
   .boss-member-summary { padding: 20px; }
   .boss-member-brand-mark { left: 20px; top: 20px; }
-  .boss-member-card-material { right: 20px; top: 20px; }
   .boss-member-card-chip { left: 20px; top: 64px; }
   .boss-member-summary .boss-member-level { padding-top: 52px; }
   .boss-member-summary .boss-member-level h2 { font-size: 28px; }
@@ -452,16 +462,30 @@
 
 
 /* Acrylic cards keep their reading contrast in the dark application theme. */
-.dark .boss-member-summary { --vip-bg: linear-gradient(135deg, #e1efff, #8ccff7); }
+.dark .boss-member-summary.vip-level-1 { --vip-bg: linear-gradient(135deg, #e1efff, #8ccff7); }
 .dark .boss-member-summary.vip-level-2 { --vip-bg: linear-gradient(135deg, #f4f6f9, #b6c1d1); }
 .dark .boss-member-summary.vip-level-3 { --vip-bg: linear-gradient(135deg, #fff3c4, #eac873); }
 .dark .boss-member-summary.vip-level-4 { --vip-bg: linear-gradient(135deg, #f8fbff, #d4dce8); }
 .dark .boss-member-summary.vip-level-5 { --vip-bg: linear-gradient(135deg, #e0f2fe, #93c5fd, #c4b5fd); }
 .dark .boss-member-summary.vip-level-6 { --vip-bg: linear-gradient(135deg, #1e293b, #020617); }
 .boss-app .boss-member-summary > .boss-member-brand-mark { position: absolute; }
-.boss-app .boss-member-summary > .boss-member-card-material { position: absolute; }
 .boss-app .boss-member-summary > .boss-member-card-chip { position: absolute; }
 .boss-app .boss-member-summary > .boss-member-waves { position: absolute; }
+
+/* Unranked accounts use a compact neutral card without acrylic decoration. */
+.boss-member-summary.boss-member-plain {
+  padding: 20px;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.boss-member-summary.boss-member-plain::before,
+.boss-member-summary.boss-member-plain::after { display: none; }
+.boss-member-summary.boss-member-plain .boss-member-level { padding-top: 0; }
+.boss-member-summary.boss-member-plain .boss-member-level h2 { margin-top: 4px; font-size: 24px; letter-spacing: -.03em; }
+.boss-member-summary.boss-member-plain .boss-member-brand-mark { position: static; width: 28px; height: 28px; margin-bottom: 12px; }
+.boss-member-summary.boss-member-plain .boss-member-growth { margin-top: 16px; padding-block: 12px; }
 
 
 .boss-member-card-chip {

@@ -14,8 +14,6 @@ import OperationConfigFields from "@/components/OperationConfigFields"
 import { DataValue } from "@/components/page-data-state"
 import PointsRedemptionConfig from "@/components/PointsRedemptionConfig"
 import PointsUsageConfig from "@/components/PointsUsageConfig"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Crown, Settings2, Sparkles } from "@/components/ui/icons"
 import { useAdminAuth } from "@/lib/auth"
 import { amountToCoinNumber, formatDateTime } from "@/lib/format"
@@ -239,29 +237,6 @@ export function OperationConfigPage() {
                 onChange={setForm}
               />
               <aside className="flex min-w-0 flex-col gap-4">
-                <Card className="overflow-hidden">
-                  <div className="bg-[#10285b] p-5 text-white">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs text-blue-100/75">
-                        新订单积分试算
-                      </span>
-                      <Badge className="border-white/20 bg-white/10 text-white">
-                        待开放
-                      </Badge>
-                    </div>
-                    <div className="mt-5 flex items-end gap-2">
-                      <strong className="text-4xl font-semibold tracking-[-0.04em]">
-                        —
-                      </strong>
-                      <span className="pb-1 text-sm text-blue-100/75">积分</span>
-                    </div>
-                  </div>
-                  <CardContent>
-                    <Button variant="outline" disabled className="w-full">
-                      积分试算 · 待开放
-                    </Button>
-                  </CardContent>
-                </Card>
                 <Card>
                   <CardHeader>
                     <CardTitle className="flex items-center gap-2 text-base">

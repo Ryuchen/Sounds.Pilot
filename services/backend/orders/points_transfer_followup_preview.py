@@ -12,10 +12,11 @@ from rest_framework.exceptions import ValidationError
 
 from club_accounts.models import LegacyAccountMap
 from stores.db import transaction
+from orders.points_receipt_usage import funding_savepoint
 from users.models import EscortProfile
 from wallet.models import Transaction, Wallet
 from .models import (AfterSale, Order, OrderPointsFundingRelease, OrderSegmentSettlementManifest)
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_funding_allocation import PointsFundingAllocationError
 from .points_funding_plan import PointsFundingPlanError
 from .refund_math import RefundCalculationError, provider_refund_burden
@@ -42,7 +43,52 @@ def internal_agreement_enabled():
     return bool(agreement_enabled() and getattr(settings, 'SERVICE_POINTS_TRANSFER_FOLLOWUP_PREVIEW_TESTING', False))
 
 
+def next_preview_locked(case, prior_count, refund_units):
+    if prior_count >= 2:
+        from .points_round_refund_preview import plan_locked
+        calculation, _ = plan_locked(case.pk, refund_equivalent_units=refund_units, later=prior_count >= 3)
+        return calculation
+    if prior_count == 1:
+        return preview_locked(case.pk, refund_equivalent_units=refund_units)
+    raise ValidationError('追加退款缺少原退款记录')
+
+
+def executable(case, prior_count, calculation):
+    if prior_count == 1:
+        from .points_transfer_followup_termination import open_case
+        return (open_case(case) and calculation['case_id'] == case.pk
+                and calculation['order_id'] == case.order_id)
+    if calculation['deposit_units']:
+        from wallet.refund_deposit import enabled as deposit_enabled
+        from wallet.refund_recovery_order import enabled as recovery_enabled
+        if not deposit_enabled() or not recovery_enabled():
+            return False
+    return not calculation['shortfall_units']
+
+
+def available_for_case(case, *, refund_units=10):
+    prior_count = case.order.refund_records.count()
+    if not prior_count:
+        return False
+    try:
+        if prior_count == 1:
+            from .points_transfer_followup_termination import open_case
+            if not open_case(case):
+                return False
+            with funding_savepoint():
+                preview_locked(case.pk, refund_equivalent_units=refund_units)
+            return True
+        return executable(case, prior_count, next_preview_locked(case, prior_count, refund_units))
+    except (ValidationError, Order.DoesNotExist):
+        return False
+
+
 def preview_locked(case_id, *, refund_equivalent_units):
+    return preview_with_basis_locked(case_id, refund_equivalent_units=refund_equivalent_units)[0]
+
+
+def preview_with_basis_locked(case_id, *, refund_equivalent_units):
+    """首退结案、已关闭范围和转单前版只从本次资金核对结果取得。"""
     from .points_transfer_refund_access import permits
     formal = permits(phase='refund')
     if not formal:
@@ -78,47 +124,34 @@ def preview_locked(case_id, *, refund_equivalent_units):
             or not LegacyAccountMap.objects.filter(account_id=order.customer_account_id,
                                                    legacy_user_id=order.customer_id).exists()):
         raise ValidationError('订单、售后期限或受影响陪玩待核对')
+    from .points_transfer_refunded_plan import refunded_plan_with_history
+    from .points_funding_evidence import VerifiedTransferredRefundFunding, verify_order_funding
+    from .points_service_refund import _plan as payment_refund_plan
+    try:
+        funding = verify_order_funding(order.pk, allow_finalized=True, include_net_allocations=True)
+        if not isinstance(funding, VerifiedTransferredRefundFunding):
+            raise PointsFundingPlanError('首次转单退款缺少逐笔补资凭证')
+        posting = funding.basis.posting
+        revision_rows = funding.release_rows()
+        if formal:
+            from .points_transfer_followup_scope import supported_addon, addon_chain_before
+            from .models import OrderAddonPayment
+            if OrderAddonPayment.objects.filter(intent__order=order).exists() and not supported_addon(order, posting):
+                addon_chain_before(order, posting, timezone.now())
+        plan, current, facts, history = refunded_plan_with_history(order, allow_in_service=in_service, basis=funding.basis)
+        receipt, assets, sources = payment_refund_plan(order, None, refund_equivalent_units)
+    except (ValidationError, PointsFundingPlanError, SettlementError, RefundCalculationError, KeyError, IndexError) as exc:
+        raise ValidationError('首次退款、履约或补资依据待核对') from exc
     from .negotiation_aftersale_scope import closed_provider_accounts
-    closed_accounts = closed_provider_accounts(order)
+    from .models import OrderPlatformSubsidy
+    closed_accounts = (closed_provider_accounts(order) if OrderPlatformSubsidy.objects.filter(order=order).exists()
+                       else set(posting.shares.values_list('account_id', flat=True)))
     selected_segments = set(case.affected_segment_ids or [])
     if set(scope) & closed_accounts:
         from .aftersale_segment_scope import closed_segments_locked
         closed_segments = closed_segments_locked(order)
         if not selected_segments or not closed_segments or selected_segments & closed_segments:
             raise ValidationError('已确认的服务范围不能重开')
-    from .points_transfer_refund_continuation import verify_locked
-    from .points_transfer_refund_evidence import reconstruct_funding_locked, verify_transfer_revisions_after_refund_locked
-    from .points_transfer_refunded_plan import build_refunded_plan
-    from .points_funding_evidence import verified_order_allocations_locked, verify_order_funding
-    from .points_service_refund import _plan as payment_refund_plan
-    try:
-        posting = verify_locked(order)
-        if formal:
-            from .points_transfer_followup_scope import supported_addon, addon_chain_before
-            from .models import OrderAddonPayment
-            if OrderAddonPayment.objects.filter(intent__order=order).exists() and not supported_addon(order, posting):
-                addon_chain_before(order, posting, timezone.now())
-        plan, current = build_refunded_plan(order, allow_in_service=in_service)
-        funding = verify_order_funding(order.pk, allow_finalized=True)
-        allocations = verified_order_allocations_locked(order)
-        receipt, assets, sources = payment_refund_plan(order, None, refund_equivalent_units)
-        from .models import PointsPostRefundTransferRevision
-        version = PointsPostRefundTransferRevision.objects.filter(order=order).order_by('-pk').first()
-        if version:
-            from .points_post_refund_transfer import verify_locked as verify_transfer_version
-            from .points_transfer_refund_evidence import _reconstruct_from_verified_facts
-            verify_transfer_version(version)
-            facts = version.snapshot['facts']
-            history = _reconstruct_from_verified_facts(order.pk, facts,
-                refund_id=posting.points_refund.refund_id, through_transfer_id=version.transfer_id)
-        else:
-            facts = posting.participants['facts']
-            history = reconstruct_funding_locked(order.pk, posting.participants,
-                refund_id=posting.points_refund.refund_id, through_transfer_id=facts['transfers'][-1]['id'])
-        released = verify_transfer_revisions_after_refund_locked(order.pk, posting.participants,
-            refund_id=posting.points_refund.refund_id)
-    except (ValidationError, PointsFundingPlanError, SettlementError, RefundCalculationError, KeyError, IndexError) as exc:
-        raise ValidationError('首次退款、履约或补资依据待核对') from exc
     if (receipt.pk != posting.points_refund.redemption_id or posting.points_refund.is_final
             or funding.required != current.required_units):
         raise ValidationError('首次退款后的资金依据不一致')
@@ -229,7 +262,7 @@ def preview_locked(case_id, *, refund_equivalent_units):
         provider_income_units=initial.provider_income_units,
         pending_deduction_units=sum(row.pending_deduction for row in shares) + pending,
         provider_external_units=sum(row.wallet_deduction + row.deposit_deduction for row in shares) + additional,
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+        order=order, proposed=assets,
         allocated_units=funding.allocated,
         rounding_reserved_units=posting.rounding_to_store_units + burden.rounding_to_store_units)
     if has_paid_addons:
@@ -241,17 +274,9 @@ def preview_locked(case_id, *, refund_equivalent_units):
              if part['account_id'] == item['account_id']] or None) for item in recoveries)
         projected, _ = combine_addon(order, projected, timezone.now(), history.segment_shares,
                                      facts['segments'], pending_lines)
-    release_rows = list(OrderPointsFundingRelease.objects.filter(allocation__in=allocations))
-    if any(row.posting_id != posting.pk for row in release_rows):
+    if OrderPointsFundingRelease.objects.filter(
+            allocation_id__in=[row[0] for row in revision_rows]).exclude(posting_id=posting.pk).exists():
         raise ValidationError('订单存在无法归属的退款补资释放')
-    from .models import PointsPostRefundTransferRelease
-    from .addon_funding_release import addon_release_totals
-    addon_released = addon_release_totals(allocations)
-    revision_rows = [(row.pk, row.receipt_id, row.amount,
-                      released.get(row.pk, 0) + sum(part.amount for part in release_rows if part.allocation_id == row.pk)
-                      + sum(PointsPostRefundTransferRelease.objects.filter(allocation=row).values_list('amount', flat=True))
-                      + addon_released.get(row.pk, 0))
-                     for row in allocations]
     reservation = [(pk, amount - used) for pk, _, amount, used in revision_rows if amount > used]
     from .points_funding_revision import plan_funding_revision, plan_unpaid_funding_revision
     try:
@@ -265,7 +290,7 @@ def preview_locked(case_id, *, refund_equivalent_units):
                 previous_required=current.required_units, projected=projected)
     except PointsFundingAllocationError as exc:
         raise ValidationError('追加退款的补资预留待核对') from exc
-    return {'order_id': order.pk, 'case_id': case.pk, 'account_id': scope[0], 'redemption_id': receipt.pk,
+    calculation = {'order_id': order.pk, 'case_id': case.pk, 'account_id': scope[0], 'redemption_id': receipt.pk,
         'prior_refund_id': first.pk, 'refund_equivalent_units': refund_equivalent_units,
         'coin_units': assets.coin_units, 'points_hundredths': assets.point_hundredths,
         'returned_prepaid_units': sources.prepaid_units, 'returned_gift_units': sources.gift_units,
@@ -280,3 +305,4 @@ def preview_locked(case_id, *, refund_equivalent_units):
         'current_required_units': current.required_units,
         'conditional_funding': asdict(projected), 'conditional_funding_revision': asdict(revision),
         'estimated_sufficient': shortfall == 0, 'execution_available': False}
+    return calculation, funding.basis

@@ -6,7 +6,6 @@ from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
 from common.canonical_json import digest
-from engagement.default_funding_refunds import verified_sources
 from engagement.funding_wallet import validate_order_funding_sources
 from stores.context import current_store
 from wallet.models import IdempotencyKey
@@ -14,6 +13,7 @@ from wallet.store_card_payment import verified_original_card_payment
 
 from .addon_payment_models import OrderAddonPayment
 from .models import Order, OrderParticipationSegment
+from .order_funds import OrderFunds
 from .payment_calculation import Policy
 from .payment_compare import Checks, compare_payment, money
 from .payment_policy import frozen_policy
@@ -27,12 +27,34 @@ def total(values):
     return None if None in rows else sum(rows)
 
 
-def _sources(key, allocations, units, paid, returned, checks):
+def _sources(key, allocations, units, paid, returned, checks, wallet_id):
     rows = []
     for row in allocations:
         allocation = getattr(row, 'allocation', row)
         rows.append(dict(id=row.pk, lot=allocation.lot_id, kind=row.kind,
                          amount=money(row.amount, units), returned=money(row.refunded_amount, units)))
+        if row.kind == 'COMPENSATION':
+            from wallet.adjustment_receipts import compensation_credit
+            from .compensation import verified_award
+            try:
+                award = verified_award(allocation.lot, wallet_id)
+            except ValidationError:
+                checks.compare(key + '.compensation.pair', True, False)
+                award = None
+            credit = award.compensation_credit if award else compensation_credit(allocation.lot, wallet_id)
+            if award:
+                rows[-1].update(collection=award.adjustment_id, responsible_account=award.provider_account_id,
+                                original_order=award.case.order_id, approval=award.pk)
+            rows[-1]['adjustment'] = credit.pk if credit else None
+            if credit:
+                amount = money(credit.amount, credit.coin_units_per_coin)
+                allocated = rows[-1]['amount']
+                checks.compare(key + '.compensation.amount', True,
+                               allocated <= amount if amount is not None and allocated is not None else None)
+            else:
+                checks.unknown.append(key + '.compensation.credit')
+            if not award and row.amount != row.refunded_amount:
+                checks.unknown.append(key + '.compensation.collection')
     checks.compare(f'{key}.allocated', paid, total(r['amount'] for r in rows) if rows else None)
     checks.compare(f'{key}.restored', returned, total(r['returned'] for r in rows) if rows else None)
     return rows
@@ -51,9 +73,10 @@ def _posting(tx, checks):
                 referral=tx.remark.startswith(REFERRAL_REMARK_PREFIXES), amount=amount, source_units=tx.coin_units_per_coin, reversal_of=tx.reversal_of_id, at=tx.created_at, status=tx.status)
 
 
-def _refunds(order, ledger, checks, rules, card, pending_shop):
+def _refunds(funds, ledger, checks, rules, card, pending_shop):
+    order = funds.order
     refunds, linked, reversed_amounts = [], [], Counter()
-    for refund in order.refund_records.order_by('pk').prefetch_related('recovery_lines'):
+    for refund in funds.refunds:
         key = f'refund.{refund.pk}'
         amount = money(refund.amount)
         point_return = getattr(refund, 'points_refund', None)
@@ -96,7 +119,7 @@ def _refunds(order, ledger, checks, rules, card, pending_shop):
                 reversed_amounts[original['id']] += abs(debit['amount'])
             lines.append(dict(debit, source=line.source))
         if refund.approved_recovery_id:
-            row = refund.approved_recovery
+            row = funds.adjustments.get(refund.approved_recovery_id) or refund.approved_recovery
             checks.compare(key + '.approval', [order.pk, order.provider_account_id, refund.client_request_id,
                                                'APPROVED', amount],
                            [row.case.order_id, row.provider_account_id, row.refund_request_id,
@@ -116,7 +139,7 @@ def _refunds(order, ledger, checks, rules, card, pending_shop):
                            recovered)
             checks.compare(key + '.funded', amount, recovered)
             if order.required_provider_count == 1 and not card:
-                expected = refund.approved_recovery.amount_hundredths if refund.approved_recovery_id else amount
+                expected = row.amount_hundredths if refund.approved_recovery_id else amount
                 rules.compare(key + '.provider_responsibility', expected,
                               total(-r['amount'] if r['amount'] is not None else None
                                     for r in lines if r['account'] == order.provider_account_id))
@@ -139,11 +162,12 @@ def _refunds(order, ledger, checks, rules, card, pending_shop):
     return refunds
 
 
-def _settlement(order, ledger, segments, checks, rules):
+def _settlement(funds, ledger, segments, checks, rules):
+    order = funds.order
     manifest = getattr(order, 'segment_settlement_manifest', None)
     precise = getattr(order, 'precise_settlement', None)
     points = getattr(order, 'points_settlement', None)
-    providers = list(order.providers.order_by('pk'))
+    providers = funds.providers
     rows = []
 
     def person(account, due, tx_id, segment_ids, version, posted):
@@ -189,14 +213,18 @@ def _settlement(order, ledger, segments, checks, rules):
                    row.segment_ids, row.report_versions, row.settled_at)
     elif points:
         kind, version = 'points', points.pk
-        for row in points.persons.select_related('segment').order_by('pk'):
+        for row in points.persons.select_related('segment__financial_snapshot').order_by('pk'):
             person(row.segment.provider_account_id, money(row.amount), row.income_transaction_id,
                    [row.segment_id], row.pk, row.settled_at)
+            snapshot = getattr(row.segment, 'financial_snapshot', None)
+            rows[-1]['recorded_base'] = money(snapshot.incoming_basis) if snapshot else None
+            if not snapshot:
+                checks.unknown.append('provider.basis')
     elif precise:
         kind, version = 'precise', precise.pk
         shares = list(precise.shares.order_by('pk'))
         if (not precise.finalized_at or any(row.version for row in shares)
-                or order.refund_records.filter(created_at__lte=precise.finalized_at).exists()):
+                or any(r.created_at <= precise.finalized_at for r in funds.refunds)):
             checks.unknown.append('precise.pending_or_adjusted')
             shares = []
         for row in shares:
@@ -230,7 +258,7 @@ def _settlement(order, ledger, segments, checks, rules):
         provider = providers[0]
         checks.compare('provider.identity', provider.provider_account_id, rows[0]['account'])
         rows[0].update(commission_type=provider.commission_type, rate_percent=provider.commission_rate,
-                       recorded_base=money(provider.settlement_base))
+                       recorded_base=rows[0].get('recorded_base', money(provider.settlement_base)))
         if (provider.commission_type == 'PERCENT' and provider.commission_rate is not None
                 and order.original_amount and not order.is_gift_snapshot):
             expected = compute_provider_income(money(order.original_amount), 'PERCENT', provider.commission_rate)
@@ -239,18 +267,51 @@ def _settlement(order, ledger, segments, checks, rules):
             rules.unknown.append('provider.terms')
     else:
         rules.unknown.append('provider.split')
-    if order.inviter_commission or order.inviter_commission_rate_snapshot:
-        rules.unknown.append('inviter.net_store_income')
     return dict(kind=kind, version=version, people=rows, gross=gross)
 
 
-def _fees(order, payment, card, addons, checks):
+def _referral(funds, sources, ledger, settlement, addons, checks, rules):
+    from .referral import original, terms
+    from .referral_evidence import paid_referral_credits
+
+    order = funds.order
+    if not (order.inviter_commission or order.inviter_id or order.inviter_account_id):
+        return
+    key = 'inviter.net_store_income'
+    if not order.settled_at or not sources or funds.refunds or addons or settlement['kind'] in ('segments', 'precise'):
+        rules.unknown.append(key)
+        return
+    try:
+        frozen = terms(order, payment=funds.payment)
+        if not frozen or settlement['gross'] is None:
+            rules.unknown.append(key)
+            return
+        for kind in ('gift', 'compensation'):
+            checks.compare('inviter.' + kind, money(frozen[kind]),
+                           total(row['amount'] for row in sources if row['kind'] == kind.upper()))
+        if settlement['gross'] % 10:
+            rules.unknown.append(key)
+            return
+        expected = original(order, income=settlement['gross'] // 10)
+        rules.compare(key, money(expected), money(order.inviter_commission))
+        credits = paid_referral_credits(order, funds.transactions)
+        checks.compare('inviter.credits', int(bool(expected)), len(credits))
+        checks.compare('inviter.posted', money(expected), total(ledger[row.pk]['amount'] for row in credits))
+    except (ValidationError, ValueError, SettlementError):
+        checks.compare('inviter.evidence', True, False)
+
+
+def _fees(funds, payment, card, addons, checks):
+    order = funds.order
     result = []
     main_found = False
     addon_debits = {a['debit']['id'] for a in addons}
-    for fee in order.platform_service_fees.order_by('pk'):
+    by_id = {tx.pk: tx for tx in funds.transactions}
+    for fee in order.platform_service_fees.prefetch_related('reversals').order_by('pk'):
+        if fee.payment_id in by_id:
+            fee.payment = by_id[fee.payment_id]
         try:
-            retained, reason = fee_after_refunds(fee)
+            retained, reason = fee_after_refunds(fee, funds=funds)
         except (ValueError, ValidationError):
             retained, reason = None, 'INVALID_EVIDENCE'
         key = f'fee.{fee.pk}'
@@ -263,9 +324,10 @@ def _fees(order, payment, card, addons, checks):
             checks.compare(key + '.basis', money(order.original_amount), fee.original_coin_hundredths)
         else:
             checks.unknown.append(key + '.payment')
-        reversals = list(fee.reversals.order_by('pk').values(
-            'id', 'order_refund_id', 'addon_refund_id', 'refund_transaction_id',
-            'reversed_fee_coin_hundredths', 'retained_fee_coin_hundredths'))
+        fields = ('id', 'order_refund_id', 'addon_refund_id', 'refund_transaction_id',
+                  'reversed_fee_coin_hundredths', 'retained_fee_coin_hundredths')
+        reversals = [{key: getattr(row, key) for key in fields}
+                     for row in sorted(fee.reversals.all(), key=lambda row: row.pk)]
         if fee.status == 'ACCRUED':
             try:
                 basis = fee.net_original_coin_hundredths
@@ -311,21 +373,19 @@ def _addons(order, checks):
             checks.compare(f'{key}.lot.{row.pk}.owner', payment.intent.buyer_id, row.lot.account_id)
             checks.compare(f'{key}.lot.{row.pk}.kind', True, row.kind in allowed)
         sources = _sources(key, allocations, payment.coin_units_per_coin,
-                           paid, returned, checks)
+                           paid, returned, checks, debit['wallet'])
         result.append(dict(id=payment.pk, debit=debit, sources=sources, refunds=refunds))
         checks.unknown.append(key + '.earnings')
     return result
 
 
-def _adjustments(order, ledger, checks, refunds):
+def _adjustments(funds, ledger, checks, refunds):
     """Approved offline adjustments have a separate wallet posting, never an order reversal."""
     from .aftersale_income_adjustment import AdjustmentConflict, verify_adjustment_transaction
-    from .models import AfterSaleIncomeAdjustment
 
     result = []
     used = {r['approved_recovery']: r['id'] for r in refunds if r['approved_recovery']}
-    for row in AfterSaleIncomeAdjustment.objects.filter(case__order=order).select_related(
-            'adjustment', 'original_income').order_by('pk'):
+    for row in funds.adjustments.values():
         collected = None
         if row.status == 'APPROVED':
             credit = ledger.get(row.original_income_id)
@@ -343,17 +403,21 @@ def _adjustments(order, ledger, checks, refunds):
                            refund=used.get(row.pk), shop_reversal=row.shop_reversal_id,
                            refund_amount=row.refund_amount_hundredths,
                            income=row.original_income_id, debit=row.adjustment_id, collected=collected))
+        if row.compensation_customer_id:
+            result[-1].update(compensation_credit=row.compensation_credit_id, compensation_lot=row.compensation_lot_id)
     return result
 
 
-def _points_funding(redemption, checks):
-    if not redemption:
-        return []
+def _points_funding(order, checks):
+    from .points_funding_evidence import read_allocations, release_timeline
+    # 两次对账都重新读取原件，不能沿用同一事务内的业务快照。
+    allocations = read_allocations(order)
+    timeline = release_timeline({row.pk for row in allocations})
     result = []
-    for row in redemption.funding_allocations.order_by('pk'):
+    for row in allocations:
         units = row.coin_units_per_coin
-        releases = [dict(id=r.pk, refund=r.posting.points_refund.refund_id, amount=money(r.amount, units))
-                    for r in row.releases.select_related('posting__points_refund').order_by('pk')]
+        releases = [dict(id=r.pk, kind=r.kind, source_id=r.source_id, refund=r.refund_id, amount=money(r.amount, units))
+                    for r in timeline[row.pk]]
         allocated = money(row.amount, units)
         released = total(item['amount'] for item in releases)
         remaining = allocated - released if allocated is not None and released is not None else None
@@ -366,7 +430,8 @@ def _points_funding(redemption, checks):
 def _read(order, slug, draft):
     checks, rules, summary = Checks(), Checks(), Checks()
     ledger = {}
-    for tx in order.transactions.select_related('wallet__user').order_by('pk'):
+    funds = OrderFunds(order, checks=checks)
+    for tx in funds.transactions:
         ledger[tx.pk] = _posting(tx, checks)
         if tx.tx_type == 'SHOP_INCOME':
             checks.compare(f'tx.{tx.pk}.shop_wallet', True,
@@ -377,12 +442,11 @@ def _read(order, slug, draft):
         checks.unknown.append('order.history')
     card = getattr(order, 'store_card_payment', None)
     pending_shop = set()
-    if order.wallet_split_snapshot is not None:
-        from .models import AfterSaleIncomeAdjustment
-        used = order.refund_records.exclude(approved_recovery=None).values_list('approved_recovery_id', flat=True)
-        pending_shop = set(AfterSaleIncomeAdjustment.objects.filter(case__order=order, status='APPROVED',
-            shop_reversal__isnull=False).exclude(pk__in=used).values_list('shop_reversal_id', flat=True))
-    refunds = _refunds(order, ledger, checks, rules, card, pending_shop)
+    if order.has_wallet_split:
+        used = {r.approved_recovery_id for r in funds.refunds}
+        pending_shop = {row.shop_reversal_id for row in funds.adjustments.values()
+                        if row.status == 'APPROVED' and row.shop_reversal_id and row.pk not in used}
+    refunds = _refunds(funds, ledger, checks, rules, card, pending_shop)
     returned = total(r['credited'] for r in refunds)
     debits = [tx for tx in ledger.values() if tx['kind'] == 'PAY']
     paid, payment, sources = None, None, []
@@ -406,7 +470,7 @@ def _read(order, slug, draft):
         snapshot = getattr(order, 'default_points_snapshot', None)
         if snapshot:
             try:
-                allocations = verified_sources(order, snapshot, lock=False)
+                allocations = funds.sources
             except ValidationError:
                 checks.compare('payment.source_evidence', True, False)
                 allocations = snapshot.sources.select_related('allocation').order_by('pk')
@@ -420,7 +484,7 @@ def _read(order, slug, draft):
             except ValidationError:
                 checks.compare('payment.source_evidence', True, False)
             units = debit['source_units']
-        sources = _sources('payment', allocations, units, paid, returned, checks)
+        sources = _sources('payment', allocations, units, paid, returned, checks, debit['wallet'])
     elif debits:
         checks.compare('payment.count', 1, len(debits))
     else:
@@ -451,22 +515,33 @@ def _read(order, slug, draft):
         involved = {s['provider_account_id'] for s in segments} or {order.provider_account_id}
         if not involved.issubset(approved):
             checks.unknown.append('service.approval')
-    settlement = _settlement(order, ledger, segments, checks, rules)
-    summary.compare('order.provider_income', settlement['gross'], money(order.provider_income))
+    settlement = _settlement(funds, ledger, segments, checks, rules)
     shop = total(t['amount'] for t in ledger.values() if t['kind'] == 'SHOP_INCOME' and not t['reversal_of'])
-    summary.compare('order.shop_income', shop if order.settled_at else None, money(order.shop_income))
+    addons = _addons(order, checks)
+    if settlement['kind'] == 'points' and not addons and not funds.refunds:
+        # 订单字段记录付款时的分配，结算单才包含门店补资后的应得。
+        posted = order.points_settlement
+        summary.compare('settlement.provider_units', settlement['gross'], money(posted.provider_units))
+        summary.compare('settlement.store_units', shop if order.settled_at else None, money(posted.store_units))
+        assigned = sum(row.provider_income for row in funds.providers)
+        summary.compare('order.provider_income', money(min(assigned, order.amount)), money(order.provider_income))
+        summary.compare('order.shop_income', money(max(0, order.amount - assigned - order.inviter_commission)),
+                        money(order.shop_income))
+    else:
+        summary.compare('order.provider_income', settlement['gross'], money(order.provider_income))
+        summary.compare('order.shop_income', shop if order.settled_at else None, money(order.shop_income))
     if order.settlement_store_funding or order.settlement_addon_contribution or redemption:
         checks.unknown.append('settlement.funding')
     elif order.settled_at:
         if card or any(t['kind'] not in ('PAY', 'REFUND', 'INCOME', 'SHOP_INCOME') for t in ledger.values()):
             checks.unknown.append('ledger.additional_postings')
         else:
-            external = [r.approved_recovery.adjustment for r in order.refund_records.filter(
-                approved_recovery__isnull=False).select_related('approved_recovery__adjustment')]
+            external = [(funds.adjustments.get(r.approved_recovery_id) or r.approved_recovery).adjustment
+                        for r in funds.refunds if r.approved_recovery_id]
             checks.compare('ledger.net', 0, total([t['amount'] for t in ledger.values() if t['id'] not in pending_shop] +
                           [money(t.amount, t.coin_units_per_coin) if t else None for t in external]))
-    addons = _addons(order, checks)
-    fees = _fees(order, payment, card, addons, checks)
+    _referral(funds, sources, ledger, settlement, addons, checks, rules)
+    fees = _fees(funds, payment, card, addons, checks)
     report = dict(store=slug, order=order.pk, order_no=order.order_no, coin_units_per_coin=100,
                 status=order.status, created=order.created_at, original=money(order.original_amount or None),
                 discounts=dict(member=money(order.boss_discount), promotion=money(order.promo_discount),
@@ -479,7 +554,7 @@ def _read(order, slug, draft):
                 paid=paid, returned=returned, sources=sources, addons=addons, segments=segments,
                 started=order.in_service_at, completed=order.completed_at, settled=order.settled_at,
                 settlement=settlement, refunds=refunds, postings=list(ledger.values()), fees=fees,
-                adjustments=_adjustments(order, ledger, checks, refunds), points_funding=_points_funding(redemption, checks),
+                adjustments=_adjustments(funds, ledger, checks, refunds), points_funding=_points_funding(order, checks),
                 ledger=checks.result(), rules=rules.result(), summary=summary.result())
 
     precise = getattr(order, 'precise_settlement', None)
@@ -487,19 +562,19 @@ def _read(order, slug, draft):
         report['calculation_applied'] = precise.calculation_applied
         try:
             snapshot = frozen_policy(order, precise)
-            report['frozen'] = compare_payment(order, report, snapshot)
+            report['frozen'] = compare_payment(funds, report, snapshot)
         except (ValueError, SettlementError):
             report['frozen'] = {'status': 'UNKNOWN', 'unknown': ['snapshot.invalid']}
-    if order.wallet_split_snapshot is not None:
-        from .wallet_split import refund_approval, verify_wallet_split
+    if order.has_wallet_split:
+        from .wallet_split import refund_approval
         report['calculation_applied'] = bool(order.settled_at)
         try:
             if len(debits) != 1:
                 raise SettlementError('原付款不唯一')
-            saved, policy = verify_wallet_split(order, order.transactions.get(pk=debits[0]['id']))
+            saved, policy = funds.wallet_split
             if order.settled_at and (refunds or pending_shop):
-                refund_approval(order, order.refund_records.order_by('pk'), 0, writing=False)
-            report['frozen'] = compare_payment(order, report, policy)
+                refund_approval(funds, 0, writing=False)
+            report['frozen'] = compare_payment(funds, report, policy)
             report['checkout_split'] = {
                 name: dict(previous=money(old), current=money(new), delta=money(new - old))
                 for name, old, new in zip(('provider', 'referral', 'shop'), saved['original'], saved['split'], strict=True)
@@ -507,7 +582,7 @@ def _read(order, slug, draft):
         except (ValueError, SettlementError):
             report['frozen'] = {'status': 'UNKNOWN', 'unknown': ['snapshot.invalid']}
     if draft is not None:
-        report['draft'] = compare_payment(order, report, Policy.parse(draft))
+        report['draft'] = compare_payment(funds, report, Policy.parse(draft))
     return report
 
 

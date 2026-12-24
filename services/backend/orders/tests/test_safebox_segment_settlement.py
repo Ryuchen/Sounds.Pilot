@@ -14,12 +14,12 @@ from stores.db import transaction
 from coupons import test_coupon_availability_workflow as coupon_workflow
 from orders.models import Order, OrderOriginalShareTransfer, OrderSegmentReportSubmission
 from orders.tests import test_safebox_segment_capture as capture_fixture
-from orders.tests.test_release_flow import screenshot
+from orders.tests.test_release_flow import screenshot, settlement_time
 from wallet.models import Transaction, get_platform_wallet
 from wallet.services import get_wallet
 
 
-@override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=True,
+@override_settings(SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=True,
                    VIP_SAFE_BOX_SEGMENT_TRANSFER_TESTING=True, VIP_SAFE_BOX_SEGMENT_SETTLEMENT_TESTING=True,
                    ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                    SEGMENT_STANDARD_TRANSFER_ENABLED=True, SEGMENT_REPORT_ENABLED=True,
@@ -34,8 +34,10 @@ class SafeBoxSegmentSettlementTest(TestCase):
     prepare = capture_fixture.SafeBoxSegmentCaptureTest.prepare
 
     def finished(self, *, retained=4000):
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        _, players, staff, order_id = self.prepare(select_provider=True)
+        order = Order.objects.get(pk=order_id)
+        self.assertEqual(order.amount, 0)
+        self.assertEqual(order.providers.get().provider_account_id, players[0].pk)
         first, second = (self.client_for(player) for player in players)
         self.ok(first.post(f'/api/orders/orders/{order_id}/start/', {'entry_image':screenshot()}, format='multipart'))
         self.ok(staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'双方协商转单', 'transfers':[
@@ -63,7 +65,7 @@ class SafeBoxSegmentSettlementTest(TestCase):
 
     def settle(self, order, now):
         from orders.services import settle_order
-        with patch('django.utils.timezone.now', return_value=now), transaction.atomic():
+        with settlement_time(now), transaction.atomic():
             return settle_order(Order.objects.select_for_update().get(pk=order.pk))
 
     def test_whole_funding_then_independent_report_clocks_and_exactly_once(self):
@@ -72,7 +74,7 @@ class SafeBoxSegmentSettlementTest(TestCase):
         self.report(order, staff, clients[0], segments[0])
         first = OrderSegmentReportSubmission.objects.get(report__segment=segments[0])
         later = first.submitted_at + timedelta(hours=10)
-        with patch('django.utils.timezone.now', return_value=later):
+        with settlement_time(later):
             self.report(order, staff, clients[1], segments[1])
         second = OrderSegmentReportSubmission.objects.get(report__segment=segments[1])
         boundary = max(order.completed_at, first.submitted_at) + timedelta(hours=72, minutes=1)
@@ -83,21 +85,37 @@ class SafeBoxSegmentSettlementTest(TestCase):
         self.assertEqual(self.settle(order, boundary), [players[0].legacy_mapping.legacy_user_id])
         self.assertEqual(self.settle(order, boundary), [])
         self.assertEqual((get_wallet(account=players[0]).balance, get_wallet(account=players[1]).balance), (3200, 0))
-        with patch('django.utils.timezone.now', return_value=boundary):
+        with settlement_time(boundary):
             own = self.ok(clients[0].get(f'/api/orders/orders/{order.pk}/'))
             other = self.ok(clients[1].get(f'/api/orders/orders/{order.pk}/'))
             self.assertEqual((own['expected_income'], own['settlement_status']), (3200, 'SETTLED'))
             self.assertEqual((other['expected_income'], other['settlement_status']), (None, 'REVIEW'))
-        self.assertEqual(self.settle(order, later+timedelta(hours=72, minutes=1)), [players[1].legacy_mapping.legacy_user_id])
+        from coupons.benefits import grant_periodic
+        from coupons.models import UserCoupon
+        available = UserCoupon.objects.filter(account=self.account, coupon__scope='SAFE_BOX', status='UNUSED')
+        grant_periodic(self.account)
+        self.assertFalse(available.exists())
+        final = later + timedelta(hours=72, minutes=1)
+        with settlement_time(final), self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.settle(order, final), [players[1].legacy_mapping.legacy_user_id])
+        self.assertEqual(available.count(), 1)
         order.refresh_from_db()
         self.assertIsNotNone(order.settled_at)
         self.assertEqual(OrderSegmentPersonSettlement.objects.filter(manifest__order=order).count(), 2)
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 2)
         self.assertEqual((get_wallet(account=players[0]).balance, get_wallet(account=players[1]).balance), (3200, 4800))
         from engagement.confirmation import process_order
-        with patch('django.utils.timezone.now', return_value=later+timedelta(hours=73)):
-            self.assertTrue(process_order(order.pk))
-        order.refresh_from_db(); self.assertIsNotNone(order.consumption_confirmed_at)
+        with settlement_time(later+timedelta(hours=73)):
+            self.assertFalse(process_order(order.pk))
+        self.assert_no_consumption(order)
+
+    def assert_no_consumption(self, order):
+        from engagement.models import ConsumptionConfirmation, PointLedger
+        order.refresh_from_db()
+        self.assertIsNotNone(order.settled_at)
+        self.assertIsNone(order.consumption_confirmed_at)
+        self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
+        self.assertFalse(PointLedger.objects.filter(order=order).exists())
 
     def test_tampered_paid_receipt_blocks_other_person(self):
         from orders.models import OrderSegmentPersonSettlement
@@ -105,7 +123,7 @@ class SafeBoxSegmentSettlementTest(TestCase):
         order, players, staff, clients, segments = self.finished()
         self.report(order, staff, clients[0], segments[0])
         later = timezone.now()+timedelta(hours=10)
-        with patch('django.utils.timezone.now', return_value=later):
+        with settlement_time(later):
             self.report(order, staff, clients[1], segments[1])
         now = timezone.now()+timedelta(hours=73)
         platform = get_platform_wallet(); platform.balance=8000; platform.save(update_fields=['balance'])
@@ -114,14 +132,9 @@ class SafeBoxSegmentSettlementTest(TestCase):
         record.amount += 1; record.save(update_fields=['amount'])
         with self.assertRaises(SettlementError):
             self.settle(order, later+timedelta(hours=73))
-        from orders.subsidies import settle_platform_subsidy_share
-        share = order.platform_subsidy.shares.get(assignment__provider_account=players[0])
-        with patch('django.utils.timezone.now', return_value=later+timedelta(hours=73)):
-            with self.assertRaises(SettlementError):
-                settle_platform_subsidy_share(share.pk)
         self.assertEqual(get_wallet(account=players[1]).balance, 0)
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 1)
-        with patch('django.utils.timezone.now', return_value=later+timedelta(hours=73)):
+        with settlement_time(later+timedelta(hours=73)):
             display = self.ok(clients[0].get(f'/api/orders/orders/{order.pk}/'))
         self.assertEqual((display['expected_income'], display['settlement_status']), (None, 'REVIEW'))
 
@@ -145,8 +158,7 @@ class SafeBoxSegmentSettlementTest(TestCase):
     def test_disabling_subsidy_switch_does_not_bypass_original_order_refund_guard(self):
         from orders.services import refund_to_customer
         from orders.settlement import SettlementError
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        _, players, staff, order_id = self.prepare(select_provider=True)
         self.ok(self.client_for(players[0]).post(f'/api/orders/orders/{order_id}/start/',
                                                 {'entry_image':screenshot()}, format='multipart'))
         order = Order.objects.get(pk=order_id)
@@ -232,25 +244,29 @@ class SafeBoxSegmentSettlementTest(TestCase):
         self.assertEqual(profile.completed_order_count, 1)
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 1)
 
-    def test_scheduled_retry_and_consumption_confirmation_are_idempotent(self):
-        from engagement.tasks import confirm_due_consumption, retry_completion_subsidies
+    def test_scheduled_retry_pays_subsidy_once_without_consumption(self):
+        from coupons.models import UserCoupon
+        from engagement.tasks import confirm_due_consumption, grant_member_coupons, retry_completion_subsidies
         order, players, staff, clients, segments = self.finished()
         self.report(order, staff, clients[0], segments[0]); self.report(order, staff, clients[1], segments[1])
         platform = get_platform_wallet(); platform.balance=8000; platform.save(update_fields=['balance'])
-        with patch('django.utils.timezone.now', return_value=timezone.now()+timedelta(hours=73)):
+        with settlement_time(timezone.now()+timedelta(hours=73)):
             self.assertEqual(retry_completion_subsidies.run(), 1)
             self.assertEqual(retry_completion_subsidies.run(), 0)
-            self.assertEqual(confirm_due_consumption.run(), 1)
-            self.assertEqual(confirm_due_consumption.run(), 0)
-        order.refresh_from_db()
-        self.assertIsNotNone(order.settled_at); self.assertIsNotNone(order.consumption_confirmed_at)
+            # TestCase 尚未执行提交回调，定期任务须能独立补发。
+            vouchers = UserCoupon.objects.filter(account=self.account, coupon__scope='SAFE_BOX')
+            self.assertFalse(vouchers.filter(status='UNUSED').exists())
+            for _ in range(2):
+                self.assertEqual(confirm_due_consumption.run(), 0)
+                grant_member_coupons.run()
+            self.assertEqual(list(vouchers.order_by('pk').values_list('status', flat=True)), ['USED', 'UNUSED'])
+        self.assert_no_consumption(order)
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 2)
 
     def test_returned_provider_waits_for_both_reports_and_is_paid_once(self):
         from orders.models import OrderParticipationSegment, OrderSegmentPersonSettlement
-        _, players, staff, order_id = self.prepare()
+        _, players, staff, order_id = self.prepare(select_provider=True)
         first, second = (self.client_for(player) for player in players)
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
         self.ok(first.post(f'/api/orders/orders/{order_id}/start/', {'entry_image':screenshot()}, format='multipart'))
         self.ok(staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'双方协商转单', 'transfers':[
             {'old_provider_id':players[0].pk, 'new_provider_id':players[1].pk, 'split_value':0,
@@ -275,7 +291,7 @@ class SafeBoxSegmentSettlementTest(TestCase):
         order = Order.objects.get(pk=order_id)
         self.report(order, staff, first, old); self.report(order, staff, second, middle)
         last = timezone.now()+timedelta(hours=10)
-        with patch('django.utils.timezone.now', return_value=last):
+        with settlement_time(last):
             self.report(order, staff, first, returned)
         platform = get_platform_wallet(); platform.balance=8000; platform.save(update_fields=['balance'])
         self.assertEqual(self.settle(order, timezone.now()+timedelta(hours=73)), [players[1].legacy_mapping.legacy_user_id])
@@ -286,7 +302,7 @@ class SafeBoxSegmentSettlementTest(TestCase):
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 2)
 
 
-@override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=True,
+@override_settings(SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=True,
                    VIP_SAFE_BOX_SEGMENT_TRANSFER_TESTING=True, VIP_SAFE_BOX_SEGMENT_SETTLEMENT_TESTING=True,
                    ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                    SEGMENT_STANDARD_TRANSFER_ENABLED=True, SEGMENT_REPORT_ENABLED=True,
@@ -309,19 +325,22 @@ class SafeBoxSegmentSettlementRaceTest(TransactionTestCase):
         order, players, staff, clients, segments = self.finished()
         self.report(order, staff, clients[0], segments[0]); self.report(order, staff, clients[1], segments[1])
         platform = get_platform_wallet(); platform.balance=8000; platform.save(update_fields=['balance'])
+        from common.mysql_test_support import mysql_session_time
+        from stores.context import resolve_store, store_context
+        store = resolve_store()
         gate = Barrier(2)
+        deadline = timezone.now()+timedelta(hours=73)
         def run(_):
             close_old_connections()
             try:
                 gate.wait(timeout=10)
-                with transaction.atomic():
+                with store_context(store), mysql_session_time(deadline), transaction.atomic():
                     locked = Order.objects.select_for_update().get(pk=order.pk)
                     return settle_order(locked)
             finally:
                 close_old_connections()
-        with patch('django.utils.timezone.now', return_value=timezone.now()+timedelta(hours=73)):
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                results = list(pool.map(run, (0, 1)))
+        with settlement_time(deadline), ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(run, (0, 1)))
         self.assertEqual(sorted(len(result) for result in results), [0, 2])
         self.assertEqual(OrderSegmentPersonSettlement.objects.filter(manifest__order=order).count(), 2)
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='SUBSIDY_EXPENSE').count(), 2)
@@ -329,7 +348,7 @@ class SafeBoxSegmentSettlementRaceTest(TransactionTestCase):
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
-@override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=True,
+@override_settings(SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=True,
                    VIP_SAFE_BOX_SEGMENT_TRANSFER_TESTING=True, VIP_SAFE_BOX_SEGMENT_SETTLEMENT_TESTING=True,
                    ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                    SEGMENT_STANDARD_TRANSFER_ENABLED=True, SEGMENT_REPORT_ENABLED=True,
@@ -337,7 +356,8 @@ class SafeBoxSegmentSettlementRaceTest(TransactionTestCase):
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
-class SafeBoxSegmentSettlementStoresTest(TestCase):
+class SafeBoxSegmentSettlementStoresTest(TransactionTestCase):
+    reset_sequences = True
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     client_for = staticmethod(capture_fixture.SafeBoxSegmentCaptureStoresTest.client_for)
     ok = coupon_workflow.CouponAvailabilityWorkflowTest.ok

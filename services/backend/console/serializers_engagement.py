@@ -195,7 +195,7 @@ class AdminAuditionLinkSerializer(EntityNumberModelSerializer):
             if role == 'boss'
             else 'AUDITION_PROVIDER_LINK_BASE_URL'
         )
-        base = getattr(settings, base_setting, settings.AUDITION_LINK_BASE_URL).rstrip('/')
+        base = getattr(settings, base_setting).rstrip('/')
         from stores.context import current_store
         store = current_store()
         if store is not None:

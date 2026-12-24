@@ -1,8 +1,11 @@
 import assert from "node:assert/strict"
-import test from "node:test"
-import { createElement } from "react"
+import { dirname, resolve } from "node:path"
+import test, { after } from "node:test"
+import { fileURLToPath } from "node:url"
+import { act, createElement, StrictMode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { StoreClosureCardView } from "../src/business/closure-card.tsx"
+import { createServer } from "vite"
+import { createDomFixture, DomEvent } from "../../shared/tests/dom-fixture.ts"
 import { storeGuaranteeScope } from "../src/business/guarantee.ts"
 import {
   beginStoreClosureLoad,
@@ -15,6 +18,24 @@ import {
   storeClosureScope,
   type StoreClosureState,
 } from "../src/business/closure.ts"
+
+const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+const server = await createServer({
+  root: rootDir,
+  configFile: false,
+  logLevel: "silent",
+  base: "/boss/",
+  resolve: { alias: { "@": resolve(rootDir, "src") } },
+  ssr: { noExternal: ["@pilot/shared", "react-router"] },
+  server: { middlewareMode: true, watch: { ignored: ["**/*"] } },
+})
+
+const { clearSession, persistSession, StoreGate } = await server.ssrLoadModule("@pilot/shared")
+const { StoreClosureCard, StoreClosureCardView } = await server.ssrLoadModule("/src/business/closure-card.tsx")
+
+after(async () => {
+  await server.close()
+})
 
 const scope = "shenglang:1:1"
 const notStarted = { status: "NOT_STARTED", announcement_visible: false }
@@ -239,4 +260,168 @@ test("refresh in progress retains the old notice, marks it as a snapshot and blo
   assert.match(markup, /上次成功读取的闭店公告快照/)
   assert.match(markup, /disabled=""/)
   assert.match(markup, /闭店公示中/)
+})
+
+test("closure card reads on mount, refresh and session/store changes without stranding StrictMode or stale responses", async () => {
+  const fixture = await createDomFixture({
+    storage: true,
+    location: {
+      hostname: "sl.pilot.localhost",
+      host: "sl.pilot.localhost",
+      origin: "http://sl.pilot.localhost",
+      port: "",
+      pathname: "/boss/",
+      search: "",
+      hash: "#/orders",
+      href: "http://sl.pilot.localhost/boss/#/orders",
+    },
+    globals: {
+      history: { state: null, replaceState() {} },
+      navigator: { onLine: true },
+      CustomEvent: DomEvent,
+    },
+    windowProps: {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    },
+  })
+  const location = fixture.location!
+  const originalFetch = globalThis.fetch
+  let closureStatus = 200
+  let closureData: unknown = notStarted
+  let holdClosure = false
+  let waiting: Array<() => void> = []
+  let closureReads = 0
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  })
+  let mount: Awaited<ReturnType<typeof fixture.mount>> | null = null
+  const loginBoss = (id = 101, token = "boss-tok-1") => persistSession("boss", {
+    token,
+    refresh: "boss-ref-1",
+    user: { id, role: "customer", nickname: "测试老板" },
+  })
+  const clickRefresh = async () => {
+    const button = fixture.document.querySelector('button[aria-label="刷新闭店公告"]')
+    assert.ok(button, "missing closure refresh button")
+    await act(async () => {
+      button.dispatchEvent(new DomEvent("click", { bubbles: true, cancelable: true }))
+    })
+    await fixture.flush(3)
+  }
+  try {
+    globalThis.fetch = async (input) => {
+      const url = String(input)
+      if (url.includes("/api/stores/current/")) {
+        const slug = location.hostname.startsWith("xa.") ? "xinan" : "shenglang"
+        return json({
+          code: 0,
+          msg: "ok",
+          data: {
+            id: slug === "shenglang" ? 1 : 2,
+            slug,
+            name: slug === "shenglang" ? "声浪电竞" : "兴安电竞",
+            currency_name: slug === "shenglang" ? "浪花" : "店币",
+            status: "ACTIVE",
+            is_active: true,
+            boss_url: "/",
+            provider_url: "/player/",
+            admin_url: "/admin/",
+          },
+        })
+      }
+      if (url.includes("/api/stores/closure/")) {
+        closureReads += 1
+        const data = closureData
+        const status = closureStatus
+        if (holdClosure) await new Promise<void>(resolve => waiting.push(resolve))
+        return json(
+          status === 200 ? { code: 0, msg: "ok", data } : { code: status, msg: "failed" },
+          status,
+        )
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    }
+
+    loginBoss()
+    mount = await fixture.mount(createElement(
+      StrictMode,
+      null,
+      createElement(StoreGate, { role: "boss" }, createElement(StoreClosureCard)),
+    ))
+    assert.ok(closureReads > 0, "mount must actually read the closure announcement")
+    assert.match(mount.container.textContent, /未公示/)
+    assert.doesNotMatch(mount.container.textContent, /状态待核/)
+
+    holdClosure = true
+    closureData = active
+    const beforeRefresh = closureReads
+    await clickRefresh()
+    assert.equal(closureReads, beforeRefresh + 1)
+    assert.match(mount.container.textContent, /正在刷新/)
+    assert.match(mount.container.textContent, /未公示/)
+    const releaseRefresh = waiting.shift()
+    assert.ok(releaseRefresh)
+    await act(async () => {
+      releaseRefresh()
+    })
+    await fixture.flush(3)
+    assert.match(mount.container.textContent, /闭店公示中/)
+
+    holdClosure = false
+    closureStatus = 503
+    await clickRefresh()
+    assert.match(mount.container.textContent, /上次快照已过期/)
+    assert.match(mount.container.textContent, /不能视为当前状态/)
+    assert.match(mount.container.textContent, /闭店公示中/)
+
+    closureStatus = 200
+    holdClosure = true
+    closureData = active
+    await clickRefresh()
+    assert.equal(waiting.length, 1)
+    closureData = notStarted
+    await act(async () => {
+      loginBoss(102, "boss-tok-2")
+    })
+    await fixture.flush(3)
+    assert.ok(waiting.length >= 2, "login change must read the new session scope")
+    assert.match(mount.container.textContent, /正在读取当前门店闭店公告/)
+    await act(async () => {
+      waiting.shift()?.()
+    })
+    await fixture.flush(3)
+    assert.match(mount.container.textContent, /正在读取当前门店闭店公告/)
+    assert.doesNotMatch(mount.container.textContent, /闭店公示中/)
+    await act(async () => {
+      for (const release of waiting.splice(0)) release()
+    })
+    await fixture.flush(3)
+    assert.match(mount.container.textContent, /未公示/)
+    assert.equal(waiting.length, 0, "old session responses must be released before switching stores")
+    holdClosure = false
+
+    await mount.close()
+    mount = null
+    location.hostname = "xa.pilot.localhost"
+    location.host = "xa.pilot.localhost"
+    location.origin = "http://xa.pilot.localhost"
+    location.href = "http://xa.pilot.localhost/boss/#/orders"
+    const beforeSwitch = closureReads
+    mount = await fixture.mount(createElement(
+      StrictMode,
+      null,
+      createElement(StoreGate, { role: "boss" }, createElement(StoreClosureCard)),
+    ))
+    assert.ok(closureReads > beforeSwitch, "store switch must read the new store closure")
+    assert.match(mount.container.textContent, /兴安电竞/)
+    assert.match(mount.container.textContent, /未公示/)
+    assert.doesNotMatch(mount.container.textContent, /闭店公示中/)
+  } finally {
+    globalThis.fetch = originalFetch
+    await fixture.teardown()
+    clearSession("boss")
+  }
 })

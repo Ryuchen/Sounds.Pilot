@@ -36,19 +36,19 @@ class EvaluationPartyUpdatesTest(APITransactionTestCase):
 
     def test_low_rating_realtime_is_scoped_to_the_affected_provider(self):
         self.service.price = 5000
-        self.service.billing_provider_count = 2
-        self.service.save(update_fields=['price', 'billing_provider_count'])
+        self.service.billing_provider_count = self.service.fulfillment_provider_count = 2
+        self.service.save(update_fields=['price', 'billing_provider_count', 'fulfillment_provider_count'])
         second = make_provider(deposit_mode='EARNINGS')
         second_account = get_or_create_account_for_legacy_user(second)
         self.accounts[second.pk] = second_account
         second.escort_profile.account = second_account
         second.escort_profile.save(update_fields=['account'])
         self.ok(self.recharge())
-        order_data = self.ok(self.client.post('/api/admin/orders/dispatch/', {
-            'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk,
-            'client_request_id': 'realtime-low-rating', 'escort_mode': 'DOUBLE',
-            'providers': [{'provider_id': self.accounts[self.provider.pk].pk, 'commission_rate': 20},
-                          {'provider_id': second_account.pk, 'commission_rate': 20}],
+        self.login(self.boss)
+        order_data = self.ok(self.client.post('/api/orders/create/', {
+            'service_id': self.service.pk, 'support_contact_id': self.card.pk,
+            'client_request_id': 'realtime-low-rating',
+            'provider_ids': [self.accounts[self.provider.pk].pk, second_account.pk],
         }, format='json'))
         order = Order.objects.get(pk=order_data['id'])
         for action, field in [('start', 'entry_image'), ('complete', 'completion_image')]:
@@ -60,7 +60,7 @@ class EvaluationPartyUpdatesTest(APITransactionTestCase):
         tokens = [issue_account_tokens(self.accounts[user.pk])[0] for user in (self.provider, second)]
 
         async def run():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}') for token in tokens]
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')]) for token in tokens]
             for socket in sockets:
                 self.assertTrue((await socket.connect())[0])
             try:
@@ -102,7 +102,7 @@ class EvaluationPartyUpdatesTest(APITransactionTestCase):
         token = issue_account_tokens(staff_account)[0]
 
         async def run():
-            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}')
+            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')])
             self.assertTrue((await socket.connect())[0])
             async def assert_queue_refreshes():
                 # Dashboard and evaluation refreshes are independent events;
@@ -160,7 +160,7 @@ class EvaluationPartyUpdatesTest(APITransactionTestCase):
                                                     for user in (self.boss, self.provider, self.admin)]
 
         async def run():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}')
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')])
                        for token in (boss_token, provider_token)]
             for socket in sockets:
                 self.assertTrue((await socket.connect())[0])
@@ -220,7 +220,7 @@ class EvaluationPartyUpdatesTest(APITransactionTestCase):
         tokens = [issue_account_tokens(self.accounts[user.pk])[0] for user in (self.boss, self.provider)]
 
         async def run():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}') for token in tokens]
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}', headers=[(b'host', b'sl.esports.club')]) for token in tokens]
             for socket in sockets:
                 self.assertTrue((await socket.connect())[0])
 

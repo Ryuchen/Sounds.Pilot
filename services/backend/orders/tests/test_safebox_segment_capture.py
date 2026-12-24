@@ -18,13 +18,14 @@ from orders.tests.factories import make_boss_type, make_console_user, make_provi
                    ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                    VIP_SAFE_BOX_NEGOTIATION_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
                    PRESTART_HANDOFF_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', LEGACY_FORCE_AUTH_COMPAT=False,
-                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
+                   GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
 class SafeBoxSegmentCaptureTest(TestCase):
     setUp = coupon_workflow.CouponAvailabilityWorkflowTest.setUp
     client_for = staticmethod(coupon_workflow.CouponAvailabilityWorkflowTest.client_for)
     ok = coupon_workflow.CouponAvailabilityWorkflowTest.ok
 
-    def prepare(self, *, fixed=None):
+    def prepare(self, *, fixed=None, select_provider=False, expect_error=False):
         from coupons.benefits import grant_periodic
         from engagement.models import VipTier
         service = make_service(name='分段安全箱', price=10000, benefit_kind='SAFEBOX_33', platform='PC', commission_rate=20)
@@ -32,7 +33,7 @@ class SafeBoxSegmentCaptureTest(TestCase):
             service.commission_override = True; service.commission_type = 'FIXED'; service.commission_fixed = fixed
             service.save(update_fields=['commission_override', 'commission_type', 'commission_fixed'])
         tier = make_boss_type(name='安全箱会员', discount_rate=90)
-        VipTier.objects.create(boss_type=tier, level=6, recharge_threshold=0, safe_box_service_ids=[service.pk])
+        VipTier.objects.create(boss_type=tier, level=6, recharge_threshold=0, season_discount=0, safe_box_service_ids=[service.pk])
         self.account.boss_type = tier; self.account.save(update_fields=['boss_type']); grant_periodic(self.account)
         voucher = UserCoupon.objects.get(account=self.account, coupon__scope='SAFE_BOX')
         staff = make_console_user(['order:view', 'order:dispatch', 'support:edit', 'order:refund', 'report:view', 'report:audit'])
@@ -40,19 +41,30 @@ class SafeBoxSegmentCaptureTest(TestCase):
         staff.admin_membership.account = staff_account; staff.admin_membership.save(update_fields=['account'])
         players = []
         for name in ('原陪玩', '接替陪玩'):
-            user = make_provider(display_name=name, deposit_paid=40000)
+            user = make_provider(display_name=name, deposit_paid=40000, wechat_avatar_legacy_exempt=True)
             account = get_or_create_account_for_legacy_user(user)
             user.escort_profile.account = account; user.escort_profile.save(update_fields=['account'])
             user.escort_profile.service_items.add(service); players.append(account)
-        created = self.ok(self.boss.post('/api/orders/create/', {'service_id':service.pk, 'user_coupon_id':voucher.pk,
-            'dispatch_route':'STAFF', 'client_request_id':'safebox-segment'}, format='json'))
+        route = {'provider_id': players[0].pk} if select_provider else {'dispatch_route': 'STAFF'}
+        response = self.boss.post('/api/orders/create/', {'service_id':service.pk, 'user_coupon_id':voucher.pk,
+            **route, 'client_request_id':'safebox-segment'}, format='json')
+        if expect_error:
+            return service, players, self.client_for(staff_account), response
+        created = self.ok(response)
         return service, players, self.client_for(staff_account), created['id']
 
     def test_assignment_saves_funded_basis_and_exact_entry_commission(self):
-        _, players, staff, order_id = self.prepare()
+        from orders.services import sync_single_provider_share
+        observed = []
+        def observe_pending_coverage(order):
+            coverage = OrderSegmentFinancialCoverage.objects.get(attribution__order_id=order.pk)
+            observed.append((coverage.source, coverage.deal_amount, coverage.status))
+            sync_single_provider_share(order)
+        with patch('orders.views.sync_single_provider_share', side_effect=observe_pending_coverage):
+            _, players, _, order_id = self.prepare(select_provider=True)
+        self.assertEqual(observed, [('PLATFORM_SUBSIDY', 10000, 'PENDING')])
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         coverage = OrderSegmentFinancialCoverage.objects.get(attribution__order_id=order_id)
-        self.assertEqual((coverage.source, coverage.deal_amount, coverage.status), ('PLATFORM_SUBSIDY', 10000, 'PENDING'))
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
         coverage.refresh_from_db()
         share = OrderPlatformSubsidyShare.objects.get(subsidy__order_id=order_id)
         snapshot = OrderSegmentFinancialSnapshot.objects.get(segment__attribution=coverage.attribution)
@@ -60,8 +72,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
         self.assertEqual((snapshot.commission_type, snapshot.commission_rate, snapshot.income_at_entry), ('PERCENT', 20, 8000))
 
     def test_prestart_reassignment_records_new_rule_without_reusing_old_income(self):
-        service, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        service, players, staff, order_id = self.prepare(select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         service.commission_rate = 30; service.save(update_fields=['commission_rate'])
         result = staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'更换陪玩', 'transfers':[
             {'old_provider_id':players[0].pk, 'new_provider_id':players[1].pk}]}, format='json')
@@ -75,8 +87,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
                               .values_list('amount', flat=True)), [0, 7000])
 
     def test_changed_old_snapshot_rolls_back_prestart_handoff(self):
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        _, players, staff, order_id = self.prepare(select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         snapshot = OrderSegmentFinancialSnapshot.objects.get(segment__attribution__order_id=order_id)
         OrderSegmentFinancialSnapshot.objects.filter(pk=snapshot.pk).update(income_at_entry=7900)
         result = staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'更换陪玩', 'transfers':[
@@ -89,23 +101,25 @@ class SafeBoxSegmentCaptureTest(TestCase):
 
     def test_missing_assignment_snapshot_rolls_back_assignment(self):
         from orders.services import sync_single_provider_share
-        _, players, staff, order_id = self.prepare()
-        def discard_snapshot(order):
+        def discard_entry_terms(order):
             sync_single_provider_share(order)
             del order._subsidy_entry_terms
-        with patch('console.views_orders.sync_single_provider_share', side_effect=discard_snapshot):
-            result = staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json')
-        self.assertNotEqual(result.data.get('code'), 0)
-        order = Order.objects.get(pk=order_id)
-        self.assertEqual(order.status, 'PENDING')
-        self.assertFalse(order.providers.exists())
+        with patch('orders.views.sync_single_provider_share', side_effect=discard_entry_terms):
+            _, _, _, result = self.prepare(select_provider=True, expect_error=True)
+        self.assertEqual(result.status_code, 400)
+        self.assertFalse(Order.objects.exists())
+        self.assertFalse(OrderPlatformSubsidyShare.objects.exists())
+        self.assertFalse(OrderSegmentFinancialCoverage.objects.exists())
+        self.assertFalse(OrderSegmentFinancialSnapshot.objects.exists())
+        voucher = UserCoupon.objects.get(account=self.account, coupon__scope='SAFE_BOX')
+        self.assertEqual(voucher.status, UserCoupon.Status.UNUSED)
 
     def test_tampered_funded_amount_cannot_be_used_as_original_entitlement(self):
         from orders.settlement import SettlementError
         from orders.subsidies import _locked_subsidy_shares
         from stores.db import transaction
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        _, players, _, order_id = self.prepare(select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         OrderPlatformSubsidyShare.objects.filter(subsidy__order_id=order_id).update(amount=8500)
         with transaction.atomic():
             with self.assertRaisesMessage(SettlementError, '预期补贴与接单抽成不一致'):
@@ -114,8 +128,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
     def test_valid_prestart_snapshots_reconcile_against_funded_shares(self):
         from orders.subsidies import _locked_subsidy_shares
         from stores.db import transaction
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        _, players, staff, order_id = self.prepare(select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         self.ok(staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'更换陪玩', 'transfers':[
             {'old_provider_id':players[0].pk, 'new_provider_id':players[1].pk}]}, format='json'))
         with transaction.atomic():
@@ -123,8 +137,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
         self.assertEqual([s.amount for s in shares], [0, 8000])
 
     def test_paused_capture_cannot_reassign_an_already_captured_order(self):
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        _, players, staff, order_id = self.prepare(select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         with override_settings(VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=False, ORIGINAL_ATTRIBUTION_ENABLED=False,
                                SEGMENT_ECONOMICS_CAPTURE_ENABLED=False, SEGMENT_ECONOMICS_ENFORCE_ENABLED=False):
             result = staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'更换陪玩', 'transfers':[
@@ -132,31 +146,24 @@ class SafeBoxSegmentCaptureTest(TestCase):
         self.assertNotEqual(result.data.get('code'), 0)
         self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
 
-    def test_captured_in_service_transfer_does_not_use_legacy_share_split(self):
+    def test_unverified_manual_income_split_never_overrides_subsidy(self):
         from orders.tests.test_release_flow import screenshot
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
-        self.ok(self.client_for(players[0]).post(f'/api/orders/orders/{order_id}/start/',
-                                                {'entry_image':screenshot()}, format='multipart'))
-        result = staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'更换陪玩', 'transfers':[
-            {'old_provider_id':players[0].pk, 'new_provider_id':players[1].pk, 'split_value':50}]}, format='json')
-        self.assertNotEqual(result.data.get('code'), 0)
-        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
-        self.assertEqual(OrderPlatformSubsidyShare.objects.get(subsidy__order_id=order_id).amount, 8000)
+        from stores.db import transaction
 
-    @override_settings(VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=False, SEGMENT_STANDARD_TRANSFER_ENABLED=False,
-                       SEGMENT_ECONOMICS_CAPTURE_ENABLED=False, SEGMENT_ECONOMICS_ENFORCE_ENABLED=False)
-    def test_legacy_subsidy_cannot_use_unverified_manual_income_split(self):
-        from orders.tests.test_release_flow import screenshot
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
-        self.ok(self.client_for(players[0]).post(f'/api/orders/orders/{order_id}/start/',
-                                                {'entry_image':screenshot()}, format='multipart'))
-        result = staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'更换陪玩', 'transfers':[
-            {'old_provider_id':players[0].pk, 'new_provider_id':players[1].pk, 'split_value':50}]}, format='json')
-        self.assertNotEqual(result.data.get('code'), 0)
-        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
-        self.assertEqual(OrderPlatformSubsidyShare.objects.get(subsidy__order_id=order_id).amount, 8000)
+        for captured in (True, False):
+            with self.subTest(captured=captured), transaction.atomic(), self.settings(
+                VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=captured, SEGMENT_ECONOMICS_CAPTURE_ENABLED=captured,
+                SEGMENT_STANDARD_TRANSFER_ENABLED=False, SEGMENT_ECONOMICS_ENFORCE_ENABLED=False,
+            ):
+                _, players, staff, order_id = self.prepare(select_provider=True)
+                self.ok(self.client_for(players[0]).post(f'/api/orders/orders/{order_id}/start/',
+                                                        {'entry_image':screenshot()}, format='multipart'))
+                result = staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'更换陪玩', 'transfers':[
+                    {'old_provider_id':players[0].pk, 'new_provider_id':players[1].pk, 'split_value':50}]}, format='json')
+                self.assertNotEqual(result.data.get('code'), 0)
+                self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
+                self.assertEqual(OrderPlatformSubsidyShare.objects.get(subsidy__order_id=order_id).amount, 8000)
+                transaction.set_rollback(True)
 
     @override_settings(VIP_SAFE_BOX_SEGMENT_TRANSFER_TESTING=True, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
                        SEGMENT_REPORT_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
@@ -164,8 +171,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
         from orders.models import OrderOriginalShareTransfer, OrderSegmentTransferBasis
         from orders.tests.test_release_flow import screenshot
         from wallet.models import Transaction
-        service, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        service, players, staff, order_id = self.prepare(select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         self.ok(self.client_for(players[0]).post(f'/api/orders/orders/{order_id}/start/',
                                                 {'entry_image':screenshot()}, format='multipart'))
         service.commission_rate = 30; service.save(update_fields=['commission_rate'])
@@ -215,8 +222,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
                        SEGMENT_REPORT_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
     def test_fixed_commission_preserves_seat_rounding_on_transfer(self):
         from orders.tests.test_release_flow import screenshot
-        _, players, staff, order_id = self.prepare(fixed=2003)
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        _, players, staff, order_id = self.prepare(fixed=2003, select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         self.ok(self.client_for(players[0]).post(f'/api/orders/orders/{order_id}/start/',
                                                 {'entry_image':screenshot()}, format='multipart'))
         self.ok(staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'双方协商转单', 'transfers':[
@@ -232,8 +239,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
                        SEGMENT_REPORT_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
     def test_changed_fixed_commission_uses_each_entry_rule_and_ceil_for_replacement(self):
         from orders.tests.test_release_flow import screenshot
-        service, players, staff, order_id = self.prepare(fixed=2003)
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        service, players, staff, order_id = self.prepare(fixed=2003, select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         self.ok(self.client_for(players[0]).post(f'/api/orders/orders/{order_id}/start/',
                                                 {'entry_image':screenshot()}, format='multipart'))
         service.commission_fixed = 3001; service.save(update_fields=['commission_fixed'])
@@ -250,8 +257,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
         from orders.settlement import SettlementError
         from orders.models import OrderOriginalShareTransfer
         from orders.tests.test_release_flow import screenshot
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        _, players, staff, order_id = self.prepare(select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         self.ok(self.client_for(players[0]).post(f'/api/orders/orders/{order_id}/start/',
                                                 {'entry_image':screenshot()}, format='multipart'))
         with patch('orders.subsidy_transfer_capture.transfer_amounts', side_effect=SettlementError('凭证异常')):
@@ -272,8 +279,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
         from orders.tests.test_release_flow import screenshot
         from wallet.models import ProviderReport, Transaction, get_platform_wallet
         from wallet.services import get_wallet
-        _, players, staff, order_id = self.prepare()
-        self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+        _, players, staff, order_id = self.prepare(select_provider=True)
+        self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
         self.ok(staff.post(f'/api/admin/orders/{order_id}/transfer/', {'reason':'更换陪玩', 'transfers':[
             {'old_provider_id':players[0].pk, 'new_provider_id':players[1].pk}]}, format='json'))
         provider = self.client_for(players[1])
@@ -310,7 +317,8 @@ class SafeBoxSegmentCaptureTest(TestCase):
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=True,
                    ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
                    PRESTART_HANDOFF_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
-                   LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+                   LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
+                   GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
 class SafeBoxSegmentCaptureStoresTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     prepare = SafeBoxSegmentCaptureTest.prepare
@@ -325,19 +333,20 @@ class SafeBoxSegmentCaptureStoresTest(TestCase):
                 'xa.esports.club' if current_store().slug == 'xinan' else 'sl.esports.club')
         return APIClient(HTTP_HOST=host, HTTP_AUTHORIZATION='Bearer '+issue_account_tokens(account)[0])
 
+    @override_settings(PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
     def test_assignment_only_records_snapshot_in_authenticated_store(self):
         from stores.context import resolve_store, store_context
         from stores.tests_hosts import xinan_store
         entries = []
-        for store in (resolve_store(), xinan_store()):
+        for index, store in enumerate((resolve_store(), xinan_store())):
             with store_context(store):
                 coupon_workflow.CouponAvailabilityWorkflowTest.setUp(self)
-                _, players, staff, order_id = self.prepare()
+                _, players, staff, order_id = self.prepare(select_provider=index == 0)
                 entries.append((store, players[0].pk, staff, order_id))
         first, second = entries
         self.assertEqual((first[1], first[3]), (second[1], second[3]))
-        self.ok(first[2].post(f'/api/admin/orders/{first[3]}/assign/', {'provider_id':first[1]}, format='json'))
         with store_context(first[0]):
+            self.assertEqual(Order.objects.get(pk=first[3]).provider_account_id, first[1])
             self.assertEqual(OrderSegmentFinancialCoverage.objects.get(attribution__order_id=first[3]).status, 'ACTIVE')
             self.assertEqual(OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order_id=first[3]).count(), 1)
         with store_context(second[0]):
@@ -355,8 +364,8 @@ class SafeBoxSegmentCaptureStoresTest(TestCase):
         for store in (resolve_store(), xinan_store()):
             with store_context(store):
                 coupon_workflow.CouponAvailabilityWorkflowTest.setUp(self)
-                _, players, staff, order_id = self.prepare()
-                self.ok(staff.post(f'/api/admin/orders/{order_id}/assign/', {'provider_id':players[0].pk}, format='json'))
+                _, players, staff, order_id = self.prepare(select_provider=True)
+                self.assertEqual(Order.objects.get(pk=order_id).provider_account_id, players[0].pk)
                 self.ok(self.client_for(players[0]).post(f'/api/orders/orders/{order_id}/start/',
                                                         {'entry_image':screenshot()}, format='multipart'))
                 entries.append((store, [p.pk for p in players], staff, order_id))
@@ -394,7 +403,7 @@ class SafeBoxGameTransferTest(APITestCase):
         self.service.benefit_kind = 'SAFEBOX_33'; self.service.platform = 'PC'
         self.service.save(update_fields=['benefit_kind', 'platform'])
         tier = make_boss_type(name='游戏安全箱会员', discount_rate=90)
-        VipTier.objects.create(boss_type=tier, level=6, recharge_threshold=0, safe_box_service_ids=[self.service.pk])
+        VipTier.objects.create(boss_type=tier, level=6, recharge_threshold=0, season_discount=0, safe_box_service_ids=[self.service.pk])
         self.boss_account.boss_type = tier; self.boss_account.save(update_fields=['boss_type'])
         grant_periodic(self.boss_account)
         coupon = UserCoupon.objects.get(account=self.boss_account, coupon__scope='SAFE_BOX')

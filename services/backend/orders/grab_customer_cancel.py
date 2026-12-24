@@ -100,7 +100,11 @@ def cancel(request, order_id, *, state, enabled, resolve, team):
         if replayed is not None:
             return replayed
         review = request_cancellation(request, order_id, request_key=request_key, replay_only=True)
-        return review if review is not None else _cancelled()
+        if review is not None:
+            return review
+        if result is not None and result.state == 'REVIEW':
+            return error_response(409, 'GRAB_CANCEL_RECEIPT_REVIEW', '原取消登记结果待核对')
+        return _cancelled()
     if result and not result.current_round:
         return error_from_status(409, '取消登记属于旧轮，请查看原订单结果')
     if state.status == 'REVIEW' or (active and (result is None or result.state != 'BEFORE')):

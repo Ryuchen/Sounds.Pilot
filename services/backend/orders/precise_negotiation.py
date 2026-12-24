@@ -4,7 +4,7 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from engagement.default_funding_refunds import verified_sources, verify_default_principal_posting
+from engagement.default_funding_refunds import has_precise_payment, verified_sources, verify_default_principal_posting
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from wallet.models import Transaction
 
@@ -839,40 +839,42 @@ def _verified_share_under_money_lock(order, *, team_period_end=None):
     return share
 
 
-def requires_fixed_refund_proof(refund):
+def requires_fixed_refund_proof(refund, *, funds=None):
     order = refund.order
     effects = refund.benefit_effects
     return (isinstance(effects, dict) and FIXED_REFUND_VERSION in effects
-            or order.in_service_at and order.commission_type == 'FIXED' and order.transactions.filter(
-                tx_type=Transaction.TxType.PAY, coin_units_per_coin=COIN_HUNDREDTHS).exists())
+            or order.in_service_at and order.commission_type == 'FIXED' and has_precise_payment(order, funds))
 
 
-def requires_selected_principal_refund_proof(refund, order=None):
+def requires_selected_principal_refund_proof(refund, order=None, *, funds=None):
     order = order or refund.order
     effects = refund.benefit_effects
     return (isinstance(effects, dict) and SELECTED_PRINCIPAL_REFUND_VERSION in effects
             or order.funding_terms is not None and order.in_service_at and bool(refund.negotiated_allocation)
-            and order.transactions.filter(tx_type=Transaction.TxType.PAY, coin_units_per_coin=COIN_HUNDREDTHS).exists())
+            and has_precise_payment(order, funds))
 
 
-def requires_vip_renewal_refund_proof(refund):
+def requires_vip_renewal_refund_proof(refund, *, funds=None):
     effects = refund.benefit_effects
     return (isinstance(effects, dict) and VIP_RENEWAL_REFUND_VERSION in effects
-            or refund.order.in_service_at and uses_precise_vip_payment(refund.order))
+            or refund.order.in_service_at and uses_precise_vip_payment(refund.order, funds=funds))
 
 
-def requires_discount_refund_proof(refund):
+def requires_discount_refund_proof(refund, *, funds=None):
     from .precise_discount import requires_proof
 
     effects = refund.benefit_effects
     return bool((isinstance(effects, dict) and ORDINARY_DISCOUNT_REFUND_VERSION in effects)
-                or refund.order.in_service_at and requires_proof(refund.order, getattr(refund.order, 'precise_settlement', None)))
+                or refund.order.in_service_at and requires_proof(
+                    refund.order, getattr(refund.order, 'precise_settlement', None), funds=funds))
 
 
-def uses_precise_vip_payment(order):
+def uses_precise_vip_payment(order, *, funds=None):
+    if funds is not None:
+        plan = getattr(order, 'precise_settlement', None)
+        return bool((plan and plan.vip_discount_terms is not None) or order.boss_discount and has_precise_payment(order, funds))
     return (OrderPreciseSettlement.objects.filter(order=order, vip_discount_terms__isnull=False).exists()
-            or order.boss_discount and order.transactions.filter(tx_type=Transaction.TxType.PAY,
-                coin_units_per_coin=COIN_HUNDREDTHS).exists())
+            or order.boss_discount and has_precise_payment(order, funds))
 
 
 def verified_precise_refund_credit(refund, *, basis_key, money_locked=False):

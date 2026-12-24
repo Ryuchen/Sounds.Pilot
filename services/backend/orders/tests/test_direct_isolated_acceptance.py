@@ -5,8 +5,6 @@ function: there is no production mini-program prepay endpoint in this test.
 Keys and channel notices below are freshly generated synthetic test data.
 The scanner is invoked explicitly; no production scheduler is exercised.
 """
-import os
-from unittest import skipUnless
 import base64
 import json
 import secrets
@@ -27,6 +25,7 @@ from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from engagement.models import ConsumptionConfirmation, PointLedger
@@ -51,7 +50,7 @@ FEE = {'policy_id': 'acceptance-rate', 'rate_numerator': 6, 'rate_denominator': 
 @override_settings(DEBUG=True, WECHAT_DIRECT_DOMAIN_TESTING=True, WECHAT_DIRECT_CALLBACK_TESTING=True,
                    WECHAT_DIRECT_TEST_FEE_POLICY=FEE, LEGACY_FORCE_AUTH_COMPAT=False,
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
-                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, WECOM_DISPATCH_NEW_ORDERS=False)
+                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class DirectPaymentIsolatedAcceptance(TransactionTestCase):
     @classmethod
     def setUpClass(cls):
@@ -109,8 +108,7 @@ class DirectPaymentIsolatedAcceptance(TransactionTestCase):
                   'client_request_id': 'acceptance-' + route, 'expected_payment_total': quote.total_fen,
                   'expected_fee_quote_hash': quote.quote_hash}), appid='wx-acceptance', mchid='mch-acceptance')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_unpaid_dashboard_excludes_simulation_but_keeps_real_unpaid_orders(self):
         role = self.staff.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'dashboard:view']
@@ -215,13 +213,11 @@ class DirectPaymentIsolatedAcceptance(TransactionTestCase):
         self.assertIsNone(order.settled_at)
         self.assertEqual(post_test_clearing(order.pk).pk, batch.pk)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_public_buyer_choice_full_test_flow(self):
         self.run_route('PUBLIC')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '直付域退款/转单拒绝/看板隔离/可见性延迟/隔离验收/退款对账实时被逐段结算能力闸门或直付正式契约拦截（18-盘点 直付清算/逐段结算待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_staff_buyer_choice_private_full_test_flow(self):
         self.run_route('STAFF')
 

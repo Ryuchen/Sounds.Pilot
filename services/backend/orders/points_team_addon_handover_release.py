@@ -9,8 +9,7 @@ from stores.db import transaction
 
 def record_locked(order, handover):
     from .points_business_access import permits
-    from .models import (OrderAddonFundingReleaseRun, OrderAddonFundingRelease,
-                         OrderPointsFundingRelease,
+    from .models import (OrderAddonFundingReleaseRun, OrderPointsFundingRelease,
                          OrderPointsTransferFundingRelease, ReservationPointsCancelFundingRelease)
     from .points_team_addon_handover_facts import verify_locked, funding_facts
     if (not transaction.get_connection().in_atomic_block
@@ -35,11 +34,8 @@ def record_locked(order, handover):
             or OrderPointsTransferFundingRelease.objects.filter(allocation__in=allocations).exists()
             or ReservationPointsCancelFundingRelease.objects.filter(allocation__in=allocations).exists()):
         raise ValidationError('同单加购接替已有其他资金释放')
-    from .addon_funding_release import addon_release_totals, verify_run
-    previous = addon_release_totals(allocations)
-    snapshot = [[row.pk, row.amount, previous[row.pk], []] for row in allocations]
-    normalized = [[row[0], row[1], row[2]] for row in snapshot]
-    before = sum(row[1] - row[2] for row in normalized)
+    from .addon_funding_release import release_inputs, verify_run
+    snapshot, normalized, before = release_inputs(allocations)
     required = combined.additional_store_funding_units
     from .points_funding_allocation import plan_release
     parts = plan_release(allocations=normalized, amount=max(before - required, 0))
@@ -50,14 +46,8 @@ def record_locked(order, handover):
     from .points_addon_receipt_usage import digest
     run.points_handover_snapshot, run.points_handover_hash = facts, digest(facts)
     run.save(update_fields=['points_handover_snapshot', 'points_handover_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
+    run.record_parts(parts)
     verify_run(run, _skip_usage=True)
-    from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
-    touched = set()
-    for release in run.releases.select_related('allocation__receipt').order_by('allocation__receipt_id', 'pk'):
-        record_first_addon_release_locked(release)
-        touched.add(release.allocation.receipt_id)
-    for receipt_id in sorted(touched):
-        verify_allocations_locked(receipt_id)
+    from users.receipt_usage_sources import record_first_addon_release_locked, record_release_usage_locked
+    record_release_usage_locked(run.releases, record_first_addon_release_locked, versioned_only=False)
     return verify_run(run)

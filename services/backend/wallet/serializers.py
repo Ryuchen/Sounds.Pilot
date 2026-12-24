@@ -3,91 +3,22 @@ from identifiers.serializers import EntityNumberModelSerializer
 
 from common.media import build_media_url
 from .models import ProviderReport, WithdrawRequest
-from .settlement_display import ReportSettlementListSerializer
+from .settlement_display import ReportSettlementListSerializer, SETTLED
 
 
-class PointsReportReadMixin:
-    check_formal_approval = False
-    _formal_points_fields = None
-    _report_financial_snapshot = None
-
-    def to_representation(self, instance):
-        request = self.context.get('request')
-        is_read = getattr(request, 'method', None) == 'GET'
-        if is_read:
-            from .reporting import formal_points_report_fields
-            self._formal_points_fields = formal_points_report_fields(instance, check_approval=self.check_formal_approval)
-        try:
-            from orders.amount_contract import project_report_amounts
-            data = project_report_amounts(super().to_representation(instance), self.context, instance)
-            if is_read:
-                from .reporting import project_dual_full_waiver_report
-                project_dual_full_waiver_report(data, instance, self.context)
-            return data
-        finally:
-            self._formal_points_fields = None
-            self._report_financial_snapshot = None
-
-    def _points_snapshot(self, obj):
-        from .reporting import points_report_snapshot
-        if self._formal_points_fields is not None:
-            return self._formal_points_fields.snapshot
-        return points_report_snapshot(obj)
-
-    def _financial_snapshot(self, obj):
-        from .reporting import report_financial_snapshot
-        if self._report_financial_snapshot is None:
-            self._report_financial_snapshot = report_financial_snapshot(obj, formal_fields=self._formal_points_fields)
-        return self._report_financial_snapshot
-
-    def get_platform_funding_insufficient(self, obj):
-        from .reporting import report_platform_funding_insufficient
-        if self._formal_points_fields is not None:
-            return self._formal_points_fields.funding_insufficient
-        return report_platform_funding_insufficient(obj, self.context)
-
-
-class ReportSerializer(PointsReportReadMixin, EntityNumberModelSerializer):
-    """C 端报单：陪玩提交与查询自己的报单。"""
-
+class ReportReadSerializer(EntityNumberModelSerializer):
+    staff_view = False
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     amount = serializers.SerializerMethodField()
     commission_rate = serializers.SerializerMethodField()
     proof_image_url = serializers.SerializerMethodField()
-    order_id = serializers.IntegerField(read_only=True)
     order_no = serializers.CharField(source='order.order_no', read_only=True, default='')
     order_entity_no = serializers.SerializerMethodField()
-
-    def get_order_entity_no(self, obj):
-        if not obj.order_id:
-            return ''
-        from identifiers.services import get_entity_number
-        return get_entity_number(obj.order)
-
-    def get_amount(self, obj):
-        from orders.segment_financial_capture import transfer_income_pending
-        from orders.points_service_payment import display_has_points
-        if obj.order_id and display_has_points(obj.order):
-            return obj.amount if self._points_snapshot(obj) else None
-        return None if obj.order_id and transfer_income_pending(obj.order, obj.provider_account_id) else obj.amount
-
-    def get_commission_rate(self, obj):
-        from orders.segment_financial_capture import transfer_income_pending
-        from orders.points_service_payment import display_has_points
-        if obj.order_id and display_has_points(obj.order):
-            return obj.commission_rate if self._points_snapshot(obj) else None
-        return None if obj.order_id and transfer_income_pending(obj.order, obj.provider_account_id) else obj.commission_rate
-
     fulfillment = serializers.CharField(source='order.fulfillment', read_only=True, default='')
-    service_name = serializers.CharField(source='order.service_name_snapshot', read_only=True, default='')
     entry_image_url = serializers.SerializerMethodField()
     completion_image_url = serializers.SerializerMethodField()
     result_image_urls = serializers.SerializerMethodField()
-    result_images = serializers.SerializerMethodField()
-    order_status = serializers.CharField(source='order.status', read_only=True, default='')
-    payment_status = serializers.CharField(source='order.payment_status', read_only=True, default='')
     aftersale_status = serializers.SerializerMethodField()
-    refund_summary = serializers.SerializerMethodField()
     settled_at = serializers.SerializerMethodField()
     settlement_status = serializers.SerializerMethodField()
     precise_income = serializers.SerializerMethodField()
@@ -97,9 +28,121 @@ class ReportSerializer(PointsReportReadMixin, EntityNumberModelSerializer):
     payout_amount = serializers.SerializerMethodField()
     commission_type = serializers.SerializerMethodField()
     commission_fixed = serializers.SerializerMethodField()
+
+    def to_representation(self, instance):
+        from orders.amount_contract import project_report_amounts
+        from .reporting import ReportRead, formal_points_report_fields, project_dual_full_waiver_report
+        is_read = getattr(self.context.get('request'), 'method', None) == 'GET'
+        formal = formal_points_report_fields(instance, check_approval=self.staff_view) if is_read else None
+        self.read = ReportRead(instance, formal)
+        try:
+            data = project_report_amounts(super().to_representation(instance), self.context, instance)
+            if is_read:
+                project_dual_full_waiver_report(data, instance, self.context)
+            return data
+        finally:
+            del self.read
+
+    def get_platform_funding_insufficient(self, obj):
+        from .reporting import report_platform_funding_insufficient
+        if self.read.formal_fields is not None:
+            return self.read.formal_fields.funding_insufficient
+        return report_platform_funding_insufficient(obj, self.context)
+
+    def get_amount(self, obj):
+        return obj.amount if self.read.terms_visible else None
+
+    def get_commission_rate(self, obj):
+        return obj.commission_rate if self.read.terms_visible else None
+
+    def get_negotiated_settlement(self, obj):
+        return self.read.negotiated[0]
+
+    def get_precise_income(self, obj):
+        return self.read.precise
+
+    def get_settlement_status(self, obj):
+        return self.read.status
+
+    def get_settled_at(self, obj):
+        if self.read.status != SETTLED:
+            return None
+        if self.read.precise is not None:
+            return self.read.precise['posted_at']
+        if not obj.order_id:
+            return None
+        if not self.staff_view:
+            has_subsidy, amount, paid_at = self.read.subsidy
+            if has_subsidy:
+                return paid_at if amount is not None else None
+        settlement = self.read.settlement
+        return settlement[1] if settlement is not None else obj.order.settled_at
+
+    def get_payout_amount(self, obj):
+        from .reporting import report_has_valid_order_share
+        approved = obj.status == ProviderReport.Status.APPROVED
+        if self.read.has_points:
+            if not approved or not self.read.points:
+                return None
+            if not self.staff_view and self.read.formal_fields is None and obj.order.refund_records.exists():
+                negotiated, income = self.read.negotiated
+                return income if negotiated else None
+            return obj.payout_amount
+        if self.read.transfer_pending:
+            return None
+        negotiated, income = self.read.negotiated
+        if negotiated:
+            return income if approved else None
+        if not report_has_valid_order_share(obj):
+            return None
+        if not self.staff_view:
+            has_subsidy, amount, _ = self.read.subsidy
+            if has_subsidy:
+                return amount if approved else None
+        return obj.payout_amount
+
+    def get_order_entity_no(self, obj):
+        if not obj.order_id:
+            return ''
+        from identifiers.services import get_entity_number
+        return get_entity_number(obj.order)
+
+    def get_proof_image_url(self, obj):
+        return build_media_url(self.context.get('request'), obj.proof_image)
+
+    def _file_url(self, field):
+        return build_media_url(self.context.get('request'), field)
+
+    def get_entry_image_url(self, obj):
+        return self._file_url(obj.entry_image)
+
+    def get_completion_image_url(self, obj):
+        return self._file_url(obj.completion_image)
+
+    def get_result_image_urls(self, obj):
+        return [self._file_url(item.image) for item in obj.result_images.all()]
+
+    def get_expected_income(self, obj):
+        return self.read.financial['expected_income']
+
+    def get_commission_type(self, obj):
+        return self.read.financial['commission_type']
+
+    def get_commission_fixed(self, obj):
+        return self.read.financial['commission_fixed']
+
+
+class ReportSerializer(ReportReadSerializer):
+    """C 端报单：陪玩提交与查询自己的报单。"""
+    order_id = serializers.IntegerField(read_only=True)
+    service_name = serializers.CharField(source='order.service_name_snapshot', read_only=True, default='')
+    result_images = serializers.SerializerMethodField()
+    order_status = serializers.CharField(source='order.status', read_only=True, default='')
+    payment_status = serializers.CharField(source='order.payment_status', read_only=True, default='')
+    refund_summary = serializers.SerializerMethodField()
     can_edit = serializers.SerializerMethodField()
     can_submit = serializers.SerializerMethodField()
-    can_withdraw = serializers.SerializerMethodField()
+    can_withdraw = serializers.BooleanField(read_only=True)
     edit_block_reason = serializers.SerializerMethodField()
     evidence_upload_block_reasons = serializers.SerializerMethodField()
 
@@ -119,41 +162,6 @@ class ReportSerializer(PointsReportReadMixin, EntityNumberModelSerializer):
         ]
         extra_kwargs = {'proof_image': {'write_only': True, 'required': False}}
 
-    def get_proof_image_url(self, obj):
-        return build_media_url(self.context.get('request'), obj.proof_image)
-
-    def get_settlement_status(self, obj):
-        from .settlement_display import report_settlement_status
-        return report_settlement_status(obj)
-
-    def get_precise_income(self, obj):
-        from .settlement_display import precise_report_income
-        return precise_report_income(obj)
-
-    def get_settled_at(self, obj):
-        precise = self.get_precise_income(obj)
-        if precise is not None:
-            return precise['posted_at']
-        if not obj.order_id:
-            return None
-        from .reporting import report_subsidy_snapshot
-        has_subsidy, amount, paid_at = report_subsidy_snapshot(obj)
-        if has_subsidy:
-            from .settlement_display import SETTLED, report_settlement_status
-            return paid_at if amount is not None and report_settlement_status(obj) == SETTLED else None
-        from orders.points_service_payment import display_has_points
-        from orders.points_checkout_test import ordinary_settlement_order
-        if display_has_points(obj.order) or ordinary_settlement_order(obj.order):
-            from orders.points_settlement_test import verified_person_settlement_display
-            return verified_person_settlement_display(obj)[1]
-        from orders.negotiation_settlement import report_settlement_snapshot
-        negotiated = report_settlement_snapshot(obj)
-        return negotiated[1] if negotiated is not None else obj.order.settled_at
-
-    def get_negotiated_settlement(self, obj):
-        from orders.negotiation_settlement import report_income
-        return report_income(obj, display_only=True)[0]
-
     def get_aftersale_status(self, obj):
         if not obj.order_id:
             return ''
@@ -165,69 +173,18 @@ class ReportSerializer(PointsReportReadMixin, EntityNumberModelSerializer):
         account = getattr(self.context.get('request'),'account',None)
         return refund_summary(obj.order,account=account,detailed=authorized_refund(account)) if obj.order_id else None
 
-    def _file_url(self, field):
-        return build_media_url(self.context.get('request'), field)
-
-    def get_entry_image_url(self, obj):
-        return self._file_url(obj.entry_image)
-
-    def get_completion_image_url(self, obj):
-        return self._file_url(obj.completion_image)
-
-    def get_result_image_urls(self, obj):
-        return [self._file_url(item.image) for item in obj.result_images.all()]
-
     def get_result_images(self, obj):
         return [{'id': item.pk, 'url': self._file_url(item.image)} for item in obj.result_images.all()]
 
-    def get_expected_income(self, obj):
-        return self._financial_snapshot(obj)['expected_income']
-
-    def get_payout_amount(self, obj):
-        from .reporting import report_has_valid_order_share
-        from orders.segment_financial_capture import transfer_income_pending
-        from orders.points_service_payment import display_has_points
-        if obj.order_id and display_has_points(obj.order):
-            if obj.status != ProviderReport.Status.APPROVED or not self._points_snapshot(obj):
-                return None
-            if self._formal_points_fields is None and obj.order.refund_records.exists():
-                from orders.negotiation_settlement import report_income
-                negotiated, income = report_income(obj, display_only=True)
-                return income if negotiated else None
-            return obj.payout_amount
-        if obj.order_id and transfer_income_pending(obj.order, obj.provider_account_id):
-            return None
-        from orders.negotiation_settlement import report_income
-        negotiated, income = report_income(obj, display_only=True)
-        if negotiated:
-            return income if obj.status == ProviderReport.Status.APPROVED else None
-        if not report_has_valid_order_share(obj):
-            return None
-        from .reporting import report_subsidy_snapshot
-        has_subsidy, amount, _ = report_subsidy_snapshot(obj)
-        if has_subsidy:
-            return amount if obj.status == ProviderReport.Status.APPROVED else None
-        return obj.payout_amount
-
-    def get_commission_type(self, obj):
-        return self._financial_snapshot(obj)['commission_type']
-
-    def get_commission_fixed(self, obj):
-        return self._financial_snapshot(obj)['commission_fixed']
-
     def get_edit_block_reason(self, obj):
-        from orders.services import report_edit_error
-        from orders.points_service_payment import display_has_points
-        return report_edit_error(obj, points_evidence=display_has_points(obj.order) if obj.order_id else False)
+        return self.read.edit_error
 
     def get_can_edit(self, obj):
-        return not self.get_edit_block_reason(obj)
+        return not self.read.edit_error
 
     def get_can_submit(self, obj):
-        return self.get_can_edit(obj) and (not obj.order_id or obj.order.status == 'COMPLETED')
-
-    def get_can_withdraw(self, obj):
-        return obj.status == ProviderReport.Status.PENDING
+        from orders.services import report_submit_error
+        return not report_submit_error(obj, edit_error=self.read.edit_error)
 
     def get_evidence_upload_block_reasons(self, obj):
         from orders.team_fulfillment import team_report_evidence_error

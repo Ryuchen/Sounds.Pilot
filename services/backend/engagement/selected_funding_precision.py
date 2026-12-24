@@ -17,7 +17,7 @@ def needs_precise_source_proof(order, payment):
 
 def provider_entitlement(data, *, payer, profiles=None):
     """Return the selected whole service's exact earnings when supported."""
-    from orders.points_checkout_test import ordinary_settlement_enabled
+    from orders.points_checkout import ordinary_settlement_enabled
     from orders.purchase_benefits import is_experience
     from orders.settlement import compute_provider_income
     from wallet.models import Wallet

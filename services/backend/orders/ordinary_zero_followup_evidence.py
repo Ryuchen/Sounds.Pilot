@@ -3,6 +3,7 @@
 This reader never locks an order or an unrelated receipt. Its caller must
 independently prove the later funding allocation and release events.
 """
+from .settlement import ordinary_income_matches
 from copy import copy
 
 from rest_framework.exceptions import ValidationError
@@ -60,8 +61,7 @@ def verified_first(execution, *, boundary):
             or any(not row.provider_account_id or not row.provider_id
                    or row.provider_income != compute_provider_income(row.settlement_base, row.commission_type,
                        row.commission_rate, row.commission_fixed) for row in assignments)
-            or sum(row.settlement_base for row in assignments) != order.amount
-            or sum(row.provider_income for row in assignments) != order.provider_income
+            or not ordinary_income_matches(order, assignments)
             or order.provider_income + order.inviter_commission + order.shop_income != order.amount):
         raise ValidationError('首次零退款双陪原始份额待核对')
     for assignment, item in zip(assignments, execution.zero_allocation):
@@ -160,19 +160,19 @@ def verified_funding_at(execution, *, boundary, allocated_before, allow_post_add
         raise ValidationError('首次零退款后付款来源累计退回待核对')
     totals = {kind: sum(row.amount for row in sources if row.kind == kind)
               for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    if order.inviter_commission != order.amount * rate // 100:
+    from .referral import original as original_commission
+    if order.inviter_commission != original_commission(order):
         raise ValidationError('首次零退款推荐佣金快照待核对')
+    assignments = list(order.providers.order_by('pk'))
     combined = funding_after_refund(principal_units=totals['PREPAID'], gift_units=totals['GIFT'],
         compensation_units=totals['COMPENSATION'], returned_prepaid_units=0, returned_gift_units=0,
-        returned_compensation_units=0, provider_income_units=order.provider_income,
-        pending_deduction_units=0, provider_external_units=0, inviter_rate=rate,
+        returned_compensation_units=0, provider_income_units=sum(row.provider_income for row in assignments),
+        pending_deduction_units=0, provider_external_units=0, order=order,
         allocated_units=allocated_before)
     history = {'addon_history': []}
     if payments:
         from .addon_funding_history import combined_at
         from .refunded_addon_funding import combine_refunded_history
-        assignments = list(order.providers.order_by('pk'))
         retained = {row.provider_account_id: row.provider_income for row in assignments}
         segment_shares = [(row.pk, row.provider_account_id, 0, 0, retained[row.provider_account_id])
                           for row in assignments]
@@ -267,8 +267,7 @@ def _verify_income_application(order, tx, first_share, assignment, before):
 def _verify_prior_person(order, first_share, settlement, *, before):
     """Read A's already-posted income without taking a wallet or order lock."""
     from datetime import timedelta
-    from wallet.models import ProviderReport
-    from .services import missing_report_evidence
+    from .report_eligibility import assignment_report_error, report_wait_reason
 
     assignment = first_share.assignment
     people = list(settlement.persons.filter(segment__provider_account_id=first_share.account_id,
@@ -284,12 +283,9 @@ def _verify_prior_person(order, first_share, settlement, *, before):
             or not order.completed_at or person.settled_at < order.completed_at
             or order.service_aftersale_hours is None or order.service_freeze_hours is None
             or person.settled_at < first_share.execution.accepted_at + timedelta(hours=order.service_aftersale_hours)
-            or report.order_id != order.pk or report.provider_account_id != first_share.account_id
-            or report.provider_id != assignment.provider_id or report.status != ProviderReport.Status.APPROVED
-            or not report.submitted_at or not report.audited_at or report.audited_at < report.submitted_at
-            or report.audited_at > person.settled_at
-            or person.settled_at < report.submitted_at + timedelta(hours=order.service_freeze_hours)
-            or report.payout_amount != assignment.provider_income or missing_report_evidence(report)):
+            or assignment.provider_account_id != first_share.account_id
+            or report_wait_reason(order, report, person.settled_at)
+            or assignment_report_error(order, report, assignment, person.settled_at)):
         raise ValidationError('首次零退款陪玩报单或结算时限待核对')
     credits = list(order.transactions.filter(tx_type='INCOME', status='SUCCESS',
         wallet__account_id=first_share.account_id, wallet__user_id=assignment.provider_id,
@@ -542,16 +538,16 @@ def verified_release(row, *, witness_receipt_id):
             raise ValidationError('追加退款原付款来源待核对')
     combined = original['combined']
     provider = combined['provider_income_units'] - share.pending_deduction
-    inviter = (order.amount - refund.amount) * (order.inviter_commission_rate_snapshot
-        if order.inviter_id or order.inviter_account_id else 0) // 100
-    margin = (combined['net_principal_units'] - estimate['returned_principal']
-              + combined['planned_provider_external_units'] + refund.recovered_amount - provider - inviter)
+    from .ordinary_addon_followup_preview import followup_cash
     rounding = first.rounding_to_store_units + sum(order.addon_refunds.filter(
         created_at__lt=refund.created_at).values_list('rounding_surplus', flat=True))
-    required = max(0, rounding - margin)
-    release = max(allocated - required, 0)
+    inviter, cash = followup_cash(order, sources, returned, original['addon_history'],
+        retained=sum(row.provider_income for row in order.providers.all()) - share.burden,
+        provider=provider, recovered=combined['planned_provider_external_units'] + refund.recovered_amount, rounding=rounding, allocated=allocated)
+    required = cash.required
+    release = cash.release
     if (estimate.get('refund_units') != refund.amount or estimate.get('provider_income') != provider
-            or estimate.get('inviter_income') != inviter or estimate.get('store_income') != margin + required
+            or estimate.get('inviter_income') != inviter or estimate.get('store_income') != cash.shop
             or estimate.get('required_funding') != required or estimate.get('allocated_funding') != allocated
             or estimate.get('funding_to_release') != release or run.required_amount != required
             or run.allocated_before != allocated or run.released_amount != release

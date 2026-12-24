@@ -101,17 +101,10 @@ def deliver(intent_id):
                 or order.status_logs.filter(pk__gt=log.pk, action__in=('REJECT', 'TRANSFER', 'CANCEL', 'REFUND')).exists()
                 or (assignment and (assignment.released_at or order.status != Order.Status.GRABBED))):
             return DeliveryDecision.skip('订单、席位或原账号周期已变化')
-        return DeliveryDecision.send(
-            account=account,
-            business_cycle=cycle,
-            msg_type='ORDER',
+        return DeliveryDecision.order_notice(intent, account, order,
             recipient_id=intent.legacy_user_id,
-            title=intent.title,
-            preview=intent.preview,
-            related_order_id=order.pk,
             action_url=f'/pages/orderList/index?orderId={order.pk}',
-            assignment_alert=intent.account_type == 'PROVIDER',
-        )
+            assignment_alert=intent.account_type == 'PROVIDER')
 
     deliver_intent(
         intent_id,

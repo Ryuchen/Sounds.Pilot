@@ -74,7 +74,6 @@ function GrabWindowConfig() {
   return <div className="space-y-4">
     <Feedback message={result.error || blocked} retry={result.reload} />
     {result.data && <>
-      <p className="text-sm text-muted-foreground">自动抢单尚未启用，当前订单仍按现有方式分配。</p>
       <Field field={{ key: "grab-window", label: "抢单窗口（秒）", type: "number", min: 1, max: 86400, step: 1 }} value={seconds} onChange={value => setSeconds(String(value))} disabled={locked} />
       <RefreshButton loading={result.loading} reload={result.reload} />
       {auth.hasPerm("dictionary:edit") && <Button size="sm" disabled={locked || !valid || Number(seconds) === result.data.window_seconds} onClick={() => setConfirm(true)}>保存窗口</Button>}

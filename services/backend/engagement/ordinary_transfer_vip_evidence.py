@@ -12,7 +12,7 @@ def verify_locked(order):
     from wallet.models import Transaction
     if (order.is_gift_snapshot or order.source_order_id or order.funding_terms is None
             or not order.settled_at or needs_integrated_processing(order)
-            or order.payment_status not in ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')
+            or order.payment_status not in order.PAYMENT_HISTORY_STATES
             or order.aftersales.filter(status='OPEN').exists()
             or not OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
         raise ValidationError('普通转单会员实销范围待核对')

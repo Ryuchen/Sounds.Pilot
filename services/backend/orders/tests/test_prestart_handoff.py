@@ -30,7 +30,9 @@ class PrestartHandoffTest(APITransactionTestCase):
     def replacement(self, name='接替陪玩'):
         user = make_provider(display_name=name, deposit_mode='EARNINGS')
         account = get_or_create_account_for_legacy_user(user)
-        user.escort_profile.account = account; user.escort_profile.save(update_fields=['account'])
+        user.escort_profile.account = account
+        user.escort_profile.deposit_business_cycle = account.business_cycle
+        user.escort_profile.save(update_fields=['account', 'deposit_business_cycle'])
         self.accounts[user.pk] = account
         return user
 
@@ -40,6 +42,21 @@ class PrestartHandoffTest(APITransactionTestCase):
                    'split_type':'PERCENT', 'split_value':0, 'penalty_amount':0, **extra}
         return self.client.post(f'/api/admin/orders/{order_id}/transfer/',
                                 {'reason':'客服协调更换', 'transfers':[command]}, format='json')
+
+    def test_frozen_split_blocks_both_detail_and_stale_handoff(self):
+        order = self.new_order()
+        replacement = self.replacement()
+        self.login(self.admin)
+        url = f'/api/admin/orders/{order.pk}/'
+        self.assertTrue(self.ok(self.client.get(url))['prestart_handoff_available'])
+        Order.objects.filter(pk=order.pk).update(wallet_split_snapshot={})
+        result = self.transfer(order.pk, self.provider, replacement)
+        self.assertEqual(result.status_code, 400, result.data)
+        self.assertIn('冻结分账', result.data['msg'])
+        self.assertFalse(self.ok(self.client.get(url))['prestart_handoff_available'])
+        order.refresh_from_db()
+        self.assertEqual(order.provider_id, self.provider.pk)
+        self.assertFalse(order.prestart_handoffs.exists())
 
     def test_normal_order_reassign_and_return_preserve_payment_and_each_rule(self):
         new = self.replacement()
@@ -419,9 +436,11 @@ class PrestartHandoffTest(APITransactionTestCase):
         from orders.tests.factories import make_boss_type, make_service
         from wallet.models import ProviderReport, get_platform_wallet
         from wallet.services import get_wallet
+        from common.mysql_test_support import mysql_settlement_time
+        from stores.db import transaction
         new = self.replacement()
         service = make_service(price=10000, benefit_kind='SAFEBOX_33', platform='PC', commission_rate=20)
-        tier = VipTier.objects.create(level=6, boss_type=make_boss_type(), recharge_threshold=0, safe_box_service_ids=[service.pk])
+        tier = VipTier.objects.create(level=6, boss_type=make_boss_type(), recharge_threshold=0, season_discount=0, safe_box_service_ids=[service.pk])
         account = self.accounts[self.boss.pk]; account.boss_type = tier.boss_type; account.save(update_fields=['boss_type'])
         grant_periodic(account)
         voucher = UserCoupon.objects.get(account=account, coupon__scope='SAFE_BOX')
@@ -446,8 +465,17 @@ class PrestartHandoffTest(APITransactionTestCase):
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
         platform = get_platform_wallet(); platform.balance = 10000; platform.save(update_fields=['balance'])
-        with patch('django.utils.timezone.now', return_value=timezone.now()+timedelta(hours=73)):
-            self.assertTrue(process_order(order.pk))
+        instant = timezone.now() + timedelta(hours=73)
+        if transaction.get_connection().vendor == 'mysql':
+            # 真实 MySQL 结算读数据库时间，需同时推进会话时钟与应用时钟。
+            clock = mysql_settlement_time(instant)
+        else:
+            clock = patch('django.utils.timezone.now', return_value=instant)
+        with clock:
+            process_order(order.pk)
+            order.refresh_from_db()
+            self.assertIsNotNone(order.settled_at)
+            self.assertFalse(process_order(order.pk))
         self.assertEqual(Transaction.objects.get(order=order, wallet__account_id=self.accounts[new.pk].pk, tx_type='INCOME').amount, 8000)
         self.assertFalse(Transaction.objects.filter(order=order, wallet__account_id=self.accounts[self.provider.pk].pk, tx_type='INCOME').exists())
 
@@ -532,6 +560,8 @@ class PrestartGameCommissionTest(APITransactionTestCase):
         from orders.tests.factories import make_console_user
         response = self.create(provider_id=self.accounts[0].pk)
         order = Order.objects.get(pk=response.data['data']['id'])
+        # 模拟服务范围独立留证以前的订单。
+        order.paid_service_scope.delete()
         scope = order.game_commission_snapshot['service_scope']
         for key in ('catalog_family','required_level_id','required_level_rank'):
             scope.pop(key)
@@ -552,6 +582,7 @@ class PrestartGameCommissionTest(APITransactionTestCase):
         self.providers[1].escort_profile.level = incoming; self.providers[1].escort_profile.save(update_fields=['level'])
         response = self.create(provider_id=self.accounts[0].pk)
         order = Order.objects.get(pk=response.data['data']['id'])
+        order.paid_service_scope.delete()
         for key in ('catalog_family','required_level_id','required_level_rank'):
             order.game_commission_snapshot['service_scope'].pop(key)
         order.save(update_fields=['game_commission_snapshot'])
@@ -646,12 +677,22 @@ class PrestartGameCommissionTest(APITransactionTestCase):
 class PrestartTeamHandoffTest(APITransactionTestCase):
     setUp = team_fixture.StaffTeamDispatchTest.setUp
     auth = team_fixture.StaffTeamDispatchTest.auth
-    create = team_fixture.StaffTeamDispatchTest.create
-    assign = team_fixture.StaffTeamDispatchTest.assign
+    def create(self):
+        from orders.tests.test_points_redemption_preview import seed_recharge
+        from wallet.services import get_wallet
+        seed_recharge(get_wallet(user=self.boss, account=self.accounts[self.boss.pk]))
+        self.service.price = 5000
+        self.service.save(update_fields=['price'])
+        self.auth(self.boss)
+        response = self.client.post('/api/orders/create/', {
+            'service_id': self.service.pk, 'provider_ids': [self.accounts[p.pk].pk for p in self.providers[:2]],
+            'client_request_id': 'handoff-team',
+        }, format='json')
+        self.assertEqual(response.data['code'], 0, response.data)
+        return Order.objects.get(pk=response.data['data']['id'])
 
     def test_replace_first_and_return_without_changing_teammate_or_fixed_remainder(self):
         order = self.create()
-        self.assertEqual(self.assign(order).data['code'], 0)
         initial = list(order.providers.order_by('pk'))
         self.assertEqual([row.commission_fixed for row in initial], [501, 500])
         self.auth(self.staff)
@@ -671,7 +712,6 @@ class PrestartTeamHandoffTest(APITransactionTestCase):
 
     def test_other_team_member_can_start_while_unstarted_member_is_replaced(self):
         order = self.create()
-        self.assertEqual(self.assign(order).data['code'], 0)
         self.auth(self.providers[0])
         started = self.client.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image':team_fixture.screenshot()}, format='multipart')
         self.assertEqual(started.data['code'], 0, started.data)

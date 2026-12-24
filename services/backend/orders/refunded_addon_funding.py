@@ -14,7 +14,8 @@ from .points_negotiation_preview import RefundedFunding
 def combine_refunded_funding(main, addon, *, main_retained_by_account=None):
     if not isinstance(main, RefundedFunding) or not isinstance(addon, CombinedAddonFunding) or addon.main != main:
         raise PointsFundingPlanError('主单退款与加购资金依据不一致')
-    return _combine(main, paid=addon.addon_paid_units, principal=addon.addon_principal_units,
+    return _combine(main, paid=addon.addon_paid_units, backed=addon.addon_collected_units,
+        principal=addon.addon_principal_units,
         gift=addon.addon_gift_units, compensation=addon.addon_compensation_units,
         provider=addon.addon_provider_income_units, recovery=addon.addon_provider_recovery_units,
         inviter=addon.addon_inviter_income_units, deductions=addon.main_deductions,
@@ -35,7 +36,11 @@ def combine_refunded_history(main, history, *, main_retained_by_account=None):
            for row in facts):
         raise PointsFundingPlanError('加购历史资金金额异常')
     totals = {key: sum(row[key] for row in facts) for key in keys}
-    return _combine(main, paid=totals['paid_units'], principal=totals['principal_units'],
+    if any(type(row.get('collected_units', 0)) is not int
+           or not 0 <= row.get('collected_units', 0) <= row['compensation_units'] for row in facts):
+        raise PointsFundingPlanError('加购赔付扣收凭证异常')
+    return _combine(main, backed=sum(row.get('collected_units', 0) for row in facts),
+        paid=totals['paid_units'], principal=totals['principal_units'],
         gift=totals['gift_units'], compensation=totals['compensation_units'],
         provider=totals['provider_units'], recovery=totals['recovery_units'], inviter=totals['inviter_units'],
         deductions=history.get('main_deductions', ()),
@@ -43,7 +48,7 @@ def combine_refunded_history(main, history, *, main_retained_by_account=None):
         main_retained_by_account=main_retained_by_account)
 
 
-def _combine(main, *, paid, principal, gift, compensation, provider, recovery, inviter, deductions,
+def _combine(main, *, paid, backed, principal, gift, compensation, provider, recovery, inviter, deductions,
              expected_required, expected_store, main_retained_by_account):
     deducted = sum(amount for _, amount in deductions)
     if deducted and (main_retained_by_account is None or any(
@@ -58,14 +63,15 @@ def _combine(main, *, paid, principal, gift, compensation, provider, recovery, i
     recovery += main.planned_provider_external_units
     if inviter or paid != principal + gift + compensation:
         raise PointsFundingPlanError('加购支付来源或推荐佣金不一致')
-    margin = principal + recovery - provider - main.inviter_income_units
-    required = max(main.rounding_reserved_units - margin, 0)
-    store = margin + required
-    if (required != expected_required or store != expected_store
-            or principal + recovery + required != provider + main.inviter_income_units + store):
+    from .payment_calculation import distribute
+    if type(backed) is not int or not 0 <= backed <= compensation - main.net_compensation_units:
+        raise PointsFundingPlanError('主单或加购赔付扣收金额异常')
+    cash = distribute(principal=principal + main.collected_units + backed, recovered=recovery, income=provider,
+                      referral=main.inviter_income_units, allocated=main.allocated_units, reserved=main.rounding_reserved_units)
+    required, store = cash.required, cash.shop
+    if required != expected_required or store != expected_store:
         raise PointsFundingPlanError('主单退款与加购资金不守恒')
     return replace(main, net_coin_units=paid, net_principal_units=principal, net_gift_units=gift,
         net_compensation_units=compensation, provider_income_units=provider,
         planned_provider_external_units=recovery, store_income_units=store, required_units=required,
-        release_units=max(main.allocated_units - required, 0),
-        remaining_units=max(required - main.allocated_units, 0))
+        release_units=cash.release, remaining_units=cash.remaining).with_collected(main.collected_units + backed)

@@ -11,7 +11,7 @@ from engagement.models import OrderFundingAllocation
 from stores.db import transaction
 from .models import (AfterSale, Order, OrderPointsFundingAllocation, OrderPointsFundingRelease, OrderPointsRefundSettlement,
                      OrderProvider, PointsNegotiationPosting)
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .points_funding_evidence import verify_order_funding
 from .points_refunded_funding import plan_refunded_order
 from .points_negotiation_preview import funding_after_refund
@@ -40,8 +40,13 @@ def preview_followup(case_id, *, refund_equivalent_units):
         raise ValidationError('该售后仅适用于指定加购，不能退款主单')
     from .financial_lock import lock_order_money
     lock_order_money()
-    from .points_receipt_usage import prelock_followup_receipts, followup_eligible
-    prelock_followup_receipts(order)
+    from .points_receipt_usage import order_facts_locked, prelock_followup_receipts
+    with order_facts_locked(order, prelock_followup_receipts(order)):
+        return _preview_locked(order, case, refund_equivalent_units, formal)
+
+
+def _preview_locked(order, case, refund_equivalent_units, formal):
+    from .points_receipt_usage import followup_eligible
     in_service = order.status == Order.Status.IN_SERVICE
     if order.status not in (Order.Status.IN_SERVICE, Order.Status.COMPLETED) or case.status != 'OPEN' or case.account_id != order.customer_account_id:
         raise ValidationError('订单或售后状态不适合后续核对')
@@ -136,7 +141,6 @@ def preview_followup(case_id, *, refund_equivalent_units):
     paid = {kind: sum(row.amount for row in OrderFundingAllocation.objects.filter(order=order, kind=kind))
             for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
     shares = list(posting.shares.all())
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     after = funding_after_refund(principal_units=paid['PREPAID'], gift_units=paid['GIFT'],
         compensation_units=paid['COMPENSATION'], returned_prepaid_units=previous.prepaid_units + sources.prepaid_units,
         returned_gift_units=previous.gift_units + sources.gift_units,
@@ -144,7 +148,7 @@ def preview_followup(case_id, *, refund_equivalent_units):
         provider_income_units=sum(row.income_at_entry for row in snapshots),
         pending_deduction_units=sum(row.pending_deduction for row in shares) + pending,
         provider_external_units=sum(row.wallet_deduction + row.deposit_deduction for row in shares) + amount - pending,
-        inviter_rate=rate, allocated_units=funding.allocated,
+        order=order, proposed=assets, allocated_units=funding.allocated,
         rounding_reserved_units=posting.rounding_to_store_units + burden.rounding_to_store_units)
     addon_snapshot = None
     if has_addons:

@@ -1,6 +1,6 @@
 import { Search, X } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Button } from "@pilot/shared/ui/button"
+import { Input } from "@pilot/shared/ui/input"
 import { cn } from "@/lib/utils"
 
 export function SearchField({ value, onValueChange, placeholder, ariaLabel, className }: {

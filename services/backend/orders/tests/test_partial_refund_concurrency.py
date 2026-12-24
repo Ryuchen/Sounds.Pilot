@@ -3,7 +3,6 @@ from django.test import skipUnlessDBFeature,override_settings
 from rest_framework.test import APITransactionTestCase
 from orders.models import OrderRefund
 from orders.tests import test_partial_refunds as partial,test_settled_refund_concurrency as concurrent
-from wallet.income import release_due_income
 from wallet.models import IncomeHold,Transaction,WithdrawRequest
 
 
@@ -24,7 +23,7 @@ class PartialRefundConcurrencyTest(APITransactionTestCase):
             'reason':'MySQL部分退款','client_request_id':key,'plan_token':token},format='json').data
 
     def test_simultaneous_same_key_partial_refund_replays_one_committed_result(self):
-        order=self.settled()
+        order=self.settled(timely_case=True)
         token=self.preview_amount(order,2500)['plan_token']
         results=self.race(self.action(order,2500,'mysql-same-key',token),self.action(order,2500,'mysql-same-key',token))
         self.assertTrue(all(r['code']==0 for r in results),results)
@@ -32,7 +31,7 @@ class PartialRefundConcurrencyTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.get(order=order,tx_type='REFUND').amount,2500)
 
     def test_different_keys_cannot_use_the_same_cumulative_plan_twice(self):
-        order=self.settled()
+        order=self.settled(timely_case=True)
         token=self.preview_amount(order,6000)['plan_token']
         results=self.race(self.action(order,6000,'mysql-first-key',token),self.action(order,6000,'mysql-second-key',token))
         self.assertEqual(sum(r['code']==0 for r in results),1,results)
@@ -41,23 +40,34 @@ class PartialRefundConcurrencyTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.filter(order=order,tx_type='REFUND').count(),2)
 
     def test_partial_refund_racing_release_only_releases_the_unrecovered_remainder(self):
-        order=self.settled(hold=72)
+        order=self.settled(hold=72, timely_case=True)
         hold=IncomeHold.objects.get(income_transaction__order=order)
         token=self.preview_amount(order,2500)['plan_token']
-        result,_=self.race(self.action(order,2500,'mysql-partial-release',token),lambda:release_due_income(now=hold.release_at,limit=1))
+        result,_=self.race(self.action(order,2500,'mysql-partial-release',token),lambda:concurrent.release_at(hold))
         if result['code'] != 0:
             self.assertEqual(result['errorCode'],'REFUND_PLAN_CHANGED')
             self.ok(self.pay_refund(order,2500))
+        self.provider_wallet.refresh_from_db()
+        self.assertEqual((self.provider_wallet.balance, self.provider_wallet.frozen_amount), (0, 6000))
+        case = order.aftersales.get()
+        self.ok(self.admin.post(f'/api/admin/aftersales/{case.pk}/resolve/',
+                                {'resolution': '部分退款已到账'}, format='json'))
+        self.assertEqual(concurrent.release_at(hold), 1)
         self.provider_wallet.refresh_from_db();hold.refresh_from_db()
         self.assertEqual((self.provider_wallet.balance,self.provider_wallet.frozen_amount),(6000,0))
         self.assertIsNotNone(hold.released_at)
-        self.ok(self.pay_refund(order))
+        # 售后期已过且工单已结案，不能再退余款或重复解冻。
+        response = self.pay_refund(order)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn('售后期限已结束', response.data['msg'])
+        self.assertEqual(concurrent.release_at(hold), 0)
         self.provider_wallet.refresh_from_db()
-        self.assertEqual((self.provider_wallet.balance,self.provider_wallet.frozen_amount),(0,0))
+        self.assertEqual((self.provider_wallet.balance, self.provider_wallet.frozen_amount), (6000, 0))
+        self.assertEqual(OrderRefund.objects.filter(order=order).count(), 1)
 
     def test_partial_refund_racing_withdrawal_keeps_other_order_and_pending_freezes(self):
         foreign=self.settled(amount=5000,hold=72)
-        order=self.settled(amount=20000)
+        order=self.settled(amount=20000, timely_case=True)
         token=self.preview_amount(order,10000)['plan_token']
         provider=self.client_for(self.provider_account)
         def withdraw():

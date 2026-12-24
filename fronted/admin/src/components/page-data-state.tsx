@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
-import { AlertCircle, ClipboardList, type LucideIcon } from "@/components/ui/icons"
+import { ClipboardList, type LucideIcon } from "@/components/ui/icons"
 import { Status } from "@/components/Status"
 
 export interface PageReadState {
@@ -23,12 +23,11 @@ export function TablePlaceholder({ available, error, title, description, icon: I
   icon?: LucideIcon
   children?: ReactNode
 }) {
-  const StateIcon = !available && error ? AlertCircle : Icon
   return <div className="admin-table-placeholder" role="status">
-    <StateIcon className="size-6 text-muted-foreground" aria-hidden="true" />
-    {available ? <p className="font-medium text-foreground">{title}</p> : <Status readState={error ? "error" : "unread"} />}
+    <Icon className="size-6 text-muted-foreground" aria-hidden="true" />
+    {available ? <p className="font-medium text-foreground">{title}</p> : <Status readState="unread" />}
     <p className="max-w-prose text-sm leading-6 text-muted-foreground">
-      {available ? description : error || "尚未取得本区块的数据，请重试读取。"}
+      {available ? description : error ? "尚未取得本区块的数据。" : "尚未取得本区块的数据，请重试读取。"}
     </p>
     {available && children && <div className="mt-1">{children}</div>}
   </div>

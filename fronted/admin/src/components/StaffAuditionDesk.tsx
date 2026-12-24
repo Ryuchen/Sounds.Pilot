@@ -8,7 +8,6 @@ import {
   getSession,
   getStoreSlug,
   listCoordinatedPendingFundRequests,
-  retryPendingFundRequest,
   type PendingFundRequest,
 } from "@pilot/shared"
 import { errorMessage, request } from "@/api/request"
@@ -23,10 +22,14 @@ import { Textarea } from "@/components/ui/textarea"
 import { useAdminAuth } from "@/lib/auth"
 import { amountToPilotCoin, formatDateTime } from "@/lib/format"
 import {
+  canOperateStaffAudition,
+  isStaffAuditionExpired,
   matchesStaffAuditionReceipt,
+  parseStaffAuditionExecutionRequests,
   parseStaffAuditionGroup,
   reviewStaffAudition,
   sameStaffAuditionReview,
+  staffAuditionPendingExecution,
   staffAuditionsPath,
   type StaffAuditionDetail,
   type StaffAuditionReceipt,
@@ -37,6 +40,12 @@ import {
 
 type Group = { id: number; name: string }
 type Session = { id: number; user_name: string; can_read: boolean; claimed_by: number | null; claimed_by_name: string }
+type ReviewedApproval = {
+  approval: StaffAuditionReview
+  item: StaffAuditionDetail
+  groups: Group[] | null
+  pending: PendingFundRequest[] | null
+}
 const groupsPath = `${staffAuditionsPath}groups/`
 const deskEvents = ["site_message_update", "chat_session_update", "order_status_update"]
 
@@ -249,6 +258,7 @@ function AuditionDetail({ row, staffId, groups, close, refreshList, discardBoard
 }) {
   const path = `${staffAuditionsPath}${row.id}/`
   const executionPath = `${path}execute/`
+  const [now, setNow] = useState(() => Date.now())
   async function loadDetail() {
     const [item, chat] = await Promise.all([
       request<StaffAuditionDetail>({ url: path }),
@@ -257,13 +267,15 @@ function AuditionDetail({ row, staffId, groups, close, refreshList, discardBoard
     if (item.data.id !== row.id || item.data.session_id !== row.session_id || chat.data.id !== row.session_id) {
       throw new Error("委托与原会话不一致，请刷新核对。")
     }
+    setNow(Date.now())
     return { item: item.data, chat: chat.data }
   }
   const detail = useAuditionRead(loadDetail, [row.session_id])
-  useAuditionRefresh(detail.reload)
+  const reloadDetail = detail.reload
+  useAuditionRefresh(reloadDetail)
   const pending = useLoad(() => listCoordinatedPendingFundRequests("admin", candidate => candidate === executionPath))
   const [groupId, setGroupId] = useState("")
-  const [reviewed, setReviewed] = useState<StaffAuditionReview | null>(null)
+  const [reviewed, setReviewed] = useState<ReviewedApproval | null>(null)
   const [receipt, setReceipt] = useState<StaffAuditionReceipt | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -286,16 +298,62 @@ function AuditionDetail({ row, staffId, groups, close, refreshList, discardBoard
   const group = groups.data?.find(group => group.id === item?.group_id)
   const openGroup = groups.data?.find(group => String(group.id) === groupId)
   const mine = (chat: Session) => chat.can_read && String(chat.claimed_by) === String(staffId)
+  const expired = item ? isStaffAuditionExpired(item, now) : false
+  const eligible = !!item && !!chat && canOperateStaffAudition(item, chat, staffId)
   const fresh = !detail.loading && !detail.error && !groups.loading && !groups.error
-  const canWrite = fresh && !!chat && mine(chat) && !busy
-  const confirming = reviewed && sameStaffAuditionReview(reviewed, currentReview)
-  const canRecover = item?.status === "CONFIRMED" || item?.status === "EXECUTED"
-  const saved = canRecover && currentReview && pending.data?.find(intent =>
-    Object.keys(intent.payload).length === 1 && intent.payload.confirmation_id === currentReview.confirmationId)
+  const canWrite = fresh && eligible && !expired && !busy
+  const approvalMatches = !!reviewed && sameStaffAuditionReview(reviewed.approval, currentReview)
+  const confirming = reviewed !== null && approvalMatches && reviewed.item === item && reviewed.groups === groups.data &&
+    reviewed.pending === pending.data && fresh && !pending.error && !expired
+  const pendingRequests = parseStaffAuditionExecutionRequests(pending.data ?? [])
+  const saved = staffAuditionPendingExecution(pending.data ?? [], currentReview, item?.status, item?.execution_request_id)
+  const canRecoverSaved = !!saved?.replayable && !!group && canWrite && !pending.loading && !pending.error
+  const deadlineValue = item?.expires_at
+  const deadlineStatus = item?.status
+
+  useEffect(() => {
+    if (!deadlineValue || !deadlineStatus || !["REQUESTED", "OPEN", "CONFIRMED"].includes(deadlineStatus)) return
+    const expiresAt = Date.parse(deadlineValue)
+    if (!Number.isFinite(expiresAt)) return
+    let timer: number | undefined
+    const onDeadline = () => {
+      const current = Date.now()
+      setNow(current)
+      if (current < expiresAt) {
+        timer = window.setTimeout(onDeadline, Math.min(expiresAt - current, 2_147_483_647))
+        return
+      }
+      setReviewed(null)
+      void reloadDetail()
+      void refreshList()
+    }
+    timer = window.setTimeout(onDeadline, Math.max(0, Math.min(expiresAt - Date.now(), 2_147_483_647)))
+    return () => { if (timer !== undefined) window.clearTimeout(timer) }
+  }, [deadlineValue, deadlineStatus, reloadDetail, refreshList])
+
+  useEffect(() => {
+    function syncClock() {
+      if (document.hidden) return
+      const current = Date.now()
+      setNow(current)
+      if (item && isStaffAuditionExpired(item, current)) {
+        setReviewed(null)
+        void reloadDetail()
+        void refreshList()
+      }
+    }
+    window.addEventListener("focus", syncClock)
+    document.addEventListener("visibilitychange", syncClock)
+    return () => {
+      window.removeEventListener("focus", syncClock)
+      document.removeEventListener("visibilitychange", syncClock)
+    }
+  }, [item, reloadDetail, refreshList])
 
   function refresh() {
     setReviewed(null)
-    void detail.reload()
+    setNow(Date.now())
+    void reloadDetail()
     void groups.reload()
     void pending.reload()
     void refreshList()
@@ -337,49 +395,109 @@ function AuditionDetail({ row, staffId, groups, close, refreshList, discardBoard
   }
 
   function openAudition() {
-    if (item?.status !== "REQUESTED" || !openGroup) return
-    void mutate(async () => {
+    if (item?.status !== "REQUESTED" || !openGroup || expired) return
+    void mutate(async active => {
+      const current = await loadDetail()
+      if (!active()) return
+      if (!canOperateStaffAudition(current.item, current.chat, staffId) || !mine(current.chat)) {
+        throw new Error("当前接待人或派单组已变化，请刷新后核对。")
+      }
+      if (current.item.status !== "REQUESTED" || current.item.group_id !== null) {
+        throw new Error("委托状态已变化，请核对最新记录。")
+      }
+      if (isStaffAuditionExpired(current.item, Date.now())) {
+        throw new Error("委托已超时，请刷新核对最新状态。")
+      }
       await request({ url: `${path}open/`, method: "POST", data: { group_id: openGroup.id } })
     })
   }
 
   function execute(approval: StaffAuditionReview, original?: PendingFundRequest) {
     if (!group || pending.loading || pending.error) return
+    if (original && (original.path !== executionPath || original.requestId.length === 0 ||
+        Object.keys(original.payload).length !== 1 || !Object.hasOwn(original.payload, "confirmation_id") ||
+        original.payload.confirmation_id !== approval.confirmationId)) {
+      setError("原执行请求记录不完整，请刷新后核对。")
+      return
+    }
     void mutate(async active => {
       const current = await loadDetail()
       if (!active()) return
-      if (!mine(current.chat) || current.item.group_id !== group.id) {
+      if (!canOperateStaffAudition(current.item, current.chat, staffId) || !mine(current.chat) ||
+          current.item.group_id !== group.id) {
         throw new Error("当前接待人或派单组已变化，请刷新后核对。")
       }
       if (!sameStaffAuditionReview(approval, reviewStaffAudition(current.item.confirmation))) {
         throw new Error("老板确认已变化或暂不可核对，请重新查看最新记录。")
       }
-      if (original ? !["CONFIRMED", "EXECUTED"].includes(current.item.status) : current.item.status !== "CONFIRMED") {
+      if (original) {
+        if (!["CONFIRMED", "EXECUTED"].includes(current.item.status)) {
+          throw new Error("委托状态已变化，请核对最新记录。")
+        }
+        if (current.item.status === "EXECUTED" && current.item.execution_request_id !== original.requestId) {
+          throw new Error("服务端已按其他请求执行，请核对原订单。")
+        }
+      } else if (current.item.status !== "CONFIRMED") {
         throw new Error("委托状态已变化，请核对最新记录。")
+      }
+      if (current.item.status !== "EXECUTED" && isStaffAuditionExpired(current.item, Date.now())) {
+        throw new Error("委托已超时，请刷新核对最新状态。")
       }
       const acceptsResult = (result: StaffAuditionReceipt) =>
         matchesStaffAuditionReceipt(result, row.id, current.item.order_id, approval)
       const result = original
-        ? await retryPendingFundRequest("admin", original, acceptsResult, { coordinateAcrossTabs: true })
+        ? await fundRequest("admin", executionPath, original.payload, {
+            acceptsResult, coordinateAcrossTabs: true, keepOriginalOnFailure: true,
+          }, original)
         : await fundRequest("admin", executionPath, { confirmation_id: approval.confirmationId },
-          { acceptsResult, coordinateAcrossTabs: true })
+          { acceptsResult, coordinateAcrossTabs: true, keepOriginalOnFailure: true })
       if (active()) setReceipt(result)
     }, approval.confirmationId)
+  }
+
+  function selectReview() {
+    if (!item || !currentReview || !canWrite) return
+    setReviewed({ approval: currentReview, item, groups: groups.data, pending: pending.data })
+  }
+
+  function savedNote(isCurrent: boolean) {
+    if (pending.loading) return "正在读取原请求记录…"
+    if (pending.error) return "原请求记录读取失败，请刷新后核对。"
+    if (detail.error) return "委托详情读取失败，原请求号已保留，请刷新核对。"
+    if (groups.error) return "派单组读取失败，原请求号已保留，请刷新核对。"
+    if (!fresh) return "正在刷新委托状态，请稍候。"
+    if (!item || !chat) return "正在读取委托，请稍候。"
+    if (!isCurrent) {
+      return currentReview ? "与当前老板确认不一致，原请求号已保留。" : "当前老板确认暂不可核对，原请求号已保留。"
+    }
+    if (!mine(chat)) return "当前账号不是接待客服，请核对原订单。"
+    if (!eligible) return "当前账号不在委托派单组，仅可查看。"
+    if (!group) return "派单组暂不可用，请刷新后核对。"
+    if (!saved?.replayable) {
+      return item.status === "EXECUTED"
+        ? "服务端已按其他请求执行，请核对原订单，原请求号不再重放。"
+        : "委托状态已变化，原请求号已保留。"
+    }
+    if (expired && item.status !== "EXECUTED") return "委托已超时，请刷新核对；原请求号已保留。"
+    if (busy) return "正在处理原请求…"
+    return ""
   }
 
   const offer = currentReview && item?.candidates.find(candidate => candidate.id === currentReview.candidateId)
   const orderId = receipt?.order_id ?? item?.order_id
   return (
-    <section aria-label="委托详情" className="min-w-0 space-y-4 border-l pl-6">
+    <section aria-label="委托详情" className="min-w-0 space-y-4 border-l pl-6" aria-busy={detail.loading || pending.loading}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">委托 #{row.id}</h3>
-        <Button type="button" size="sm" variant="ghost" disabled={busy || detail.loading} onClick={refresh}>刷新详情</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy || detail.loading} onClick={refresh}>
+          {detail.loading ? "正在刷新…" : "刷新详情"}
+        </Button>
       </div>
       <Feedback message={detail.error || (!item ? error : "")} retry={detail.error ? detail.reload : undefined} />
       {detail.loading && !item && <Skeleton className="h-32" aria-label="正在读取委托详情" />}
       {!detail.error && item && chat && <>
         <div className="flex flex-wrap items-center gap-2">
-          <AuditionStatus value={item.status} />
+          <AuditionStatus value={expired ? "EXPIRED" : item.status} />
           <span className="font-medium">{item.service.name}</span>
         </div>
         <Details data={{
@@ -409,13 +527,18 @@ function AuditionDetail({ row, staffId, groups, close, refreshList, discardBoard
         </div>}
         {orderId && <div role="status" className="space-y-2">
           {receipt && <p>{receipt.payment ? `原付款流水 #${receipt.payment.transaction_id}` : "已核对原订单"}</p>}
+          {item.status === "EXECUTED" && item.execution_request_id && item.execution_request_id !== saved?.requestId &&
+            <p className="text-muted-foreground">服务端原执行请求号 <span className="break-all">{item.execution_request_id}</span></p>}
           <Button variant="outline" size="sm" asChild><Link to={`/orders?detail=${orderId}`} onClick={close}>查看订单 #{orderId}</Link></Button>
         </div>}
         <Feedback message={groups.error} retry={groups.reload} />
         <Feedback message={pending.error} retry={pending.reload} />
         <Feedback message={error || currentRejection?.message} />
-        {!mine(chat) && ["REQUESTED", "OPEN", "CONFIRMED"].includes(item.status) && <p className="text-muted-foreground">由当前接待客服处理此委托。</p>}
-        {mine(chat) && item.status === "REQUESTED" && <div className="flex flex-wrap items-end gap-3">
+        {!eligible && ["REQUESTED", "OPEN", "CONFIRMED"].includes(item.status) && <p className="text-muted-foreground">
+          {mine(chat) ? "当前账号不在该委托派单组，仅可查看。" : "由当前接待客服处理此委托。"}
+        </p>}
+        {(expired || item.status === "EXPIRED") && <p className="text-muted-foreground" role="status">委托已超时，不能继续开放或扣款。</p>}
+        {eligible && item.status === "REQUESTED" && !expired && <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1">
             <Label htmlFor="staff-audition-group">派单组</Label>
             <select id="staff-audition-group" value={groupId} onChange={event => setGroupId(event.target.value)} disabled={!canWrite}
@@ -427,21 +550,39 @@ function AuditionDetail({ row, staffId, groups, close, refreshList, discardBoard
           <Button type="button" disabled={!canWrite || !openGroup} onClick={openAudition}>开放试音</Button>
           {!groups.loading && !groups.error && groups.data?.length === 0 && <p className="text-muted-foreground">当前账号没有可选派单组。</p>}
         </div>}
-        {mine(chat) && group && currentReview && (saved ? <div className="space-y-2">
-          <p className="text-muted-foreground">原执行请求已保留。请求号 <span className="break-all">{saved.requestId}</span></p>
-          <Button type="button" variant="outline" disabled={!canWrite || pending.loading} onClick={() => execute(currentReview, saved)}>按原号找回订单</Button>
-        </div> : item.status === "CONFIRMED" && (confirming && reviewed ? <div className="space-y-2 rounded-md border p-3">
-          <p>将按上方的老板确认扣款并生成订单。</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={!canWrite || pending.loading || !!pending.error} onClick={() => execute(reviewed)}>确认扣款并生成订单</Button>
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => setReviewed(null)}>取消</Button>
+        {eligible && group && !expired && item.status === "CONFIRMED" && !saved && (
+          !currentReview ? <p className="text-muted-foreground">老板最新确认暂不可核对，请刷新后核对。</p>
+          : confirming && reviewed ? <div className="space-y-2 rounded-md border p-3">
+            <p>将按上方的老板确认扣款并生成订单。</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" disabled={!canWrite || pending.loading || !!pending.error} onClick={() => execute(reviewed.approval)}>确认扣款并生成订单</Button>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setReviewed(null)}>取消</Button>
+            </div>
+          </div> : <div className="space-y-1">
+            {reviewed && !approvalMatches && <p className="text-muted-foreground">老板确认已变化，请重新核对最新确认。</p>}
+            <Button type="button" disabled={!canWrite || pending.loading || !!pending.error} onClick={selectReview}>核对并执行</Button>
           </div>
-        </div> : <Button type="button" disabled={!canWrite || pending.loading || !!pending.error} onClick={() => setReviewed(currentReview)}>核对并执行</Button>))}
+        )}
         {previousRejection && <details className="text-sm text-muted-foreground">
           <summary className="cursor-pointer">查看确认 #{previousRejection.confirmationId} 的拒绝原因</summary>
           <p>{previousRejection.message}</p>
         </details>}
       </>}
+      {pendingRequests.length > 0 && <div role="status" className="space-y-2">
+        {pendingRequests.map(request => {
+          const original = pending.data?.find(intent => intent.requestId === request.requestId)
+          const isCurrent = saved?.requestId === request.requestId
+          const canRetry = isCurrent && canRecoverSaved && !!original && !!currentReview
+          const note = savedNote(isCurrent)
+          return <div key={request.requestId} className="space-y-2 rounded-md border p-3">
+            <p className="text-muted-foreground">原执行请求已保留。请求号 <span className="break-all">{request.requestId}</span></p>
+            <p className="text-xs text-muted-foreground">原确认 #{request.confirmationId}</p>
+            {canRetry && original && currentReview && <Button type="button" variant="outline" disabled={busy}
+              onClick={() => execute(currentReview, original)}>按原号找回订单</Button>}
+            {!canRetry && <p className="text-muted-foreground">{note || "原请求记录暂不可用，请刷新核对。"}</p>}
+          </div>
+        })}
+      </div>}
     </section>
   )
 }

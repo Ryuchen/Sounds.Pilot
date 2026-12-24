@@ -16,7 +16,9 @@ from orders.tests import test_prestart_handoff as fixture
 from orders.tests import test_release_flow as flow
 
 
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, PRESTART_HANDOFF_ENABLED=True,
+@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
+    SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
+    PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
     ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
     REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False,
     WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
@@ -28,12 +30,21 @@ class ProviderTransferRankingTest(APITestCase):
     recharge = fixture.PrestartHandoffTest.recharge
     replacement = fixture.PrestartHandoffTest.replacement
     def transfer(self, order_id, old, new, **extra):
-        from orders.models import OrderWorkOriginalShare
-        share = OrderWorkOriginalShare.objects.filter(stint__order_id=order_id,
-            stint__account=self.accounts[old.pk], stint__released_at__isnull=True).first()
-        if share and 'original_share' not in extra:
-            extra['original_share'] = {'retained': 0, 'transferred': share.amount,
-                                       'agreement': '客服确认原价份额'}
+        if 'original_share' not in extra:
+            from orders.models import OrderParticipationSegment, OrderWorkOriginalShare
+            account = self.accounts[old.pk]
+            segment = OrderParticipationSegment.objects.filter(
+                attribution__order_id=order_id, provider_account=account,
+                released_at__isnull=True).first()
+            if segment is not None:
+                extra['original_share'] = {'retained': 0, 'transferred': segment.original_share,
+                                           'agreement': '双方确认原价转给接替陪玩'}
+                return fixture.PrestartHandoffTest.transfer(self, order_id, old, new, **extra)
+            share = OrderWorkOriginalShare.objects.filter(stint__order_id=order_id,
+                stint__account=account, stint__released_at__isnull=True).first()
+            if share is not None:
+                extra['original_share'] = {'retained': 0, 'transferred': share.amount,
+                                           'agreement': '客服确认原价份额'}
         return fixture.PrestartHandoffTest.transfer(self, order_id, old, new, **extra)
 
     def new_order(self):
@@ -51,22 +62,29 @@ class ProviderTransferRankingTest(APITestCase):
     def enter_transfer(self, order, user, request_id):
         self.login(user)
         detail = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
-        stint = detail['my_pending_work_stint']['id']
+        segments = detail['my_participation_segments']
+        entry = ({'segment_id': next(row['id'] for row in segments if not row['released_at'])}
+                 if segments else {'work_stint_id': detail['my_pending_work_stint']['id']})
         self.assertIn('START_PARTICIPATION', detail['allowed_actions'])
         self.assertNotIn('COMPLETE', detail['allowed_actions'])
         self.ok(self.client.post(f'/api/orders/orders/{order.pk}/participation-start/', {
-            'work_stint_id': stint, 'entry_image': flow.screenshot(), 'client_request_id': request_id}, format='multipart'))
+            **entry, 'entry_image': flow.screenshot(), 'client_request_id': request_id}, format='multipart'))
         replay = self.ok(self.client.post(f'/api/orders/orders/{order.pk}/participation-start/', {
-            'work_stint_id': stint, 'entry_image': flow.screenshot(), 'client_request_id': request_id}, format='multipart'))
+            **entry, 'entry_image': flow.screenshot(), 'client_request_id': request_id}, format='multipart'))
         self.assertTrue(replay['request_replayed'])
 
+    @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+                       SEGMENT_STANDARD_TRANSFER_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
     def test_actual_transfer_and_completion_count_both_players(self):
+        self.card.staff_account = self.accounts[self.admin.pk]
+        self.card.save(update_fields=['staff_account'])
         replacement = self.replacement()
         order = self.new_order()
         self.login(self.provider)
         self.ok(self.client.post(f'/api/orders/orders/{order.pk}/start/',
             {'entry_image': flow.screenshot()}, format='multipart'))
-        self.ok(self.transfer(order.pk, self.provider, replacement))
+        self.ok(self.transfer(order.pk, self.provider, replacement, original_share={
+            'retained': 0, 'transferred': order.original_amount, 'agreement': '客服确认原价份额'}))
         first, complete = self.ranking()
         self.assertEqual(first[self.accounts[self.provider.pk].pk]['order_count'], 1)
         self.assertTrue(complete)
@@ -120,17 +138,20 @@ class ProviderTransferRankingTest(APITestCase):
         self.ok(self.transfer(order.pk, self.provider, replacement))
         self.login(replacement)
         detail = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
-        stint_id = detail['my_pending_work_stint']['id']
+        segments = detail['my_participation_segments']
+        segment_id = next(row['id'] for row in segments if not row['released_at'])
         self.assertNotEqual(self.client.post(f'/api/orders/orders/{order.pk}/complete/',
             {'completion_image': flow.screenshot()}, format='multipart').data['code'], 0)
         self.login(self.provider)
         denied = self.client.post(f'/api/orders/orders/{order.pk}/participation-start/',
-            {'work_stint_id': stint_id, 'entry_image': flow.screenshot()}, format='multipart')
+            {'segment_id': segment_id, 'entry_image': flow.screenshot(),
+             'client_request_id': 'unstarted-cross-owner'}, format='multipart')
         self.assertNotEqual(denied.data['code'], 0)
         self.ok(self.transfer(order.pk, replacement, self.provider))
         self.login(replacement)
         stale = self.client.post(f'/api/orders/orders/{order.pk}/participation-start/',
-            {'work_stint_id': stint_id, 'entry_image': flow.screenshot()}, format='multipart')
+            {'segment_id': segment_id, 'entry_image': flow.screenshot(),
+             'client_request_id': 'unstarted-stale-entry'}, format='multipart')
         self.assertNotEqual(stale.data['code'], 0)
         self.enter_transfer(order, self.provider, 'unstarted-return')
         self.ok(self.client.post(f'/api/orders/orders/{order.pk}/complete/',
@@ -148,7 +169,7 @@ class ProviderTransferRankingTest(APITestCase):
         self.login(self.provider)
         self.ok(self.client.post(f'/api/orders/orders/{order.pk}/start/',
             {'entry_image': flow.screenshot()}, format='multipart'))
-        with patch('orders.original_attribution.service_transferred', side_effect=IllegalTransitionError('模拟后续失败')):
+        with patch('console.views_orders.service_transferred', side_effect=IllegalTransitionError('模拟后续失败')):
             result = self.transfer(order.pk, self.provider, replacement)
         self.assertNotEqual(result.data['code'], 0)
         order.refresh_from_db()
@@ -187,7 +208,9 @@ class ProviderTransferRankingTest(APITestCase):
             self.assertEqual([row['provider_account_id'] for row in rows], [self.accounts[replacement.pk].pk])
 
 
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, PRESTART_HANDOFF_ENABLED=True,
+@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
+    SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
+    PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
     ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
     REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False,
     WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False, ALLOWED_HOSTS=['*'],
@@ -215,7 +238,9 @@ class ProviderTransferRankingStoresTest(APITestCase):
                 ProviderTransferRankingTest.test_actual_transfer_and_completion_count_both_players(self)
 
 
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, LEGACY_FORCE_AUTH_COMPAT=False,
+@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
+    SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
+    PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
     ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
     REQUIRE_RECHARGE_PROOF=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class UnknownTeamTransferRankingTest(APITestCase):
@@ -235,21 +260,34 @@ class UnknownTeamTransferRankingTest(APITestCase):
                 {'entry_image': flow.screenshot()}, format='multipart')
             self.assertEqual(result.data['code'], 0, result.data)
         self.auth(self.staff)
+        from orders.models import OrderParticipationSegment
+        seat_share = OrderParticipationSegment.objects.get(
+            attribution__order_id=order.pk, provider_account=self.accounts[self.providers[0].pk],
+            released_at__isnull=True).original_share
         result = self.client.post(f'/api/admin/orders/{order.pk}/transfer/', {'reason': '客服协调更换',
             'transfers': [{'old_provider_id': self.accounts[self.providers[0].pk].pk,
-                           'new_provider_id': self.accounts[self.providers[2].pk].pk}]}, format='json')
+                           'new_provider_id': self.accounts[self.providers[2].pk].pk,
+                           'original_share': {'retained': 0, 'transferred': seat_share,
+                                              'agreement': '双方确认原价转给接替陪玩'}}]}, format='json')
         self.assertEqual(result.data['code'], 0, result.data)
         self.enter_transfer(order, self.providers[2], 'team-middle-entry')
         self.auth(self.staff)
+        back_share = OrderParticipationSegment.objects.get(
+            attribution__order_id=order.pk, provider_account=self.accounts[self.providers[2].pk],
+            released_at__isnull=True).original_share
         result = self.client.post(f'/api/admin/orders/{order.pk}/transfer/', {'reason': '客服协调转回',
             'transfers': [{'old_provider_id': self.accounts[self.providers[2].pk].pk,
-                           'new_provider_id': self.accounts[self.providers[0].pk].pk}]}, format='json')
+                           'new_provider_id': self.accounts[self.providers[0].pk].pk,
+                           'original_share': {'retained': 0, 'transferred': back_share,
+                                              'agreement': '双方确认原价转给接替陪玩'}}]}, format='json')
         self.assertEqual(result.data['code'], 0, result.data)
         from orders.models import OrderWorkStint
         before = OrderWorkStint.objects.filter(order=order).count()
         denied = self.client.post(f'/api/admin/orders/{order.pk}/transfer/', {'reason': '超出席位上限',
             'transfers': [{'old_provider_id': self.accounts[self.providers[0].pk].pk,
-                           'new_provider_id': self.accounts[self.providers[2].pk].pk}]}, format='json')
+                           'new_provider_id': self.accounts[self.providers[2].pk].pk,
+                           'original_share': {'retained': 0, 'transferred': seat_share,
+                                              'agreement': '双方确认原价转给接替陪玩'}}]}, format='json')
         self.assertNotEqual(denied.data['code'], 0)
         self.assertEqual(OrderWorkStint.objects.filter(order=order).count(), before)
         self.enter_transfer(order, self.providers[0], 'team-return-entry')
@@ -267,7 +305,9 @@ class UnknownTeamTransferRankingTest(APITestCase):
         self.assertTrue(data['order_rank_complete'])
 
 
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, LEGACY_FORCE_AUTH_COMPAT=False,
+@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
+    SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
+    PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
     ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
     REQUIRE_RECHARGE_PROOF=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, ALLOWED_HOSTS=['*'])
 class TeamTransferRankingStoresTest(APITestCase):
@@ -292,7 +332,9 @@ class TeamTransferRankingStoresTest(APITestCase):
 
 @skipUnless(connection.vendor == 'mysql' and os.environ.get('DJANGO_SETTINGS_MODULE') ==
             'config.ordinary_followup_mysql_test_settings', 'requires disposable MySQL')
-@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=False, PRESTART_HANDOFF_ENABLED=True,
+@override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
+    SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, SEGMENT_STANDARD_TRANSFER_ENABLED=True,
+    PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
     ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
     REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False,
     WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
@@ -308,7 +350,7 @@ class ProviderEntryRaceTest(APITransactionTestCase):
 
     def test_competing_entry_requests_commit_one_stint(self):
         from club_accounts.tokens import issue_account_tokens
-        from orders.models import OrderWorkStint
+        from orders.models import OrderParticipationSegment, OrderWorkStint
         from stores.context import resolve_store, store_context
         replacement = self.replacement()
         order = self.new_order()
@@ -318,6 +360,9 @@ class ProviderEntryRaceTest(APITransactionTestCase):
         self.ok(self.transfer(order.pk, self.provider, replacement))
         account = self.accounts[replacement.pk]
         stint = OrderWorkStint.objects.get(order=order, account=account, released_at__isnull=True)
+        segment_id = OrderParticipationSegment.objects.filter(
+            attribution__order_id=order.pk, provider_account=account,
+            released_at__isnull=True).get().pk
         token = issue_account_tokens(account)[0]
         store = resolve_store()
         barrier = Barrier(2)
@@ -329,7 +374,7 @@ class ProviderEntryRaceTest(APITransactionTestCase):
                     client = APIClient(HTTP_AUTHORIZATION='Bearer ' + token)
                     barrier.wait(timeout=15)
                     result = client.post(f'/api/orders/orders/{order.pk}/participation-start/', {
-                        'work_stint_id': stint.pk, 'entry_image': flow.screenshot(),
+                        'segment_id': segment_id, 'entry_image': flow.screenshot(),
                         'client_request_id': f'entry-race-{index}'}, format='multipart')
                     return result.data['code']
             finally:

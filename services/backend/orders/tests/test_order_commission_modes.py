@@ -29,7 +29,7 @@ class OrderCommissionModeTest(APITestCase):
         self.boss_account = get_or_create_account_for_legacy_user(self.boss)
         self.wallet = make_wallet(self.boss,1000000)
         self.game = GameCategory.objects.create(name='真实档位服务测试')
-        self.service = make_service(price=5001,billing_provider_count=2,
+        self.service = make_service(price=5001,billing_provider_count=2,fulfillment_provider_count=2,
             game_category=self.game,provider_kind='GUARD',provider_grade='MASTER',
             platform='PC',security_level='CONFIDENTIAL',commission_policy='REGULAR')
         for user in self.providers:
@@ -161,7 +161,7 @@ class OrderCommissionModeTest(APITestCase):
             self.assertEqual(sum(s.provider_income+s.commission_fixed for s in shares),amount)
 
     def test_pending_fixed_and_custom_percent_survive_settings_change_and_assignment(self):
-        self.service.billing_provider_count=1;self.service.save(update_fields=['billing_provider_count'])
+        self.service.billing_provider_count=1;self.service.fulfillment_provider_count=1;self.service.save(update_fields=['billing_provider_count','fulfillment_provider_count'])
         for mode,fixed,rate,expected in [('FIXED',101,None,4900),('PERCENT',0,13,4351)]:
             with self.subTest(mode=mode):
                 self.configure(mode=mode,fixed=fixed,rate=rate)
@@ -213,7 +213,7 @@ class OrderCommissionModeTest(APITestCase):
         self.assertEqual(list(Transaction.objects.values_list('pk','amount')),before)
 
     def test_legacy_double_slot_fixed_is_no_longer_accepted(self):
-        plain=make_service(price=5000,billing_provider_count=2)
+        plain=make_service(price=5000,billing_provider_count=2,fulfillment_provider_count=2)
         self.service=plain
         response=self.client.post('/api/admin/orders/dispatch/', {'customer_id':self.boss.pk,
             'service_id':plain.pk,'escort_mode':'DOUBLE',
@@ -255,7 +255,7 @@ class CommissionSettlementTest(transferred.TransferredFixtures,APITestCase):
         EscortProfile.objects.filter(user__in=[self.provider, self.other, self.new]).update(deposit_mode='EARNINGS')
 
     def test_official_dispatch_transfer_approval_and_refund_never_charge_fixed_twice(self):
-        service=make_service(price=5000,billing_provider_count=2,commission_override=True,
+        service=make_service(price=5000,billing_provider_count=2,fulfillment_provider_count=2,commission_override=True,
             commission_type='FIXED',commission_fixed=1001)
         data=self.ok(self.admin.post('/api/admin/orders/dispatch/',{
             'customer_id':self.boss_account.pk,'service_id':service.pk,'escort_mode':'DOUBLE',

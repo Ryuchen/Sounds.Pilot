@@ -16,7 +16,7 @@ from console.reservation_deadlines import save_deadlines
 from engagement.models import MemberProfile, PointFundingLot
 from engagement.services import config
 from orders.models import Order, Reservation
-from orders.tests.factories import make_console_user, make_provider, make_service, make_user
+from orders.tests.factories import fail_receipt_event, make_console_user, make_provider, make_service, make_user
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from users.models import EscortProfile
@@ -257,13 +257,27 @@ class ReservationPointsFinanceTest(TestCase):
                 format='json', HTTP_AUTHORIZATION='Bearer '+self.token)
         self.assertEqual(fund(first, 2000).status_code, 200)
         if formal:
+            from orders.models import OrderPointsFundingAllocation
+            from orders.points_funding_evidence import InvalidAllocationKey, legacy_allocation_records
+
+            with store_context(self.second):
+                allocation = OrderPointsFundingAllocation.objects.get(redemption__order_id=first)
+                operation, action = legacy_allocation_records(allocation, first)
+                self.assertEqual(operation.tenant_action_id, action.pk)
+                self.assertEqual(legacy_allocation_records(allocation, first + 1), (None, None))
+            with store_context(self.first):
+                self.assertEqual(legacy_allocation_records(allocation, first), (None, None))
+            with store_context(self.second):
+                allocation.request_key = 'points:' + 'z' * 32
+                with self.assertRaises(InvalidAllocationKey):
+                    legacy_allocation_records(allocation, first)
             self._verify_formal_cancel_status(first, reviewer)
             return
         preview = reviewer.get(f'/api/admin/orders/{first}/refund-preview/')
         self.assertEqual(preview.data['code'], 0, preview.data)
         self.assertEqual(preview.data['data']['released_funding_units'], 2000)
         payload = {'reason': '预约取消', 'client_request_id': 'funded-reservation-refund'}
-        with patch('orders.reservation_cancel_funding_test.ReservationPointsCancelFundingRelease.objects.bulk_create',
+        with patch('orders.reservation_cancel_funding.ReservationPointsCancelFundingRelease.objects.bulk_create',
                    side_effect=RuntimeError('injected evidence write failure')):
             with self.assertRaises(RuntimeError):
                 reviewer.post(f'/api/admin/orders/{first}/refund/', payload, format='json')
@@ -274,14 +288,8 @@ class ReservationPointsFinanceTest(TestCase):
             self.assertFalse(ReservationPointsCancelFundingEvidence.objects.exists())
         if usage:
             from users.models import PassReceiptUsageEvent
-            original_create = PassReceiptUsageEvent.objects.create
-            def fail_release(**kwargs):
-                if kwargs.get('kind') == 'RELEASE':
-                    raise RuntimeError('release event failure')
-                return original_create(**kwargs)
-            with patch('users.receipt_usage_ledger.PassReceiptUsageEvent.objects.create', side_effect=fail_release):
-                with self.assertRaisesMessage(RuntimeError, 'release event failure'):
-                    reviewer.post(f'/api/admin/orders/{first}/refund/', payload, format='json')
+            with fail_receipt_event(self):
+                reviewer.post(f'/api/admin/orders/{first}/refund/', payload, format='json')
             with store_context(self.second):
                 self.assertFalse(ReservationPointsCancelFundingEvidence.objects.exists())
                 self.assertFalse(PassReceiptUsageEvent.objects.filter(kind='RELEASE').exists())
@@ -319,7 +327,7 @@ class ReservationPointsFinanceTest(TestCase):
             transaction.set_rollback(True)
 
     def _verify_formal_cancel_status(self, order_id, reviewer):
-        from orders.models import PointsPrestartCancelFundingEvidence, ReservationStatusLog
+        from orders.models import OrderStatusLog, PointsPrestartCancelFundingEvidence, ReservationStatusLog
         from stores.db import transaction
 
         refund_url = f'/api/admin/orders/{order_id}/refund/'
@@ -334,7 +342,7 @@ class ReservationPointsFinanceTest(TestCase):
             refunded = reviewer.post(refund_url, payload, format='json')
             self.assertEqual(refunded.data['code'], 0, refunded.data)
             with store_context(self.second):
-                booking = Reservation.objects.get(order_id=order_id, status=Reservation.Status.CONVERTED)
+                booking = Reservation.objects.select_related('order').get(order_id=order_id, status=Reservation.Status.CONVERTED)
                 release = PointsPrestartCancelFundingEvidence.objects.get(points_refund__refund__order_id=order_id)
                 self.assertEqual(release.releases.get().amount, 2000)
 
@@ -346,6 +354,27 @@ class ReservationPointsFinanceTest(TestCase):
             queue = self.client.get(queue_url, {'after_id': order_id - 1}, **auth)
             self.assertEqual(queue.data['data']['list'], [], queue.data)
 
+            # 门店数据库时间可领先应用；转单必须在付款截止前，且与预约日志一致。
+            for converted, logged, expected in (
+                    (booking.payment_deadline - timedelta(seconds=1), booking.payment_deadline - timedelta(seconds=1), 200),
+                    (booking.payment_deadline, booking.payment_deadline, 409),
+                    (booking.converted_at, booking.converted_at + timedelta(seconds=1), 409)):
+                with self.subTest(converted=converted, logged=logged), store_context(self.second), transaction.atomic():
+                    Reservation.objects.filter(pk=booking.pk).update(converted_at=converted)
+                    booking.status_logs.filter(action=ReservationStatusLog.Action.CONVERT).update(created_at=logged)
+                    checked = self.client.get(f'{queue_url}/{order_id}', **auth)
+                    self.assertEqual(checked.status_code, expected, checked.data)
+                    if expected == 409:
+                        self.assertEqual(checked.data['errorCode'], 'POINTS_FUNDING_REVIEW')
+                    transaction.set_rollback(True)
+            for wrong_time in (booking.order.created_at - timedelta(seconds=1),
+                               booking.order.refunded_at + timedelta(seconds=1)):
+                with self.subTest(wrong_time=wrong_time), store_context(self.second), transaction.atomic():
+                    OrderStatusLog.objects.filter(order_id=order_id, action=OrderStatusLog.Action.CREATE).update(
+                        created_at=wrong_time)
+                    damaged = self.client.get(f'{queue_url}/{order_id}', **auth)
+                    self.assertEqual((damaged.status_code, damaged.data['errorCode']), (409, 'POINTS_FUNDING_REVIEW'))
+                    transaction.set_rollback(True)
             with store_context(self.second), transaction.atomic():
                 Reservation.objects.filter(pk=booking.pk).update(required_provider_count=2)
                 damaged = self.client.get(f'{queue_url}/{order_id}', **auth)

@@ -1,6 +1,8 @@
 """Original two-seat zero agreement, read after a later real transfer."""
 from copy import copy
 
+from .referral import provider_basis
+
 from django.core.exceptions import ValidationError
 from rest_framework.exceptions import ValidationError as RestValidationError
 
@@ -42,7 +44,7 @@ def verify(order, *, before):
     snapshots = list(OrderSegmentFinancialSnapshot.objects.filter(segment__attribution__order=order,
         segment__accepted_at__lt=event.accepted_at).select_related('segment'))
     if (len(snapshots) != 2 or len({row.segment.provider_account_id for row in snapshots}) != 2
-            or sum(row.incoming_basis for row in snapshots) != order.amount):
+            or sum(row.incoming_basis for row in snapshots) != provider_basis(order, order.amount)):
         raise ValidationError('零退款原双陪履约快照异常')
     by_account = {row.segment.provider_account_id: row for row in snapshots}
     if {item.get('account_id') for item in event.zero_allocation if isinstance(item, dict)} != set(by_account):

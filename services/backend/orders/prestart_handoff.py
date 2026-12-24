@@ -171,8 +171,9 @@ def _purchased_service(order, service, *, legacy_review=None, operator=None, ver
 
 def _fixed_for_assignment(order, active, assignment, total):
     """Split one current fixed rule across the original participant slots."""
-    total = min(total, order.amount)
-    if not order.amount:
+    amount = sum(row.settlement_base for row in active.values())
+    total = min(total, amount)
+    if not amount:
         return 0
     events = list(OrderPrestartHandoff.objects.filter(order=order).order_by('-pk').values_list('old_provider_id', 'new_provider_id'))
     original_ids = dict(order.providers.values_list('provider_account_id', 'pk'))
@@ -182,9 +183,9 @@ def _fixed_for_assignment(order, active, assignment, total):
                 account_id = old_id
         return original_ids.get(account_id, 0)
     rows = list(active.values())
-    amounts = {row.provider_account_id:total * row.settlement_base // order.amount for row in rows}
+    amounts = {row.provider_account_id:total * row.settlement_base // amount for row in rows}
     remaining = total - sum(amounts.values())
-    ranked = sorted(rows, key=lambda row: (-(total * row.settlement_base % order.amount), root_id(row.provider_account_id)))
+    ranked = sorted(rows, key=lambda row: (-(total * row.settlement_base % amount), root_id(row.provider_account_id)))
     for row in ranked[:remaining]:
         amounts[row.provider_account_id] += 1
     return amounts[assignment.provider_account_id]
@@ -237,13 +238,14 @@ def _replacement_commission(order, service, profile, locked_game_profile, *, sub
             plan = metadata('PERCENT', evidence['rate'], 0, 'game_commission', locked=True)
             plan['game_commission_snapshot'] = evidence
         else:
-            basis = order.amount
+            from .referral import provider_basis
+            basis = provider_basis(order, points_receipt.deal_units if points_receipt else order.amount)
             if discounted_card:
                 basis = order.original_amount
                 service = copy(service)
                 service.commission_override = False
                 service.commission_rate = None
-            plan = resolve(service, subsidy.basis if subsidy else points_receipt.deal_units if points_receipt else basis,
+            plan = resolve(service, subsidy.basis if subsidy else basis,
                            profile=profile, promotion=promotion,
                            existing_game_order=bool(order.game_commission_snapshot))
     except (PricingError, ValueError) as exc:
@@ -253,10 +255,22 @@ def _replacement_commission(order, service, profile, locked_game_profile, *, sub
     return plan
 
 
+def prestart_handoff_error(order):
+    if order.status != Order.Status.GRABBED or order.in_service_at or order.payment_status != Order.PaymentStatus.PAID:
+        return '订单已开始、取消或付款状态变化，请刷新后核对'
+    if order.is_gift_snapshot or order.settled_at or getattr(order, 'direct_payment', None):
+        return '该订单暂不支持开始前改派，请先核对'
+    from .points_service_payment import uses_native_payment
+    if uses_native_payment(order):
+        return '该积分订单的百分位改派分账尚未接通'
+    if any(row.status == 'OPEN' for row in order.aftersales.all()):
+        return '售后处理中，请先处理售后再改派'
+    return ''
+
+
 def reassign(order_id, data, *, operator, operator_user=None):
     """Atomically preserve paid facts and give each replacement a fresh rule."""
     from wallet.store_card_payment import is_card_principal_order
-    from .direct_payment_models import DirectPaymentIntent
     from .financial_lock import lock_order_money
     from .services import ensure_provider_dispatch_locks, lock_provider_dispatch, refresh_escort_status
     from .team_rules import required_team_size
@@ -287,8 +301,8 @@ def reassign(order_id, data, *, operator, operator_user=None):
         lifecycle_cycles = ({account.pk: account.business_cycle for account in lifecycle[0]}
                             if lifecycle is not None else None)
         order = Order.objects.select_for_update().get(pk=order_id)
-        if order.wallet_split_snapshot is not None:
-            raise IllegalTransitionError('该订单已按原陪玩冻结分账，暂不支持改派或转单')
+        if block := order.transfer_block_reason():
+            raise IllegalTransitionError(block)
         from .precise_prestart_handoff import replay as replay_precise
         recovered = replay_precise(order, data, commands, reason, operator)
         if recovered:
@@ -296,8 +310,8 @@ def reassign(order_id, data, *, operator, operator_user=None):
                 current_staff(operator)
             order._precise_handoff_receipt = recovered
             return order, []
-        if order.status != Order.Status.GRABBED or order.in_service_at or order.payment_status != Order.PaymentStatus.PAID:
-            raise IllegalTransitionError('订单已开始、取消或付款状态变化，请刷新后核对')
+        if block := prestart_handoff_error(order):
+            raise IllegalTransitionError(block)
         card_order = is_card_principal_order(order)
         discounted_card = card_order and order.amount != order.original_amount
         from .precise_settlement_models import OrderPreciseSettlement
@@ -307,11 +321,7 @@ def reassign(order_id, data, *, operator, operator_user=None):
             request_id = request_id_value(request_id)
             if not confirms_precise_handoff(data) or len(commands) != 1:
                 raise IllegalTransitionError('当前百分位改派仅适用于普通单陪')
-        if order.is_gift_snapshot or order.settled_at or DirectPaymentIntent.objects.filter(order=order).exists():
-            raise IllegalTransitionError('该订单暂不支持开始前改派，请先核对')
-        from .points_service_payment import needs_integrated_processing, uses_native_payment
-        if uses_native_payment(order):
-            raise IllegalTransitionError('该积分订单的百分位改派分账尚未接通')
+        from .points_service_payment import needs_integrated_processing
         points_order = needs_integrated_processing(order)
         if points_order:
             from .points_business_access import configured, service_order
@@ -321,7 +331,7 @@ def reassign(order_id, data, *, operator, operator_user=None):
                     scopes.enter_context(service_order(order.pk, phase='assignment'))
                 except ValidationError as exc:
                     raise IllegalTransitionError('积分订单改派条件或资金记录待核对') from exc
-            from .points_checkout_test import assignment_enabled
+            from .points_checkout import assignment_enabled
             if not assignment_enabled():
                 raise IllegalTransitionError('积分订单服务前改派尚未开放')
             if order.refund_records.exists():
@@ -343,9 +353,6 @@ def reassign(order_id, data, *, operator, operator_user=None):
             from .models import OrderSegmentFinancialCoverage
             if OrderSegmentFinancialCoverage.objects.filter(attribution__order=order).exists():
                 raise IllegalTransitionError('分段成交记录暂不可用，请先恢复记录后再改派')
-        from .refunds import negotiated_aftersale_blocks_completion
-        if negotiated_aftersale_blocks_completion(order) or order.aftersales.filter(status='OPEN').exists():
-            raise IllegalTransitionError('售后处理中，请先处理售后再改派')
         lock_order_money()
         # Paid-order creation takes service before dispatch capacity. Reuse
         # that order to avoid holding a provider mutex while waiting for a
@@ -375,7 +382,9 @@ def reassign(order_id, data, *, operator, operator_user=None):
         if (not active or len(active) != required_team_size(order) or
                 any(not row.provider_account_id or row.settled_at for row in assignments)):
             raise IllegalTransitionError('订单陪玩记录不完整或存在历史结算，请先核对')
-        if sum(row.settlement_base for row in active.values()) != order.amount:
+        from .referral import provider_basis
+        share_basis = order.amount if points_order else provider_basis(order, order.amount)
+        if sum(row.settlement_base for row in active.values()) != share_basis:
             raise IllegalTransitionError('订单份额与原付款不一致，请先核对')
         if any(old not in active for old, _ in commands) or any(new in active for _, new in commands):
             raise IllegalTransitionError('订单陪玩已变化或接替陪玩已在本单，请刷新后核对')
@@ -586,9 +595,10 @@ def reassign(order_id, data, *, operator, operator_user=None):
             order.commission_type = current.commission_type
             order.commission_fixed = current.commission_fixed
             order.commission_source = plan['commission_source']
-        split = aggregate_order_split(order.amount, list(active.values()),
-            order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0)
-        order.provider_income, order.inviter_commission, order.shop_income = split.provider_income, split.inviter_commission, split.shop_income
+        split = aggregate_order_split(share_basis, list(active.values()), order=order)
+        order.provider_income = min(order.amount, split.provider_income)
+        order.inviter_commission = split.inviter_commission
+        order.shop_income = max(order.amount - order.provider_income - split.inviter_commission, 0)
         order.save(update_fields=['provider','provider_account','provider_name_snapshot','commission_rate','commission_type',
                                   'commission_fixed','commission_source','provider_income','inviter_commission','shop_income'])
         if points_order:

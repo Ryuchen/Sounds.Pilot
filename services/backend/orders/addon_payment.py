@@ -27,7 +27,7 @@ from wallet.services import get_wallet, resolve_identity
 
 from .addon_intents import _commission, _hash
 from .addon_offers import AddonSelectionError, validate_selection
-from .financial_lock import lock_order_money
+from .financial_lock import lock_order_money, lock_payroll_if_enabled
 from .models import Order, OrderAddonFundingAllocation, OrderAddonIntent, OrderAddonPayment, OrderFinancialLock
 from .points_funding_plan import PointsFundingPlanError, plan_service_funding
 from .settlement import ProviderShare
@@ -196,7 +196,19 @@ def _verify_intent(intent, order):
         raise ValidationError('加购申请内容已变化，请重新核对')
 
 
-def _commission_plan(intent, inviter_rate):
+def _commission_plan(intent, inviter_rate, *, wallet=None, payment=None):
+    from .compensation import checkout_cash, collected
+    covered = 0
+    if intent.compensation:
+        if payment:
+            covered = collected(intent.order, intent.compensation, payment=payment)
+        else:
+            units = wallet.coin_units_per_coin
+            selected = convert_coin_units(intent.compensation, LEGACY_COIN_UNITS, units)
+            try:
+                covered = convert_coin_units(checkout_cash(wallet, selected), units, LEGACY_COIN_UNITS)
+            except ValueError as exc:
+                raise ValidationError('赔付实扣合计超出加购账本精度') from exc
     snapshot = intent.commission_snapshot
     if not isinstance(snapshot, dict):
         raise ValidationError('陪玩抽成快照待核对')
@@ -216,10 +228,10 @@ def _commission_plan(intent, inviter_rate):
     try:
         plan = plan_service_funding(deal_units=intent.amount, point_discount_units=0, shares=[share],
             inviter_rate=inviter_rate, principal_units=intent.principal, gift_units=intent.gift,
-            compensation_units=intent.compensation)
+            compensation_units=intent.compensation, addon_collected=covered)
     except PointsFundingPlanError as exc:
         raise ValidationError(str(exc)) from exc
-    return fee, plan
+    return fee, plan, covered
 
 
 def _plan_lots(wallet, intent, *, lock):
@@ -296,17 +308,19 @@ def verify_original_payment(payment):
             or tx.operator_account_id != payment.operator_id or payment.principal != intent.principal
             or not isinstance(payment.benefit_terms, dict)):
         raise ValidationError('加购支付流水待核对')
-    fee, plan = _commission_plan(intent, payment.inviter_rate)
-    if (payment.inviter_rate != 0 or payment.commission_fee != fee or payment.provider_income != plan.provider_income_units
+    fee, plan, covered = _commission_plan(intent, payment.inviter_rate, payment=payment)
+    if (payment.collected_units != covered or payment.inviter_rate != 0 or payment.commission_fee != fee or payment.provider_income != plan.provider_income_units
             or payment.inviter_income != plan.inviter_income_units or payment.store_income != plan.store_income_units
             or payment.funding_required != plan.additional_store_funding_units
             or (payment.inviter_rate and not payment.inviter_id)):
         raise ValidationError('加购支付分账待核对')
     totals = defaultdict(int)
-    rows = list(payment.allocations.select_related('lot').order_by('pk'))
+    from .points_receipt_usage import addon_rows
+    rows = addon_rows(payment, verify_original_payment, payment.allocations.select_related('lot').order_by('pk'))
     for row in rows:
         allowed = {'PREPAID', 'GIFT'} if row.lot.kind == 'RECHARGE' else {row.lot.kind}
-        if row.lot.account_id != intent.buyer_id or row.kind not in allowed:
+        if (row.lot.account_id != intent.buyer_id or row.kind not in allowed
+                or (row.lot.source_key.startswith('compensation:') and row.kind != 'COMPENSATION')):
             raise ValidationError('加购资金来源待核对')
         totals[row.kind] += row.amount
     units = payment.coin_units_per_coin
@@ -410,7 +424,18 @@ def _verify_ordinary_main_deductions(payment, refunds, *, mixed, grouped, refund
 
 
 def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, refund_as_of=None):
-    """Reconcile a posted debit and refund history from their original terms."""
+    verified_receipt_rows(payment, through_refund=through_refund, mixed_refund_cutoff=mixed_refund_cutoff,
+                          refund_as_of=refund_as_of)
+    return payment
+
+
+def verified_receipt_rows(payment, *, through_refund=None, mixed_refund_cutoff=None, refund_as_of=None):
+    """返回本次核验使用的原付款分配和实退，避免上层再次取数。"""
+    from django.db.models import Prefetch
+    from .points_receipt_usage import addon_rows
+    from .models import (OrderAddonRefundParticipant, OrderAddonRefundMainSegmentDeduction,
+                         OrderAddonRefundEarningDeduction, OrderParticipationSegment)
+    from wallet.models import RefundDepositDeficit
     from .precise_addon import (is_precise_team_payment, mixed_refund_movements, uses_cash_deposit, uses_raw_deductions,
                                 verify_mixed_refund_links)
     from .precise_addon_store_funding import funded_refund_payment, principal_group_payment
@@ -444,7 +469,24 @@ def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, re
             raise ValidationError('积分加购原退款回执归属待核对')
         later_refunds = refunds.filter(buyer_transaction_id__gt=through_refund.buyer_transaction_id).exists()
         refunds = refunds.filter(buyer_transaction_id__lte=through_refund.buyer_transaction_id)
-    refunds = list(refunds)
+    deficits = RefundDepositDeficit.objects.all()
+    if team and refund_as_of is not None:
+        deficits = deficits.filter(source_store_transaction__created_at__lt=refund_as_of)
+    refunds = refunds.prefetch_related(
+        Prefetch('proposal__participants', queryset=OrderAddonRefundParticipant.objects
+                 .select_related('provider_transaction__wallet'), to_attr='receipt_people'),
+        Prefetch('proposal__receipt_people__main_segment_deductions',
+                 queryset=OrderAddonRefundMainSegmentDeduction.objects.select_related('segment__attribution'),
+                 to_attr='receipt_main_parts'),
+        Prefetch('earning_deductions', queryset=OrderAddonRefundEarningDeduction.objects
+                 .select_related('payment__intent', 'segment', 'participant'), to_attr='receipt_deductions'),
+        Prefetch('deposit_deficits', queryset=deficits, to_attr='receipt_deficits'),
+        Prefetch('proposal__decisions', to_attr='receipt_decisions'))
+    # 仅复用未裁剪的原始记录，截止时点、指定退款及计费校验各自执行。
+    if through_refund is None and refund_as_of is None and mixed_refund_cutoff is None:
+        refunds = addon_rows(payment, verified_receipt_rows, refunds)
+    else:
+        refunds = list(refunds)
     if through_refund is not None and (not refunds or refunds[-1].pk != through_refund.pk):
         raise ValidationError('加购缺少指定退款流水')
     matched = payment.funding_amount(sum(row.amount for row in refunds))
@@ -519,6 +561,19 @@ def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, re
             verify_main_deduction_history(intent.order, intent, main_usage)
         elif main_usage:
             _verify_ordinary_main_deductions(payment, main_usage, mixed=mixed, grouped=grouped, refund_as_of=refund_as_of)
+    segment_ids = set()
+    for refund in refunds:
+        for person in refund.proposal.receipt_people:
+            if not isinstance(person.share_plan, list):
+                raise ValidationError('加购退款履约段分摊凭证异常')
+            for entry in person.share_plan:
+                if not isinstance(entry, dict) or any(type(entry.get(key)) is not int for key in (
+                        'segment_id', 'basis', 'refund_basis', 'burden', 'burden_capacity')):
+                    raise ValidationError('加购退款履约段分摊凭证异常')
+                segment_ids.add(entry['segment_id'])
+    segments = dict(addon_rows(payment, (OrderParticipationSegment, frozenset(segment_ids)),
+        OrderParticipationSegment.objects.filter(attribution__order_id=intent.order_id, pk__in=segment_ids)
+        .values_list('pk', 'provider_account_id')))
     for refund in refunds:
         customer_tx = refund.buyer_transaction
         if (refund.order_id != intent.order_id or refund.proposal.payment_id != payment.pk
@@ -527,11 +582,11 @@ def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, re
                 or customer_tx.order_id is not None or customer_tx.status != 'SUCCESS' or not refund.matches_buyer_credit_amount()
                 or customer_tx.balance_after != customer_tx.balance_before + customer_tx.amount):
             raise ValidationError('加购退款流水待核对')
-        people = list(refund.proposal.participants.select_related('provider_transaction__wallet'))
-        deductions = list(refund.earning_deductions.select_related('payment__intent', 'segment', 'participant'))
-        deposit_deficits = refund.deposit_deficits.all()
-        if team and refund_as_of is not None:
-            deposit_deficits = deposit_deficits.filter(source_store_transaction__created_at__lt=refund_as_of)
+        people = refund.proposal.receipt_people
+        deductions = refund.receipt_deductions
+        by_account = defaultdict(int)
+        for deficit in refund.receipt_deficits:
+            by_account[deficit.account_id] += deficit.amount
         precise = refund.proposal.precise_pending_plan or {}
         cross = units == COIN_HUNDREDTHS and uses_raw_deductions(precise)
         mixed_cross = cross and precise['version'] == 6
@@ -550,7 +605,7 @@ def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, re
         expected_addon_total = (precise['addon_pending_deduction'] if mixed_cross else
                                 convert_coin_units(refund.addon_pending_deduction, LEGACY_COIN_UNITS, deduction_units))
         expected_decisions = {(intent.buyer_id, 'BOSS', True)} | {(row.account_id, 'PROVIDER', True) for row in people}
-        decisions = set(refund.proposal.decisions.values_list('account_id', 'role', 'accepted'))
+        decisions = {(item.account_id, item.role, item.accepted) for item in refund.proposal.receipt_decisions}
         if (not people or sum(row.burden for row in people) != refund.amount + refund.rounding_surplus
                 or decisions != expected_decisions
                 or sum(entry['refund_basis'] for person in people for entry in person.share_plan) != refund.amount
@@ -561,7 +616,7 @@ def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, re
                 or sum(row.amount for row in deductions) != expected_addon_total
                 or any(row.payment.intent.order_id != intent.order_id or row.participant.proposal_id != refund.proposal_id
                        or row.segment.provider_account_id != row.participant.account_id for row in deductions)
-                or sum(deposit_deficits.values_list('amount', flat=True)) != deposit_due):
+                or sum(by_account.values()) != deposit_due):
             raise ValidationError('加购退款收益或押金承担待核对')
         for person in people:
             provider_tx = person.provider_transaction
@@ -569,17 +624,14 @@ def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, re
                 from .points_native_addon_refund import verify_wallet_debit
 
                 verify_wallet_debit(refund, person, wallet_due)
-            main_parts = list(person.main_segment_deductions.select_related('segment__attribution'))
+            main_parts = person.receipt_main_parts
             if (sum(part.amount for part in main_parts) != person.main_pending_deduction
                     or any(part.segment.attribution.order_id != intent.order_id
                            or part.segment.provider_account_id != person.account_id for part in main_parts)
                     or (units == COIN_HUNDREDTHS and any(part.segment_id != intent.segment_id for part in main_parts))):
                 raise ValidationError('加购退款主单履约段扣减凭证异常')
-            from .models import OrderParticipationSegment
-            segments = {row.pk: row.provider_account_id for row in OrderParticipationSegment.objects.filter(
-                attribution__order_id=intent.order_id, pk__in=[entry['segment_id'] for entry in person.share_plan])}
             if (sum(entry['basis'] for entry in person.share_plan) != person.basis
-                    or len(segments) != len(person.share_plan)
+                    or len({entry['segment_id'] for entry in person.share_plan}) != len(person.share_plan)
                     or any(segments.get(entry['segment_id']) != person.account_id for entry in person.share_plan)
                     or sum(entry['burden'] for entry in person.share_plan) + person.excess_burden != person.burden
                     or any(not (0 <= entry['refund_basis'] <= entry['basis'] and
@@ -592,7 +644,7 @@ def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, re
                     or sum(row.amount for row in deductions if row.participant_id == person.pk) != (
                         expected_addon_total if mixed_cross else
                         convert_coin_units(person.addon_pending_deduction, LEGACY_COIN_UNITS, deduction_units))
-                    or sum(deposit_deficits.filter(account_id=person.account_id).values_list('amount', flat=True))
+                    or by_account[person.account_id]
                     != (deposit_due if refund.pk in precise_supplements else person.deposit_deduction)
                     or (not wallet_due and not person.wallet_deduction and provider_tx)
                     or (not wallet_due and person.wallet_deduction and (not provider_tx or provider_tx.tx_type != 'REFUND'
@@ -600,8 +652,7 @@ def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, re
                         or provider_tx.wallet.account_id != person.account_id or provider_tx.order_id is not None
                         or provider_tx.balance_after != provider_tx.balance_before + provider_tx.amount))):
                 raise ValidationError('加购退款个人承担流水待核对')
-    return payment
-
+    return rows, refunds
 
 
 def _validate_unpaid(order, intent, wallet, *, lock, allow_precise=False):
@@ -627,14 +678,14 @@ def _validate_unpaid(order, intent, wallet, *, lock, allow_precise=False):
     from .aftersale_scope import applies_to
     if any(applies_to(case, intent.provider_id) for case in order.aftersales.filter(status='OPEN')):
         raise ValidationError('该陪玩的售后尚未处理，请先核对')
-    fee, plan = _commission_plan(intent, 0)
     units = intent.confirmation_coin_units_per_coin or LEGACY_COIN_UNITS
     if wallet and (wallet.coin_units_per_coin != units or (units != LEGACY_COIN_UNITS and not allow_precise)):
         raise ValidationError('加购付款的原报价与钱包单位待核对')
     if not wallet or not wallet.is_active or wallet.balance < convert_coin_units(intent.amount, LEGACY_COIN_UNITS, units):
         raise ValidationError('钱包不可用或余额不足')
     lots, allocations = _plan_lots(wallet, intent, lock=lock)
-    return fee, plan, lots, allocations
+    fee, plan, covered = _commission_plan(intent, 0, wallet=wallet)
+    return fee, plan, covered, lots, allocations
 
 
 
@@ -990,9 +1041,7 @@ def _post_payment(intent_id, *, actor):
                 raise ValidationError('陪玩账号状态暂不可核验，请稍后重试') from exc
         if (initial and getattr(settings, 'SERVICE_POINTS_MYSQL_ENABLED', False) is True
                 and needs_integrated_processing(initial.order)):
-            if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                from console.payroll_event_barrier import lock_payment_refund_events
-                lock_payment_refund_events()
+            lock_payroll_if_enabled()
             from .points_business_access import service_order
             from .models import OrderOriginalShareTransfer
             transferred_followup = (initial.order.refund_records.count() >= 1
@@ -1017,9 +1066,7 @@ def _pay(intent_id, *, actor, lifecycle=None):
     if not initial:
         raise ValidationError('加购申请不存在')
     with transaction.atomic():
-        if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-            from console.payroll_event_barrier import lock_payment_refund_events
-            lock_payment_refund_events()
+        lock_payroll_if_enabled()
         order_id = Order.objects.select_for_update().values_list('pk', flat=True).get(pk=initial['order_id'])
         lock_order_money()
         order = Order.objects.select_for_update().select_related('service', 'customer_account').get(pk=order_id)
@@ -1082,7 +1129,7 @@ def _pay(intent_id, *, actor, lifecycle=None):
             else:
                 from .precise_addon import verify_purchase
                 precise_funding = verify_purchase(order, intent, wallet, lock=True)
-        fee, plan, lots, allocations = _validate_unpaid(order, intent, wallet, lock=True, allow_precise=precise)
+        fee, plan, covered, lots, allocations = _validate_unpaid(order, intent, wallet, lock=True, allow_precise=precise)
         inviter_rate = 0
         units = wallet.coin_units_per_coin
         _consume_lots(lots, allocations, units=units)
@@ -1104,7 +1151,7 @@ def _pay(intent_id, *, actor, lifecycle=None):
         payment = OrderAddonPayment.objects.create(intent=intent, buyer_transaction=debit, operator=actor,
             inviter_id=order.inviter_account_id, inviter_rate=inviter_rate, commission_fee=fee,
             provider_income=plan.provider_income_units, inviter_income=plan.inviter_income_units,
-            store_income=plan.store_income_units, principal=intent.principal,
+            store_income=plan.store_income_units, principal=intent.principal, collected_units=covered,
             funding_required=plan.additional_store_funding_units, benefit_terms=benefit_terms, paid_at=paid_at)
         OrderAddonFundingAllocation.objects.bulk_create([OrderAddonFundingAllocation(payment=payment,
             lot_id=part.lot_id, kind=part.kind, amount=part.amount) for part in allocations])

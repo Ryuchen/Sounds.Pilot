@@ -6,18 +6,19 @@ funding version, release money, or settle a participant.
 from django.core.exceptions import ValidationError
 from rest_framework.exceptions import ValidationError as RestValidationError
 
+from . import addon_handover_evidence as handover_facts
+
 
 def facts(run, *, receipt_id=None):
     from users.receipt_usage_sources import _require_current_unlocked_reads
     from .models import (OrderOriginalShareTransfer, OrderPrestartHandoff, OrderProvider,
                          OrderProviderCompletionFact, PointsNegotiationPosting)
     from .addon_payment import verify_receipt
-    from .addon_handover import _income, current_responsibilities
+    from .addon_handover import current_responsibilities
     from .addon_intents import _commission
     from .addon_offers import AddonSelectionError
     from .points_negotiation_execution import verify_participants
     from .points_addon_receipt_usage import payment_facts
-    from console.models import AdminAuditLog
     _require_current_unlocked_reads()
     handover = run.handover
     if not handover or not handover.accepted_at or not run.created_at:
@@ -120,33 +121,14 @@ def facts(run, *, receipt_id=None):
                    or row.segment.attribution.order_id != order.pk
                    or row.participant.account_id != source.provider_account_id for row in deductions))):
         raise ValidationError('主单退款后的加购剩余份额异常')
-    expected = [(row['segment_id'], row['basis'], row['income'], row['commission_snapshot'], False)
-                for row in previous_shares if not row['is_current']]
-    if handover.retained_basis:
-        commission = active[0]['commission_snapshot']
-        original = _income(basis, commission)
-        retained = (_income(handover.retained_basis, commission) if income == original
-                    else income * handover.retained_basis // basis)
-        expected.append((source.pk, handover.retained_basis, retained, commission, False))
-    expected.append((target.pk, handover.transferred_basis, _income(handover.transferred_basis, rate), rate, True))
+    expected = handover_facts.split(handover, active[0], rate, previous_shares)
     rows = list(handover.shares.select_related('segment').order_by('position'))
-    if ([(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in rows] != expected
-            or [row.position for row in rows] != list(range(len(rows)))):
+    if not handover_facts.matches(rows, expected):
         raise ValidationError('主单退款后的接替逐段收益异常')
-    decisions = list(handover.decisions.order_by('account_id').values_list('account_id', 'role', 'accepted', 'decided_at'))
-    expected_decisions = {(payment.intent.buyer_id, 'BOSS', True),
-        (source.provider_account_id, 'PROVIDER', True), (target.provider_account_id, 'PROVIDER', True)}
-    if (len(decisions) != 3 or {(a, role, yes) for a, role, yes, _ in decisions} != expected_decisions
-            or any(not at or at < handover.created_at for _, _, _, at in decisions)
-            or max(at for _, _, _, at in decisions) != handover.accepted_at):
+    decisions = handover_facts.approvals(payment, handover)
+    if not decisions:
         raise ValidationError('主单退款后的接替三方确认异常')
-    path = f'/api/admin/orders/{order.pk}/addons/payments/{payment.pk}/handovers/'
-    audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(handover.pk),
-                                               path=path, method='POST', status_code=200))
-    body = {'order_id': order.pk, 'payment_id': payment.pk, 'source_provider': source.provider_account_id,
-            'target_provider': target.provider_account_id, 'retained_basis': handover.retained_basis,
-            'completed_work': handover.completed_work, 'remaining_work': handover.remaining_work}
-    if len(audits) != 1 or audits[0].operator_account_id != handover.created_by_id or audits[0].request_body != body:
+    if not handover_facts.matches_audit(payment, handover):
         raise ValidationError('主单退款后的接替客服审计异常')
     # Bind every earlier post-main add-on event, including zero-release runs.
     # A shared-receipt reader uses current reads only and never takes an order lock.

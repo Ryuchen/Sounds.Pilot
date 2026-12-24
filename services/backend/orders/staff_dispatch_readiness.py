@@ -1,19 +1,16 @@
-"""Read-side staff dispatch eligibility; mutation rechecks under order lock.
-
-The SQL predicate is deliberately conservative for untrusted direct-payment
-records and is shared by the staff queue's list and count. A full quote hash
-verification cannot be expressed portably in the paginated SQL query; the
-detail action independently performs that stricter check.
-"""
-from django.db.models import Exists, F, OuterRef, Q
+"""Staff queue candidates require full quote verification on direct payments."""
+from django.db.models import Case, Exists, F, OuterRef, Q, When
 from django.utils import timezone
 
 from .models import Order, OrderProvider
 from .team_rules import required_team_size
 
 
-def staff_dispatch_candidate_q(*, now=None):
-    now = now or timezone.now()
+# D93 新单进池，待跟进不代表可直接指派。
+DIRECT_ASSIGNMENT_BLOCK = "客服安排的新单由抢单池自动分发，不能直接指定陪玩；已安排订单请使用改派或转单流程"
+
+
+def staff_dispatch_filters(*, now):
     from .direct_payment import test_domain_available
     team = (Q(escort_mode=Order.EscortMode.DOUBLE) | Q(required_provider_count=2)
             | Q(escort_mode=Order.EscortMode.SINGLE, required_provider_count__isnull=True,
@@ -30,24 +27,25 @@ def staff_dispatch_candidate_q(*, now=None):
             direct_payment__fee_quote__service_units=F('amount'),
             direct_payment__fee_quote__total_fen=F('direct_payment__amount_fen'),
         )
-    return (
+    base = (
         Q(dispatch_route=Order.DispatchRoute.STAFF,
           status=Order.Status.PENDING, payment_status=Order.PaymentStatus.PAID,
           provider__isnull=True, provider_account__isnull=True)
         & (Q(auto_cancel_at__isnull=True) | Q(auto_cancel_at__gt=now))
-        & (~team | ~Q(any_provider))
-        & payment_candidate
     )
+    # 老单快照缺键时 JSON 比较会返回 SQL NULL，CASE 与 required_team_size 一样回落单陪。
+    assigned_team = Case(When(team, then=any_provider), default=False)
+    return base, base & ~assigned_team & payment_candidate
 
 
-def dispatch_assignment_allowed(order, *, now=None):
-    """Whether an order can enter a staff assignment flow, not provider eligibility."""
-    if (order.status != Order.Status.PENDING or order.payment_status != Order.PaymentStatus.PAID
+def staff_queue_ready(order, *, now=None):
+    if (order.dispatch_route != Order.DispatchRoute.STAFF
+            or order.status != Order.Status.PENDING or order.payment_status != Order.PaymentStatus.PAID
             or order.provider_id or order.provider_account_id
             or (order.auto_cancel_at and order.auto_cancel_at <= (now or timezone.now()))):
         return False
     size = required_team_size(order)
-    if size != 1 and not (size == 2 and order.dispatch_route == Order.DispatchRoute.STAFF):
+    if size not in (1, 2):
         return False
     if size == 2 and order.providers.exists():
         return False

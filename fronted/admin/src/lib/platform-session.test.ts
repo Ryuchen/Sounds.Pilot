@@ -268,3 +268,25 @@ void test("写请求 403 触发身份刷新事件且不按未知结果锁定，G
   assert.equal(read.status, 403)
   assert.equal(deniedEvents, 2)
 })
+
+void test("DELETE 等写请求在 401 刷新令牌后不自动重放", async () => {
+  installSession()
+  const requests: string[] = []
+  globalThis.fetch = (async (input, init) => {
+    const url = String(input)
+    requests.push(`${init?.method || "GET"} ${url}`)
+    if (url.endsWith("/auth/refresh")) return json({ code: 0, data: { token: "renewed" } })
+    return json({ code: 401, msg: "过期" }, 401)
+  }) as typeof fetch
+  const error = await failure(() =>
+    platformRequest("store-management/2/license-activators/9", { method: "DELETE" })
+  )
+  assert.ok(error instanceof PlatformRequestError)
+  assert.equal(error.status, 401)
+  assert.equal(platformMutationResultUnknown(error), false)
+  assert.deepEqual(requests, [
+    "DELETE /api/admin/platform/store-management/2/license-activators/9",
+    "POST /api/admin/platform/auth/refresh",
+  ])
+  assert.equal(platformSession()?.token, "renewed")
+})

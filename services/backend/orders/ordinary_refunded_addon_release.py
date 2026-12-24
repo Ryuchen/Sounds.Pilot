@@ -1,17 +1,14 @@
 """Atomic release of excess store funding after an ordinary main refund."""
 from dataclasses import asdict
-import json
-from uuid import UUID
 
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 
 from stores.context import current_store
 from stores.db import transaction
-from common.canonical_json import digest
 from .ordinary_addon_production import eligible as _ordinary_addon_eligible
-from .models import OrderAddonFundingRelease, OrderAddonFundingReleaseRun, OrderPointsFundingAction, OrderPointsFundingAllocation
-from .points_checkout_test import require_order_funding_access, ordinary_refund_production_order
+from .models import OrderAddonFundingReleaseRun, OrderPointsFundingAllocation
+from .points_checkout import require_order_funding_access, ordinary_refund_production_order
 from .points_funding_allocation import PointsFundingAllocationError, plan_release
 from .points_funding_plan import PointsFundingPlanError
 
@@ -24,9 +21,15 @@ def _facts(run, allocated):
 
 
 def _digest(run, facts):
-    payload = [run.negotiation_id, run.created_at.isoformat(), run.allocation_snapshot,
-               run.required_amount, run.allocated_before, run.released_amount, facts]
-    return digest(payload)
+    return run.ordinary_digest(run.negotiation_id, facts)
+
+
+def finish_negotiation_release(run, facts, parts):
+    from .addon_funding_release import verify_run, record_release_usage
+    run.record_ordinary_parts(run.negotiation_id, facts, parts)
+    verified = verify_run(run)
+    record_release_usage(run, 'allocation__service_order', 'run__negotiation__refund')
+    return verified
 
 
 def verify_ordinary_run(run):
@@ -43,46 +46,28 @@ def verify_ordinary_run(run):
     if (any(row.created_at == run.created_at for row in original)
             or [row.pk for row in original] != ids):
         raise ValidationError('普通退款前的补资分配记录不一致')
-    from stores.models import PlatformPointsFundingOperation
-    from stores.platform_pass_repayment import RepaymentError, _claimed_receipt, _sha
+    from stores.platform_pass_repayment import RepaymentError, _claimed_receipt
     from stores.platform_points_funding import _verified_receipt
+    from .points_funding_evidence import InvalidAllocationKey, legacy_allocation_records
     for allocation in original:
         try:
-            key = allocation.request_key
-            if not key.startswith('points:') or len(key) != 39:
-                raise ValueError('invalid allocation key')
-            operation_id = UUID(hex=key[7:])
-        except (ValueError, TypeError, AttributeError) as exc:
+            operation, _ = legacy_allocation_records(allocation, order_id)
+        except InvalidAllocationKey as exc:
             raise ValidationError('普通退款原补资编号异常') from exc
-        operation = PlatformPointsFundingOperation.objects.using('default').select_related('claim').filter(
-            pk=operation_id, claim__store__slug=current_store().slug).first()
-        action = OrderPointsFundingAction.objects.filter(request_key=key).first()
-        expected = {'receipt_id': allocation.receipt_id, 'allocation_id': allocation.pk,
-                    'order_id': order_id, 'amount': allocation.amount}
-        if (not operation or not operation.completed_at or operation.rejected_at or operation.voided_at
-                or not action or operation.tenant_action_id != action.pk or action.allocation_id != allocation.pk
-                or operation.claim.tenant_receipt_id != allocation.receipt_id
-                or action.actor != str(operation.actor_id) or allocation.allocated_by != str(operation.actor_id)
-                or action.result != expected or operation.payload_digest != _sha(json.dumps(
-                    [str(operation.claim_id), order_id, allocation.amount], separators=(',', ':')))):
+        if not operation:
             raise ValidationError('普通退款原补资平台记录异常')
         try:
             _claimed_receipt(operation.claim, current_store().slug, allocation.receipt)
             _verified_receipt(operation.claim, allocation.receipt)
         except RepaymentError as exc:
             raise ValidationError('普通退款原到账凭证异常') from exc
-    if (isinstance(run.ordinary_refund_snapshot, dict)
-            and run.ordinary_refund_snapshot.get('ordinary_transfer_followup_version') == 1):
-        from .ordinary_transfer_followup_release import facts_locked
-        facts = facts_locked(run)
-        required = facts['funding']['required_units']
-    elif (isinstance(run.ordinary_refund_snapshot, dict)
-            and run.ordinary_refund_snapshot.get('ordinary_transfer_refund_version') == 1):
+    saved = run.ordinary_refund_snapshot if isinstance(run.ordinary_refund_snapshot, dict) else {}
+    followup = saved.get('ordinary_transfer_followup_version') == 1
+    if followup or saved.get('ordinary_transfer_refund_version') == 1:
         from .ordinary_transfer_refund_release import facts_locked
-        facts = facts_locked(run)
+        facts = facts_locked(run, followup=followup)
         required = facts['funding']['required_units']
-    elif (isinstance(run.ordinary_refund_snapshot, dict)
-            and 'followup_link_id' in run.ordinary_refund_snapshot):
+    elif 'followup_link_id' in saved:
         from .ordinary_addon_followup_release import facts_locked
         facts = facts_locked(run)
         required = facts['required_units']
@@ -95,6 +80,46 @@ def verify_ordinary_run(run):
     if (run.ordinary_refund_snapshot != facts or run.ordinary_refund_hash != _digest(run, facts)
             or required != run.required_amount):
         raise ValidationError('普通退款补资释放快照异常')
+    return run
+
+
+def record_combined_release(order, allocations, *, negotiation=None, refund=None, handover=None):
+    """本单已锁定。释放按已确认份额计算，结算时仍须另验加购完工。"""
+    from .addon_funding_release import release_inputs
+    from .ordinary_refunded_addon_funding import plan_locked
+
+    snapshot, normalized, before = release_inputs(allocations)
+    if refund:
+        from .ordinary_addon_after_main_release import _facts as rebuild
+        label, prefix = '加购退款', '加购退款后的补资'
+    elif handover:
+        from .zero_addon_handover_release import _facts as rebuild
+        label, prefix = '加购交接', '加购交接补资'
+    else:
+        rebuild = _facts
+        label, prefix = '普通退款', '普通退款补资'
+    try:
+        from .ordinary_refunded_addon_paid_revision import posting_refund_active
+        plan = plan_locked(order.pk, _allow_unconfirmed_addons=True,
+                           _allow_settled=bool(refund and posting_refund_active(refund)))
+        if plan.allocated != before:
+            raise ValidationError(f'{label}补资分配已变化')
+        parts = plan_release(allocations=normalized, amount=plan.releasable)
+    except (PointsFundingPlanError, PointsFundingAllocationError) as exc:
+        raise ValidationError('普通退款补资释放计算异常' if negotiation else f'{prefix}计算待核对') from exc
+    # 零释放仍要留下退款版本。交接只在有结余时产生释放记录。
+    if handover and not plan.releasable:
+        return None
+    run = OrderAddonFundingReleaseRun.objects.create(negotiation=negotiation, refund=refund, handover=handover,
+        required_amount=plan.required, allocated_before=before, released_amount=plan.releasable,
+        allocation_snapshot=snapshot)
+    try:
+        facts = rebuild(run, before)
+    except PointsFundingPlanError as exc:
+        raise ValidationError('普通退款补资释放凭证异常' if negotiation else f'{prefix}依据待核对') from exc
+    if facts['combined']['required_units'] != plan.required:
+        raise ValidationError(f'{prefix}计算已变化')
+    run.record_ordinary_parts((negotiation or refund or handover).pk, facts, parts)
     return run
 
 
@@ -129,35 +154,7 @@ def record_locked(order, execution):
     allocations = verified_order_allocations_locked(order)
     if not allocations:
         return None
-    from .addon_funding_release import addon_release_totals
-    previous = addon_release_totals(allocations)
-    snapshot = [[row.pk, row.amount, previous[row.pk], []] for row in allocations]
-    normalized = [[row[0], row[1], row[2]] for row in snapshot]
-    before = sum(row[1] - row[2] for row in normalized)
-    from .ordinary_refunded_addon_funding import plan_locked
-    try:
-        # Refunds must not wait for a later confirmation of already completed
-        # add-on work. This plan only returns excess funding; individual
-        # earnings still recheck the confirmation before settlement.
-        plan = plan_locked(order.pk, _allow_unconfirmed_addons=True)
-        if plan.allocated != before:
-            raise ValidationError('普通退款补资分配已变化')
-        parts = plan_release(allocations=normalized, amount=plan.releasable)
-    except (PointsFundingPlanError, PointsFundingAllocationError) as exc:
-        raise ValidationError('普通退款补资释放计算异常') from exc
-    run = OrderAddonFundingReleaseRun.objects.create(negotiation=execution, required_amount=plan.required,
-        allocated_before=before, released_amount=plan.releasable, allocation_snapshot=snapshot)
-    try:
-        facts = _facts(run, before)
-    except PointsFundingPlanError as exc:
-        raise ValidationError('普通退款补资释放凭证异常') from exc
-    if facts['combined']['required_units'] != plan.required:
-        raise ValidationError('普通退款补资计算已变化')
-    run.ordinary_refund_snapshot = facts
-    run.ordinary_refund_hash = _digest(run, facts)
-    run.save(update_fields=['ordinary_refund_snapshot', 'ordinary_refund_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
+    run = record_combined_release(order, allocations, negotiation=execution)
     if getattr(settings, 'RECEIPT_USAGE_LEDGER_ENABLED', False) is True:
         from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
         receipts = {row.receipt_id for row in allocations}

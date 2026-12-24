@@ -1,8 +1,9 @@
 """Verification of whole-order funding and its underlying evidence."""
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import TYPE_CHECKING, NamedTuple
 from uuid import UUID
 
 from django.conf import settings
@@ -11,15 +12,18 @@ from rest_framework.exceptions import ValidationError
 
 from stores.context import current_store
 from stores.db import transaction
+from orders.points_receipt_usage import funding_savepoint
 from users.models import PassRefundRepaymentReceipt
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
 from .ordinary_addon_production import eligible as _ordinary_addon_eligible
 from .ordinary_funding_continuation import finalized_read_active
 from .models import Order, OrderPointsFundingAction, OrderPointsFundingAllocation
-from .points_checkout_test import require_order_funding_access, ordinary_refund_production_order
+from .points_checkout import require_order_funding_access, ordinary_refund_production_order
 from .points_funding_plan import PointsFundingPlanError, plan_verified_order
 
 if TYPE_CHECKING:
+    from .addon_funding import CombinedAddonFunding
+    from .points_transfer_funding import PointsTransferFunding
     from .points_negotiation_preview import RefundedFunding
     from .points_transfer_refunded_funding import VerifiedTransferRefundBasis
 
@@ -57,6 +61,27 @@ class VerifiedOrderFunding:
 class VerifiedOrderFundingWithAllocations(VerifiedOrderFunding):
     # (allocation ID, receipt ID, net amount), in original allocation order.
     net_allocations: tuple[tuple[int, int, int], ...]
+    original_amounts: tuple[int, ...] = field(default=(), kw_only=True)
+    transfer_released: bool = field(default=False, kw_only=True)
+    followup_net: tuple[int, int, int] | None = field(default=None, kw_only=True)
+
+    @property
+    def uses(self):
+        return [(pk, amount) for pk, _, amount in self.net_allocations if amount]
+
+    def release_rows(self):
+        if (len(self.net_allocations) != len(self.original_amounts)
+                or sum(net for _, _, net in self.net_allocations) != self.allocated):
+            raise PointsFundingPlanError('转单补资分配已变化，请重新核对')
+        return [(pk, receipt_id, amount, amount - net)
+                for (pk, receipt_id, net), amount in zip(self.net_allocations, self.original_amounts)]
+
+
+
+@dataclass(frozen=True)
+class VerifiedTransferFunding(VerifiedOrderFundingWithAllocations):
+    transfer: 'PointsTransferFunding'
+    combined: 'CombinedAddonFunding | None'
 
 
 @dataclass(frozen=True)
@@ -71,30 +96,180 @@ class VerifiedTransferredRefundFunding(VerifiedOrderFundingWithAllocations):
     basis: 'VerifiedTransferRefundBasis'
 
 
+def read_allocations(order):
+    return list(OrderPointsFundingAllocation.objects.filter(
+        Q(redemption__order=order) | Q(service_order=order)).select_related('redemption').order_by('pk'))
+
+
+def order_allocations(order):
+    """只在本单、已锁到账的核验范围内保存分配原件。调用方可以修改自己的副本。"""
+    from copy import deepcopy
+    from .points_addon_receipt_usage import locked_proofs
+
+    proofs = locked_proofs(order.pk) if order._state.db == transaction.get_connection().alias else None
+
+    def within_scope(rows):
+        return proofs is not None and all(locked_proofs(order.pk, receipt_id=row.receipt_id) is proofs for row in rows)
+
+    if proofs is not None and order_allocations in proofs and within_scope(proofs[order_allocations]):
+        return deepcopy(proofs[order_allocations])
+    rows = read_allocations(order)
+    if within_scope(rows):
+        proofs[order_allocations] = deepcopy(rows)
+    return rows
+
+
+def historical_allocations(order, before, *, receipt_id, order_locked):
+    """后补的到账只能见证本单历史，不能计入当时可用额。"""
+    owned = order_allocations(order)
+    allocations = [row for row in owned if row.created_at < before]
+    if receipt_id is None and order_locked and owned:
+        receipt_id = (allocations or owned)[0].receipt_id
+    return allocations, receipt_id
+
+
+class FundingRelease(NamedTuple):
+    at: datetime
+    cumulative: int
+    kind: str
+    source_id: int
+    pk: int
+    amount: int
+    refund_id: int | None
+
+
+def release_timeline(ids):
+    from .fund_ledger import funding_entries
+
+    timeline = {pk: [] for pk in ids}
+    for _, kind, key, source, pk, _, at, signed, refund in funding_entries(ids):
+        # MySQL 对有符号与无符号 BIGINT 的 UNION 返回精确整数 DECIMAL。
+        amount = -int(signed)
+        events = timeline[pk]
+        cumulative = amount + (events[-1].cumulative if events else 0)
+        events.append(FundingRelease(at, cumulative, kind, int(source), int(key), amount,
+                                     int(refund) if refund is not None else None))
+    return {pk: tuple(events) for pk, events in timeline.items()}
+
+
+def allocation_events(allocations):
+    """按原分配读取不可变事件，复用范围限于本店、本单已锁的到账。"""
+    from users.receipt_usage_guard import history_reads, transfer_proofs
+
+    if not allocations:
+        return {}
+    state = history_reads.get()
+    proofs = transfer_proofs()
+    timeline = {}
+    if proofs is not None:
+        owned = {(row.pk, row.receipt_id) for row in proofs.get(order_allocations, ())}
+        if all(item._state.db == state.connection.alias and item.receipt_id in state.receipts
+               and (item.pk, item.receipt_id) in owned for item in allocations):
+            timeline = proofs.setdefault(release_timeline, {})
+    missing = {item.pk for item in allocations} - timeline.keys()
+    if missing:
+        timeline.update(release_timeline(missing))
+    return {item.pk: timeline[item.pk] for item in allocations}
+
+
+def net_allocations(allocations, *kinds):
+    """按业务时点认可的释放类型核减，加购另核原退款、转单及签认版本。"""
+    from .addon_funding_release import addon_release_totals
+
+    timeline = allocation_events(allocations)
+    addon = addon_release_totals(allocations)
+    for row in allocations:
+        events = timeline[row.pk]
+        if addon[row.pk] != sum(e.amount for e in events if e.kind == 'addon'):
+            raise ValidationError('加购释放与订单分类账不一致')
+        yield row.pk, row.amount - addon[row.pk] - sum(e.amount for e in events if e.kind in kinds)
+
+
+def allocation_balances(allocations, *, before=None, reject_simultaneous=False):
+    from bisect import bisect_left
+    timeline = allocation_events(allocations)
+    balances = []
+    for item in allocations:
+        events = timeline[item.pk]
+        end = len(events) if before is None else bisect_left(events, (before,))
+        if reject_simultaneous and before is not None and end < len(events) and events[end].at == before:
+            raise ValidationError('资金释放与零退款终止时序无法区分')
+        balances.append([item.pk, item.amount, events[end - 1].cumulative if end else 0])
+    return balances
+
+
 def verified_order_allocations_locked(order, *, pending_followup_posting_id=None, allocation_ids=None,
                                       _reservation_usage=False, _main_refund_usage=False, _addon_refund_usage=False,
                                       _transfer_refund_usage=False, allow_unconfirmed_precise=False, completed_by=None,
-                                      ordinary_addon_refund_proposal_id=None):
+                                      ordinary_addon_refund_proposal_id=None, allocation_replay=None):
     """Verify each tenant allocation and its platform receipt authorization."""
     if not transaction.get_connection().in_atomic_block or current_store() is None:
         raise PointsFundingPlanError('补资凭证须在门店事务内核对')
-    order = Order.objects.select_for_update().filter(pk=getattr(order, 'pk', None)).first()
+    from .points_receipt_usage import locked_order
+    order = locked_order(getattr(order, 'pk', None))
     if not order:
         raise PointsFundingPlanError('订单不存在')
     if not finalized_read_active(order):
         require_order_funding_access(order, ordinary_addon_refund_proposal_id=ordinary_addon_refund_proposal_id)
     return _verified_allocations_for_locked_order(order, pending_followup_posting_id=pending_followup_posting_id,
-                                                  allocation_ids=allocation_ids, _reservation_usage=_reservation_usage,
+                                                  allocation_ids=allocation_ids, allocation_replay=allocation_replay,
+                                                  _reservation_usage=_reservation_usage,
                                                   _main_refund_usage=_main_refund_usage,
                                                   _addon_refund_usage=_addon_refund_usage,
                                                   _transfer_refund_usage=_transfer_refund_usage,
                                                   allow_unconfirmed_precise=allow_unconfirmed_precise, completed_by=completed_by)
 
 
+def legacy_allocation_digest(operation, order_id, amount):
+    """旧凭证只签认申领号、订单号和金额，不能补写单位或改用当前订单的精度。"""
+    from stores.platform_points_funding import allocation_digest
+    return allocation_digest(operation.claim_id, order_id, amount, LEGACY_COIN_UNITS)
+
+
+class InvalidAllocationKey(ValueError):
+    pass
+
+
+def funding_operation_id(key):
+    if not isinstance(key, str) or not key.startswith('points:') or len(key) != 39:
+        raise InvalidAllocationKey
+    try:
+        return UUID(hex=key[7:])
+    except ValueError as exc:
+        raise InvalidAllocationKey from exc
+
+
+def legacy_allocation_records(allocation, order_id, *, action=None):
+    """只核对平台操作与本店回执，不取额外锁。到账、撤销和时限由调用方按场景复核。"""
+    from stores.models import PlatformPointsFundingOperation
+
+    operation_id = funding_operation_id(allocation.request_key)
+    store = current_store()
+    if store is None:
+        return None, None
+    operation = PlatformPointsFundingOperation.objects.using('default').select_related('claim').filter(
+        pk=operation_id, claim__store__slug=store.slug).first()
+    if (not operation or not operation.completed_at or operation.rejected_at or operation.voided_at
+            or operation.tenant_action_id is None or operation.claim.tenant_receipt_id != allocation.receipt_id):
+        return None, None
+    if action is None:
+        action = OrderPointsFundingAction.objects.filter(request_key=allocation.request_key).first()
+    expected = {'receipt_id': allocation.receipt_id, 'allocation_id': allocation.pk,
+                'order_id': order_id, 'amount': allocation.amount}
+    if (not action or action._state.db != store.database_alias or allocation._state.db != store.database_alias
+            or action.request_key != allocation.request_key or action.pk != operation.tenant_action_id
+            or action.allocation_id != allocation.pk
+            or action.actor != str(operation.actor_id) or allocation.allocated_by != str(operation.actor_id)
+            or action.result != expected
+            or operation.payload_digest != legacy_allocation_digest(operation, order_id, allocation.amount)):
+        return None, None
+    return operation, action
+
+
 def _verified_allocations_for_locked_order(order, *, pending_followup_posting_id=None, allocation_ids=None,
                                            _reservation_usage=False, _main_refund_usage=False, _addon_refund_usage=False,
                                            _transfer_refund_usage=False, ordinary_pending_handover_id=None,
-                                            allow_unconfirmed_precise=False, completed_by=None):
+                                           allow_unconfirmed_precise=False, completed_by=None, allocation_replay=None):
     # Caller holds and authorizes the tenant order before locking receipts.
     if not transaction.get_connection().in_atomic_block or current_store() is None:
         raise PointsFundingPlanError('补资凭证须在门店事务内核对')
@@ -120,6 +295,8 @@ def _verified_allocations_for_locked_order(order, *, pending_followup_posting_id
         receipt_ids.update(page)
         for row in PassRefundRepaymentReceipt.objects.select_for_update().filter(pk__in=page).order_by('pk'):
             receipts[row.pk] = row
+        if len(page) < 256:
+            break
         last_receipt = page[-1]
     if len(receipts) != len(receipt_ids):
         raise PointsFundingPlanError('到账记录缺失，请先核对')
@@ -143,7 +320,7 @@ def _verified_allocations_for_locked_order(order, *, pending_followup_posting_id
                     formal_allowed = True
                 if any(service_permits(order, phase=phase, kind='addon') for phase in ('payment', 'handover', 'funding', 'refund', 'report', 'settlement')):
                     formal_allowed = True
-                from .points_checkout_test import require_ordinary_funding_order
+                from .points_checkout import require_ordinary_funding_order
                 if not formal_allowed:
                     from .ordinary_transfer_capability import permits as ordinary_transfer_permits
                     formal_allowed = ordinary_transfer_permits(order)
@@ -197,8 +374,10 @@ def _verified_allocations_for_locked_order(order, *, pending_followup_posting_id
                             accounts = set(refund.proposal.participants.values_list('account_id', flat=True))
                             if (accounts and not pending_affected and independent_refunds(order,
                                     changed_payment_ids=affected, changed_accounts=accounts)):
-                                formal_allowed = ordinary_transfer_permits(order, allow_addon_handover=True,
-                                                                           allow_addon_refund=True)
+                                from .ordinary_addon_production import eligible as ordinary_addon_eligible
+                                formal_allowed = (ordinary_transfer_permits(order, allow_addon_handover=True,
+                                                                            allow_addon_refund=True)
+                                    or (not order.refund_records.exists() and ordinary_addon_eligible(order, allow_open=True)))
                 if not formal_allowed:
                     try:
                         require_ordinary_funding_order(order)
@@ -208,7 +387,7 @@ def _verified_allocations_for_locked_order(order, *, pending_followup_posting_id
                         formal_allowed = True
             if receipt.usage_version is not None and (_reservation_usage or _main_refund_usage
                                                        or _addon_refund_usage or _transfer_refund_usage or formal_allowed):
-                from .points_checkout_test import require_isolated_checkout
+                from .points_checkout import require_isolated_checkout
                 if not formal_allowed:
                     require_isolated_checkout()
                 from .points_receipt_usage import eligible as main_usage_eligible, followup_eligible, transfer_refund_eligible
@@ -219,7 +398,7 @@ def _verified_allocations_for_locked_order(order, *, pending_followup_posting_id
                 transfer_allowed = _transfer_refund_usage and transfer_refund_eligible(order)
                 if not (reservation_allowed or main_allowed or addon_allowed or transfer_allowed or formal_allowed):
                     raise DjangoValidationError('该到账用途试验尚未开放')
-                with reuse_history_locked(order, {receipt.pk}):
+                with reuse_history_locked(order, {receipt.pk}, replay_releases=True):
                     verified_usage[receipt.pk] = capture_allocation_usage_locked(receipt)
             else:
                 reject_unintegrated_locked_receipt(receipt)
@@ -232,24 +411,34 @@ def _verified_allocations_for_locked_order(order, *, pending_followup_posting_id
         if not page:
             break
         allocations.extend(page)
+        if len(page) < 256:
+            break
         last_allocation = page[-1].pk
     if {row.receipt_id for row in allocations} != receipt_ids:
         raise PointsFundingPlanError('补资记录已变化，请重新核对')
     if allocation_ids is not None and {row.pk for row in allocations} != set(allocation_ids):
         raise PointsFundingPlanError('补资快照记录缺失')
     unit = COIN_HUNDREDTHS if uses_precise_allocations(order) else LEGACY_COIN_UNITS
+    if not allocations:
+        return allocations
+    allocation_events(allocations)
+    try:
+        ids = {row.request_key: funding_operation_id(row.request_key) for row in allocations}
+    except InvalidAllocationKey:
+        raise PointsFundingPlanError('补资操作编号无效') from None
+    operations = PlatformPointsFundingOperation.objects.using('default').select_related('claim').filter(
+        claim__store__slug=current_store().slug).in_bulk(ids.values())
+    actions = OrderPointsFundingAction.objects.select_related('allocation__redemption').in_bulk(
+        ids, field_name='request_key')
     for allocation in allocations:
-        key = allocation.request_key
-        try:
-            if not key.startswith('points:') or len(key) != 39:
-                raise ValueError('invalid operation key')
-            operation_id = UUID(hex=key[7:])
-        except (ValueError, TypeError, AttributeError):
-            raise PointsFundingPlanError('补资操作编号无效') from None
-        operation = (PlatformPointsFundingOperation.objects.using('default').select_related('claim')
-                     .filter(pk=operation_id, claim__store__slug=current_store().slug).first())
+        operation = operations.get(ids[allocation.request_key])
+        action = actions.get(allocation.request_key)
+        if not action or action.request_key != f'points:{ids[allocation.request_key].hex}' or action.allocation_id != allocation.pk:
+            raise PointsFundingPlanError('补资操作结果不一致，请先核对')
         receipt = receipts[allocation.receipt_id]
-        pending = bool(allow_unconfirmed_precise and unit == COIN_HUNDREDTHS and operation
+        # 门店已提交、平台回填中断时，只允许原请求的这笔到账待回填。下方仍逐笔核对回执与摘要。
+        recovering = allocation_replay == (allocation.request_key, receipt.pk)
+        pending = bool((recovering or (allow_unconfirmed_precise and unit == COIN_HUNDREDTHS)) and operation
                        and operation.completed_at is None and operation.tenant_action_id is None)
         if (allocation.coin_units_per_coin != unit or not operation
                 or (not pending and (not operation.completed_at or operation.tenant_action_id is None))
@@ -264,14 +453,13 @@ def _verified_allocations_for_locked_order(order, *, pending_followup_posting_id
             if unit == LEGACY_COIN_UNITS and completed_by is None:
                 _verified_receipt(operation.claim, receipt, verified_usage=usage)
             action = _checked_points_action_for_locked_order(operation, receipt, order.pk, allocation.amount, unit=unit,
-                                            pending_followup_posting_id=pending_followup_posting_id, verified_usage=usage)
+                                            pending_followup_posting_id=pending_followup_posting_id, action=action, verified_usage=usage)
             if action and unit == LEGACY_COIN_UNITS and completed_by is not None:
                 verify_precise_allocation_chronology(operation, receipt, action, verified_usage=usage)
         except RepaymentError as exc:
             raise PointsFundingPlanError('补资凭证不一致，请先核对') from exc
         digest = allocation_digest(operation.claim_id, order.pk, allocation.amount, unit)
         if (not action or (not pending and action.pk != operation.tenant_action_id) or action.allocation_id != allocation.pk
-                or not OrderPointsFundingAction.objects.filter(pk=action.pk, allocation=allocation).exists()
                 or operation.payload_digest != digest):
             raise PointsFundingPlanError('补资操作结果不一致，请先核对')
     return allocations
@@ -308,9 +496,12 @@ def _verified_prestart_cancel_funding(order):
         raise PointsFundingPlanError('取消订单的履约或收益凭证待核对')
     booking = Reservation.objects.filter(order=order).first()
     if reserved:
+        from .reservation_deadlines import payment_cutoff
+
+        # 预约按数据库时钟核对，建单和退款日志按应用时钟核对。
         if (assigned or not booking or booking.status != Reservation.Status.CONVERTED
                 or not booking.confirmed_at or not booking.converted_at
-                or not booking.confirmed_at <= booking.converted_at <= order.refunded_at
+                or not booking.confirmed_at <= booking.converted_at < payment_cutoff(booking)
                 or booking.customer_account_id != order.customer_account_id or booking.customer_id != order.customer_id
                 or booking.customer_business_cycle != order.business_cycle or booking.service_id != order.service_id
                 or booking.required_provider_count != order.required_provider_count):
@@ -321,9 +512,10 @@ def _verified_prestart_cancel_funding(order):
         conversion = conversions[0]
         if (conversion.from_status != Reservation.Status.CONFIRMED or conversion.to_status != Reservation.Status.CONVERTED
                 or conversion.reason != f'转为订单：{order.order_no}' or not conversion.operator_account_id
-                or not booking.converted_at <= conversion.created_at <= order.refunded_at
+                or conversion.created_at != booking.converted_at
                 or not order.status_logs.filter(action=OrderStatusLog.Action.CREATE, reason=f'预约转单：{booking.reservation_no}',
-                    operator_account_id=conversion.operator_account_id, created_at__lte=booking.converted_at).exists()):
+                    operator_account_id=conversion.operator_account_id,
+                    created_at__range=(order.created_at, order.refunded_at)).exists()):
             raise PointsFundingPlanError('预约与订单的原转单记录待核对')
     elif booking:
         raise PointsFundingPlanError('取消订单的预约归属待核对')
@@ -354,8 +546,9 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
         raise PointsFundingPlanError('订单或门店无效')
     if include_net_allocations and not transaction.get_connection().in_atomic_block:
         raise PointsFundingPlanError('逐笔净补资须在原订单事务内核对')
-    with transaction.atomic():
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
+    with funding_savepoint(), ExitStack() as scope:
+        from .points_receipt_usage import locked_order
+        order = locked_order(order_id)
         if not order:
             raise PointsFundingPlanError('订单不存在')
         if not (allow_finalized and finalized_read_active(order)):
@@ -411,22 +604,26 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
         # plan_verified_order rechecks the full waiver under the applicable scope.
         original_cash_path = (any(points_permits(order, phase=phase, kind='service') for phase in ('report', 'settlement'))
                               and maturing_waiver_candidates(order).exists())
-        refunded_points = needs_integrated_processing(order) and order.refund_records.exists() and not original_cash_path
+        integrated = needs_integrated_processing(order)
+        refund_count = order.refund_records.count() if integrated and not original_cash_path else 0
+        refunded_points = refund_count > 0
         transferred = OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
-        if refunded_points and transferred and order.refund_records.count() == 3:
-            from .points_third_refund_settlement_plan import build_locked
+        if refunded_points and transferred and refund_count >= 3:
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            from .points_round_settlement_plan import prepare_locked
             from .settlement import SettlementError
             try:
-                _, funding = build_locked(order.pk, allow_finalized=allow_finalized, funding_only=True,
-                    _allow_addons=order.addon_intents.filter(payment__isnull=False).exists())
-            except SettlementError as exc:
-                raise PointsFundingPlanError('第三轮退款补资凭证待核对') from exc
+                _, funding = prepare_locked(order.pk, allow_finalized=allow_finalized, funding_only=True)
+            except (SettlementError, ValidationError, DjangoValidationError) as exc:
+                raise PointsFundingPlanError('多轮退款补资凭证待核对') from exc
             return VerifiedOrderFunding(funding.required_units, funding.allocated_units,
                                         funding.remaining_units, funding.remaining_units == 0)
         from .models import OrderTransferNegotiationEvidence
-        first_zero = OrderTransferNegotiationEvidence.objects.filter(order=order, execution__zero_order=order,
-            execution__termination_processed_at__isnull=False).select_related('execution').first()
-        if not needs_integrated_processing(order) and transferred and (order.refund_records.exists() or first_zero):
+        first_zero = None
+        if not integrated and transferred:
+            first_zero = OrderTransferNegotiationEvidence.objects.filter(order=order, execution__zero_order=order,
+                execution__termination_processed_at__isnull=False).select_related('execution').first()
+        if not integrated and transferred and (first_zero or order.refund_records.exists()):
             from .ordinary_transfer_capability import permits as ordinary_transfer_permits
             if ordinary_transfer_permits(order):
                 from .models import OrdinaryPostRefundTransferRevision, OrdinaryTransferFollowupRound, OrderAddonPayment
@@ -435,9 +632,8 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
                 baseline = last_refund.created_at if last_refund else first_zero.execution.termination_processed_at
                 last_round = (OrdinaryTransferFollowupRound.objects.filter(order=order, execution__isnull=False)
                               .select_related('execution').order_by('-sequence').first())
-                if (revision and baseline and revision.created_at > baseline
-                        and (not last_round or (last_round.execution.termination_processed_at
-                                                and revision.created_at > last_round.execution.termination_processed_at))):
+                from .ordinary_transfer_end_scope import after_last_refund
+                if after_last_refund(revision, baseline, last_round):
                     from .ordinary_post_refund_transfer import current_locked
                     from .addon_funding_release import addon_release_totals
                     try:
@@ -476,14 +672,14 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
                                             plan.remaining_units, plan.remaining_units == 0)
         from .negotiation_zero import ordinary_funding_enabled
         try:
-            ordinary_zero = not needs_integrated_processing(order) and ordinary_funding_enabled(order)
+            ordinary_zero = not integrated and ordinary_funding_enabled(order)
         except ValidationError as exc:
             raise PointsFundingPlanError('零退款协商凭证待核对') from exc
         from .models import OrdinaryRefundedAddonPaidRevision
-        paid_addon_pending = bool(not needs_integrated_processing(order)
+        paid_addon_pending = bool(not integrated
             and OrdinaryRefundedAddonPaidRevision.objects.filter(settlement__order=order).exists()
             and _ordinary_addon_eligible(order, allow_open=True))
-        if (not needs_integrated_processing(order) and (order.refund_records.exists() or ordinary_zero)
+        if (not integrated and (order.refund_records.exists() or ordinary_zero)
                 and (getattr(settings, 'ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING', False)
                      or (ordinary_refund_production_order(order) or _ordinary_addon_eligible(order)
                          or paid_addon_pending or ordinary_zero))):
@@ -506,17 +702,27 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
                 except (SettlementError, ValidationError, DjangoValidationError) as exc:
                     raise PointsFundingPlanError('退款后的个人结算凭证待核对') from exc
             return VerifiedOrderFunding(plan.required, plan.allocated, plan.remaining, plan.remaining == 0)
+        transfer = None
         first_refund_basis = None
-        transfer_refund_basis = None
+        transfer_refund_basis = followup_revision = followup_plan = None
         verified_addon_releases = {}
         verified_addon_history = ()
         if refunded_points:
             if transferred:
-                if order.refund_records.count() == 2:
+                if points_permits(order, phase='refund', kind='transfer'):
+                    from .points_receipt_usage import locked_order_receipts
+                    from .points_addon_receipt_usage import reuse_history_locked
+                    try:
+                        receipt_ids = {row.pk for row in locked_order_receipts(order)}
+                    except ValidationError as exc:
+                        raise PointsFundingPlanError('转单退款到账凭证缺失') from exc
+                    scope.enter_context(reuse_history_locked(order, receipt_ids, replay_releases=True))
+                if refund_count == 2:
                     from .points_transfer_followup_funding import plan_locked
                     plan = plan_locked(order_id, allow_recorded=allow_followup_recorded,
                                        allow_finalized=allow_finalized and allow_followup_recorded,
                                        allow_in_service=order.status == Order.Status.IN_SERVICE)
+                    followup_plan = plan
                 else:
                     from .points_transfer_refunded_funding import plan_refunded_transfer
                     plan = plan_refunded_transfer(order_id, allow_finalized=allow_finalized,
@@ -525,20 +731,21 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
                         transfer_refund_basis = plan
                         plan = transfer_refund_basis.funding
             else:
-                if order.refund_records.count() == 2:
+                if refund_count == 2:
                     from .points_followup_funding import verify_followup_funding
                     return verify_followup_funding(order_id)
                 from .points_refunded_funding import first_refund_funding_basis
                 plan, evidence, later_runs = first_refund_funding_basis(
                     order_id, allow_finalized=allow_finalized, _verified_rows=verified_addon_releases)
                 first_refund_basis = evidence, later_runs
-        elif needs_integrated_processing(order):
+        elif integrated:
             if transferred:
                 from .points_transfer_funding import plan_points_transfer
                 from .points_transfer_refund_access import addon_payment_read
                 with addon_payment_read(order):
-                    plan = plan_points_transfer(order_id, allow_recorded=allow_finalized,
-                                                preview_unstarted=allow_unstarted).funding
+                    transfer = plan_points_transfer(order_id, allow_recorded=allow_finalized,
+                                                    preview_unstarted=allow_unstarted)
+                    plan = transfer.funding
             else:
                 plan = plan_verified_order(order_id, allow_finalized=allow_finalized)
         else:
@@ -560,11 +767,11 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
                     posting__points_refund__redemption__order=order).first()
                 later_runs = transfer_later_runs(order, evidence.posting) if evidence else []
             followup_addon = None
-            if transferred and order.refund_records.count() == 2:
+            if transferred and refund_count == 2:
                 from .models import OrderPointsTransferFollowupFundingRevision
                 from .points_transfer_followup_addon_version import latest_run_locked
-                followup_revision = OrderPointsTransferFollowupFundingRevision.objects.filter(
-                    posting__points_refund__redemption__order=order).first()
+                followup_revision = OrderPointsTransferFollowupFundingRevision.objects.select_related(
+                    'first_posting', 'posting').filter(posting__points_refund__redemption__order=order).first()
                 if followup_revision:
                     followup_addon = latest_run_locked(order, followup_revision)
             from .models import PointsFollowupTransferRevision
@@ -626,17 +833,15 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
                     _main_refund_usage=_main_refund_usage, _transfer_refund_usage=_transfer_refund_usage,
                     ordinary_addon_refund_proposal_id=ordinary_addon_refund_proposal_id)
         transfer_releases = {}
+        verified_followup_id = None
         from .points_transfer_revision import revision_tables_exist
         if revision_tables_exist():
             from .models import OrderPointsTransferFundingRevision, OrderPointsTransferFundingRelease
             if refunded_points and transferred:
                 from .models import PointsNegotiationPosting
                 from .points_transfer_refund_evidence import verify_transfer_revisions_after_refund_locked
-                if order.refund_records.count() == 2:
-                    from .models import OrderPointsTransferFollowupFundingRevision
-                    revision = OrderPointsTransferFollowupFundingRevision.objects.select_related('first_posting').filter(
-                        posting__points_refund__redemption__order=order).first()
-                    posting = revision.first_posting if revision else None
+                if refund_count == 2:
+                    posting = followup_revision.first_posting if followup_revision else None
                 elif transfer_refund_basis is not None:
                     posting = transfer_refund_basis.posting
                 else:
@@ -644,7 +849,7 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
                 if not posting or not isinstance(posting.participants, (dict, list)):
                     raise PointsFundingPlanError('转单退款补资凭证缺失')
                 try:
-                    if (order.refund_records.count() == 2 and allow_followup_recorded
+                    if (refund_count == 2 and allow_followup_recorded
                             and isinstance(posting.participants, dict)):
                         from .points_transfer_refund_evidence import _verify_facts_locked, _verify_revisions_from_verified_facts
                         _, facts, _ = _verify_facts_locked(order.pk, posting.participants, boundary=posting.created_at)
@@ -653,11 +858,13 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
                     else:
                         transfer_releases = verify_transfer_revisions_after_refund_locked(
                             order.pk, posting.participants, refund_id=posting.points_refund.refund_id)
+                    if followup_revision:
+                        verified_followup_id = followup_revision.pk
                 except ValidationError as exc:
                     raise PointsFundingPlanError('退款前转单补资凭证待核对') from exc
             elif (OrderPointsTransferFundingRevision.objects.filter(order=order).exists()
                     or (getattr(settings, 'SERVICE_POINTS_TRANSFER_FUNDING_REVISION_TESTING', False)
-                        and allocations and not refunded_points and needs_integrated_processing(order)
+                        and allocations and not refunded_points and integrated
                         and OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists())):
                 from .points_transfer_revision import verify_revisions_locked
                 from .points_transfer_refund_access import addon_payment_read
@@ -676,26 +883,26 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
             raise PointsFundingPlanError('加购补资释放凭证待核对') from exc
         total = 0
         net_allocations = []
+        timeline = allocation_events(allocations) if refunded_points or (transfer and include_net_allocations) else {}
         for allocation in allocations:
-            released = 0
-            if refunded_points:
-                from .models import OrderPointsFundingRelease
-                released = sum(OrderPointsFundingRelease.objects.filter(allocation=allocation).values_list('amount', flat=True))
-                if released > allocation.amount:
-                    raise PointsFundingPlanError('补资释放金额超过原分配')
-            released += transfer_releases.get(allocation.pk, 0)
-            released += addon_releases[allocation.pk]
-            if refunded_points and transferred:
-                from .models import PointsPostRefundTransferRelease, PointsFollowupTransferRelease
-                released += sum(PointsPostRefundTransferRelease.objects.filter(
-                    allocation=allocation).values_list('amount', flat=True))
-                followup_released = sum(PointsFollowupTransferRelease.objects.filter(
-                    allocation=allocation).values_list('amount', flat=True))
-                if include_net_allocations and followup_released and order.refund_records.count() == 1:
-                    raise PointsFundingPlanError('首次转单退款存在追加轮次的补资释放')
-                released += followup_released
+            released = transfer_releases.get(allocation.pk, 0) + addon_releases[allocation.pk]
+            for event in timeline[allocation.pk] if refunded_points else ():
+                # 转单和加购的释放已按各自凭证核定，不能再次计入。
+                if event.kind == 'refund':
+                    released += event.amount
+                elif transferred and event.kind == 'post':
+                    if include_net_allocations and verified_followup_id and event.at >= followup_revision.posting.created_at:
+                        raise PointsFundingPlanError('追加退款后的转单释放不能冲抵此前的补资')
+                    released += event.amount
+                elif transferred and event.kind == 'followup':
+                    if include_net_allocations and refund_count == 1:
+                        raise PointsFundingPlanError('首次转单退款存在追加轮次的补资释放')
+                    released += event.amount
+            events = timeline.get(allocation.pk)
             if released > allocation.amount:
                 raise PointsFundingPlanError('补资释放金额超过原分配')
+            if events is not None and released != (events[-1].cumulative if events else 0):
+                raise PointsFundingPlanError('补资释放与已核验资金凭证不一致')
             net_amount = allocation.amount - released
             total += net_amount
             if include_net_allocations:
@@ -705,12 +912,18 @@ def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=Fal
         remaining = plan.additional_store_funding_units - total
         if include_net_allocations:
             result = (plan.additional_store_funding_units, total, remaining, remaining == 0, tuple(net_allocations))
+            amounts = tuple(item.amount for item in allocations)
+            if transfer is not None:
+                return VerifiedTransferFunding(*result, transfer, None if plan is transfer.funding else plan, original_amounts=amounts)
             if transfer_refund_basis is not None:
-                return VerifiedTransferredRefundFunding(*result, transfer_refund_basis)
+                return VerifiedTransferredRefundFunding(*result, transfer_refund_basis, original_amounts=amounts)
             if first_refund_basis is not None:
                 from .points_negotiation_preview import RefundedFunding
                 if isinstance(plan, RefundedFunding):
                     return VerifiedFirstRefundFunding(*result, plan, verified_addon_history,
-                                                      later_runs[-1].pk if later_runs else None)
-            return VerifiedOrderFundingWithAllocations(*result)
+                                                      later_runs[-1].pk if later_runs else None, original_amounts=amounts)
+            followup_net = ((verified_followup_id, followup_plan.net_coin_units, followup_plan.net_principal_units)
+                            if verified_followup_id else None)
+            return VerifiedOrderFundingWithAllocations(*result, original_amounts=amounts,
+                transfer_released=any(transfer_releases.values()), followup_net=followup_net)
         return VerifiedOrderFunding(plan.additional_store_funding_units, total, remaining, remaining == 0)

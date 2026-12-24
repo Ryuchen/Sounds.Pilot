@@ -30,7 +30,7 @@ async function get(index, path) {
   const wait = Date.parse(input.deadline) - Date.now() + 150
   if (wait > 0) await delay(wait)
   // This is the real scheduled-scan command in a separate process, not an API read.
-  await exec(input.python, ['manage.py', 'expire_reservations'], { cwd: input.backend, env: process.env, timeout: 15000 })
+  await exec(input.python, ['manage.py', 'store_command', '--store', 'shenglang', 'expire_reservations'], { cwd: input.backend, env: process.env, timeout: 15000 })
   for (let i = 0; i < 200; i++) {
     if ([0, 1, 2].every(index => input.ids.every(id => events[index].some(e => e.type === 'reservation_status_update' && e.data.reservation_id === id)))) break
     await delay(25)

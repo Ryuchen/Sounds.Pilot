@@ -81,15 +81,7 @@ def deliver(intent_id):
         )
         if not valid:
             return DeliveryDecision.skip('回复来源或收件账号周期待核对')
-        return DeliveryDecision.send(
-            account=account,
-            business_cycle=cycle,
-            msg_type='ORDER',
-            recipient_id=intent.legacy_user_id,
-            title=intent.title,
-            preview=intent.preview,
-            related_order_id=order.pk,
-        )
+        return DeliveryDecision.order_notice(intent, account, order, recipient_id=intent.legacy_user_id)
 
     deliver_intent(
         intent_id,

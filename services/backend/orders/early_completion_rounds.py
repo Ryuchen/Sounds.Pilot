@@ -77,19 +77,20 @@ def _verify_order(order):
     if len(payments) != 1:
         raise EarlyCompletionConflict('主单付款凭证待核对')
     payment = payments[0]
+    if payment.coin_units_per_coin not in (LEGACY_COIN_UNITS, COIN_HUNDREDTHS):
+        raise EarlyCompletionConflict('主单付款凭证待核对')
     if (payment.wallet.account_id != order.customer_account_id or payment.wallet.user_id != order.customer_id
             or payment.amount != -convert_coin_units(order.amount, LEGACY_COIN_UNITS, payment.coin_units_per_coin)
             or payment.balance_after != payment.balance_before + payment.amount
             or payment.reversal_of_id or payment.reversals.exists()):
         raise EarlyCompletionConflict('主单付款凭证待核对')
-    if payment.coin_units_per_coin == COIN_HUNDREDTHS:
-        from .precise_round_completion import basis
-        from .settlement import SettlementError
+    from .precise_round_completion import basis
+    from .settlement import SettlementError
 
-        try:
-            basis(order)
-        except SettlementError as exc:
-            raise EarlyCompletionConflict(str(exc)) from exc
+    try:
+        basis(order)
+    except SettlementError as exc:
+        raise EarlyCompletionConflict(str(exc)) from exc
 
 
 def _confirmation_data(row):

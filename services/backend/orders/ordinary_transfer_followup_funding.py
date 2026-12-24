@@ -131,7 +131,7 @@ def plan_locked(round_id, *, allocated, boundary=None):
             returned_gift_units=returned['GIFT'], returned_compensation_units=returned['COMPENSATION'],
             provider_income_units=provider_before_addon, pending_deduction_units=0,
             provider_external_units=prior_external + current_external,
-            inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+            order=order,
             allocated_units=allocated)
         history = {'addon_history': []}
         if OrderAddonPayment.objects.filter(intent__order=order).exists():

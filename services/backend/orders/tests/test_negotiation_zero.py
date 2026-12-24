@@ -1,4 +1,3 @@
-import os
 """Zero-refund negotiation evidence and feature-gated termination tests."""
 from unittest.mock import patch
 from unittest import skipUnless
@@ -8,6 +7,7 @@ from django.db import IntegrityError
 from django.test import TestCase, override_settings
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
+from common import integration_gates
 from stores.db import transaction
 
 from orders.models import NegotiationExecution
@@ -161,8 +161,7 @@ class ZeroNegotiationPreparationTests(APITestCase):
         self.assertEqual(get_wallet(user=self.a, account=self.a_account).balance, 0)
         self.assertFalse(self.order.refund_records.exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_persisted_zero_marker_never_falls_through_to_ordinary_settlement(self):
         from django.utils import timezone
         from orders.models import Order
@@ -473,8 +472,7 @@ class ZeroNegotiationPreparationTests(APITestCase):
         self.assertFalse(Transaction.objects.filter(order=current, wallet__account=self.a_account, tx_type='INCOME').exists())
 
     @override_settings(NEGOTIATION_ZERO_EXECUTION_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_confirmation_worker_and_report_status_follow_each_zero_termination_share(self):
         from datetime import timedelta
         from engagement.confirmation import process_order

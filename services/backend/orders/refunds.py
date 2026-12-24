@@ -1,32 +1,46 @@
 """Cumulative refunds recover exact original successful credits, atomically."""
 import hashlib
 from collections import defaultdict
-from fractions import Fraction
 from django.conf import settings
 from django.core import signing
 from stores.db import transaction
 from stores.context import current_currency_name, current_store
-from django.db.models import Sum,OuterRef,Subquery,F,Value,BigIntegerField,Q
-from django.db.models.functions import Coalesce
+from django.db.models import Sum,F,Q
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from club_accounts.models import ClubAccount
 from console.permissions import get_account_permissions, is_console_account
 from users.models import EscortProfile
 from wallet.models import IncomeHold, Transaction, Wallet
-from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
+from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, coin_amount_limit, convert_coin_units
 from wallet.notifier import owner_account_id
 from common.canonical_json import digest
+from .financial_lock import lock_payroll_if_enabled
+from .order_funds import OrderFunds
 from .models import Order, OrderRefund, RefundRecoveryLine
+from .refund_math import RefundError, proportional_targets
 from .settlement import SettlementError
 
 PLAN_SALT = 'orders.partial-refund.v2'
-PAID_STATES = ('PAID','PARTIALLY_REFUNDED')
 
-class RefundError(SettlementError):
-    def __init__(self,message,*,code='REFUND_NOT_ALLOWED',data=None):
-        super().__init__(message)
-        self.code,self.data = code,data or {}
+
+def post_refund_locked(wallet, amount, units, *, order, operator, operator_account, remark):
+    """锁内按钱包单位记账。加购用自己的付款与退款凭证，不关联主单流水。"""
+    conn = transaction.get_connection()
+    if (not conn.in_atomic_block or wallet._state.db != conn.alias
+            or (order is not None and order._state.db != conn.alias)):
+        raise ValidationError('退款须在本店事务内入账')
+    if not wallet.is_active or wallet.coin_units_per_coin != units:
+        raise ValidationError('退款钱包状态或记账单位待核对')
+    before = wallet.balance
+    if type(amount) is not int or not amount or not 0 <= before + amount <= coin_amount_limit(units):
+        raise ValidationError('退款钱包余额超出范围')
+    wallet.balance += amount
+    wallet.save(update_fields=['balance', 'updated_at'] if order is None else ['balance'])
+    return Transaction.objects.create(wallet=wallet, order=order, tx_type=Transaction.TxType.REFUND,
+        amount=amount, coin_units_per_coin=units, balance_before=before, balance_after=wallet.balance,
+        operator=operator, operator_account=operator_account, remark=remark)
+
 
 def authorized_refund(account):
     return bool(account and account.account_type == ClubAccount.AccountType.STAFF
@@ -41,10 +55,28 @@ def current_refund_staff(actor):
         raise PermissionDenied('退款权限已变化，请重新登录核对')
     return current
 
-def posted_settlement(order):
-    return bool(order.settled_at or order.transactions.filter(status='SUCCESS',reversal_of__isnull=True,
-                tx_type__in=['INCOME','GIFT','SHOP_INCOME'],amount__gt=0).exists()
-                or order.providers.filter(settled_at__isnull=False,provider_income__gt=0).exists())
+def mark_refund_locked(order, *, full, points=False):
+    # 已持有订单锁。退清前已结算的人扣一次，退清后才结算的人不再加单。
+    if full and not points and not order.is_gift_snapshot and order.payment_status in Order.PAID_STATES:
+        from .models import OrderSegmentPersonSettlement
+        people = OrderSegmentPersonSettlement.objects.filter(manifest__order=order).values('account_id')
+        assignments = order.providers.filter(settled_at__isnull=False).values('provider_id')
+        counted = Q(account_id__in=people) | Q(user_id__in=assignments)
+        if order.settled_at and order.provider_id and not order.providers.exists() and not people.exists():
+            counted |= Q(user_id=order.provider_id)
+        EscortProfile.objects.filter(counted, completed_order_count__gt=0).update(
+            completed_order_count=F('completed_order_count') - 1)
+    order.payment_status = Order.PaymentStatus.REFUNDED if full else Order.PaymentStatus.PARTIALLY_REFUNDED
+    order.refunded_at = timezone.now()
+
+
+def posted_settlement(order, *, credits=None):
+    if order.settled_at:
+        return True
+    if credits is None:
+        credits = order.transactions.filter(status='SUCCESS', reversal_of__isnull=True,
+            tx_type__in=['INCOME', 'GIFT', 'SHOP_INCOME'], amount__gt=0).exists()
+    return bool(credits or order.providers.filter(settled_at__isnull=False, provider_income__gt=0).exists())
 
 def reject_precise_settlement_refund(order):
     from .precise_discount import requires_proof
@@ -74,15 +106,6 @@ def reject_precise_settlement_refund(order):
                 status=Transaction.Status.SUCCESS, coin_units_per_coin=COIN_HUNDREDTHS, amount__gt=0).exists()):
         raise RefundError('已入账的百分位收益须按原分账凭证核对退款', code='REFUND_LEDGER_INCOMPLETE')
 
-def refunded_amount(order):
-    if 'refund_records' in getattr(order, '_prefetched_objects_cache', {}):
-        return sum(row.amount for row in order.refund_records.all())
-    return OrderRefund.objects.filter(order=order).aggregate(v=Sum('amount'))['v'] or 0
-
-def with_net_amount(qs):
-    sums = OrderRefund.objects.filter(order_id=OuterRef('pk')).order_by().values('order_id').annotate(v=Sum('amount')).values('v')[:1]
-    return qs.annotate(_net_paid_amount=F('amount')-Coalesce(Subquery(sums,output_field=BigIntegerField()),Value(0),output_field=BigIntegerField()))
-
 def parse_refund_amount(value,remaining):
     if value is None:
         return remaining
@@ -91,34 +114,6 @@ def parse_refund_amount(value,remaining):
     if type(value) is not int or value <= 0 or value > remaining:
         raise RefundError('退款金额须为正整数且不能超过可退余款',code='REFUND_INVALID_AMOUNT',data={'remaining_amount':remaining})
     return value
-
-def proportional_targets(weights,total):
-    """Exact monotone midpoint prefix, without floats or per-money-unit loops."""
-    weights = {key:value for key,value in weights.items() if value > 0}
-    if not 0 <= total <= sum(weights.values()):
-        raise RefundError('累计退款分摊金额异常',code='REFUND_LEDGER_INCOMPLETE')
-    if not weights or total == 0:
-        return {key:0 for key in weights}
-    if total == sum(weights.values()):
-        return dict(weights)
-    grid = 2*max(weights.values())**2+1
-    def counts(at):
-        return {key:min(value,(2*value*at+grid)//(2*grid)) for key,value in weights.items()}
-    lo,hi = 0,grid
-    while lo < hi:
-        mid = (lo+hi)//2
-        if sum(counts(mid).values()) >= total:
-            hi = mid
-        else:
-            lo = mid+1
-    result = counts(lo-1)
-    missing = total-sum(result.values())
-    positions = sorted((Fraction(2*result[key]+1,2*value),key) for key,value in weights.items() if result[key] < value)
-    if not 0 <= missing <= len(positions):
-        raise RefundError('累计退款整数分摊异常',code='REFUND_LEDGER_INCOMPLETE')
-    for _,key in positions[:missing]:
-        result[key] += 1
-    return result
 
 def request_fingerprint(amount,reason,allocation=None):
     intent = [amount,reason] if allocation is None else [amount,reason,allocation]
@@ -229,12 +224,12 @@ def replay_refund(order,request_id,amount,reason,allocation=None,*,operator_acco
                 verify_staff_prestart_refund(existing, order, include_legacy=verify_legacy_prestart)
             except ValidationError as exc:
                 raise RefundError('开工前原退款凭证待核对', code='REFUND_RECEIPT_REVIEW') from exc
-        if order.wallet_split_snapshot is not None and order.settled_at:
+        if order.has_wallet_split and order.settled_at:
             if not operator_account or existing.operator_account_id != operator_account.pk:
                 raise RefundError('请使用原经办账号核对退款', code='REFUND_REQUEST_CONFLICT')
             from .wallet_split import refund_approval
             try:
-                refund_approval(order, order.refund_records.order_by('pk'), 0, writing=False)
+                refund_approval(OrderFunds(order), 0, writing=False)
             except (SettlementError, ValueError) as exc:
                 raise RefundError(str(exc), code='REFUND_RECEIPT_REVIEW') from exc
         from .precise_discount import verify_prestart_return
@@ -243,20 +238,6 @@ def replay_refund(order,request_id,amount,reason,allocation=None,*,operator_acco
         except SettlementError as exc:
             raise RefundError(str(exc), code='REFUND_RECEIPT_REVIEW') from exc
     return existing
-
-def is_partially_settled_transfer(order):
-    if not (order.payment_status == 'PAID' and order.amount > 0
-            and order.settlement_mode == 'COMPLETION' and not order.settled_at):
-        return False
-    shares = list(order.providers.all())
-    return (any(row.settled_at and row.provider_income for row in shares)
-            and any(not row.settled_at for row in shares))
-
-
-def negotiated_aftersale_blocks_completion(order):
-    return (is_partially_settled_transfer(order)
-            and any(row.status == 'OPEN' for row in order.aftersales.all()))
-
 
 def uses_service_aftersale_clock(order):
     if order.status != Order.Status.COMPLETED or order.is_gift_snapshot or order.service_clock_version is None:
@@ -283,10 +264,10 @@ def can_request_aftersale(order, *, defer_store_clock=False):
         from .models import OrderPlatformSubsidy
         if OrderPlatformSubsidy.objects.filter(order=order).exists():
             return not any(row.status in ('OPEN', 'REFUNDED') for row in order.aftersales.all())
-    if order.status == 'IN_SERVICE' and is_partially_settled_transfer(order):
+    if order.status == 'IN_SERVICE' and order.is_partially_settled_transfer():
         return not any(row.status in ('OPEN', 'REFUNDED') for row in order.aftersales.all())
-    if (order.status != 'COMPLETED' or order.payment_status not in PAID_STATES
-            or (order.amount > 0 and refunded_amount(order) >= order.amount)):
+    if (order.status != 'COMPLETED' or order.payment_status not in Order.PAID_STATES
+            or (order.amount > 0 and order.refunded_amount() >= order.amount)):
         return False
     rows = list(order.aftersales.all())
     if rows and rows[0].status in ('OPEN','REFUNDED'):
@@ -468,9 +449,10 @@ def build_refund_plan(order,*,refund_amount=None,lock=False,exclude_refund_id=No
     if customer.coin_units_per_coin == COIN_HUNDREDTHS and order.funding_terms is not None:
         from .legacy_funding_refunds import basis_for
         legacy_return = basis_for(order, customer, amount, lock=lock)
-    originals = list(order.transactions.filter(status='SUCCESS',reversal_of__isnull=True).order_by('pk'))
+    funds = OrderFunds(order)
+    originals = [tx for tx in funds.successful if tx.reversal_of_id is None]
     credits = [row for row in originals if row.tx_type in ('INCOME','GIFT','SHOP_INCOME') and row.amount > 0]
-    settled = posted_settlement(order)
+    settled = posted_settlement(order, credits=credits)
     reject_precise_settlement_refund(order)
     if not settled and amount != order.amount-prior:
         raise RefundError('未结算订单仅支持退还全部余款',code='REFUND_PARTIAL_UNSETTLED')
@@ -482,19 +464,19 @@ def build_refund_plan(order,*,refund_amount=None,lock=False,exclude_refund_id=No
         if (paid != order.amount or any(row.wallet_id != customer.pk or row.amount > 0 for row in payments)
                 or (negotiated is None and sum(row.amount for row in credits) != paid)):
             raise RefundError('原支付、成功结算入账与订单实付不一致，请先人工核账',code='REFUND_LEDGER_INCOMPLETE')
-    reversals = list(order.transactions.filter(status='SUCCESS',reversal_of__isnull=False).order_by('pk'))
+    reversals = [tx for tx in funds.successful if tx.reversal_of_id is not None]
     reversed_totals = defaultdict(int)
     for row in reversals:
         reversed_totals[row.reversal_of_id] += -row.amount
     weights = {row.pk:row.amount for row in credits}
-    switched = settled and order.wallet_split_snapshot is not None
+    switched = settled and order.has_wallet_split
     approval = None
     if switched:
         from .wallet_split import refund_approval
         if negotiated is not None:
             raise RefundError('该分账版本不支持另行指定责任比例', code='REFUND_LEDGER_INCOMPLETE')
         try:
-            approval, part, previous_shop = refund_approval(order, prior_rows, amount, writing=lock)
+            approval, part, previous_shop = refund_approval(funds, amount, writing=lock, records=prior_rows)
             shop = [row for row in credits if row.tx_type == 'SHOP_INCOME']
             previous_targets = dict.fromkeys(weights, 0)
             if previous_shop or part.shop_return:
@@ -667,7 +649,7 @@ def build_refund_plan(order,*,refund_amount=None,lock=False,exclude_refund_id=No
         recoveries.append(row)
         if row['shortfall']:
             shortfalls.append({'wallet_id':wallet_id,'account_id':row['account_id'],'required':required,'available':available,'shortfall':row['shortfall']})
-    valid = bool((amount or funded_recovery is not None) and persisted['payment_status'] in PAID_STATES and persisted['status'] in ('PENDING','GRABBED','IN_SERVICE','COMPLETED'))
+    valid = bool((amount or funded_recovery is not None) and persisted['payment_status'] in Order.PAID_STATES and persisted['status'] in ('PENDING','GRABBED','IN_SERVICE','COMPLETED'))
     from engagement.confirmation import refund_within_aftersale_window
     valid &= refund_within_aftersale_window(order)
     if not settled:
@@ -704,6 +686,47 @@ def build_refund_plan(order,*,refund_amount=None,lock=False,exclude_refund_id=No
               'plan_token':signing.dumps(signed, salt=PLAN_SALT, compress=True)}
     return public,{'approval':approval,'wallets':wallets,'credits':credits,'deltas':deltas,'hold_freezes':hold_freezes,
                   'deposit_pairs':deposit_pairs,'fingerprint':fingerprint,'referral_funding':referral_funding}
+
+def reverse_order_entry_locked(order, original, wallet, amount, *, source, remark, refund=None, deposit_pair=None):
+    """调用方已锁本店订单和钱包，金额按当前钱包单位传入。门店预扣在退款时再关联追回明细。"""
+    conn = transaction.get_connection()
+    if (not conn.in_atomic_block or any(row._state.db != conn.alias for row in (order, original, wallet))
+            or (refund and (refund._state.db != conn.alias or refund.order_id != order.pk))
+            or original.order_id != order.pk or original.wallet_id != wallet.pk
+            or original.status != 'SUCCESS' or original.reversal_of_id or not wallet.is_active
+            or original.balance_before + original.amount != original.balance_after
+            or type(amount) is not int or amount * original.amount >= 0):
+        raise RefundError('原流水、钱包或冲正方向待核对', code='REFUND_LEDGER_INCOMPLETE')
+    units = wallet.coin_units_per_coin
+    try:
+        remaining = abs(convert_coin_units(original.amount, original.coin_units_per_coin, COIN_HUNDREDTHS))
+        for row in original.reversals.select_for_update().exclude(status='FAILED'):
+            if (row.status != 'SUCCESS' or row.order_id != order.pk or row.wallet_id != wallet.pk
+                    or row.tx_type != original.tx_type or row.amount * original.amount >= 0
+                    or row.balance_before + row.amount != row.balance_after):
+                raise ValueError
+            remaining -= abs(convert_coin_units(row.amount, row.coin_units_per_coin, COIN_HUNDREDTHS))
+        if abs(convert_coin_units(amount, units, COIN_HUNDREDTHS)) > remaining:
+            raise ValueError
+    except ValueError as exc:
+        raise RefundError('累计冲正金额或原流水单位待核对', code='REFUND_LEDGER_INCOMPLETE') from exc
+    before = wallet.balance
+    if not 0 <= before + amount <= coin_amount_limit(units):
+        raise RefundError('追回后余额超出范围，本次退款未执行', code='REFUND_RECOVERY_INSUFFICIENT')
+    wallet.balance += amount
+    wallet.save(update_fields=['balance', 'frozen_amount'] if source == 'HOLD' else ['balance'])
+    reversal = Transaction.objects.create(wallet=wallet, order=order, tx_type=original.tx_type,
+        amount=amount, coin_units_per_coin=units, reversal_of=original, deposit_pair=deposit_pair,
+        deposit_owner_id=original.deposit_owner_id if source == 'DEPOSIT' else None,
+        deposit_business_cycle=original.deposit_business_cycle if source == 'DEPOSIT' else None,
+        balance_before=before, balance_after=wallet.balance, remark=remark[:255],
+        operator_id=refund.operator_id if refund else None,
+        operator_account_id=refund.operator_account_id if refund else None)
+    if refund:
+        RefundRecoveryLine.objects.create(refund=refund, original_transaction=original,
+            reversal_transaction=reversal, wallet=wallet, source=source, amount=amount)
+    return reversal
+
 
 def recover_settlement(order,refund,*,plan_token,operator,operator_account,negotiated=None,funded_recovery=None,
                        gift_case_id=None,before_post=None):
@@ -747,21 +770,8 @@ def recover_settlement(order,refund,*,plan_token,operator,operator_account,negot
     if state.get('gift_cutover'):
         refund._gift_cutover = state['gift_cutover']
     def reverse(original,amount,source, deposit_pair=None):
-        wallet = state['wallets'][original.wallet_id]
-        before = wallet.balance
-        wallet.balance += amount
-        if wallet.balance < 0:
-            raise RefundError('追回余额不足，本次退款未执行',code='REFUND_RECOVERY_INSUFFICIENT')
-        wallet.save(update_fields=['balance','frozen_amount'])
-        row = Transaction.objects.create(wallet=wallet,order=order,tx_type=original.tx_type,amount=amount,
-            coin_units_per_coin=wallet.coin_units_per_coin,
-            deposit_pair=deposit_pair,
-            deposit_owner_id=original.deposit_owner_id if source == 'DEPOSIT' else None,
-            deposit_business_cycle=original.deposit_business_cycle if source == 'DEPOSIT' else None,
-            reversal_of=original,balance_before=before,balance_after=wallet.balance,
-            operator=operator,operator_account=operator_account,remark=f'订单退款冲回：{order.order_no}'[:255])
-        RefundRecoveryLine.objects.create(refund=refund,original_transaction=original,reversal_transaction=row,wallet=wallet,source=source,amount=amount)
-        return row
+        return reverse_order_entry_locked(order, original, state['wallets'][original.wallet_id], amount,
+            source=source, refund=refund, deposit_pair=deposit_pair, remark=f'订单退款冲回：{order.order_no}')
     for debit,credit,profile,taken in state['deposit_pairs']:
         from wallet.deposit_cycle import deposit_cycle
         try:
@@ -919,9 +929,7 @@ def apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amount
                 raise
             formal_assigned = False
     if formal_assigned:
-        if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-            from console.payroll_event_barrier import lock_payment_refund_events
-            lock_payment_refund_events()
+        lock_payroll_if_enabled()
         current = Order.objects.select_for_update().get(pk=order_id)
         if current.status == Order.Status.GRABBED and current.payment_status == Order.PaymentStatus.PAID:
             from .points_business_access import service_order
@@ -940,9 +948,7 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
     from .services import refund_to_customer,refresh_escort_status
     from .state_machine import transition,log_only
     from .notifier import notify_order_update
-    if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-        from console.payroll_event_barrier import lock_payment_refund_events
-        lock_payment_refund_events()
+    lock_payroll_if_enabled()
     order = Order.objects.select_for_update().get(pk=order_id)
     from wallet.store_card_payment import is_card_principal_order, return_locked_order_principal
     card_order = is_card_principal_order(order)
@@ -1000,7 +1006,7 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
                 raise RefundError('积分退款凭据不一致，请先核对', code='REFUND_LEDGER_INCOMPLETE') from exc
         order._refund_replayed = True
         return order
-    if order.payment_status not in PAID_STATES or order.status == 'CANCELLED':
+    if order.payment_status not in Order.PAID_STATES or order.status == 'CANCELLED':
         raise RefundError('订单当前没有可退余额')
     reject_pending_waiver_refund(order)
     if card_order:
@@ -1087,7 +1093,7 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
         if notify:
             transaction.on_commit(lambda: notify_order_update(order))
         return order
-    amount = parse_refund_amount(refund_amount,order.amount-refunded_amount(order))
+    amount = parse_refund_amount(refund_amount,order.amount-order.refunded_amount())
     from .points_service_payment import needs_integrated_processing
     from .points_business_access import permits as points_permits
     from .models import Reservation
@@ -1097,7 +1103,7 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
                  or getattr(settings, 'SERVICE_POINTS_RESERVATION_CANCEL_TESTING', False))):
         if amount != order.amount or plan_token:
             raise RefundError('预约未开始时仅支持按原支付构成全额退款')
-        from .points_reserved_cancel_test import refund_locked
+        from .points_reserved_cancel import refund_locked
         def effect(locked):
             refund_locked(locked, reason=reason, operator=operator, operator_account=operator_account,
                           request_id=client_request_id)
@@ -1110,7 +1116,7 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
             from django.db import DatabaseError
             from rest_framework.exceptions import ValidationError
             from .models import ReservationPointsCancelFundingEvidence
-            from .reservation_cancel_funding_test import verify_locked
+            from .reservation_cancel_funding import verify_locked
             try:
                 verify_locked(ReservationPointsCancelFundingEvidence.objects.get(pk=evidence_id))
             except (ValidationError, DatabaseError) as exc:
@@ -1145,7 +1151,7 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
         if notify:
             transaction.on_commit(lambda: notify_order_update(order))
         return order
-    partial = amount < order.amount-refunded_amount(order)
+    partial = amount < order.amount-order.refunded_amount()
     if order.is_gift_snapshot and order.payment_status == Order.PaymentStatus.PARTIALLY_REFUNDED and gift_case_id is None:
         from .direct_gift_refund import is_admin_refund_path
         from .gift_wallet_evidence import gift_refund_uses_hundredths, gift_wallet_units
@@ -1200,6 +1206,16 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
     return order
 
 
+def _exact_refund_ids(refund_ids):
+    """Exact-refund id set for the given refund primary keys."""
+    from .models import NegotiationExecution
+    return set(NegotiationExecution.objects.filter(refund_id__in=refund_ids).filter(
+        Q(proposal__precise_basis__commissioned_full_refund__isnull=False)
+        | Q(proposal__precise_basis__partial_refund__isnull=False)
+        | Q(shares__coin_units_per_coin=COIN_HUNDREDTHS)
+    ).values_list('refund_id', flat=True))
+
+
 def prepare_provider_refund_evidence(orders, account):
     """Batch the requesting provider's refund evidence for a list response."""
     if not account or account.account_type != 'PROVIDER':
@@ -1212,7 +1228,7 @@ def prepare_provider_refund_evidence(orders, account):
     for start in range(0, len(orders), 200):
         chunk = orders[start:start + 200]
         recoveries = RefundRecoveryLine.objects.select_related('wallet', 'reversal_transaction', 'original_transaction')
-        prefetch_related_objects(chunk, Prefetch('refund_records__recovery_lines', queryset=recoveries))
+        prefetch_related_objects(chunk, Prefetch('refund_records__recovery_lines', queryset=recoveries), 'precise_settlement')
         ids = [order.pk for order in chunk]
         legacy_user = LegacyAccountMap.objects.filter(account_id=account.pk).values('legacy_user_id')
         wallets = list(Wallet.objects.filter(Q(account_id=account.pk) |
@@ -1231,11 +1247,13 @@ def prepare_provider_refund_evidence(orders, account):
             order_id = hold['income_transaction__order_id']
             if hold['wallet_id'] in owned_by_order[order_id]:
                 frozen[order_id] += hold['amount'] - hold['recovered_amount']
+        exact_ids = _exact_refund_ids([record.pk for order in chunk for record in order.refund_records.all()])
         for order in chunk:
             order._provider_refund_evidence = {
                 'account_id': account.pk, 'wallet_ids': set(by_id),
                 'wallets': [by_id[pk] for pk in owned_by_order[order.pk]],
                 'income': incomes[order.pk], 'frozen': frozen[order.pk],
+                'exact_refund_ids': exact_ids & {record.pk for record in order.refund_records.all()},
             }
 
 
@@ -1364,12 +1382,11 @@ def refund_summary(order,*,detailed=False,account=None,customer_owner=False,prov
     from .points_native_transfer_recovery import KEY as NATIVE_POINTS_RECOVERY
     from .precise_discount import requires_proof as requires_discount_proof, verify_prestart_return
     from .precise_negotiation import requires_discount_refund_proof
-    from .models import NegotiationExecution
-    exact_refund_ids = set(NegotiationExecution.objects.filter(refund_id__in=[row.pk for row in rows]).filter(
-        Q(proposal__precise_basis__commissioned_full_refund__isnull=False)
-        | Q(proposal__precise_basis__partial_refund__isnull=False)
-        | Q(shares__coin_units_per_coin=COIN_HUNDREDTHS)
-    ).values_list('refund_id', flat=True))
+    row_ids = [row.pk for row in rows]
+    if provider and evidence and not detailed and 'exact_refund_ids' in evidence:
+        exact_refund_ids = evidence['exact_refund_ids'] & set(row_ids)
+    else:
+        exact_refund_ids = _exact_refund_ids(row_ids)
     cutover_points_ids = points_cutover_refund_ids(shared_rows) if detailed or customer_owner else set()
     precise_recovery = False
     gift_history_unavailable = precise_gift and gift_proof is None

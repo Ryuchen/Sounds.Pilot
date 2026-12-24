@@ -14,10 +14,12 @@ from console.config_readiness import selected_configuration_evidence
 from orders.catalog import visible_service_q
 from orders.game_commission import preview_rate
 from orders.models import GameCommissionProfile, OrderTimeoutConfig, ServiceItem
+from orders.original_attribution import enabled as original_attribution_enabled
 from orders.purchase_benefits import account_service_q
 from orders.reservation_deadlines import CONFIG_KEY as RESERVATION_KEY
 from support.assignment import selectable_cards
 from wallet.models import SystemConfig
+from wallet.refund_deposit import protection_enabled as deposit_protection_enabled
 
 from .business_certificates import certificate_evidence
 from .hosts import DEFAULT_HOST_BINDINGS, is_admin_host
@@ -246,7 +248,14 @@ def opening_readiness(store, permissions, *, license_status=None):
         missing_grab.append('单陪抢单窗口')
     if not getattr(settings, 'GRAB_TEAM_WINDOW_ENABLED', False):
         missing_grab.append('双陪抢单窗口')
-    grab_ready = bool(grab_production_enabled() and single_grab_enabled() and team_grab_enabled())
+    deposit_protection = deposit_protection_enabled()
+    if not deposit_protection:
+        missing_grab.append('退款押金缺口保护')
+    original_attribution = original_attribution_enabled()
+    if not original_attribution:
+        missing_grab.append('抢单原价归属记录')
+    grab_ready = bool(grab_production_enabled() and single_grab_enabled() and team_grab_enabled()
+                      and deposit_protection and original_attribution)
     add('grab_dispatch', grab_ready,
         '正式单陪与双陪抢单可用' if grab_ready else '老板未指定及客服安排的新单须先启用正式单陪和双陪抢单能力',
         details={'missing': missing_grab, 'production_clock': grab_production_enabled(),

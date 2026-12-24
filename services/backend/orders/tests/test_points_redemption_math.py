@@ -1,14 +1,10 @@
 from django.test import SimpleTestCase
 
-from orders.points_redemption_math import COIN_UNIT, PointsRedemptionError, quote_points_redemption
+from orders.points_redemption_math import PointsRedemptionError, quote_points_redemption
 from orders.refund_math import payment_refund
-from wallet.money import LEGACY_COIN_UNITS
 
 
 class PointsRedemptionMathTests(SimpleTestCase):
-    def test_coin_unit_converges_to_wallet_legacy_coin_units(self):
-        self.assertEqual(COIN_UNIT, LEGACY_COIN_UNITS)
-
     def quote(self, **changes):
         values = dict(payable_before_points_units=1000, available_point_hundredths=100000,
                       selected_point_hundredths=15000, group_point_hundredths=10000,

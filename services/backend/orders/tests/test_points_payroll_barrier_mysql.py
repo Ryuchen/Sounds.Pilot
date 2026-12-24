@@ -14,9 +14,10 @@ from rest_framework.test import APIClient
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from console.payroll_event_barrier import lock_payroll_events
+from console.payroll_models import PayrollEventBarrier
 from engagement.models import PointLedger
 from orders.models import NegotiationProposal, Order, OrderProvider, OrderRefund
-from orders.points_checkout_test import require_isolated_checkout
+from orders.points_checkout import require_isolated_checkout
 from orders.tests.factories import make_console_user
 from orders.tests import test_points_checkout_integration as checkout_fixture
 from orders.tests.test_release_flow import screenshot
@@ -48,9 +49,13 @@ class PointsPayrollBarrierMySQLTest(TransactionTestCase):
     setUp = checkout_fixture.PointsFundingPlatformRecoveryTests.setUp
     payload = checkout_fixture.PointsFundingPlatformRecoveryTests.payload
     quoted_payload = checkout_fixture.PointsFundingPlatformRecoveryTests.quoted_payload
-    create_assigned_points_order = checkout_fixture.PointsFundingPlatformRecoveryTests.create_assigned_points_order
     verify = checkout_fixture.PointsFundingPlatformRecoveryTests.verify
     fund = checkout_fixture.PointsFundingPlatformRecoveryTests.fund
+
+    def create_assigned_points_order(self):
+        # TransactionTestCase 会清掉迁移初始化的本店互斥行。
+        PayrollEventBarrier.objects.get_or_create(pk=1)
+        return checkout_fixture.PointsFundingPlatformRecoveryTests.create_assigned_points_order(self)
 
     def test_agreed_points_refund_waits_before_order_lock_and_posts_once(self):
         with TemporaryDirectory(prefix='pilot-points-gate-') as media, override_settings(MEDIA_ROOT=media), store_context(self.second):

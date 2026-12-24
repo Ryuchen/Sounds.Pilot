@@ -9,7 +9,7 @@ def capture_locked(order):
         raise RuntimeError('安全箱服务前取消须在订单事务内执行')
     from .financial_lock import lock_order_money
     lock_order_money()
-    from coupons.models import Coupon, UserCoupon
+    from coupons.benefits import used_safety_box
     from wallet.models import Transaction
     from .models import OrderOriginalAttribution, OrderSegmentFinancialCoverage
     subsidy = OrderPlatformSubsidy.objects.select_for_update().filter(order=order).first()
@@ -18,12 +18,7 @@ def capture_locked(order):
             or not order.customer_account_id or not order.provider_account_id
             or order.refund_records.exists() or order.aftersales.filter(status='OPEN').exists()):
         raise RefundError('安全箱取消的订单或售后状态待核对')
-    coupon_id = UserCoupon.objects.filter(pk=subsidy.coupon_id_snapshot).values_list('coupon_id', flat=True).first()
-    if coupon_id:
-        Coupon.objects.select_for_update().filter(pk=coupon_id).first()
-    owned = UserCoupon.objects.select_for_update().select_related('coupon').filter(
-        pk=subsidy.coupon_id_snapshot, account_id=order.customer_account_id, business_cycle=order.business_cycle,
-        order=order, status=UserCoupon.Status.USED, restore_on_refund=True).first()
+    owned = used_safety_box(order, subsidy.coupon_id_snapshot, lock=True)
     payments = list(Transaction.objects.select_for_update().select_related('wallet').filter(order=order,
         tx_type='PAY', status='SUCCESS').order_by('pk')[:2])
     attribution = OrderOriginalAttribution.objects.select_for_update().filter(order=order).first()
@@ -31,10 +26,7 @@ def capture_locked(order):
     shares = list(OrderPlatformSubsidyShare.objects.select_for_update().filter(subsidy=subsidy)
                   .select_related('assignment').order_by('pk'))
     assignments = list(order.providers.select_for_update().order_by('pk'))
-    if (not owned or owned.coupon.scope != 'SAFE_BOX' or owned.coupon.discount_type != 'RATE'
-            or not owned.used_at or owned.coupon.discount_rate != 0 or not (owned.coupon.grant_key or '').startswith(
-                f'vip-safe:{order.customer_account_id}:{order.business_cycle}:')
-            or subsidy.basis != order.original_amount or subsidy.basis <= 0
+    if (not owned or not owned.restore_on_refund or subsidy.basis != order.original_amount or subsidy.basis <= 0
             or len(payments) != 1 or payments[0].wallet.account_id != order.customer_account_id
             or payments[0].amount != 0 or payments[0].balance_before != payments[0].balance_after
             or payments[0].reversal_of_id or payments[0].reversals.exists()

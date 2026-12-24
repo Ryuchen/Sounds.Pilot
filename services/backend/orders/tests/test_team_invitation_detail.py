@@ -15,10 +15,11 @@ from django.utils import timezone
 from django.db import close_old_connections, connection
 from rest_framework.test import APIClient, APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user as account_for_user
 from club_accounts.tokens import issue_account_tokens
 from orders.models import Order, OrderApplication
-from orders.tests import test_release_flow as release_flow
+from orders.tests import test_audition_recording, test_release_flow as release_flow
 from orders.tests.factories import make_provider as provider_factory, make_service
 
 
@@ -34,8 +35,7 @@ def get_or_create_account_for_legacy_user(user):
     return account
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '团队邀请详情须本人录音资格＋正式抢单池入池快照＋双陪履约人数（18-盘点客服安排抢单/试音录音）；最终联调启用')
+@integration_gates.ordinary_settlement
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_RECHARGE_PROOF=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False,
@@ -66,9 +66,14 @@ class TeamInvitationDetailTest(APITransactionTestCase):
             'client_request_id': 'invitation-detail-order', 'support_contact_id': self.card.pk,
         }, format='json'))
         self.order = Order.objects.get(pk=data['id'])
+        self.applicant_recording_id = test_audition_recording.AuditionRecordingTests.upload(
+            self, self.provider, '双人报名-主陪')['id']
+        self.partner_recording_id = test_audition_recording.AuditionRecordingTests.upload(
+            self, self.partner, '双人报名-队友')['id']
         self.login(self.provider)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/grab/', {
             'team_size': 2, 'partner_id': self.accounts[self.partner.pk].pk,
+            'recording_id': self.applicant_recording_id,
         }, format='json'))
         self.application = OrderApplication.objects.get(order=self.order)
         self.path = f'/api/orders/orders/{self.order.pk}/applications/{self.application.pk}/mine/'
@@ -88,7 +93,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.assertEqual((result['order']['id'], result['application']['id']), (self.order.pk, self.application.pk))
         self.assertFalse(result['can_confirm'])
         self.assertIn('离线', result['confirm_reason'])
-        self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json').data['code'], 0)
+        self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json').data['code'], 0)
         self.ok(self.client.post(self.action, {'action': 'WITHDRAW'}, format='json'))
         withdrawn = self.ok(self.client.get(self.path))
         self.assertEqual(withdrawn['application']['status'], 'WITHDRAWN')
@@ -117,37 +122,38 @@ class TeamInvitationDetailTest(APITransactionTestCase):
     def test_capacity_clearing_allows_confirm_and_selection(self):
         self.invite()
         single = make_service(price=200, commission_rate=20)
+        self.ok(self.recharge(trade_no='team-invitation-capacity-recharge', request_id='team-invitation-capacity-recharge'))
         for index in range(Order.MAX_CONCURRENT_ORDERS):
             self.login(self.boss)
             created = self.ok(self.client.post('/api/orders/create/', {
-                'service_id': single.pk, 'dispatch_mode': 'AUTO_GRAB',
+                'service_id': single.pk, 'provider_id': self.accounts[self.partner.pk].pk,
                 'client_request_id': f'invitation-capacity-{index}', 'support_contact_id': self.card.pk,
             }, format='json'))
-            self.login(self.partner)
-            self.ok(self.client.post(f"/api/orders/orders/{created['id']}/grab/", {}, format='json'))
+            self.assertEqual(created['status'], 'GRABBED')
+            self.assertEqual(Order.objects.get(pk=created['id']).provider_account_id, self.accounts[self.partner.pk].pk)
         self.login(self.partner)
         self.assertFalse(any(item['id'] == self.order.pk for item in self.ok(self.client.get('/api/orders/orders/', {'status': 'pending'}))))
         detail = self.ok(self.client.get(self.path))
         self.assertFalse(detail['can_confirm'])
         self.assertIn('名额已满', detail['confirm_reason'])
-        self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json').data['code'], 0)
+        self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json').data['code'], 0)
         # One real assigned service is completed, freeing a slot.
         assigned = Order.objects.filter(provider_account=self.accounts[self.partner.pk], status='GRABBED').first()
         self.ok(self.client.post(f'/api/orders/orders/{assigned.pk}/start/', {'entry_image': release_flow.screenshot()}, format='multipart'))
         self.ok(self.client.post(f'/api/orders/orders/{assigned.pk}/complete/', {'completion_image': release_flow.screenshot()}, format='multipart'))
         self.assertTrue(self.ok(self.client.get(self.path))['can_confirm'])
-        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         confirmed = self.ok(self.client.get(self.path))
         self.assertTrue(confirmed['application']['partner_confirmed'])
         self.assertFalse(confirmed['can_confirm'])
         self.login(self.boss)
         self.assertTrue(self.ok(self.client.get(f'/api/orders/orders/{self.order.pk}/'))['applications'][0]['ready'])
         another = self.ok(self.client.post('/api/orders/create/', {
-            'service_id': single.pk, 'dispatch_mode': 'AUTO_GRAB',
+            'service_id': single.pk, 'provider_id': self.accounts[self.partner.pk].pk,
             'client_request_id': 'invitation-capacity-after-confirm', 'support_contact_id': self.card.pk,
         }, format='json'))
-        self.login(self.partner)
-        self.ok(self.client.post(f"/api/orders/orders/{another['id']}/grab/", {}, format='json'))
+        self.assertEqual(another['status'], 'GRABBED')
+        self.assertEqual(Order.objects.get(pk=another['id']).provider_account_id, self.accounts[self.partner.pk].pk)
         self.login(self.boss)
         blocked = self.ok(self.client.get(f'/api/orders/orders/{self.order.pk}/'))['applications'][0]
         self.assertFalse(blocked['ready'])
@@ -165,7 +171,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
     def test_boss_sees_current_eligibility_after_confirmed_partner_goes_offline(self):
         self.invite()
         self.login(self.partner)
-        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         self.login(self.boss)
         detail_path = f'/api/orders/orders/{self.order.pk}/'
         row = self.ok(self.client.get(detail_path))['applications'][0]
@@ -187,7 +193,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
     def test_boss_details_batch_readiness_for_many_real_applications(self):
         self.invite()
         self.login(self.partner)
-        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         detail_path = f'/api/orders/orders/{self.order.pk}/'
         self.login(self.boss)
         # Count executed queries directly: request_started resets Django's
@@ -211,11 +217,12 @@ class TeamInvitationDetailTest(APITransactionTestCase):
             self.login(applicant)
             self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/grab/', {
                 'team_size': 2, 'partner_id': self.accounts[self.partner.pk].pk,
+                'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, applicant, '我的试音')['id'],
             }, format='json'))
             application = OrderApplication.objects.get(order=self.order, applicant=account)
             self.login(self.partner)
             self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/applications/{application.pk}/action/',
-                                     {'action': 'CONFIRM_TEAM'}, format='json'))
+                                     {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         self.login(self.boss)
         queries.clear()
         with connection.execute_wrapper(count_query):
@@ -229,7 +236,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         from wallet.models import SystemConfig
         self.invite()
         self.login(self.partner)
-        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         config, _ = SystemConfig.objects.update_or_create(key=DEPOSIT_TARGET_KEY, defaults={
             'value': json.dumps({'cash_target': 50000, 'earnings_target': 90000, 'version': 1})})
         self.login(self.boss)
@@ -246,6 +253,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.login(self.outsider)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/grab/', {
             'team_size': 2, 'partner_id': self.accounts[self.partner.pk].pk,
+            'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, self.outsider, '我的试音')['id'],
         }, format='json'))
         second = OrderApplication.objects.get(order=self.order, applicant=self.accounts[self.outsider.pk])
         self.login(self.partner)
@@ -275,7 +283,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.invite()
         if confirmed:
             self.login(self.partner)
-            self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+            self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         actor_user = actor(self)
         declined = actor_user.pk == self.partner.pk and not confirmed
         expected_title = '队友已拒绝组队邀请' if declined else '队友已撤回组队报名'
@@ -341,6 +349,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.ok(self.client.post(self.action, {'action': 'WITHDRAW'}, format='json'))
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/grab/', {
             'team_size': 2, 'partner_id': self.accounts[self.outsider.pk].pk,
+            'recording_id': self.applicant_recording_id,
         }, format='json'))
         self.login(self.partner)
         self.assertEqual(self.ok(self.client.get(self.path))['application']['status'], 'WITHDRAWN')
@@ -360,17 +369,18 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.login(self.provider)
         result = self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/grab/', {
             'team_size': 2, 'partner_id': self.accounts[self.partner.pk].pk,
+            'recording_id': self.applicant_recording_id,
         }, format='json'))
         current = OrderApplication.objects.get(order=self.order, applicant=self.accounts[self.provider.pk], status='PENDING')
         self.assertNotEqual(current.pk, self.application.pk)
         self.assertEqual(result['my_applications'][0]['id'], current.pk)
         self.login(self.partner)
         self.assertEqual(self.ok(self.client.get(self.path))['application']['status'], 'WITHDRAWN')
-        self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json').data['code'], 0)
+        self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json').data['code'], 0)
         current.refresh_from_db()
         self.assertFalse(current.partner_confirmed)
         new_action = f'/api/orders/orders/{self.order.pk}/applications/{current.pk}/action/'
-        self.ok(self.client.post(new_action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(new_action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         self.login(self.boss)
         choices = self.ok(self.client.get(f'/api/orders/orders/{self.order.pk}/'))['applications']
         self.assertEqual([(row['id'], row['ready']) for row in choices], [(current.pk, True)])
@@ -399,6 +409,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.login(self.provider)
         self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {
             'team_size': 2, 'partner_id': self.accounts[self.partner.pk].pk,
+            'recording_id': self.applicant_recording_id,
         }, format='json'))
         second = OrderApplication.objects.get(order=self.order, applicant=self.accounts[self.provider.pk], status='PENDING')
         self.assertNotEqual(second.pk, self.application.pk)
@@ -409,13 +420,14 @@ class TeamInvitationDetailTest(APITransactionTestCase):
             f'/pages/orders/index?application_id={second.pk}',
         })
         self.assertEqual(self.ok(self.client.get(self.path))['application']['status'], 'WITHDRAWN')
-        self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json').data['code'], 0)
+        self.assertNotEqual(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json').data['code'], 0)
         second_action = f'/api/orders/orders/{order_id}/applications/{second.pk}/action/'
-        self.ok(self.client.post(second_action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(second_action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         self.login(self.provider)
         self.ok(self.client.post(second_action, {'action': 'WITHDRAW'}, format='json'))
         result = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {
             'team_size': 2, 'partner_id': self.accounts[self.outsider.pk].pk,
+            'recording_id': self.applicant_recording_id,
         }, format='json'))
         third = OrderApplication.objects.get(order=self.order, applicant=self.accounts[self.provider.pk], status='PENDING')
         self.assertEqual([row['id'] for row in result['my_applications']], [third.pk])
@@ -431,7 +443,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.assertEqual(len(latest), 1)
         self.assertEqual(latest[0]['action_url'], f'/pages/orders/index?application_id={third.pk}')
         self.ok(self.client.post(f'/api/orders/orders/{order_id}/applications/{third.pk}/action/',
-                                 {'action': 'CONFIRM_TEAM'}, format='json'))
+                                 {'action': 'CONFIRM_TEAM', 'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, self.outsider, '我的试音')['id']}, format='json'))
         self.login(self.boss)
         choices = self.ok(self.client.get(f'/api/orders/orders/{order_id}/'))['applications']
         self.assertEqual([(row['id'], row['ready']) for row in choices], [(third.pk, True)])
@@ -454,6 +466,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
                 barrier.wait(timeout=10)
                 return client.post(f'/api/orders/orders/{self.order.pk}/grab/', {
                     'team_size': 2, 'partner_id': self.accounts[self.partner.pk].pk,
+                    'recording_id': self.applicant_recording_id,
                 }, format='json').data
             finally:
                 close_old_connections()
@@ -479,12 +492,13 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.login(self.outsider)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/grab/', {
             'team_size': 2, 'partner_id': account.pk,
+            'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, self.outsider, '我的试音')['id'],
         }, format='json'))
         other = OrderApplication.objects.get(order=self.order, applicant=self.accounts[self.outsider.pk])
         self.accounts[new_partner.pk] = account
         self.login(new_partner)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/applications/{other.pk}/action/',
-                                 {'action': 'CONFIRM_TEAM'}, format='json'))
+                                 {'action': 'CONFIRM_TEAM', 'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, new_partner, '我的试音')['id']}, format='json'))
         self.login(self.boss)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/applications/{other.pk}/select/', {}, format='json'))
         self.login(self.partner)
@@ -498,7 +512,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
     def test_boss_selection_notifies_unselected_team_and_links_to_its_result(self):
         self.invite()
         self.login(self.partner)
-        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM'}, format='json'))
+        self.ok(self.client.post(self.action, {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         other_partner = make_provider()
         other_account = get_or_create_account_for_legacy_user(other_partner)
         self.accounts[other_partner.pk] = other_account
@@ -510,11 +524,12 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.login(self.outsider)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/grab/', {
             'team_size': 2, 'partner_id': other_account.pk,
+            'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, self.outsider, '我的试音')['id'],
         }, format='json'))
         other = OrderApplication.objects.get(order=self.order, applicant=self.accounts[self.outsider.pk])
         self.login(other_partner)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/applications/{other.pk}/action/',
-                                 {'action': 'CONFIRM_TEAM'}, format='json'))
+                                 {'action': 'CONFIRM_TEAM', 'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, other_partner, '我的试音')['id']}, format='json'))
         # The selected partner can also be invited by another applicant. The
         # losing applicant gets a result; the selected partner must not get a
         # contradictory "another provider was chosen" message.
@@ -529,11 +544,12 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         self.login(shared_applicant)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/grab/', {
             'team_size': 2, 'partner_id': self.accounts[self.partner.pk].pk,
+            'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, shared_applicant, '我的试音')['id'],
         }, format='json'))
         shared = OrderApplication.objects.get(order=self.order, applicant=shared_account)
         self.login(self.partner)
         self.ok(self.client.post(f'/api/orders/orders/{self.order.pk}/applications/{shared.pk}/action/',
-                                 {'action': 'CONFIRM_TEAM'}, format='json'))
+                                 {'action': 'CONFIRM_TEAM', 'recording_id': self.partner_recording_id}, format='json'))
         self.login(self.boss)
         choose = f'/api/orders/orders/{self.order.pk}/applications/{self.application.pk}/select/'
         self.ok(self.client.post(choose, {}, format='json'))
@@ -587,7 +603,7 @@ class TeamInvitationDetailTest(APITransactionTestCase):
         }, format='json'))
         for user in (self.provider, second):
             self.login(user)
-            self.ok(self.client.post(f"/api/orders/orders/{order['id']}/grab/", {}, format='json'))
+            self.ok(self.client.post(f"/api/orders/orders/{order['id']}/grab/", {'recording_id': test_audition_recording.AuditionRecordingTests.upload(self, user, '我的试音')['id']}, format='json'))
         selected = OrderApplication.objects.get(order_id=order['id'], applicant=self.accounts[self.provider.pk])
         losing = OrderApplication.objects.get(order_id=order['id'], applicant=self.accounts[second.pk])
         self.login(self.boss)

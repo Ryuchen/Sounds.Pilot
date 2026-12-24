@@ -28,7 +28,8 @@ def _costs(order_id, start, end, *, points_addon_refund=False):
     from orders.models import (Order, OrderAddonPayment, OrderOriginalShareTransfer,
                                OrderPlatformSubsidy, OrderPointsRedemption, OrderSegmentSettlementManifest)
     from orders.financial_lock import lock_order_money
-    from orders.segment_settlement import _ordinary_transfer_refund, verify_finalized
+    from orders.ordinary_transfer_end_scope import has_transfer_refund
+    from orders.segment_settlement import verify_finalized
     from orders.settlement import SettlementError
     from orders.referral_evidence import paid_referral_credits, ReferralEvidenceError
     from engagement.models import OrderFundingAllocation
@@ -48,7 +49,7 @@ def _costs(order_id, start, end, *, points_addon_refund=False):
                     or not OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
                 return None
             lock_order_money()
-            if _ordinary_transfer_refund(order):
+            if has_transfer_refund(order):
                 return None
             from orders.points_service_payment import uses_native_payment
             if uses_native_payment(order):

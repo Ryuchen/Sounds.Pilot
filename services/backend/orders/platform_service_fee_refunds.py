@@ -7,9 +7,11 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from stores.context import current_database
+from stores.db import transaction
 from wallet.models import Transaction
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from .models import OrderAddonRefund, PlatformServiceFeeAccrual, PlatformServiceFeeReversal
+from .order_funds import OrderFunds, RefundLedgerError, has_reversal
 from .settlement import SettlementError
 
 
@@ -17,9 +19,7 @@ def _hundredths(amount, units):
     return convert_coin_units(amount, units, COIN_HUNDREDTHS)
 
 
-def _ordinary_team_execution(refund):
-    if refund.order.required_provider_count != 2:
-        return None
+def _ordinary_execution(refund):
     execution = getattr(refund, 'negotiation_execution', None)
     evidence = getattr(execution, 'addon_settlement_evidence', None)
     if (evidence and evidence.settlement.order_id == refund.order_id and not evidence.settlement.redemption_id
@@ -32,7 +32,13 @@ def main_refund_credit_link(refund):
     # The legacy mixed-payment lane records the buyer credit on its execution.
     if refund.customer_transaction_id:
         return refund.customer_transaction
-    execution = _ordinary_team_execution(refund)
+    execution = _ordinary_execution(refund)
+    if execution is None:
+        from .ordinary_addon_followup_settlement import is_followup
+        candidate = getattr(refund, 'negotiation_execution', None)
+        link = getattr(candidate, 'previous_followup', None)
+        if link and link.order_id == refund.order_id and is_followup(link):
+            execution = candidate
     return execution.customer_transaction if execution else None
 
 
@@ -107,10 +113,13 @@ def _verify_ordinary_team_funding(order, settlement, facts, *, cutoff):
         'store_income_units': settlement.store_units, 'allocated_units': settlement.funding_units,
         'release_units': 0, 'remaining_units': 0,
     }
-    if (uses != expected_uses or facts.get('funding_uses') != [list(row) for row in uses]
+    from .compensation import collected
+    if (not isinstance(combined, dict) or combined.get('collected_units', 0) != settlement.collected_units
+            or settlement.collected_units != collected(order, settlement.compensation_units)
+            or uses != expected_uses or facts.get('funding_uses') != [list(row) for row in uses]
             or sum(amount for _, amount in uses) != settlement.funding_units
             or settlement.funding_units != order.settlement_store_funding
-            or not isinstance(combined, dict) or any(combined.get(key) != amount for key, amount in expected.items())
+            or any(combined.get(key) != amount for key, amount in expected.items())
             or OrderAddonFundingRelease.objects.filter(allocation_id__in=[pk for pk, _ in uses]).exists()):
         raise ValueError('普通双陪主单冻结补资与实际使用待核对')
     try:
@@ -127,9 +136,8 @@ def _verify_ordinary_team_funding(order, settlement, facts, *, cutoff):
 
 
 def _verify_ordinary_team_postings(order, settlement, execution, evidence, affected, *, recorded_at):
-    from wallet.models import ProviderReport
     from .negotiation_settlement import negotiated_aftersale_start
-    from .services import missing_report_evidence
+    from .report_eligibility import assignment_report_error, report_wait_reason
 
     people = list(settlement.persons.select_related('segment__attribution', 'report', 'income_transaction__wallet'))
     assignments = {row.provider_account_id: row for row in order.providers.all()}
@@ -161,14 +169,10 @@ def _verify_ordinary_team_postings(order, settlement, execution, evidence, affec
         report = person.report
         start = negotiated_aftersale_start(order, execution, assignment, share)
         if (person.segment.attribution.order_id != order.pk or person.amount != income or not start
-                or person.settled_at != assignment.settled_at or report.order_id != order.pk
-                or report.status != ProviderReport.Status.APPROVED
-                or report.provider_account_id != assignment.provider_account_id or report.provider_id != assignment.provider_id
-                or not report.submitted_at or not report.audited_at
-                or not report.submitted_at <= report.audited_at <= person.settled_at
-                or person.settled_at < max(order.completed_at, start + timedelta(hours=order.service_aftersale_hours),
-                                           report.submitted_at + timedelta(hours=order.service_freeze_hours))
-                or report.payout_amount != assignment.provider_income or missing_report_evidence(report)
+                or person.settled_at != assignment.settled_at
+                or person.settled_at < max(order.completed_at, start + timedelta(hours=order.service_aftersale_hours))
+                or report_wait_reason(order, report, person.settled_at)
+                or assignment_report_error(order, report, assignment, person.settled_at)
                 or (share and (share.settled_at != person.settled_at or share.settled_report_id != report.pk
                                or share.report_submitted_at != report.submitted_at
                                or share.income_transaction_id != person.income_transaction_id))):
@@ -194,8 +198,8 @@ def _verify_ordinary_team_postings(order, settlement, execution, evidence, affec
     return min(row.settled_at for row in people)
 
 
-def _primary_credit(refund, payment, *, basis_key=None, settled_at=None):
-    from console.payroll_refund_performance import verify_refund_wallet_event
+def _primary_credit(refund, payment, *, basis_key=None, settled_at=None, funds=None):
+    from .refund_wallet_evidence import verified_refund_credit
     from .early_completion_returns import is_completion_refund
 
     if not refund.customer_transaction_id:
@@ -221,15 +225,21 @@ def _primary_credit(refund, payment, *, basis_key=None, settled_at=None):
     else:
         if basis_key:
             raise ValueError('优惠订单缺少原协商结算')
-        credit = verify_refund_wallet_event(refund)
+        credit = verified_refund_credit(refund, funds=funds)
         if is_completion_refund(refund):
             from .precise_settlement import verify_plan
             from .precise_settlement_models import OrderPreciseSettlement
 
             plan = OrderPreciseSettlement.objects.filter(order_id=refund.order_id, payment=payment).first()
             if not plan:
-                raise ValueError('提前完成的订单缺少原百分位分账')
-            verify_plan(refund.order, plan, list(refund.order.providers.order_by('pk')))
+                from .precise_round_completion import verify_legacy_round_credits
+                from .settlement import SettlementError
+                try:
+                    verify_legacy_round_credits(refund.order, payment=payment)
+                except SettlementError as exc:
+                    raise ValueError('提前完成的订单缺少原百分位分账') from exc
+            else:
+                verify_plan(refund.order, plan, list(refund.order.providers.order_by('pk')))
     if (credit.pk != refund.customer_transaction_id or credit.wallet_id != payment.wallet_id
             or refund.order_id != payment.order_id or credit.created_at < payment.created_at):
         raise ValueError('退款返款与原付款关联不唯一')
@@ -265,14 +275,55 @@ def _verified_team_refund_credits(order, payment, settled_at, refunds):
     return credits
 
 
-def primary_cash_basis(payment, settled_at, gross, refunds, *, team_period_end=None, recorded_at=None):
+def funded_followup(order):
+    if order.required_provider_count != 2 or not getattr(order, 'points_settlement', None):
+        return None
+    links = list(order.negotiation_followups.filter(projected_ledger__ordinary_addon_followup_version=1)[:2])
+    if len(links) > 1:
+        raise ValueError('追加协商凭证不唯一')
+    return links[0] if links else None
+
+
+def negotiated_basis(order, link, payment, gross, refunds):
+    from .ordinary_addon_followup_settlement import verify_finalized_locked
+
+    with transaction.atomic():
+        if link:
+            verify_finalized_locked(order, link)
+            executions = (link.previous, link.execution)
+        else:
+            from .ordinary_refunded_addon_settlement import verify_recorded_locked
+            plan, _ = verify_recorded_locked(order)
+            executions = (plan.ordinary_refund_addon_evidence.execution,)
+    expected = {row.refund_id for row in executions if row.refund_id}
+    if {r.pk for r in refunds} != expected or len(refunds) != len(expected):
+        raise ValueError('追加协商退款轮次待核对')
+    net = gross
+    for refund in refunds:
+        credit = main_refund_credit_link(refund)
+        if (not credit or credit.pk != refund.negotiation_execution.customer_transaction_id
+                or credit.order_id != order.pk or credit.wallet_id != payment.wallet_id
+                or credit.tx_type != 'REFUND' or credit.status != 'SUCCESS' or credit.reversal_of_id or credit.reversals.exists()
+                or credit.balance_before + credit.amount != credit.balance_after
+                or not payment.created_at <= credit.created_at <= order.settled_at
+                or _hundredths(credit.amount, credit.coin_units_per_coin) != _hundredths(refund.amount, LEGACY_COIN_UNITS)):
+            raise ValueError('追加协商退款流水待核对')
+        net -= _hundredths(refund.amount, LEGACY_COIN_UNITS)
+    paid = _hundredths(-payment.amount, payment.coin_units_per_coin)
+    if not 0 <= gross - net <= paid <= gross:
+        raise ValueError('协商返款与原付款待核对')
+    return 0 if gross - net == paid else net
+
+
+def primary_cash_basis(payment, settled_at, gross, refunds, *, team_period_end=None, recorded_at=None, funds=None):
     """Original basis after the cash actually returned by settlement."""
     paid = _hundredths(-payment.amount, payment.coin_units_per_coin)
-    order = payment.order
-    if (not order or paid != _hundredths(order.amount, LEGACY_COIN_UNITS)
+    order = funds.order if funds else payment.order
+    if (not order or order.pk != payment.order_id or order._state.db != payment._state.db or paid != _hundredths(order.amount, LEGACY_COIN_UNITS)
             or payment.tx_type != Transaction.TxType.PAY or payment.status != Transaction.Status.SUCCESS
             or payment.wallet.account_id != order.customer_account_id or payment.wallet.user_id != order.customer_id
-            or payment.reversal_of_id or payment.reversals.exists() or payment.created_at > settled_at
+            or payment.reversal_of_id or has_reversal(payment, funds)
+            or payment.created_at > settled_at
             or payment.balance_after != payment.balance_before + payment.amount):
         raise ValueError('主单原付款待核对')
     from .main_order_waiver import DUAL_PROOF
@@ -281,14 +332,20 @@ def primary_cash_basis(payment, settled_at, gross, refunds, *, team_period_end=N
     from .precise_vip_discount import fee_proof_required as vip_fee_proof_required, verify_fee_settlement
 
     refunds = list(refunds)
-    if len(refunds) == 1 and (execution := _ordinary_team_execution(refunds[0])):
-        return _ordinary_team_basis(order, payment, settled_at, gross, refunds[0], execution,
-                                    recorded_at=recorded_at or timezone.now())
+    link = funded_followup(order)
+    evidence = getattr(getattr(order, 'points_settlement', None), 'ordinary_refund_addon_evidence', None)
+    if link or evidence:
+        if (not link and order.required_provider_count == 2 and len(refunds) == 1
+                and 0 < refunds[0].amount < order.amount and not order.addon_intents.filter(payment__isnull=False).exists()
+                and order.funding_allocations.order_by().values('kind').distinct().count() > 1
+                and (execution := _ordinary_execution(refunds[0]))):
+            return _ordinary_team_basis(order, payment, settled_at, gross, refunds[0], execution,
+                                        recorded_at=recorded_at or timezone.now())
+        return negotiated_basis(order, link, payment, gross, refunds)
     from .dual_hourly_transfer_refund import PROOF, is_transferred_refund
 
     if len(refunds) == 1 and is_transferred_refund(refunds[0]):
         from .segment_settlement import verify_finalized
-        from stores.db import transaction
 
         refund = refunds[0]
         manifest = getattr(order, 'segment_settlement_manifest', None)
@@ -318,7 +375,7 @@ def primary_cash_basis(payment, settled_at, gross, refunds, *, team_period_end=N
         elif not verify_team_fee_settlement(order, payment, settled_at, team_period_end=team_period_end):
             raise ValueError('双陪原分账待核对')
     plan = getattr(order, 'precise_settlement', None)
-    discount = discount_proof_required(order, plan)
+    discount = discount_proof_required(order, plan, funds=funds)
     vip = not discount and vip_fee_proof_required(order, payment)
     if discount:
         from .precise_settlement import verify_plan
@@ -328,14 +385,14 @@ def primary_cash_basis(payment, settled_at, gross, refunds, *, team_period_end=N
         if not refunds:
             if plan.finalized_at != settled_at:
                 raise ValueError('百分位优惠订单的原分账时点待核对')
-            verify_plan(order, plan, list(order.providers.order_by('pk')))
+            verify_plan(order, plan, funds.providers if funds else list(order.providers.order_by('pk')))
     if vip and not refunds:
         verify_fee_settlement(order, payment, settled_at)
     returned = 0
     basis_key = 'ordinary_discount' if discount else 'vip_renewal' if vip else None
     for refund in refunds:
         credit = team_credits.get(refund.pk) or _primary_credit(
-            refund, payment, basis_key=basis_key, settled_at=settled_at)
+            refund, payment, basis_key=basis_key, settled_at=settled_at, funds=funds)
         if refund.created_at > settled_at or credit.created_at > settled_at:
             raise ValueError('原返款晚于结算')
         returned += _hundredths(credit.amount, credit.coin_units_per_coin)
@@ -344,20 +401,8 @@ def primary_cash_basis(payment, settled_at, gross, refunds, *, team_period_end=N
     return 0 if returned == paid else gross - returned
 
 
-def _refund_source(fee):
-    if fee.addon_settlement_id:
-        addon = fee.addon_settlement.payment
-        if addon.buyer_transaction_id != fee.payment_id or addon.intent.order_id != fee.order_id:
-            raise ValueError('加购退款与原计提付款不符')
-        return 'addon_refund', addon.refund_records.exclude(
-            buyer_transaction__created_at__lte=fee.settled_at, created_at__lte=fee.settled_at
-        ).select_related('buyer_transaction', 'proposal', 'payment')
-    return 'order_refund', fee.order.refund_records.select_related('customer_transaction', 'order')
-
-
-def _adjustment_facts(fee, refunds):
+def _adjustment_facts(fee, refunds, *, funds=None):
     from .platform_service_fee_evidence import accrued_license_matches
-    from console.payroll_refund_performance import verify_addon_refund_wallet_event
     from .platform_service_fee import RATE_BPS, _addon_basis, _original_order_basis, fee_hundredths
 
     gross = fee.original_coin_hundredths
@@ -369,7 +414,8 @@ def _adjustment_facts(fee, refunds):
             or not accrued_license_matches(fee)
             or fee_hundredths(basis, fee.rate_bps) != retained or payment.amount >= 0
             or payment.tx_type != Transaction.TxType.PAY or payment.status != Transaction.Status.SUCCESS
-            or payment.created_at > fee.settled_at or payment.reversal_of_id or payment.reversals.exists()
+            or payment.created_at > fee.settled_at or payment.reversal_of_id
+            or has_reversal(payment, funds)
             or payment.balance_after != payment.balance_before + payment.amount
             or payment.wallet.account_id != fee.order.customer_account_id):
         raise ValueError('原计提或付款凭证待核对')
@@ -387,9 +433,10 @@ def _adjustment_facts(fee, refunds):
     for refund in refunds:
         addon = isinstance(refund, OrderAddonRefund)
         if addon:
+            from console.payroll_refund_performance import verify_addon_refund_wallet_event
             credit = verify_addon_refund_wallet_event(refund)
         else:
-            credit = _primary_credit(refund, payment)
+            credit = _primary_credit(refund, payment, funds=funds)
         if (credit.wallet_id != payment.wallet_id or credit.created_at <= fee.settled_at
                 or refund.created_at <= fee.settled_at):
             raise ValueError('原退款金额或结算次序待核对')
@@ -411,60 +458,50 @@ def _adjustment_facts(fee, refunds):
     return facts
 
 
-def _verified_history(fee, *, pending_refund_id=None, cutoff=None):
-    source, query = _refund_source(fee)
+def _verified_history(fee, *, pending_refund_id=None, cutoff=None, funds=None):
     rows_query = fee.reversals.all()
-    if cutoff is not None:
-        credit_field = 'customer_transaction' if source == 'order_refund' else 'buyer_transaction'
-        actual_before = {f'{credit_field}__created_at__lt': cutoff}
-        missing_credit = {f'{credit_field}__isnull': True, 'created_at__lt': cutoff}
-        query = query.filter(Q(**actual_before) | Q(**missing_credit))
-        rows_query = rows_query.filter(
-            Q(**{f'{source}__{key}': value for key, value in actual_before.items()})
-            | Q(**{f'{source}__{key}': value for key, value in missing_credit.items()})
-            | Q(refunded_at__lt=cutoff))
-    refunds = list(query)
-    if source == 'order_refund':
-        credits = fee.order.transactions.filter(
-            tx_type=Transaction.TxType.REFUND, status=Transaction.Status.SUCCESS, amount__gt=0
-        )
+    if fee.addon_settlement_id:
+        source = 'addon_refund'
+        funds = None
+        addon = fee.addon_settlement.payment
+        if addon.buyer_transaction_id != fee.payment_id or addon.intent.order_id != fee.order_id:
+            raise ValueError('加购退款与原计提付款不符')
+        refunds = addon.refund_records.exclude(
+            buyer_transaction__created_at__lte=fee.settled_at, created_at__lte=fee.settled_at
+        ).select_related('buyer_transaction', 'proposal', 'payment')
         if cutoff is not None:
-            credits = credits.filter(created_at__lt=cutoff)
-        actual = set(credits.values_list('pk', flat=True))
+            refunds = refunds.filter(Q(buyer_transaction__created_at__lt=cutoff)
+                | Q(buyer_transaction__isnull=True, created_at__lt=cutoff))
+        refunds = list(refunds)
+    else:
+        source = 'order_refund'
+        funds = funds or OrderFunds(fee.order)
+        if funds.order is not fee.order:
+            raise ValueError('退款凭证与本单不符')
+        refunds = funds.refunds
+        if cutoff is not None:
+            refunds = [r for r in refunds if (r.customer_transaction.created_at if r.customer_transaction_id
+                                             else r.created_at) < cutoff]
+        actual = {tx.pk for tx in funds.refund_credits if cutoff is None or tx.created_at < cutoff}
         linked_credits = {refund.pk: main_refund_credit_link(refund) for refund in refunds}
         if any(credit is None for credit in linked_credits.values()) or actual != {
                 credit.pk for credit in linked_credits.values()}:
             raise ValueError('主单实退流水与原退款凭证不完整')
-        before = [refund for refund in refunds if refund.created_at <= fee.settled_at
-                  and linked_credits[refund.pk].created_at <= fee.settled_at]
-        from .platform_service_fee import team_fee_proof_required
-        from .precise_discount import requires_proof as discount_proof_required
-        from .precise_vip_discount import fee_proof_required as vip_fee_proof_required
-
-        team = team_fee_proof_required(fee.order, fee.payment)
-        plan = getattr(fee.order, 'precise_settlement', None)
-        if (team or before or discount_proof_required(fee.order, plan) or vip_fee_proof_required(fee.order, fee.payment)
-                or fee.net_original_coin_hundredths != fee.original_coin_hundredths):
-            from .platform_service_fee import RATE_BPS, SUPPORTED_POLICY_VERSIONS, _original_order_basis, fee_hundredths
-
-            original = _original_order_basis(fee.order)
-            basis = fee.net_original_coin_hundredths
-            if basis is None:
-                basis = fee.original_coin_hundredths
-            if (fee.settled_at != fee.order.settled_at or original is None or original != fee.original_coin_hundredths
-                    or primary_cash_basis(fee.payment, fee.settled_at, original, before,
-                                          recorded_at=fee.recorded_at or fee.settled_at) != basis):
+        # 明细和月报已核实原计提。写入在本次退款落账后独立重验，不能复用试算结果。
+        if pending_refund_id is not None:
+            from .platform_service_fee_evidence import accrued_amount
+            if accrued_amount(fee, funds=funds) is None:
                 raise ValueError('结算前实退与计提基数不符')
-            if fee.status != PlatformServiceFeeAccrual.Status.REVIEW and (
-                    fee.policy_version not in SUPPORTED_POLICY_VERSIONS or fee.rate_bps != RATE_BPS
-                    or fee_hundredths(basis, fee.rate_bps) != fee.fee_coin_hundredths):
-                raise ValueError('结算前实退款的计提值不符')
-        before_ids = {refund.pk for refund in before}
-        refunds = [refund for refund in refunds if refund.pk not in before_ids]
+        refunds = [r for r in refunds if r.created_at > fee.settled_at
+                   or linked_credits[r.pk].created_at > fee.settled_at]
+    if cutoff is not None:
+        credit = 'order_refund__customer_transaction' if source == 'order_refund' else 'addon_refund__buyer_transaction'
+        rows_query = rows_query.filter(Q(**{credit + '__created_at__lt': cutoff})
+            | Q(**{credit + '__isnull': True, source + '__created_at__lt': cutoff}) | Q(refunded_at__lt=cutoff))
     rows = list(rows_query)
     if not refunds and not rows:
         return {}, True
-    facts = _adjustment_facts(fee, refunds)
+    facts = _adjustment_facts(fee, refunds, funds=funds)
     recorded = {
         getattr(row, f'{source}_id'): {key: getattr(row, key) for key in event}
         for row in rows
@@ -501,7 +538,7 @@ def record_after_refund(refund):
         **(details or {'review_reason': 'REFUND_EVIDENCE_UNVERIFIED'}))
 
 
-def fee_after_refunds(fee):
+def fee_after_refunds(fee, *, funds=None):
     from .platform_service_fee_evidence import accrued_amount
 
     if fee.card_payment_id:
@@ -518,8 +555,12 @@ def fee_after_refunds(fee):
     if fee.status == PlatformServiceFeeAccrual.Status.REVIEW:
         return None, fee.review_reason or None
 
+    if funds is None and not fee.addon_settlement_id and not fee.cancellation_refund_id:
+        funds = OrderFunds(fee.order)
     try:
-        original_fee = accrued_amount(fee)
+        original_fee = accrued_amount(fee, funds=funds)
+    except RefundLedgerError:
+        return None, 'REFUND_EVIDENCE_UNVERIFIED'
     except (SettlementError, ValidationError, ValueError):
         # The original net basis can itself depend on refunds posted before settlement.
         if fee.cancellation_refund_id or (
@@ -534,7 +575,7 @@ def fee_after_refunds(fee):
     if fee.cancellation_refund_id:
         return original_fee, None
     try:
-        facts, complete = _verified_history(fee)
+        facts, complete = _verified_history(fee, funds=funds)
     except (SettlementError, ValidationError, ValueError):
         return None, 'REFUND_EVIDENCE_UNVERIFIED'
     if not complete:

@@ -34,7 +34,9 @@ def plan_prestart_order(order, attribution, coverage):
     if (count not in (1, 2) or len(active) != count or len(snapshots) != len(segments)
             or len(segments) != count + len(events)):
         raise PointsFundingPlanError('积分订单改派记录待核对')
-    deal_bases = split_settlement_bases(receipt.deal_units, count)
+    from .referral import provider_basis
+    basis = provider_basis(order, receipt.deal_units)
+    provider_bases = split_settlement_bases(basis, count)
     paid_bases = split_settlement_bases(receipt.paid_units, count)
     used, shares = set(), []
     for slot in range(1, count + 1):
@@ -43,7 +45,7 @@ def plan_prestart_order(order, attribution, coverage):
             raise PointsFundingPlanError('积分订单改派席位待核对')
         for index, segment in enumerate(chain):
             snapshot = snapshots[segment.pk]
-            if (snapshot.incoming_basis != deal_bases[slot - 1]
+            if (snapshot.incoming_basis != provider_bases[slot - 1]
                     or snapshot.income_at_entry != compute_provider_income(snapshot.incoming_basis,
                         snapshot.commission_type, snapshot.commission_rate, snapshot.commission_fixed)
                     or snapshot.commission_type not in ('PERCENT', 'FIXED')
@@ -59,7 +61,7 @@ def plan_prestart_order(order, attribution, coverage):
                 total = snapshot.fixed_rule_total
                 if type(total) is not int or total < 0 or snapshot.commission_rate:
                     raise PointsFundingPlanError('积分订单固定抽成待核对')
-                if snapshot.commission_fixed != fixed_specs(receipt.deal_units, count, total)[slot - 1]['commission_fixed']:
+                if snapshot.commission_fixed != fixed_specs(basis, count, total)[slot - 1]['commission_fixed']:
                     raise PointsFundingPlanError('积分订单成交固定抽成待核对')
                 paid_fee = fixed_specs(receipt.paid_units, count, total)[slot - 1]['commission_fixed']
 
@@ -103,7 +105,6 @@ def plan_prestart_order(order, attribution, coverage):
     if len(used) != len(events) or sum(row.settlement_base for row in active.values()) != order.amount:
         raise PointsFundingPlanError('积分订单改派记录不完整')
     sources = {row['kind']: row['total'] for row in order.funding_allocations.values('kind').annotate(total=Sum('amount'))}
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     return plan_points_funding(deal_units=receipt.deal_units, point_discount_units=receipt.discount_units,
-        shares=shares, inviter_rate=rate, principal_units=sources.get('PREPAID', 0),
+        shares=shares, order=order, principal_units=sources.get('PREPAID', 0),
         gift_units=sources.get('GIFT', 0), compensation_units=sources.get('COMPENSATION', 0))

@@ -62,6 +62,31 @@ class OrderDisplayContractTest(SimpleTestCase):
         order = SimpleNamespace(gameplay_snapshot={'price_unit': ' 局 '})
         self.assertEqual(QuantitySerializer(order).data['quantity_unit'], '局')
 
+    def test_quantity_unit_falls_back_to_order_row_when_gameplay_snapshot_empty(self):
+        for snapshot in ({}, None, []):
+            with self.subTest(snapshot=snapshot):
+                order = SimpleNamespace(
+                    gameplay_snapshot=snapshot,
+                    price_unit_snapshot='局',
+                    service=SimpleNamespace(price_unit='小时'),
+                )
+                self.assertEqual(QuantitySerializer(order).data['quantity_unit'], '局')
+                order.service.price_unit = '次'
+                self.assertEqual(QuantitySerializer(order).data['quantity_unit'], '局')
+        order = SimpleNamespace(gameplay_snapshot={}, service=SimpleNamespace(price_unit='局'))
+        self.assertEqual(QuantitySerializer(order).data['quantity_unit'], '份')
+
+    def test_gameplay_unit_is_not_overridden_by_row_or_catalog_units(self):
+        order = SimpleNamespace(
+            gameplay_snapshot={'price_unit': '小时'},
+            price_unit_snapshot='局',
+            service=SimpleNamespace(price_unit='局'),
+        )
+        self.assertEqual(QuantitySerializer(order).data['quantity_unit'], '小时')
+        order.price_unit_snapshot = '次'
+        order.service.price_unit = '杯'
+        self.assertEqual(QuantitySerializer(order).data['quantity_unit'], '小时')
+
     def test_report_submission_time_is_distinct_from_creation_time(self):
         created = timezone.now() - timedelta(hours=3)
         submitted = timezone.now() - timedelta(minutes=5)

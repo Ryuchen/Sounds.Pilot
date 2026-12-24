@@ -73,6 +73,7 @@ export type Order = {
   entity_no?: string
   status: string
   escort_mode?: string
+  early_completion_hours?: unknown
   amount: number
   order_source?: string
   payment_status?: string
@@ -92,10 +93,11 @@ export type Order = {
     end_time: string
     can_open: boolean
   }
-  my_assignment_released?: boolean
+  my_assignment_released?: boolean | null
   my_assignment_departure?: string
   my_assignment_settled?: boolean
   my_participation_segments?: ParticipationSegment[]
+  my_pending_work_stint?: { id: number } | null
   team_progress?: {
     stage: string
     submitted_count: number
@@ -178,6 +180,31 @@ export type OrderActionState = {
   application?: Application
   requestId: string
   returnToDetail?: boolean
+}
+
+export type OrderActionRecovery = {
+  message: string
+  kind: "business" | "unknown"
+  canSubmit: boolean
+  canRead: boolean
+  retryLabel: string
+}
+
+export type EarlyCompletionRoundsConfirmation = {
+  id: number
+  account_id?: number
+  business_cycle?: number
+  completed_rounds: number
+  confirmed_at: string
+}
+
+export type EarlyCompletionRoundsState = {
+  order_id: number
+  state: string
+  purchased_rounds: number
+  agreed_rounds: number | null
+  boss_confirmation: EarlyCompletionRoundsConfirmation | null
+  provider_confirmation: EarlyCompletionRoundsConfirmation | null
 }
 
 export type ApplicationDetail = {

@@ -828,7 +828,7 @@ class ReportOrderChoicesView(APIView):
         if has_points_receipts:
             orders = orders.annotate(_has_points_receipt=Exists(OrderPointsRedemption.objects.filter(order_id=OuterRef('pk'))))
             points_filter |= Q(_has_points_receipt=True)
-        from orders.points_checkout_test import report_enabled
+        from orders.points_checkout import report_enabled
         verify_points = report_enabled()
         if verify_points:
             from django.db.models import BooleanField, Case, Value, When
@@ -865,7 +865,7 @@ class ReportOrderChoicesView(APIView):
             # Verify every real candidate before counting and paging, without
             # truncating history or building a database-sized IN clause.
             from orders.points_funding_plan import PointsFundingPlanError
-            from orders.points_report_test import verified_report_snapshot
+            from orders.points_report import verified_report_snapshot
             total, page_orders, cursor = 0, [], None
             while True:
                 batch_query = orders
@@ -956,7 +956,7 @@ class ReportListCreateView(APIView):
         snapshot = None
         if needs_integrated_processing(order):
             from orders.points_funding_plan import PointsFundingPlanError
-            from orders.points_report_test import verified_report_snapshot
+            from orders.points_report import verified_report_snapshot
             try:
                 snapshot = verified_report_snapshot(order, request.account.pk, getattr(request.legacy_user, 'pk', None))
             except PointsFundingPlanError:
@@ -1113,20 +1113,10 @@ class ReportSubmitView(APIView):
     @transaction.atomic
     @scoped_report_action
     def post(self, request, pk):
-        from orders.services import report_edit_error
+        from orders.services import missing_report_evidence, report_submit_error
         report = _locked_report(request, pk)
-        error = report_edit_error(report) if report else '当前报单不可提交'
-        if error:
+        if error := report_submit_error(report):
             return error_from_status(400, error)
-        from orders.models import Order
-        # report_edit_error already verifies the special negotiated refund;
-        # completing the whole order remains mandatory before submission.
-        if report.order_id and report.order.status != Order.Status.COMPLETED:
-            return error_from_status(400, '服务完成后才能提交报单，已退款订单不可提交')
-        if report.order_id:
-            from orders.segment_reports import supports as segment_reports_support
-            if segment_reports_support(report.order):
-                return error_from_status(400, '请按各次履约记录分别提交报单')
         raw_commission_rate = request.data.get('commission_rate')
         if raw_commission_rate in (None, ''):
             commission_rate = (
@@ -1142,26 +1132,15 @@ class ReportSubmitView(APIView):
         if not 0 <= commission_rate <= 100:
             return error_from_status(400, '平台抽成比例需在 0 到 100 之间')
         if report.order_id:
-            share = report.order.providers.filter(provider_id=report.provider_id).first()
-            from orders.services import required_report_providers
-            if share and share.released_at and report.provider_id not in required_report_providers(report.order):
-                return error_from_status(400, '本人无结算份额，无需提交报单')
             from orders.points_service_payment import needs_integrated_processing
             if needs_integrated_processing(report.order):
-                from orders.points_funding_plan import PointsFundingPlanError
-                from orders.points_report_test import verified_report_snapshot
-                try:
-                    snapshot = verified_report_snapshot(report.order, report.provider_account_id, report.provider_id)
-                except PointsFundingPlanError:
-                    return error_from_status(400, '积分订单报单或收益快照待核对')
-                commission_rate, report.amount = snapshot.commission_rate, snapshot.incoming_basis
+                # 锁内已核对报单金额和抽成，提交不得采用客户端报价。
+                commission_rate = report.commission_rate
             else:
+                share = report.order.providers.filter(provider_id=report.provider_id).first()
                 commission_rate = share.commission_rate if share else report.order.commission_rate
                 report.amount = share.settlement_base if share else report.order.amount
-        missing = []
-        if not report.entry_image: missing.append('入队截图')
-        if not report.completion_image: missing.append('结单截图')
-        if not report.result_images.exists(): missing.append('战绩截图')
+        missing = missing_report_evidence(report)
         if missing:
             return error_from_status(400, f"请上传：{'、'.join(missing)}")
         clock = None
@@ -1211,7 +1190,7 @@ class ReportWithdrawView(APIView):
         report = _locked_report(request, pk)
         if not report:
             return error_from_status(400, '当前报单不可撤回')
-        if report.status != ProviderReport.Status.PENDING:
+        if not report.can_withdraw:
             return error_from_status(400, '仅待审核报单可撤回，请刷新核对审核结果')
         report.status = ProviderReport.Status.DRAFT
         report.submitted_at = None

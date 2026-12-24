@@ -1,6 +1,4 @@
 """Real gift and claim actions invalidate only authorized staff queues."""
-import os
-from unittest import skipUnless
 from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
@@ -8,6 +6,7 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from config.asgi import application
@@ -68,8 +67,7 @@ class ClaimQueueRealtimeTest(TransactionTestCase):
                 for socket in sockets: await socket.disconnect()
         async_to_sync(verify)()
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '礼物赠送/退款/退店全旅程实时通知属正式资金链深水区（18-盘点 订单售后资金组合待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_real_gift_details_and_delivery_refresh_authorized_queue(self):
         boss, provider = make_user(), make_provider(is_verified=True, deposit_mode='CASH')
         retire_boss = make_user()

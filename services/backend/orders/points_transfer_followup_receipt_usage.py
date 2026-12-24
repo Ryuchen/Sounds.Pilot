@@ -8,15 +8,15 @@ from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
 
+from . import segment_paid_evidence as paid_evidence
+
 
 def _paid_people(order, second, snapshot, *, receipt_id, before=None):
     """Read the already-paid, unaffected people without locking another row."""
     from django.conf import settings
-    from django.utils.dateparse import parse_datetime
     from datetime import timedelta
     from .models import OrderSegmentPersonSettlement, OrderSegmentSettlementManifest, OrderSegmentSettlementRevision
-    from .segment_settlement import _hash, _report_versions
-    from .settlement import SettlementError
+    from .segment_settlement import _hash
     if snapshot is None:
         if OrderSegmentPersonSettlement.objects.filter(manifest__order=order, settled_at__lte=second.created_at).exists():
             raise ValidationError('追加退款前已付人员凭证缺失')
@@ -54,16 +54,12 @@ def _paid_people(order, second, snapshot, *, receipt_id, before=None):
             raise ValidationError('追加退款结算清单版本异常')
     people = {item.get('account_id'): item for item in snapshot['plan'].get('people', [])}
     ids = [item.get('id') for item in snapshot['people']]
-    rows = list(OrderSegmentPersonSettlement.objects.filter(manifest=manifest, settled_at__lte=second.created_at)
-                .select_related('income_transaction__wallet', 'deposit_debit__wallet', 'deposit_credit__wallet')
-                .order_by('pk'))
+    rows = paid_evidence.paid_rows(manifest.pk, settled_at__lte=second.created_at)
     if [item.pk for item in rows] != ids or len(set(ids)) != len(ids):
         raise ValidationError('追加退款前已付人员记录异常')
+    reports = paid_evidence.reports_for(order, rows, error=ValidationError, message='追加退款前已付报单凭证异常')
     for row, expected in zip(rows, snapshot['people']):
-        actual = {'id': row.pk, 'account_id': row.account_id, 'amount': row.amount, 'segment_ids': row.segment_ids,
-            'report_versions': row.report_versions, 'income_transaction_id': row.income_transaction_id,
-            'deposit_debit_id': row.deposit_debit_id, 'deposit_credit_id': row.deposit_credit_id,
-            'settled_at': row.settled_at.isoformat() if row.settled_at else None}
+        actual = paid_evidence.person_snapshot(row)
         person = people.get(row.account_id)
         first = second.proposal.points_terms.prior_refund.negotiation_posting
         selected = set(first.proposal.affected_segment_ids or [])
@@ -77,17 +73,9 @@ def _paid_people(order, second, snapshot, *, receipt_id, before=None):
                 or row.settled_at < start + timedelta(hours=order.service_aftersale_hours)
                 or row.settled_at > second.created_at or not row.report_versions):
             raise ValidationError('追加退款前本人已付收益异常')
-        try:
-            if _report_versions(SimpleNamespace(segment_ids=tuple(row.segment_ids))) != row.report_versions:
-                raise ValidationError('追加退款前已付报单凭证异常')
-        except SettlementError as exc:
-            raise ValidationError('追加退款前已付报单凭证异常') from exc
-        for item in row.report_versions:
-            submitted = parse_datetime(item.get('submitted_at') or '')
-            reviewed = parse_datetime(item.get('reviewed_at') or '')
-            if (not submitted or not reviewed or reviewed < submitted or reviewed > row.settled_at
-                    or submitted + timedelta(hours=order.service_freeze_hours) > row.settled_at):
-                raise ValidationError('追加退款前已付报单时钟异常')
+        if reports[row.account_id] != row.report_versions:
+            raise ValidationError('追加退款前已付报单凭证异常')
+        paid_evidence.verify_report_times(order, row, error=ValidationError, message='追加退款前已付报单时钟异常')
         income = row.income_transaction
         if row.amount:
             from .models import OrderProvider
@@ -122,12 +110,25 @@ def _paid_people(order, second, snapshot, *, receipt_id, before=None):
 
 
 def facts(row):
-    from users.receipt_usage_sources import _require_current_unlocked_reads, _digest
+    from .points_addon_receipt_usage import release_facts_once
+    from users.receipt_usage_sources import _digest
+    allocation = row.allocation
+    # 有原分配且无已付快照时，历史见证和实际释放共用来源，行号和金额仍逐行签入摘要。
+    revision = getattr(row.posting, 'transfer_followup_funding_revision', None)
+    common = bool(revision and revision.allocations and revision.prior_manifest is None)
+    payload = release_facts_once(_facts, row, row.posting, common_posting=common)
+    return ('RELEASE', f'order:{allocation.pk}', f'points-transfer-followup-release:{row.pk}', row.amount,
+        _digest(['points-transfer-followup', row.pk, row.amount, allocation.pk, allocation.receipt_id] + payload))
+
+
+def _facts(row):
+    from .points_receipt_usage import verify_returns, payment_sources, posting_shares, segment_amounts
+    from users.receipt_usage_sources import _require_current_unlocked_reads
     from .models import OrderPointsFundingAllocation, OrderPointsFundingRelease
     from .points_transfer_refund_receipt_usage import facts as first_facts
     from .points_transfer_followup_revision import _digest as revision_digest, _json
     from .points_negotiation_execution import participant_digest
-    from .points_negotiation_preview import asset_digest, funding_after_refund
+    from .points_negotiation_preview import asset_digest, posted_funding
     from .points_funding_revision import plan_unpaid_funding_revision, plan_funding_revision
     from .points_transfer_receipt_usage import historical_plan, facts as transfer_facts
     from .refund_math import payment_refund, wallet_source_refund, provider_refund_burden
@@ -154,7 +155,7 @@ def facts(row):
             or allocation.funding_order_id != order.pk
             or proof.refund.order_id != order.pk or proof.refund.amount != proof.coin_units
             or proof.equivalent_units != proposal.refund_units or proof.refund.operator_account_id != second.operator_id
-            or proof.refund_id <= prior.refund_id or order.refund_records.filter(pk__lte=proof.refund_id).count() != 2
+            or proof.refund_id <= prior.refund_id
             or second.terms_hash != proposal.terms_hash or second.participants_hash != participant_digest(proposal, second.participants)
             or revision.evidence_hash != revision_digest(second, first.pk, revision.prior_manifest,
                 revision.allocations, revision.releases, revision.funding, revision.revision,
@@ -168,7 +169,9 @@ def facts(row):
         raise ValidationError('退款时待接替责任快照异常') from exc
     paid_people = _paid_people(order, second, revision.prior_manifest, receipt_id=read_receipt_id,
                                before=getattr(row, 'history_before', None))
-    original_allocation = (OrderPointsFundingAllocation.objects.filter(pk=evidence.allocations[0][0]).first()
+    from .points_funding_evidence import order_allocations
+    owned = order_allocations(order)
+    original_allocation = (next((item for item in owned if item.pk == evidence.allocations[0][0]), None)
                            if evidence.allocations else allocation)
     if not original_allocation:
         raise ValidationError('首次转单退款到账分配缺失')
@@ -218,7 +221,7 @@ def facts(row):
         raise ValidationError('追加退款履约段范围异常') from exc
     if not current_read_matches_history(order, read_receipt_id, frozen, second.created_at):
         raise ValidationError('追加退款历史履约已变化')
-    shares = list(second.shares.select_related('assignment').order_by('account_id'))
+    shares = sorted(posting_shares(order, second), key=lambda row: row.account_id)
     if not shares or [row.account_id for row in shares] != sorted(proposal.affected_accounts):
         raise ValidationError('追加退款陪玩承担范围异常')
     decisions = list(proposal.decisions.order_by('account_id').values_list('account_id', 'role', 'accepted', 'decided_at'))
@@ -282,8 +285,7 @@ def facts(row):
     if terms.segment_pending_plan is not None:
         assets['segment_pending_plan'] = terms.segment_pending_plan
     actual_segments = [{'account_id': share.account_id, 'segment_id': segment_id, 'amount': amount}
-        for share in shares for segment_id, amount in share.segment_deductions.order_by('segment_id')
-            .values_list('segment_id', 'amount')]
+        for share in shares for segment_id, amount in segment_amounts(share)]
     expected_segments = terms.segment_pending_plan or []
     if (not isinstance(expected_segments, list)
             or sorted(actual_segments, key=lambda item: (item['account_id'], item['segment_id']))
@@ -293,18 +295,8 @@ def facts(row):
             or (terms.coin_units, terms.points_hundredths, terms.prepaid_units, terms.gift_units, terms.compensation_units, terms.is_final)
                 != (proof.coin_units, proof.points_hundredths, proof.prepaid_units, proof.gift_units, proof.compensation_units, proof.is_final)):
         raise ValidationError('追加退款资产构成异常')
-    payment = proof.redemption.payment
-    coin, points = proof.coin_transaction, proof.points_ledger
-    if (proof.coin_units and (not coin or coin.wallet_id != payment.wallet_id or coin.order_id != order.pk
-            or coin.tx_type != 'REFUND' or coin.status != 'SUCCESS' or coin.amount != proof.coin_units
-            or coin.balance_after != coin.balance_before + coin.amount or coin.reversal_of_id or coin.reversals.exists()
-            or coin.operator_account_id != second.operator_id or coin.operator_id != proof.refund.operator_id)
-            or proof.points_hundredths and (not points or points.account_id != order.customer_account_id
-            or points.order_id != order.pk or points.kind != 'ORDER_POINTS_RETURN' or points.amount != proof.points_hundredths
-            or points.event_key != f'order:{order.pk}:points-return:{proof.refund_id}' or points.operator_id != second.operator_id)
-            or (not proof.coin_units and coin) or (not proof.points_hundredths and points)):
-        raise ValidationError('追加退款资产流水异常')
-    sources = list(order.funding_allocations.select_related('lot').order_by('pk'))
+    verify_returns(order, second, 2)
+    sources = payment_sources(order)
     paid = {kind: sum(item.amount for item in sources if item.kind == kind) for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
     expected = payment_refund(paid_coin_units=proof.redemption.paid_units,
         paid_point_hundredths=proof.redemption.points_hundredths, point_value_units=proof.redemption.discount_units,
@@ -329,7 +321,7 @@ def facts(row):
             if isinstance(exc, RestValidationError):
                 raise ValidationError('追加退款前的分段收益方案异常') from exc
             raise
-    first_shares = list(first.shares.all())
+    first_shares = posting_shares(order, first)
     selected = set(proposal.affected_segment_ids or [])
     by_id = {item['id']: item for item in frozen['segments']}
     weights = {share.account_id: sum(item['original_share'] for item in frozen['segments']
@@ -350,11 +342,9 @@ def facts(row):
             raise ValidationError('追加退款本人分段收益或承担异常')
     if second.rounding_to_store_units != amount.rounding_to_store_units:
         raise ValidationError('追加退款取整差额异常')
-    from django.db.models import Q
-    allocations = list(OrderPointsFundingAllocation.objects.filter(
-        Q(redemption=proof.redemption) | Q(service_order=order),
-        created_at__lte=proof.refund.created_at).order_by('pk'))
-    from .points_transfer_followup_scope import addon_snapshot, addon_chain_receipt_before
+    allocations = [item for item in owned if item.created_at <= proof.refund.created_at
+                   and (item.redemption_id == proof.redemption_id or item.service_order_id == order.pk)]
+    from .points_transfer_followup_scope import addon_snapshot, addon_chain_receipt_before, prior_addon_release
     from .points_transfer_refund_access import has_paid_addon_before
     had_addons = has_paid_addon_before(order, second.created_at)
     addon_history = addon_snapshot(order, first) if had_addons else None
@@ -362,49 +352,45 @@ def facts(row):
     if had_addons and addon_history is None:
         addon_history, addon_chain_sources = addon_chain_receipt_before(order, first, second.created_at,
             read_receipt_id, pending_snapshot=revision.pending_handover_snapshot)
+    from .models import OrderAddonFundingRelease, OrderPointsTransferFundingRelease
+    from .points_receipt_usage import release_groups
+    transfers, main, posts, addons_by_allocation = release_groups(
+        allocations,
+        OrderPointsTransferFundingRelease.objects.filter(revision__created_at__lt=second.created_at)
+            .select_related('revision__order', 'allocation__redemption'),
+        OrderPointsFundingRelease.objects.filter(posting=first),
+        PointsPostRefundTransferRelease.objects.filter(revision__created_at__lt=second.created_at)
+            .select_related('revision__order', 'revision__transfer', 'allocation__redemption'),
+        OrderAddonFundingRelease.objects.filter(run__created_at__lt=second.created_at).select_related('run'),
+    )
     actual = []
     addon_sources = []
     for item in allocations:
-        transfer_rows = list(item.transfer_releases.filter(revision__created_at__lt=second.created_at)
-                             .select_related('revision__order', 'allocation__redemption'))
+        transfer_rows = transfers[item.pk]
         for part in transfer_rows:
             transfer_facts(SimpleNamespace(revision=part.revision, allocation=part.allocation,
                 pk=part.pk, amount=part.amount, read_receipt_id=read_receipt_id))
-        used = sum(part.amount for part in transfer_rows) + sum(OrderPointsFundingRelease.objects.filter(
-            allocation=item, posting=first).values_list('amount', flat=True))
-        post_rows = list(PointsPostRefundTransferRelease.objects.filter(allocation=item,
-            revision__created_at__lt=second.created_at).select_related('revision__order', 'revision__transfer',
-                                                                     'allocation__redemption').order_by('pk'))
+        used = sum(part.amount for part in transfer_rows) + sum(part.amount for part in main[item.pk])
+        post_rows = posts[item.pk]
         from .points_post_refund_transfer_receipt_usage import facts as post_transfer_facts
         for part in post_rows:
             post_transfer_facts(SimpleNamespace(revision=part.revision, allocation=part.allocation,
                 pk=part.pk, amount=part.amount, read_receipt_id=read_receipt_id))
             used += part.amount
-        from .models import OrderAddonFundingRelease
         from .addon_funding_release import verify_run as verify_addon_release
-        parts = list(OrderAddonFundingRelease.objects.filter(allocation=item,
-            run__created_at__lt=second.created_at).select_related('run').order_by('pk'))
-        for part in parts:
-            snapshot = addon_history
-            prestart = bool(part.run.prestart_handoff_id and part.run.prestart_handoff.order_id == order.pk
-                            and part.run.created_at < first.created_at)
-            if not prestart and (not snapshot or not any(part.run.payment_id == entry['payment_id']
-                    or (part.run.refund_id in entry['refund_ids'] and part.run.refund.payment_id == entry['payment_id'])
-                    or (part.run.handover_id and part.run.handover.payment_id == entry['payment_id'])
-                    for entry in snapshot)
-                    or (part.run.created_at >= first.created_at and not part.run.refunded_main_snapshot)):
-                raise ValidationError('追加退款前加购释放范围异常')
+        for part in addons_by_allocation[item.pk]:
+            try:
+                prestart = prior_addon_release(order, first, part.run, addon_history)
+            except RestValidationError as exc:
+                raise ValidationError('追加退款前加购释放范围异常') from exc
             try:
                 if prestart or part.run.refunded_main_snapshot:
                     from users.receipt_usage_sources import _addon_release_facts
                     _addon_release_facts(part, witness_receipt_id=read_receipt_id)
                 else:
                     verify_addon_release(part.run, _skip_usage=True)
-            except Exception as exc:
-                from rest_framework.exceptions import ValidationError as RestValidationError
-                if isinstance(exc, (RestValidationError, ValidationError)):
-                    raise ValidationError('追加退款前加购到账释放凭证异常') from exc
-                raise
+            except (RestValidationError, ValidationError) as exc:
+                raise ValidationError('追加退款前加购到账释放凭证异常') from exc
             used += part.amount
             addon_sources.append([part.pk, item.pk, part.amount, part.run_id,
                 part.run.points_payment_hash, part.run.points_addon_hash, part.run.points_handover_hash])
@@ -414,21 +400,9 @@ def facts(row):
     if actual != revision.allocations or (not any(item[0] == allocation.pk for item in actual)
                                           and not historical_empty):
         raise ValidationError('追加退款历史到账分配异常')
-    common = dict(principal_units=history.principal_units, gift_units=history.gift_units,
-        compensation_units=history.compensation_units, provider_income_units=history.provider_income_units,
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
-        allocated_units=sum(item[2] - item[3] for item in actual))
-    previous = funding_after_refund(**common, returned_prepaid_units=prior.prepaid_units,
-        returned_gift_units=prior.gift_units, returned_compensation_units=prior.compensation_units,
-        pending_deduction_units=sum(item.pending_deduction for item in first_shares),
-        provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in first_shares),
-        rounding_reserved_units=first.rounding_to_store_units)
-    after = funding_after_refund(**common, returned_prepaid_units=prior.prepaid_units + proof.prepaid_units,
-        returned_gift_units=prior.gift_units + proof.gift_units,
-        returned_compensation_units=prior.compensation_units + proof.compensation_units,
-        pending_deduction_units=sum(item.pending_deduction for item in first_shares + shares),
-        provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in first_shares + shares),
-        rounding_reserved_units=first.rounding_to_store_units + second.rounding_to_store_units)
+    allocated = sum(item[2] - item[3] for item in actual)
+    previous = posted_funding(order, history, [first], first_shares, allocated=allocated)
+    after = posted_funding(order, history, [first, second], first_shares + shares, allocated=allocated)
     if had_addons:
         from .points_transfer_followup_scope import combine_addon
         if not addon_history:
@@ -436,7 +410,7 @@ def facts(row):
         prior_deductions = [(item.account_id, item.pending_deduction,
             set(first.proposal.affected_segment_ids or [])) for item in first_shares]
         current_deductions = prior_deductions + [(share.account_id, share.pending_deduction, selected,
-            list(share.segment_deductions.values_list('segment_id', 'amount')) or None) for share in shares]
+            segment_amounts(share) or None) for share in shares]
         try:
             previous, previous_addons = combine_addon(order, previous, second.created_at, lines,
                 frozen['segments'], prior_deductions)
@@ -491,9 +465,7 @@ def facts(row):
         participant__proposal__payment__intent__order=order,
         participant__proposal__refund__created_at__lt=second.created_at).order_by('pk')
         .values_list('pk', 'participant_id', 'segment_id', 'amount'))
-    return ('RELEASE', f'order:{allocation.pk}', f'points-transfer-followup-release:{row.pk}', row.amount,
-        _digest(['points-transfer-followup', row.pk, row.amount, allocation.pk, allocation.receipt_id,
-                 revision.pk, revision.evidence_hash, previous_source, proof.pk, proof.refund_id,
+    return ([revision.pk, revision.evidence_hash, previous_source, proof.pk, proof.refund_id,
                  second.participants_hash, proposal.terms_hash, terms.evidence_hash]
                 + ([paid_payload] if paid_payload else []) + ([version_source] if version_source else [])
                 + ([earlier_version_sources] if earlier_version_sources else [])
@@ -503,4 +475,4 @@ def facts(row):
                 + ([[wallet_tx.pk, wallet_tx.wallet_id, wallet_tx.amount, wallet_tx.balance_before, wallet_tx.balance_after]
                     if wallet_tx else None,
                     [deficit.pk, deficit.profile_id, deficit.amount, deficit.direct_key,
-                     deficit.source_store_transaction_id] if deficit else None] if wallet_tx or deficit else [])))
+                     deficit.source_store_transaction_id] if deficit else None] if wallet_tx or deficit else []))

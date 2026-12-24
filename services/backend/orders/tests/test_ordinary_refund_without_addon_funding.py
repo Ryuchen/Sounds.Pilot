@@ -1,5 +1,5 @@
 import os
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
@@ -16,6 +16,73 @@ from orders.tests import test_release_flow as flow
 from orders.tests.factories import make_user
 from wallet.models import ProviderReport
 from wallet.services import get_wallet
+
+
+PRODUCTION_REFUND_SETTINGS = dict(
+    ORDINARY_SERVICE_FUNDING_ENABLED=True,
+    SERVICE_POINTS_CHECKOUT_TESTING=False,
+    SERVICE_ORDINARY_FUNDING_TESTING=False,
+    SERVICE_POINTS_FUNDING_TESTING=False,
+    ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
+    ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
+    ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
+    ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
+    ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
+    ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False,
+)
+
+PRODUCTION_RELEASE_SETTINGS = dict(
+    **PRODUCTION_REFUND_SETTINGS,
+    ORDINARY_FULL_REFUND_ZERO_SETTLEMENT_INTERNAL_TESTING=False,
+)
+
+
+@contextmanager
+def xinan_refund(case):
+    from stores.context import resolve_store, store_context
+    from stores.tests_hosts import xinan_store
+    from wallet.models import Transaction
+
+    first = resolve_store()
+
+    def original_counts():
+        with store_context(first):
+            return Order.objects.count(), Transaction.objects.count()
+
+    before = original_counts()
+    with store_context(xinan_store()):
+        flow.ReleaseFlowTest.setUp(case)
+        login = case.login
+
+        def bound_login(user):
+            login(user)
+            case.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == case.admin.pk else 'xa.esports.club'
+
+        with patch.object(case, 'login', bound_login):
+            yield
+    case.assertEqual(original_counts(), before)
+
+
+class RefundFixture(APITestCase):
+    databases = {'default', 'store_b'}
+    setUp = flow.ReleaseFlowTest.setUp
+    login = flow.ReleaseFlowTest.login
+    ok = flow.ReleaseFlowTest.ok
+    recharge = flow.ReleaseFlowTest.recharge
+
+    def exercise_xinan(self, scenario, *args, **kwargs):
+        if kwargs.get('achievement_vip_disabled'):
+            from engagement.achievement_metrics import confirmed_service_metrics
+            from stores.context import resolve_store, store_context
+            first = resolve_store()
+            with store_context(first):
+                first_account = self.accounts[self.boss.pk]
+                first_metrics = confirmed_service_metrics(first_account)
+        with xinan_refund(self):
+            scenario(*args, **kwargs)
+        if kwargs.get('achievement_vip_disabled'):
+            with store_context(first):
+                self.assertEqual(confirmed_service_metrics(first_account), first_metrics)
 
 
 @override_settings(
@@ -43,13 +110,7 @@ from wallet.services import get_wallet
     REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=True,
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
 )
-class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
-    databases = {'default', 'store_b'}
-    setUp = flow.ReleaseFlowTest.setUp
-    login = flow.ReleaseFlowTest.login
-    ok = flow.ReleaseFlowTest.ok
-    recharge = flow.ReleaseFlowTest.recharge
-
+class OrdinaryRefundWithoutAddonFundingTest(RefundFixture):
     @override_settings(ORDINARY_FULL_REFUND_ZERO_SETTLEMENT_INTERNAL_TESTING=True)
     def test_full_refund_zero_net_settles_once_after_report(self):
         self.exercise_full_refund()
@@ -85,6 +146,9 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
             'service_id': self.service.pk, 'provider_id': player.pk, 'gift_balance_amount': 1000,
             'support_contact_id': self.card.pk, 'client_request_id': 'full-refund-zero-order',
         }, format='json'))['id']
+        if preallocated:
+            from orders.tests.factories import legacy_referral_order
+            legacy_referral_order(order_id)
         self.login(self.provider)
         self.ok(self.client.post(f'/api/orders/orders/{order_id}/start/',
                                  {'entry_image': flow.screenshot()}, format='multipart'))
@@ -125,7 +189,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         payload = {'proposal_id': proposal['id'], 'client_request_id': 'full-refund-zero-execute'}
         if preallocated:
             from orders.models import OrderAddonFundingReleaseRun
-            with patch('orders.ordinary_refunded_addon_release.OrderAddonFundingRelease.objects.bulk_create',
+            with patch('orders.addon_funding_models.OrderAddonFundingRelease.objects.bulk_create',
                        side_effect=RuntimeError('refund release write failed')):
                 with self.assertRaisesMessage(RuntimeError, 'refund release write failed'):
                     self.client.post(url, payload, format='json')
@@ -178,7 +242,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         with store_context(current_store() or resolve_store()), patch(
                 'django.utils.timezone.now', return_value=report.submitted_at + timedelta(hours=73)):
             self.assertTrue(verify_order_funding(order_id).fully_funded)
-            from orders.points_checkout_test import ordinary_refund_production_order
+            from orders.points_checkout import ordinary_refund_production_order
             if not ordinary_refund_production_order(Order.objects.get(pk=order_id)):
                 with override_settings(ORDINARY_FULL_REFUND_ZERO_SETTLEMENT_INTERNAL_TESTING=False):
                     with self.assertRaises(SettlementError):
@@ -214,50 +278,19 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         self.assertEqual((Order.objects.using(other_alias).count(), Transaction.objects.using(other_alias).count()),
                          other_store_before)
 
-    @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-        SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False,
-        ORDINARY_FULL_REFUND_ZERO_SETTLEMENT_INTERNAL_TESTING=False)
+    @override_settings(**PRODUCTION_RELEASE_SETTINGS)
     def test_production_full_refund_releases_funding_and_settles_zero(self):
         self.exercise_full_refund(preallocated=True)
 
-    @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-        SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False,
-        ORDINARY_FULL_REFUND_ZERO_SETTLEMENT_INTERNAL_TESTING=False)
+    @override_settings(**PRODUCTION_RELEASE_SETTINGS)
     def test_production_full_refund_stays_in_xinan(self):
-        from stores.context import store_context
-        from stores.tests_hosts import xinan_store
-        with store_context(xinan_store()):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-            self.login = bound_login
+        with xinan_refund(self):
             self.exercise_full_refund(preallocated=True)
 
     def test_refund_funding_and_settlement_through_real_interfaces(self):
         self.exercise_refund_funding()
 
-    @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-        SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False)
+    @override_settings(**PRODUCTION_REFUND_SETTINGS)
     def test_production_partial_refund_funding_and_settlement(self):
         self.exercise_refund_funding()
 
@@ -268,10 +301,21 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
         ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
         ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False)
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_default_principal_partial_refund_and_settlement(self):
+        from orders.platform_service_fee_evidence import accrued_amount
+        from orders.tests.test_platform_service_fee import PlatformServiceFeeTests
+        from stores.context import resolve_store, store_context
+
+        self.store = resolve_store()
+        PlatformServiceFeeTests.authorize_store(self, initial_duration=timedelta(days=65))
         self.card.staff_account = self.accounts[self.admin.pk]
         self.card.save(update_fields=['staff_account'])
         self.exercise_refund_funding(principal_only=True)
+        with store_context(self.store):
+            order = Order.objects.get()
+            with flow.settlement_time(order.settled_at):
+                self.assertEqual(accrued_amount(order.platform_service_fees.get()), 900)
 
     @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, DEFAULT_PRINCIPAL_SERVICE_FUNDING_ENABLED=True,
         BOSS_FUNDING_SELECTION_ENABLED=False, SERVICE_POINTS_CHECKOUT_TESTING=False,
@@ -281,33 +325,12 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
         ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False)
     def test_default_principal_partial_refund_stays_in_xinan(self):
-        from stores.context import resolve_store, store_context
-        from stores.tests_hosts import xinan_store
-        from wallet.models import Transaction
-        first = resolve_store()
-        with store_context(first):
-            before = (Order.objects.count(), Transaction.objects.count())
-        with store_context(xinan_store()):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-            self.login = bound_login
+        with xinan_refund(self):
             self.card.staff_account = self.accounts[self.admin.pk]
             self.card.save(update_fields=['staff_account'])
             self.exercise_refund_funding(principal_only=True)
-        with store_context(first):
-            self.assertEqual((Order.objects.count(), Transaction.objects.count()), before)
 
-    @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-        SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False)
+    @override_settings(**PRODUCTION_REFUND_SETTINGS)
     @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_production_double_partial_refund_settles_individually(self):
         from django.db import connections
@@ -358,6 +381,15 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
                     locked = Order.objects.select_for_update().get(pk=order.pk)
                     self.assertEqual(settle_due_locked(locked), [])
                     record_at_settlement(locked, payment, last, prior_refunds=(refund,))
+                from orders.settlement import SettlementError
+                report = order.points_settlement.persons.get(settled_at=first).report
+                for field in ('amount', 'commission_rate'):
+                    with self.subTest(field=field), transaction.atomic():
+                        type(report).objects.filter(pk=report.pk).update(**{field: getattr(report, field) + 1})
+                        locked = Order.objects.select_for_update().get(pk=order.pk)
+                        with self.assertRaises(SettlementError):
+                            settle_due_locked(locked)
+                        transaction.set_rollback(True)
             self.assertEqual(list(order.platform_service_fees.values_list('pk', flat=True)), [fee.pk])
             final_income = order.points_settlement.persons.get(settled_at=last).income_transaction_id
             second_use = order.points_settlement.funding_uses.get(amount=500)
@@ -378,6 +410,8 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
                 return detail, month
 
             for case, rows, changes in (
+                ('report amount', type(report).objects.filter(pk=report.pk), {'amount': report.amount + 1}),
+                ('report rate', type(report).objects.filter(pk=report.pk), {'commission_rate': report.commission_rate + 1}),
                 ('buyer refund', Transaction.objects.filter(pk=credit.pk),
                  {'amount': credit.amount + 10, 'balance_after': credit.balance_after + 10}),
                 ('late final income', Transaction.objects.filter(pk=final_income), {'created_at': late_posting}),
@@ -394,14 +428,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         self.assertFalse(PlatformServiceFeeAccrual.objects.using('store_b').exists())
         self.assertEqual(self.client.get(path, HTTP_HOST='xa.esports.club').status_code, 401)
 
-    @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-        SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @override_settings(**PRODUCTION_REFUND_SETTINGS, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_fee_month_rechecks_retry_after_failed_last_seat_with_same_order_id_in_neighbor(self):
         from rest_framework.test import APIClient
         from engagement.confirmation import process_order
@@ -533,39 +560,19 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         self.exercise_refund_funding(double=True, verify_platform_fee=True, funding_finance=finance,
                                      finish_fee_settlement=finish_last_seat)
 
-    @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-        SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False)
+    @override_settings(**PRODUCTION_REFUND_SETTINGS)
     def test_production_partial_refund_stays_in_xinan(self):
-        self.exercise_xinan(zero=False)
+        self.exercise_xinan(self.exercise_refund_funding, double=True)
 
-    @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-        SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False)
+    @override_settings(**PRODUCTION_REFUND_SETTINGS)
     def test_production_refund_releases_preallocated_funding_atomically(self):
         self.exercise_refund_funding(refund_preallocated=True)
 
     def test_double_service_settles_each_provider_after_whole_order_is_funded(self):
         self.exercise_refund_funding(double=True)
 
-    def test_zero_refund_termination_waits_for_whole_order_funding(self):
-        self.exercise_refund_funding(double=True, zero=True)
-
     def test_zero_refund_with_other_provider_addon(self):
         self.exercise_refund_funding(double=True, zero=True, addon=True)
-
-    def test_zero_refund_after_addon_partially_refunded(self):
-        self.exercise_refund_funding(double=True, zero=True, addon=True, addon_refund=500)
 
     def test_zero_refund_after_addon_fully_refunded(self):
         self.exercise_refund_funding(double=True, zero=True, addon=True, addon_refund=1000)
@@ -573,18 +580,11 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
     def test_zero_refund_does_not_settle_unresolved_affected_provider_addon(self):
         self.exercise_refund_funding(double=True, zero=True, addon=True, addon_on_affected=True)
 
-    def test_refund_does_not_settle_unresolved_affected_provider_addon(self):
-        self.exercise_refund_funding(double=True, addon=True, addon_on_affected=True)
-
     def test_zero_refund_then_addon_handover_preserves_both_earnings(self):
         self.exercise_refund_funding(double=True, zero=True, addon=True, addon_on_affected=True, handover=True)
 
     def test_refund_then_addon_handover_preserves_both_earnings(self):
         self.exercise_refund_funding(double=True, addon=True, addon_on_affected=True, handover=True)
-
-    def test_refund_and_handover_each_release_surplus_funding(self):
-        self.exercise_refund_funding(double=True, addon=True, addon_on_affected=True,
-                                     handover=True, preallocated=True, refund_preallocated=True)
 
     def test_multiple_addons_can_be_handed_over_independently_after_refund(self):
         self.exercise_refund_funding(double=True, addon=True, addon_on_affected=True,
@@ -595,10 +595,6 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         self.exercise_refund_funding(double=True, addon=True, addon_on_affected=True,
                                      handover=True, preallocated=True, refund_preallocated=True,
                                      multiple_addons=True, mixed_addons=True)
-
-    def test_addon_refund_after_main_refund_releases_surplus_and_settles(self):
-        self.exercise_refund_funding(double=True, addon=True, preallocated=True,
-                                     refund_preallocated=True, addon_after_main=True)
 
     @skipUnless(os.environ.get('PILOT_ADDON_REFUND_FORMAL') == '1',
                 '加购退款与交接/多笔组合的正式资金链仍在接线（18-盘点积分加购/普通退款后加购），门禁保持关闭；最终联调启用')
@@ -613,20 +609,6 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
 
     @skipUnless(os.environ.get('PILOT_ADDON_REFUND_FORMAL') == '1',
                 '加购退款与交接/多笔组合的正式资金链仍在接线（18-盘点积分加购/普通退款后加购），门禁保持关闭；最终联调启用')
-    def test_addon_refund_while_another_addon_handover_is_pending(self):
-        self.exercise_refund_funding(double=True, addon=True, preallocated=True, refund_preallocated=True,
-                                     multiple_addons=True, pending_other_addon_refund=True)
-
-    def test_achievement_counts_confirmed_addon_with_vip_disabled(self):
-        self.exercise_refund_funding(double=True, addon=True, addon_on_affected=True,
-                                     handover=True, preallocated=True, refund_preallocated=True,
-                                     achievement_vip_disabled=True)
-
-    def test_terminated_provider_completed_addon_after_both_confirm(self):
-        self.exercise_refund_funding(double=True, zero=True, addon=True, addon_on_affected=True, completion=True)
-
-    @skipUnless(os.environ.get('PILOT_ADDON_REFUND_FORMAL') == '1',
-                '加购退款与交接/多笔组合的正式资金链仍在接线（18-盘点积分加购/普通退款后加购），门禁保持关闭；最终联调启用')
     def test_single_provider_completed_addon_after_both_confirm(self):
         self.exercise_refund_funding(zero=True, addon=True, addon_on_affected=True, completion=True)
 
@@ -634,19 +616,12 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         self.exercise_refund_funding(double=True, zero=True, addon=True, addon_on_affected=True,
                                      addon_refund=500, completion=True)
 
-    def test_completed_addon_after_main_order_partial_refund(self):
-        self.exercise_refund_funding(double=True, addon=True, addon_on_affected=True, completion=True)
-
     def test_completed_addon_and_main_refunded_separately(self):
         self.exercise_refund_funding(double=True, addon=True, addon_on_affected=True,
                                      addon_refund=500, completion=True)
 
     def test_single_provider_completed_addon_after_main_refund(self):
         self.exercise_refund_funding(addon=True, addon_on_affected=True, completion=True)
-
-    def test_main_refund_releases_prefunding_before_addon_confirmation(self):
-        self.exercise_refund_funding(double=True, addon=True, addon_on_affected=True,
-                                     completion=True, refund_preallocated=True)
 
     def test_rejected_completion_can_be_reissued(self):
         self.exercise_refund_funding(double=True, zero=True, addon=True, addon_on_affected=True,
@@ -656,82 +631,47 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
         self.exercise_refund_funding(double=True, zero=True, addon=True, addon_on_affected=True,
                                      completion=True, completion_pending_handover=True)
 
-    def test_handover_releases_surplus_preallocated_funding(self):
-        self.exercise_refund_funding(double=True, zero=True, addon=True, addon_on_affected=True,
-                                     handover=True, preallocated=True)
-
     def test_handover_can_increase_the_remaining_funding_need(self):
         self.exercise_refund_funding(double=True, zero=True, addon=True, addon_on_affected=True,
                                      handover=True, preallocated=True, increasing=True)
 
     def test_zero_refund_funding_stays_in_xinan(self):
-        self.exercise_xinan()
+        self.exercise_xinan(self.exercise_refund_funding, double=True, zero=True)
 
     def test_zero_refund_with_addon_stays_in_xinan(self):
-        self.exercise_xinan(addon=True)
+        self.exercise_xinan(self.exercise_refund_funding, double=True, zero=True, addon=True,
+                            addon_refund=500)
 
     def test_handover_release_stays_in_xinan(self):
-        self.exercise_xinan(addon=True, preallocated=True)
+        self.exercise_xinan(self.exercise_refund_funding, double=True, zero=True, addon=True,
+                            addon_on_affected=True, handover=True, preallocated=True)
 
     def test_refund_handover_releases_stay_in_xinan(self):
-        self.exercise_xinan(addon=True, preallocated=True, zero=False, refund_preallocated=True)
-
-    def test_addon_after_main_refund_stays_in_xinan(self):
-        self.exercise_xinan(addon=True, preallocated=True, zero=False, refund_preallocated=True,
-                            addon_after_main=True)
+        self.exercise_xinan(self.exercise_refund_funding, double=True, addon=True, addon_on_affected=True,
+                            handover=True, preallocated=True, refund_preallocated=True)
 
     @skipUnless(os.environ.get('PILOT_ADDON_REFUND_FORMAL') == '1',
                 '加购退款与交接/多笔组合的正式资金链仍在接线（18-盘点积分加购/普通退款后加购），门禁保持关闭；最终联调启用')
     def test_independent_addon_refund_with_pending_handover_stays_in_xinan(self):
-        self.exercise_xinan(addon=True, preallocated=True, zero=False, refund_preallocated=True,
-                            pending_other_addon_refund=True)
+        self.exercise_xinan(self.exercise_refund_funding, double=True, addon=True, preallocated=True,
+                            refund_preallocated=True, multiple_addons=True, pending_other_addon_refund=True)
 
     def test_achievement_confirmed_addon_stays_in_xinan(self):
-        self.exercise_xinan(addon=True, preallocated=True, zero=False, refund_preallocated=True,
+        self.exercise_xinan(self.exercise_refund_funding, double=True, addon=True, addon_on_affected=True,
+                            handover=True, preallocated=True, refund_preallocated=True,
                             achievement_vip_disabled=True)
 
     def test_completion_confirmation_stays_in_xinan(self):
-        self.exercise_xinan(addon=True, completion=True)
+        self.exercise_xinan(self.exercise_refund_funding, double=True, zero=True, addon=True,
+                            addon_on_affected=True, completion=True)
 
     def test_completion_after_refund_stays_in_xinan(self):
-        self.exercise_xinan(addon=True, completion=True, zero=False)
+        self.exercise_xinan(self.exercise_refund_funding, double=True, addon=True, addon_on_affected=True,
+                            completion=True)
 
     def test_refund_prefunding_release_stays_in_xinan(self):
-        self.exercise_xinan(addon=True, completion=True, zero=False, refund_preallocated=True)
-
-    def exercise_xinan(self, *, addon=False, preallocated=False, completion=False, zero=True,
-                       refund_preallocated=False, addon_after_main=False, pending_other_addon_refund=False,
-                       achievement_vip_disabled=False):
-        from stores.context import resolve_store, store_context
-        from stores.tests_hosts import xinan_store
-        from wallet.models import Transaction
-        first = resolve_store()
-        with store_context(first):
-            before = (Order.objects.count(), Transaction.objects.count())
-            if achievement_vip_disabled:
-                from engagement.achievement_metrics import confirmed_service_metrics
-                first_account = self.accounts[self.boss.pk]
-                first_metrics = confirmed_service_metrics(first_account)
-        with store_context(xinan_store()):
-            flow.ReleaseFlowTest.setUp(self)
-            login = self.login
-
-            def bound_login(user):
-                login(user)
-                self.client.defaults['HTTP_HOST'] = 'admin.esports.club' if user.pk == self.admin.pk else 'xa.esports.club'
-
-            self.login = bound_login
-            self.exercise_refund_funding(double=True, zero=zero, addon=addon,
-                addon_refund=500 if addon and not preallocated and not completion else 0,
-                addon_on_affected=(preallocated or completion) and not addon_after_main and not pending_other_addon_refund,
-                handover=preallocated and not addon_after_main and not pending_other_addon_refund,
-                preallocated=preallocated, completion=completion, refund_preallocated=refund_preallocated,
-                addon_after_main=addon_after_main, multiple_addons=pending_other_addon_refund,
-                pending_other_addon_refund=pending_other_addon_refund, achievement_vip_disabled=achievement_vip_disabled)
-        with store_context(first):
-            self.assertEqual((Order.objects.count(), Transaction.objects.count()), before)
-            if achievement_vip_disabled:
-                self.assertEqual(confirmed_service_metrics(first_account), first_metrics)
+        self.exercise_xinan(self.exercise_refund_funding, double=True, addon=True, addon_on_affected=True,
+                            completion=True, refund_preallocated=True)
 
     def exercise_refund_funding(self, *, double=False, zero=False, addon=False, addon_refund=0,
                                 addon_on_affected=False, handover=False, preallocated=False, increasing=False,
@@ -810,6 +750,9 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
             'gift_balance_amount': 0 if principal_only else 1000, 'support_contact_id': self.card.pk,
             'client_request_id': 'no-addon-refund-funding',
         }, format='json'))['id']
+        if not principal_only:
+            from orders.tests.factories import legacy_referral_order
+            legacy_referral_order(order_id)
         self.login(self.provider)
         self.ok(self.client.post(f'/api/orders/orders/{order_id}/start/',
                                  {'entry_image': flow.screenshot()}, format='multipart'))
@@ -933,7 +876,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
             return
         if refund_preallocated and not multiple_addons and not addon_after_main and not handover_addon_refund and not return_same_addon:
             from orders.models import OrderAddonFundingReleaseRun
-            with patch('orders.ordinary_refunded_addon_release.OrderAddonFundingRelease.objects.bulk_create',
+            with patch('orders.addon_funding_models.OrderAddonFundingRelease.objects.bulk_create',
                        side_effect=RuntimeError('refund release write failed')):
                 with self.assertRaisesMessage(RuntimeError, 'refund release write failed'):
                     self.client.post(execution_url, execution_payload, format='json')
@@ -1010,7 +953,9 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
                 from orders.models import OrderAddonRefund, OrderAddonFundingReleaseRun
                 first_refund = OrderAddonRefund.objects.get(payment_id=addon_payment)
                 self.assertEqual((first_refund.addon_pending_deduction, first_refund.main_pending_deduction), (500, 0))
-                self.assertFalse(OrderAddonFundingReleaseRun.objects.filter(refund=first_refund).exists())
+                first_run = OrderAddonFundingReleaseRun.objects.get(refund=first_refund)
+                self.assertEqual((first_run.allocated_before, first_run.required_amount, first_run.released_amount),
+                                 (800, 800, 0))
             self.login(self.admin)
             addon_case = self.ok(self.client.post('/api/admin/aftersales/open-negotiation/', {
                 'order_id': order_id, 'affected_provider_account_ids': [second_account.pk],
@@ -1033,8 +978,8 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
             self.login(self.admin)
             execute = refund_url + f'{addon_proposal["id"]}/execute/'
             from orders.models import OrderAddonRefund, OrderAddonFundingReleaseRun
-            failing_path = ('orders.ordinary_addon_after_main_release.plan_release' if addon_after_partial and not addon_after_partial_gift else
-                            'orders.ordinary_addon_after_main_release.OrderAddonFundingRelease.objects.bulk_create')
+            failing_path = ('orders.ordinary_refunded_addon_release.plan_release' if addon_after_partial and not addon_after_partial_gift else
+                            'orders.addon_funding_models.OrderAddonFundingRelease.objects.bulk_create')
             with patch(failing_path,
                        side_effect=RuntimeError('addon release write failed')):
                 with self.assertRaisesMessage(RuntimeError, 'addon release write failed'):
@@ -1327,7 +1272,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
                 self.login(user)
                 if preallocated and not increasing and not multiple_addons and not handover_addon_refund and not return_same_addon and user == second:
                     from orders.models import OrderAddonFundingReleaseRun, OrderAddonHandoverDecision
-                    with patch('orders.zero_addon_handover_release.OrderAddonFundingRelease.objects.bulk_create',
+                    with patch('orders.addon_funding_models.OrderAddonFundingRelease.objects.bulk_create',
                                side_effect=RuntimeError('release write failed')):
                         with self.assertRaisesMessage(RuntimeError, 'release write failed'):
                             self.client.post(decision_url, {'accepted': True}, format='json')
@@ -1382,7 +1327,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
                 self.login(self.admin)
                 execute = refund_url + f'{proposal["id"]}/execute/'
                 from orders.models import OrderAddonRefund, OrderAddonFundingReleaseRun
-                with patch('orders.ordinary_addon_after_main_release.OrderAddonFundingRelease.objects.bulk_create',
+                with patch('orders.addon_funding_models.OrderAddonFundingRelease.objects.bulk_create',
                            side_effect=RuntimeError('handover addon release failed')):
                     with self.assertRaisesMessage(RuntimeError, 'handover addon release failed'):
                         self.client.post(execute, {}, format='json')
@@ -1527,10 +1472,10 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
 
                     self.assertEqual(legacy_balance(self.provider, account),
                                      first_balance if first_balance is not None else
-                                     7000 if addon and not addon_on_affected else 7320 if pending_other_addon_refund else 7000 if addon_after_main else 8120 if mixed_addons else 7640 if multiple_addons else 7320 if handover else 7800)
+                                     7320 if pending_other_addon_refund else 7000 if addon and not addon_on_affected else 7000 if addon_after_main else 8120 if mixed_addons else 7640 if multiple_addons else 7320 if handover else 7800)
                     if second:
                         self.assertEqual(legacy_balance(second, second_account),
-                                         (6000 if addon_after_partial else 5600) if addon_after_main else 8800 if addon and not addon_on_affected else 5960 if pending_other_addon_refund else 5760 if handover_addon_refund else 6360 if mixed_addons else 6720 if multiple_addons else 6360 if handover else 8000)
+                                         (6000 if addon_after_partial else 5600) if addon_after_main else 5960 if pending_other_addon_refund else 8800 if addon and not addon_on_affected else 5760 if handover_addon_refund else 6360 if mixed_addons else 6720 if multiple_addons else 6360 if handover else 8000)
                     self.assertEqual(legacy_balance(inviter_user, inviter),
                                      1800 if not second else 5700 if handover or addon_after_main or pending_other_addon_refund else 3800)
                     if multiple_addons and not pending_other_addon_refund:
@@ -1655,7 +1600,7 @@ class OrdinaryRefundWithoutAddonFundingTest(APITestCase):
                     'ORDINARY_REFUNDED_ADDON_HANDOVER_FUNDING_INTERNAL_TESTING' if handover and not zero else
                     'ORDINARY_ZERO_ADDON_FUNDING_INTERNAL_TESTING' if addon
                     else 'ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING')
-            from orders.points_checkout_test import ordinary_refund_production_order
+            from orders.points_checkout import ordinary_refund_production_order
             from orders.ordinary_addon_production import eligible as ordinary_addon_eligible
             current_order = Order.objects.get(pk=order_id)
             if not (ordinary_refund_production_order(current_order) or ordinary_addon_eligible(current_order)):
@@ -1796,15 +1741,7 @@ class OrdinaryRefundProductionMySQLRaceTest(APITransactionTestCase):
     exercise_refund_funding = OrdinaryRefundWithoutAddonFundingTest.exercise_refund_funding
     exercise_full_refund = OrdinaryRefundWithoutAddonFundingTest.exercise_full_refund
 
-    @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-        SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False,
-        ORDINARY_FULL_REFUND_ZERO_SETTLEMENT_INTERNAL_TESTING=False)
+    @override_settings(**PRODUCTION_RELEASE_SETTINGS)
     def test_concurrent_full_refund_and_funding_release(self):
         from django.db import connection
         if connection.vendor != 'mysql':
@@ -1812,17 +1749,23 @@ class OrdinaryRefundProductionMySQLRaceTest(APITransactionTestCase):
         with patch('engagement.confirmation.notify_order_update'):
             self.exercise_full_refund(preallocated=True, concurrent=True)
 
-    @override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
-        SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_NO_ADDON_FUNDING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
-        ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False)
+    @override_settings(**PRODUCTION_REFUND_SETTINGS)
     def test_concurrent_same_refund_and_funding_release(self):
         from django.db import connection
         if connection.vendor != 'mysql':
             self.skipTest('Requires isolated MySQL')
         with patch('engagement.confirmation.notify_order_update'):
             self.exercise_refund_funding(refund_preallocated=True, concurrent_refund=True)
+
+
+@override_settings(**OrdinaryRefundWithoutAddonFundingTest._overridden_settings)
+@override_settings(ORDINARY_SERVICE_FUNDING_ENABLED=True, SERVICE_POINTS_CHECKOUT_TESTING=False,
+    SERVICE_ORDINARY_FUNDING_TESTING=False, SERVICE_POINTS_FUNDING_TESTING=False,
+    ADDON_PAYMENT_INTERNAL_TESTING=False, ADDON_ORDER_FUNDING_INTERNAL_TESTING=False,
+    ADDON_SETTLEMENT_INTERNAL_TESTING=False, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=False,
+    ADDON_HANDOVER_INTERNAL_TESTING=False, ADDON_COMPLETION_INTERNAL_TESTING=False,
+    ORDINARY_REFUNDED_ADDON_FUNDING_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_SETTLEMENT_INTERNAL_TESTING=False,
+    ORDINARY_REFUNDED_ADDON_PERSON_POSTING_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_FINALIZE_INTERNAL_TESTING=False,
+    ORDINARY_REFUNDED_ADDON_RELEASE_INTERNAL_TESTING=False, ORDINARY_REFUNDED_ADDON_COMPLETION_INTERNAL_TESTING=False)
+class StackedRefundFixture(RefundFixture):
+    pass

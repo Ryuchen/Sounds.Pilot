@@ -31,11 +31,11 @@ def integer(value, maximum=None):
     return value
 
 
-def proportion(amount, rate, rounding):
-    result, remainder = divmod(amount * integer(rate, 10000), 10000)
+def proportion(amount, rate, rounding, *, scale=1):
+    result, remainder = divmod(amount * integer(rate, 10000), 10000 * scale)
     if rounding == 'EXACT' and remainder:
         raise ValueError('费用超出账本精度')
-    return result + int(rounding == 'HALF_UP' and remainder >= 5000)
+    return result + int(rounding == 'HALF_UP' and remainder >= 5000 * scale)
 
 
 @dataclass(frozen=True)
@@ -148,6 +148,12 @@ def funding(margin, allocated=0, *, reserved=0):
 def distribute(*, principal, income, referral, recovered=0, allocated=0, reserved=0):
     return funding(integer(principal) + integer(recovered) - integer(income) - integer(referral),
                    allocated, reserved=reserved)
+
+
+def margin_referral(margin, bps, rounding='FLOOR', *, before=0, scale=1):
+    """费用用原精度，佣金只在目标账本舍入一次。"""
+    base = max(margin * scale - integer(before), 0)
+    return base // scale, proportion(base, bps, rounding, scale=scale)
 
 
 def historical_referral(paid, percent):
@@ -359,8 +365,7 @@ def calculate(policy, *, original, sources, shares, refunds=(), points_discount=
             before += amount
         else:
             after += amount
-    referral_base = max(margin - before, 0)
-    calculated = proportion(referral_base, policy.referral_bps, policy.referral_rounding)
+    referral_base, calculated = margin_referral(margin, policy.referral_bps, policy.referral_rounding, before=before)
     referral = calculated if referral_paid is None else integer(referral_paid)
     # Fees are booked separately from the service payout. A top-up never increases margin.
     wallet_margin = margin - referral

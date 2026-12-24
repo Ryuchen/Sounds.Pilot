@@ -3,12 +3,13 @@ from unittest.mock import patch
 
 from django.test import override_settings
 from django.conf import settings
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
-from orders.models import Order, OrderProviderCompletionFact
+from orders.models import Order, OrderParticipationSegment, OrderProviderCompletionFact
 from orders.tests import test_staff_team_dispatch as fixture
 from orders.tests.factories import make_console_user
 from wallet.models import Wallet
@@ -51,6 +52,17 @@ class ProviderCompletionRankingTest(APITestCase):
         result = self.client.get('/api/orders/rankings/?period=day')
         self.assertEqual(result.status_code, 200, result.data)
         return {row['provider_account_id']: row for row in result.data['data']['order_rank']}
+
+    def test_database_rejects_duplicate_unsegmented_completion(self):
+        order = self.create_specified(self.providers[:2])
+        fact = OrderProviderCompletionFact.objects.create(
+            order=order, provider_account=self.accounts[self.providers[0].pk],
+            evidence='first.png', completed_at=timezone.now())
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            OrderProviderCompletionFact.objects.create(
+                order=order, provider_account=fact.provider_account,
+                evidence='retry.png', completed_at=timezone.now())
+        self.assertEqual(order.provider_completion_facts.get().evidence, 'first.png')
 
     def test_team_first_completion_has_personal_day_and_reupload_does_not_move_it(self):
         now = timezone.now()
@@ -96,6 +108,15 @@ class ProviderCompletionRankingTest(APITestCase):
     def test_team_personal_completion_uses_participation_segment(self):
         self.test_team_first_completion_has_personal_day_and_reupload_does_not_move_it()
         self.assertEqual(OrderProviderCompletionFact.objects.filter(segment__isnull=False).count(), 2)
+        facts = OrderProviderCompletionFact.objects.filter(provider_account=self.accounts[self.providers[0].pk])
+        first = facts.get()
+        segment = first.segment
+        following = OrderParticipationSegment.objects.create(
+            attribution=segment.attribution, provider_account=first.provider_account, slot=segment.slot,
+            original_share=segment.original_share, accepted_at=timezone.now())
+        facts.create(order=first.order, provider_account=first.provider_account, segment=following,
+                     evidence='return.png', completed_at=timezone.now())
+        self.assertCountEqual(facts.values_list('segment_id', flat=True), [segment.pk, following.pk])
 
     def test_missing_personal_fact_reports_incomplete(self):
         self.test_team_first_completion_has_personal_day_and_reupload_does_not_move_it()

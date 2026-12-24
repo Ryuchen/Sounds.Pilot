@@ -5,17 +5,17 @@ revise the settlement manifest in the same transaction. This module is not an
 API endpoint and cannot commit independently.
 """
 from django.db.models import Q
-from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 
+from .negotiation_posting import credit_followup_locked, debit_provider_locked, lock_original_payment
 from .models import NegotiationExecution, NegotiationExecutionShare, OrderRefund
 
 
 def post_locked(order, case, proposal, *, operator, legacy_operator, request_id):
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError('追加退款必须在完整结案事务内执行')
-    from .refunds import authorized_refund, request_fingerprint
+    from .refunds import authorized_refund
     if not authorized_refund(operator) or not operator.is_active or not operator.can_login:
         raise ValidationError('仅有退款权限的有效后台账号可以执行')
     if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64 or request_id != request_id.strip():
@@ -75,18 +75,13 @@ def post_locked(order, case, proposal, *, operator, legacy_operator, request_id)
         round_record.save(update_fields=['execution'])
         return execution
     from users.models import EscortProfile
-    from wallet.models import Transaction, Wallet
+    from wallet.models import Wallet
     profiles = {row.account_id: row for row in EscortProfile.objects.select_for_update().filter(
         account_id__in=accounts).order_by('account_id')}
     if len(profiles) != len(accounts) or any(profiles[account].user_id != assignments[account].provider_id
                                              for account in accounts):
         raise ValidationError('陪玩资料待核对')
-    payment = order.transactions.select_for_update().select_related('wallet').get(
-        tx_type=Transaction.TxType.PAY, status=Transaction.Status.SUCCESS, reversal_of__isnull=True)
-    customer = Wallet.objects.select_for_update().get(pk=payment.wallet_id)
-    if (not customer.is_active or customer.account_id != order.customer_account_id
-            or payment.amount != -order.amount or customer.balance + proposal.refund_units > 2147483647):
-        raise ValidationError('老板原付款钱包待核对')
+    payment = lock_original_payment(order, followup_units=proposal.refund_units)
     existing_wallets = list(Wallet.objects.select_for_update().filter(
         Q(account_id__in=accounts) | Q(user_id__in=[assignments[a].provider_id for a in accounts])).order_by('pk'))
     wallets = {}
@@ -122,26 +117,10 @@ def post_locked(order, case, proposal, *, operator, legacy_operator, request_id)
             'entitlement': term['original_income_units'] if term else prior,
             'amount': term['burden_units'] if term else 0,
             'retained': term['retained_units'] if term else prior, 'settled': bool(assignment.settled_at)})
-    refund = OrderRefund.objects.create(order=order, amount=proposal.refund_units, reason=proposal.explanation,
-        operator=legacy_operator, operator_account=operator, client_request_id=request_id,
-        request_fingerprint=request_fingerprint(proposal.refund_units, proposal.explanation,
-                                                {'proposal_id': proposal.pk, 'terms_hash': proposal.terms_hash}),
-        negotiated_allocation=allocation)
-    before = customer.balance
-    customer.balance += refund.amount
-    customer.save(update_fields=['balance'])
-    customer_tx = Transaction.objects.create(wallet=customer, order=order, tx_type=Transaction.TxType.REFUND,
-        amount=refund.amount, balance_before=before, balance_after=customer.balance, operator=legacy_operator,
-        operator_account=operator, remark=f'协商退款：{order.order_no}')
-    from engagement.funding_wallet import refund_locked_order_funding
-    refund_locked_order_funding(order, customer, refund.amount)
-    from engagement.services import reverse_order_points
-    from engagement.refunds import reverse_refund_benefits
-    reverse_order_points(order, refund=refund)
-    refund.benefit_effects = reverse_refund_benefits(order, refund, operator, vip_operation=vip_operation)
-    refund.benefit_effects['negotiation_execution_version'] = 1
+    refund, customer_tx = credit_followup_locked(order, payment, proposal, allocation, operator=operator,
+        legacy_operator=legacy_operator, request_id=request_id, vip_operation=vip_operation)
     refund.benefit_effects['ordinary_transfer_followup_version'] = 1
-    from .negotiation_execution import _allocation_hash
+    from .negotiation_execution import _allocation_hash, record_followup_refund_locked
     execution = NegotiationExecution.objects.create(proposal=proposal, refund=refund, customer_transaction=customer_tx,
         operator=operator, terms_hash=proposal.terms_hash, allocation_hash=_allocation_hash(allocation),
         accepted_at=proposal.accepted_at, rounding_to_store_units=facts['rounding_to_store_units'])
@@ -152,12 +131,7 @@ def post_locked(order, case, proposal, *, operator, legacy_operator, request_id)
         if split['wallet_units']:
             if not wallet or wallet.balance < split['wallet_units']:
                 raise ValidationError('陪玩钱包余额已变化')
-            before = wallet.balance
-            wallet.balance -= split['wallet_units']
-            wallet.save(update_fields=['balance'])
-            wallet_tx = Transaction.objects.create(wallet=wallet, order=order, tx_type=Transaction.TxType.REFUND,
-                amount=-split['wallet_units'], balance_before=before, balance_after=wallet.balance,
-                operator=legacy_operator, operator_account=operator, remark=f'协商退款承担：{order.order_no}')
+            wallet_tx = debit_provider_locked(refund, assignments[account], wallet, split['wallet_units'])
         if split['deposit_units']:
             from wallet.refund_deposit import charge_refund_deposit, enabled as deficit_enabled
             if not deficit_enabled():
@@ -173,19 +147,7 @@ def post_locked(order, case, proposal, *, operator, legacy_operator, request_id)
     refund.recovered_amount = recovered
     refund.save(update_fields=['recovered_amount', 'benefit_effects'])
     cumulative = facts['prior_refund_units'] + refund.amount
-    order.payment_status = order.PaymentStatus.REFUNDED if cumulative == order.amount else order.PaymentStatus.PARTIALLY_REFUNDED
-    order.refunded_at = timezone.now()
-    order.save(update_fields=['payment_status', 'refunded_at', 'updated_at'])
-    if cumulative == order.amount:
-        from coupons.benefits import restore_order_coupons
-        from coupons.models import UserCoupon
-        coupons = list(UserCoupon.objects.select_for_update().filter(order=order, status=UserCoupon.Status.USED)
-                       .select_related('coupon').order_by('pk'))
-        restore_order_coupons(order)
-        if coupons:
-            refund.benefit_effects['order_coupon_results'] = [{'name': row.coupon.name,
-                'outcome': 'RETURNED' if row.restore_on_refund else 'NOT_RETURNED'} for row in coupons]
-            refund.save(update_fields=['benefit_effects'])
+    record_followup_refund_locked(order, refund, cumulative)
     round_record.execution = execution
     round_record.save(update_fields=['execution'])
     return execution

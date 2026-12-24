@@ -89,7 +89,7 @@ class DoublePointsTransferTests(TestCase):
     def start_team(self, prefix):
         boss, order = self.create_team_order()
         users, accounts, players = [], [], []
-        for rate in (20, 30):
+        for rate in (40, 47):
             provider = make_provider(deposit_mode='EARNINGS')
             account = get_or_create_account_for_legacy_user(provider)
             level = EscortLevel.objects.create(name=f'{prefix}-{rate}', commission_rate=rate)
@@ -157,7 +157,7 @@ class DoublePointsTransferTests(TestCase):
                     {'completion_image': screenshot()}, format='multipart')
                 self.assertEqual(response.data['code'], 0, response.data)
                 order.refresh_from_db(); self.assertEqual(order.status, 'IN_SERVICE')
-                self.service.commission_rate = 25; self.service.save(update_fields=['commission_rate'])
+                self.service.commission_rate = 44; self.service.save(update_fields=['commission_rate'])
                 transfer(temp_account, accounts[0], 0, 5000)
                 returned = OrderParticipationSegment.objects.get(attribution__order=order,
                     provider_account=accounts[0], released_at__isnull=True)
@@ -172,7 +172,7 @@ class DoublePointsTransferTests(TestCase):
                 self.assertEqual(response.data['code'], 0, response.data)
                 with transaction.atomic():
                     funding = verify_order_funding(order.pk)
-                    self.assertEqual((funding.required, funding.allocated, funding.remaining), (63, 0, 63))
+                    self.assertEqual((funding.required, funding.allocated, funding.remaining), (100, 0, 100))
             with store_context(self.second):
                 order.refresh_from_db(); self.assertEqual(order.status, 'IN_SERVICE')
                 progress = boss.get(f'/api/orders/orders/{order.pk}/').data['data']['team_progress']
@@ -203,7 +203,7 @@ class DoublePointsTransferTests(TestCase):
                 self.assertEqual(settle(), [])
                 self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
                 self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
-            response = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 63})
+            response = self.fund({'request_id': str(uuid4()), 'order_id': order.pk, 'amount': 100})
             self.assertEqual(response.status_code, 200, response.data)
             with store_context(self.second):
                 self.assertEqual(settle(), [users[0].pk])
@@ -211,7 +211,7 @@ class DoublePointsTransferTests(TestCase):
                 report(players[1], teammate)
                 self.assertEqual(settle(), [users[1].pk])
                 order.refresh_from_db()
-                self.assertEqual((order.provider_income, order.shop_income, order.settlement_store_funding), (11063, 0, 63))
+                self.assertEqual((order.provider_income, order.shop_income, order.settlement_store_funding), (11100, 0, 100))
                 self.assertEqual(OrderSegmentPersonSettlement.objects.filter(manifest__order=order).count(), 2)
                 with patch('django.utils.timezone.now', return_value=future):
                     self.assertTrue(process_order(order.pk))
@@ -338,7 +338,7 @@ class DoublePointsTransferTests(TestCase):
                     report(client, segment)
                 self.assertCountEqual(settle(), [old_users[1].pk, *[provider.pk for provider in users]])
                 order.refresh_from_db()
-                self.assertEqual((order.provider_income, order.shop_income, order.settlement_store_funding), (9375, 1625, 0))
+                self.assertEqual((order.provider_income, order.shop_income, order.settlement_store_funding), (3000 + 2650 + 2 * 2500, 350, 0))
                 self.assertEqual(OrderSegmentPersonSettlement.objects.filter(manifest__order=order).count(), 4)
                 with patch('django.utils.timezone.now', return_value=future):
                     self.assertTrue(process_order(order.pk))

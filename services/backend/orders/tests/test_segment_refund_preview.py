@@ -1,11 +1,10 @@
-import os
-from unittest import skipUnless
 from unittest.mock import patch
 from datetime import timedelta
 
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
+from common import integration_gates
 from stores.db import connection
 
 from orders.models import AfterSale, OrderParticipationSegment, OrderSegmentPersonSettlement
@@ -72,8 +71,7 @@ class SegmentRefundPreviewTest(APITransactionTestCase):
         with self.assertRaisesMessage(RefundError, '本单逐段退款分摊及资金处理待核对'):
             build_refund_plan(order, refund_amount=510)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_existing_affected_case_preserves_paid_other_person(self):
         order, replacement, old, current = self.finished_order()
         self.submit_and_approve(order, old, self.provider)
@@ -207,8 +205,7 @@ class SegmentRefundPreviewTest(APITransactionTestCase):
         self.assertEqual((wallet.balance, wallet.frozen_amount, profile.deposit_paid_hundredths), (3005, 50000, 7007))
 
     @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_source_plan_reads_original_principal_without_changing_funding_lots(self):
         order, replacement, old, current = self.finished_order()
         self.assertIsNotNone(order.funding_terms)
@@ -218,8 +215,7 @@ class SegmentRefundPreviewTest(APITransactionTestCase):
         self.assertEqual(list(order.funding_allocations.order_by('pk').values_list('amount', 'refunded_amount')), before)
 
     @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_source_plan_returns_principal_before_gift(self):
         from engagement.models import PointFundingLot
         from orders.models import Order

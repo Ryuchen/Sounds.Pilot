@@ -3,7 +3,7 @@ import { Status, type Column } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Banknote, Clock3, FileCheck2 } from "@/components/ui/icons"
 import { formatDateTime } from "@/lib/format"
-import { depositCoins } from "./people-helpers"
+import { depositCoins, registrationPositionText } from "./people-helpers"
 
 export function buildRegistrationColumns({
   canAudit,
@@ -16,19 +16,46 @@ export function buildRegistrationColumns({
     {
       key: "display_name",
       label: "申请 / 账号",
-      render: (row) => (
-        <div className="admin-registration-identity">
-          <span>{String(row.display_name || row.username).slice(0, 1)}</span>
-          <div>
-            <button type="button" onClick={() => onSelect(row.id)}>
-              {row.display_name}
-            </button>
-            <p>
-              #{row.id} · {row.username} · v{row.revision}
-            </p>
+      render: (row) => {
+        const displayName = String(
+          row.display_name || row.username || "未填写昵称",
+        )
+        const meta = [
+          row.id != null && row.id !== "" ? `#${row.id}` : null,
+          row.username != null && row.username !== "" ? row.username : null,
+          row.revision != null && row.revision !== ""
+            ? `v${row.revision}`
+            : null,
+        ]
+          .filter((part) => part != null)
+          .join(" · ")
+        const position = registrationPositionText(row)
+        return (
+          <div className="admin-registration-identity">
+            <span>{displayName.slice(0, 1)}</span>
+            <div className="min-w-0">
+              <button
+                type="button"
+                className="inline-block max-w-full truncate text-left"
+                title={displayName}
+                onClick={() => onSelect(row.id)}
+              >
+                {displayName}
+              </button>
+              {meta ? (
+                <p className="truncate" title={meta}>
+                  {meta}
+                </p>
+              ) : null}
+              {position ? (
+                <p className="truncate" title={`招聘岗位 ${position}`}>
+                  招聘岗位 {position}
+                </p>
+              ) : null}
+            </div>
           </div>
-        </div>
-      ),
+        )
+      },
     },
     {
       key: "real_name",

@@ -14,9 +14,10 @@ from orders.models import Order, OrderProvider, OrderRefund
 from orders.serializers import OrderSerializer
 from orders.tests.factories import make_console_user, make_order, make_provider, make_user, make_wallet
 from orders.tests.test_direct_clearing import ClearingFixture
+from wallet.reporting import ReportRead
 from wallet.models import ProviderReport, Transaction
 from wallet.serializers import ReportSerializer
-from wallet.settlement_display import order_settlement_status, prepare_order_settlement_display, report_settlement_status
+from wallet.settlement_display import order_settlement_status, prepare_order_settlement_display
 
 
 @override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
@@ -73,15 +74,15 @@ class SettlementDisplayTest(ClearingFixture, TestCase):
         wallet = make_wallet(provider, balance=0)
         report = ProviderReport.objects.create(provider=provider, game_name='历史报单', amount=1000,
                                                 payout_amount=800, status='APPROVED')
-        self.assertEqual(report_settlement_status(report), 'REVIEW')
+        self.assertEqual(ReportRead(report).status, 'REVIEW')
         tx = Transaction.objects.create(wallet=wallet, amount=800, tx_type='INCOME', status='SUCCESS', balance_after=800)
         report.transaction = tx
         report.save(update_fields=['transaction'])
-        self.assertEqual(report_settlement_status(report), 'SETTLED')
+        self.assertEqual(ReportRead(report).status, 'SETTLED')
         tx.amount = 799
         tx.save(update_fields=['amount'])
         report.refresh_from_db()
-        self.assertEqual(report_settlement_status(report), 'REVIEW')
+        self.assertEqual(ReportRead(report).status, 'REVIEW')
 
     def test_manual_report_reversal_must_be_reviewed_even_when_approved(self):
         provider = make_provider()
@@ -89,10 +90,10 @@ class SettlementDisplayTest(ClearingFixture, TestCase):
         tx = Transaction.objects.create(wallet=wallet, amount=800, tx_type='INCOME', balance_after=800)
         report = ProviderReport.objects.create(provider=provider, game_name='历史报单', amount=1000,
                                                payout_amount=800, status='APPROVED', transaction=tx)
-        self.assertEqual(report_settlement_status(report), 'SETTLED')
+        self.assertEqual(ReportRead(report).status, 'SETTLED')
         Transaction.objects.create(wallet=wallet, amount=-100, tx_type='INCOME', reversal_of=tx,
                                    balance_before=800, balance_after=700)
-        self.assertEqual(report_settlement_status(report), 'REVIEW')
+        self.assertEqual(ReportRead(report).status, 'REVIEW')
 
     def test_two_provider_wallets_and_zero_share_are_checked_independently(self):
         customer, first, second = make_user(), make_provider(), make_provider()
@@ -175,12 +176,12 @@ class SettlementDisplayTest(ClearingFixture, TestCase):
                                    balance_before=0, balance_after=800)
         report = ProviderReport.objects.create(order=order, provider=provider, provider_account=account,
             game_name='隔离测试', amount=1000, payout_amount=800, status='APPROVED')
-        self.assertEqual(report_settlement_status(report), 'SETTLED')
+        self.assertEqual(ReportRead(report).status, 'SETTLED')
         prepare_order_settlement_display([order], order_list_only=True)
         self.assertTrue(order._display_order_only)
         self.assertEqual(order._display_shares, [])
         report.order = order
-        self.assertEqual(report_settlement_status(report), 'SETTLED')
+        self.assertEqual(ReportRead(report).status, 'SETTLED')
         self.assertFalse(order._display_order_only)
         self.assertEqual(order._display_shares[0].pk, share.pk)
         prepare_order_settlement_display([order], order_list_only=True)
@@ -230,22 +231,25 @@ class SettlementDisplayTest(ClearingFixture, TestCase):
         self.assertEqual(order_settlement_status(order), 'SETTLED')
         report = ProviderReport.objects.create(order=order, provider=provider, provider_account=account,
                            game_name='服务', amount=1000, payout_amount=800, status='REJECTED')
-        self.assertEqual(report_settlement_status(report), 'REVIEW')
+        self.assertEqual(ReportRead(report).status, 'REVIEW')
         report.status = 'APPROVED'
         report.save(update_fields=['status'])
-        self.assertEqual(report_settlement_status(report), 'SETTLED')
+        self.assertEqual(ReportRead(report).status, 'SETTLED')
         report.payout_amount = 799
         report.save(update_fields=['payout_amount'])
-        self.assertEqual(report_settlement_status(report), 'REVIEW')
+        self.assertEqual(ReportRead(report).status, 'REVIEW')
+        for serializer in (ReportSerializer, AdminProviderReportSerializer):
+            data = serializer(report).data
+            self.assertEqual((data['settlement_status'], data['settled_at']), ('REVIEW', None))
         data = ReportSerializer(report).data
         self.assertIsNone(data['expected_income'])
         self.assertIsNone(data['payout_amount'])
         report.provider = outsider
         report.save(update_fields=['provider'])
-        self.assertEqual(report_settlement_status(report), 'REVIEW')
+        self.assertEqual(ReportRead(report).status, 'REVIEW')
         share.released_at = timezone.now()
         share.save(update_fields=['released_at'])
-        self.assertEqual(report_settlement_status(report), 'REVIEW')
+        self.assertEqual(ReportRead(report).status, 'REVIEW')
 
     def test_double_report_api_never_returns_other_provider_income_when_share_missing(self):
         order, _, providers = self.make_completed(count=2)

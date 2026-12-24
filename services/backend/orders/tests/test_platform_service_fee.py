@@ -463,6 +463,15 @@ class PlatformServiceFeeTests(APITransactionTestCase):
                 self.assertEqual((period['status'], period['net_coin_hundredths']), ('REVIEW', None))
                 transaction.set_rollback(True)
         income = order.transactions.get(tx_type='INCOME')
+        with transaction.atomic():
+            # 冲正自身漏挂订单时，仍按原流水找。结算后的冲正不倒算，恰好在结算时的要拦截。
+            for offset, expected_fee in ((1, expected), (0, None)):
+                reversal = Transaction.objects.create(wallet=income.wallet, reversal_of=income, status='FAILED',
+                    tx_type='INCOME', amount=-income.amount, balance_before=income.amount, balance_after=0)
+                Transaction.objects.filter(pk=reversal.pk).update(created_at=order.settled_at + timedelta(seconds=offset))
+                self.assertEqual(self.ok(self.client.get(detail_path))['fee_coin_hundredths'], expected_fee)
+                self.assertEqual(self.ok(self.client.get(period_path, month))['net_coin_hundredths'], expected_fee)
+            transaction.set_rollback(True)
         for changes in (
             {'created_at': order.settled_at + timedelta(days=33)},
             {'coin_units_per_coin': 100, 'amount': income.amount * 10,
@@ -875,6 +884,12 @@ class PlatformServiceFeeTests(APITransactionTestCase):
         latest = fee.reversals.order_by('refunded_at').last()
         path = '/api/admin/orders/platform-service-fees/'
         with transaction.atomic():
+            # 第二笔退单在上月登记，实际返款在下月。上月不能提前冲回。
+            first = fee.reversals.order_by('refunded_at').first()
+            OrderRefund.objects.filter(pk=latest.order_refund_id).update(created_at=first.refunded_at + timedelta(days=1))
+            for month, amount in ((first_month, -400), (latest.refund_month, -610)):
+                report = self.ok(self.client.get(path, {'month': month.strftime('%Y-%m')}))
+                self.assertEqual((report['status'], report['net_coin_hundredths']), ('VERIFIED', amount))
             latest.delete()
             prior = self.ok(self.client.get(path, {'month': first_month.strftime('%Y-%m')}))
             self.assertEqual((prior['status'], prior['net_coin_hundredths']), ('VERIFIED', -400))
@@ -933,9 +948,9 @@ class PlatformServiceFeeTests(APITransactionTestCase):
             'value': '{"aftersale_hours": 0, "income_freeze_hours": 0, "version": 1}',
         })
         shop = get_platform_wallet()
-        Wallet.objects.filter(pk=shop.pk).update(coin_units_per_coin=100)
-        Wallet.objects.filter(account=self.accounts[self.provider.pk]).update(coin_units_per_coin=100)
-        Wallet.objects.filter(user=self.provider).update(coin_units_per_coin=100)
+        from wallet.services import get_wallet
+        provider = get_wallet(account=self.accounts[self.provider.pk], user=self.provider)
+        Wallet.objects.filter(pk__in=[shop.pk, provider.pk]).update(coin_units_per_coin=100)
         Wallet.objects.filter(user=self.boss).update(coin_units_per_coin=100, balance=500000)
         orders = []
         for _ in range(2):

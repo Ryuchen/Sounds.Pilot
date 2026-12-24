@@ -13,7 +13,7 @@
   padding-top: 12px;
 }
 
-.boss-store-card-heading, .boss-store-card-actions, .boss-store-card-payments li {
+.boss-store-card-heading, .boss-store-card-payments li {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -22,10 +22,11 @@
 }
 
 .boss-store-card-heading h3, .boss-store-card-detail h4 { margin: 0; font-size: 14px; font-weight: 600; }
-.boss-store-card-actions { margin-top: 8px; }
-.boss-store-card-actions > div > span { display: block; color: var(--muted-foreground); font-size: 12px; }
-.boss-store-card-actions strong { display: block; font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.boss-store-card-actions > div { min-width: 0; }
+.boss-store-card-amounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0 0; }
+.boss-store-card-amounts > div { min-width: 0; }
+.boss-store-card-amounts dt { color: var(--muted-foreground); font-size: 12px; line-height: 1.4; }
+.boss-store-card-amounts dd { margin: 2px 0 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.boss-store-card-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
 .boss-wallet-aside .boss-store-card-actions > .boss-store-card-toggle { min-height: 44px; width: auto; margin: 0; }
 .boss-store-card-detail { padding-top: 12px; }
 .boss-store-card-detail h4 { margin-block: 4px 8px; }

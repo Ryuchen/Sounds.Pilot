@@ -2,10 +2,11 @@ import { rmb as settingsRmb } from "@/lib/payroll"
 import { UsersRound, KeyRound, History, ShieldCheck, Store, FileClock } from "@/components/ui/icons"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
-import { FinancialHeader as PageHeader, FinancialSection, FinancialStats } from "./Financials"
+import { FinancialHeader as PageHeader, FinancialSection } from "./Financials"
 import { COIN_UNIT, coinText, coinUnit, formatRmb, type CoinUnitsPerCoin } from "@pilot/shared"
 import { AdminPageSkeleton } from "@/components/AdminPageSkeleton"
 import { useEffect, useState } from "react"
+import { useNavigate } from "react-router"
 import { parseRmbFen } from "@pilot/shared"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -18,6 +19,7 @@ import {
 } from "@/components/ui/icons"
 import { Input } from "@/components/ui/input"
 import { AdminFilters } from "@/components/AdminFilters"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Label } from "@pilot/shared/ui"
 import {
   Dialog,
@@ -47,6 +49,7 @@ import {
 import { request, type PageResult } from "@/api/request"
 import { GroupAccessDialog } from "@/components/GroupAccessDialog"
 import { useAdminAuth } from "@/lib/auth"
+import { canReadStoreOrderExportAudit } from "@/lib/order-export-audit"
 import { DataRegion, DataValue, PageDataContext, ReadErrorNotice } from "@/components/page-data-state"
 import { amountToCoinNumber, amountToPilotCoin, formatDateTime, parseDepositTarget, parseRuleCoinAmount } from "@/lib/format"
 
@@ -600,6 +603,8 @@ function RoleEditor({
   )
 }
 export function AuditPage() {
+  const auth = useAdminAuth()
+  const navigate = useNavigate()
   const [query, setQuery] = useState<Row>({ keyword: "" })
   const list = useList("audit-logs", query)
   const [detail, setDetail] = useState<Row | null>(null)
@@ -619,6 +624,19 @@ export function AuditPage() {
           >
             <RefreshButton loading={list.loading} reload={list.reload} />
           </PageHeader>
+          {canReadStoreOrderExportAudit(auth.user) && (
+            <Tabs
+              value="logs"
+              onValueChange={(value) => {
+                if (value === "export") navigate("/order-export-audit")
+              }}
+            >
+              <TabsList aria-label="审计日志视图">
+                <TabsTrigger value="logs">操作审计日志</TabsTrigger>
+                <TabsTrigger value="export">订单导出审计</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
           <Feedback message={list.error} retry={list.reload} />
           <DataTable
             toolbar={
@@ -745,11 +763,11 @@ export function DepositRulesPage() {
   const units: CoinUnitsPerCoin = result.data?.coin_units_per_coin ?? COIN_UNIT
   // 编辑草稿与读取到的版本绑定：版本一变就回落到服务端值，等同原来在 effect 里回填。
   // 已回填的版本不再保存草稿，所以重新读取后 needsRefresh 自然解除，不会让页面一直锁定。
-  const [draft, setDraft] = useState<{ source: unknown; percent: number; cash: string; earnings: string } | null>(null)
+  const [draft, setDraft] = useState<{ source: unknown; percent: number | ""; cash: string; earnings: string } | null>(null)
   const savedDraft = draft && result.data && draft.source === result.data ? draft
     : { source: result.data, percent: result.data ? result.data.deposit_percent : 0, cash: result.data ? formatRmb(result.data.cash_target, units) : "", earnings: result.data ? formatRmb(result.data.earnings_target, units) : "" }
   const percent = savedDraft.percent, cashTarget = savedDraft.cash, earningsTarget = savedDraft.earnings
-  const setPercent = (value: number) => setDraft({ ...savedDraft, percent: value })
+  const setPercent = (value: number | "") => setDraft({ ...savedDraft, percent: value })
   const setCashTarget = (value: string) => setDraft({ ...savedDraft, cash: value })
   const setEarningsTarget = (value: string) => setDraft({ ...savedDraft, earnings: value })
   const cashRaw = parseDepositTarget(cashTarget, units)
@@ -761,6 +779,13 @@ export function DepositRulesPage() {
     !result.data ||
     !auth.hasPerm("deposit_rule:edit")
   const [confirming, setConfirming] = useState(false)
+  const loaded = !!result.data && !result.loading && !result.error
+  const targetError = "请输入有效的正数金额，最多保留两位小数"
+  const cashError = loaded && cashRaw == null ? targetError : ""
+  const earningsError = loaded && earningsRaw == null ? targetError : ""
+  const percentValue = typeof percent === "number" && Number.isInteger(percent) && percent >= 0 && percent <= 100 ? percent : null
+  const percentError = loaded && percentValue == null ? "请输入 0～100 的整数" : ""
+  const remainingPercent = percentValue == null ? null : 100 - percentValue
   // 保存过程不锁页面；结果待核对时才锁定（随重新读取的版本自动解除）。
   return (
     <DataPageState
@@ -775,6 +800,41 @@ export function DepositRulesPage() {
           <PageHeader
             title="押金与结款规则"
             description="单抵净收益在押金与可结款之间分配，修改规则不直接改变钱包余额。"
+            metrics={[
+              {
+                label: "已保存的现金押金目标",
+                value: (
+                  <>
+                    <DataValue known={!!result.data} loading={result.loading}>
+                      {result.data ? formatRmb(result.data.cash_target, units) : null}
+                    </DataValue>
+                    <span className="ml-1 text-xs font-normal text-muted-foreground">元</span>
+                  </>
+                ),
+              },
+              {
+                label: "已保存的单抵押金目标",
+                value: (
+                  <>
+                    <DataValue known={!!result.data} loading={result.loading}>
+                      {result.data ? formatRmb(result.data.earnings_target, units) : null}
+                    </DataValue>
+                    <span className="ml-1 text-xs font-normal text-muted-foreground">元</span>
+                  </>
+                ),
+              },
+              {
+                label: "已保存的收益保护时长",
+                value: (
+                  <>
+                    <DataValue known={!!result.data} loading={result.loading}>
+                      {result.data?.hold_hours}
+                    </DataValue>
+                    <span className="ml-1 text-xs font-normal text-muted-foreground">小时</span>
+                  </>
+                ),
+              },
+            ]}
           >
             <RefreshButton loading={result.loading} reload={result.reload} />
           </PageHeader>
@@ -790,24 +850,19 @@ export function DepositRulesPage() {
             />
           )}
             <section className="space-y-5">
-              <FinancialStats columns={3} items={[
-                { label: "现金押金目标", value: <DataValue known={!!result.data} loading={result.loading}>{result.data ? formatRmb(result.data.cash_target, units) : null}</DataValue>, unit: "元", note: "已保存的押金规则", icon: LockKeyhole },
-                { label: "单抵押金目标", value: <DataValue known={!!result.data} loading={result.loading}>{result.data ? formatRmb(result.data.earnings_target, units) : null}</DataValue>, unit: "元", note: "与可结款金额分开核对", icon: ReceiptText },
-                { label: "收益保护时长", value: <DataValue known={!!result.data} loading={result.loading}>{result.data?.hold_hours}</DataValue>, unit: "小时", note: "已保存的结算规则", icon: Clock3 },
-              ]} />
               <FinancialSection title="门店押金目标" description="修改后按新目标核对本店陪玩，已缴押金保留。" icon={LockKeyhole}>
                 {!result.data && <DataRegion label="押金目标" loading={result.loading} hasSnapshot={false} error={result.error} retry={result.reload}>{null}</DataRegion>}
-                <div className="grid max-w-3xl grid-cols-2 gap-6">
-                  <Field field={{ key: "cash-target", label: "现金押金目标（元）", type: "number", min: 0.01, step: 0.01, disabled: locked }}
-                    value={cashTarget} onChange={(value) => setCashTarget(String(value))} />
-                  <Field field={{ key: "earnings-target", label: "单抵押金目标（元）", type: "number", min: 0.01, step: 0.01, disabled: locked }}
-                    value={earningsTarget} onChange={(value) => setEarningsTarget(String(value))} />
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-4">
+                  <Field field={{ key: "cash-target", label: "现金押金目标（元）", type: "text", inputMode: "decimal", disabled: locked }}
+                    value={cashTarget} onChange={(value) => setCashTarget(String(value))} error={cashError} />
+                  <Field field={{ key: "earnings-target", label: "单抵押金目标（元）", type: "text", inputMode: "decimal", disabled: locked }}
+                    value={earningsTarget} onChange={(value) => setEarningsTarget(String(value))} error={earningsError} />
+                  {auth.hasPerm("deposit_rule:edit") && <Button variant="outline" className="mt-[22px] min-w-28" disabled={locked || cashRaw == null || earningsRaw == null}
+                    onClick={() => setTargetsConfirming(true)}>保存押金目标</Button>}
                 </div>
-                {auth.hasPerm("deposit_rule:edit") && <Button disabled={locked || cashRaw == null || earningsRaw == null}
-                  onClick={() => setTargetsConfirming(true)}>保存押金目标</Button>}
               </FinancialSection>
-              <FinancialSection title="单抵净收益分配" description="修改规则不会直接改变钱包余额" icon={LockKeyhole}>
-                <div className="grid max-w-3xl grid-cols-2 gap-6">
+              <FinancialSection title="单抵净收益分配" description="设置单抵净收益中抵押金的分配比例。" icon={LockKeyhole}>
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-4">
                   <Field
                     field={{
                       key: "deposit-percent",
@@ -820,29 +875,34 @@ export function DepositRulesPage() {
                     }}
                     value={result.data ? percent : ""}
                     onChange={setPercent}
+                    error={percentError}
                   />
-                  <div className="text-sm leading-6">
-                    <p>可结款比例：<DataValue known={!!result.data} loading={result.loading}>{100 - percent}%</DataValue></p>
-                    <p className="text-muted-foreground"><DataValue known={!!result.data} loading={result.loading}>
-                      {coinText("每 100 浪花净收益中，")}
-                      {percent} {coinText(" 浪花用于抵押金，")}
-                      {100 - percent} {coinText(" 浪花按结款规则处理。")}
-                    </DataValue></p>
+                  <div className="pt-[22px] text-sm leading-6">
+                    <p>可结款比例：<DataValue known={!!result.data} loading={result.loading}>{result.data && remainingPercent != null ? `${remainingPercent}%` : "—"}</DataValue></p>
+                    {percentValue != null && remainingPercent != null && (result.data || result.loading) && (
+                      <p className="text-muted-foreground"><DataValue known={!!result.data} loading={result.loading}>
+                        {result.data ? <>
+                          {coinText("每 100 浪花净收益中，")}
+                          {percentValue} {coinText(" 浪花用于抵押金，")}
+                          {remainingPercent} {coinText(" 浪花按结款规则处理。")}
+                        </> : "—"}
+                      </DataValue></p>
+                    )}
                   </div>
+                  {auth.hasPerm("deposit_rule:edit") && (
+                    <Button
+                      variant="outline"
+                      className="mt-[22px] min-w-28"
+                      disabled={
+                        locked ||
+                        percentValue == null
+                      }
+                      onClick={() => setConfirming(true)}
+                    >
+                      保存分配规则
+                    </Button>
+                  )}
                 </div>
-                {auth.hasPerm("deposit_rule:edit") && (
-                  <Button
-                    disabled={
-                      locked ||
-                      !Number.isInteger(percent) ||
-                      percent < 0 ||
-                      percent > 100
-                    }
-                    onClick={() => setConfirming(true)}
-                  >
-                    保存分配规则
-                  </Button>
-                )}
               </FinancialSection>
             </section>
           <GiftSettlementClocks />
@@ -863,11 +923,11 @@ export function DepositRulesPage() {
                 void result.reload()
               }} />
           )}
-          {confirming && result.data && (
+          {confirming && result.data && percentValue != null && remainingPercent != null && (
             <MutationDialog
               title="确认单抵分配规则"
               readOnly={locked}
-              description={`将押金比例由 ${result.data.deposit_percent}% 调整为 ${percent}%，可结款比例为 ${100 - percent}%。`}
+              description={`将押金比例由 ${result.data.deposit_percent}% 调整为 ${percentValue}%，可结款比例为 ${remainingPercent}%。`}
               onClose={() => setConfirming(false)}
               onSubmit={async () => {
                 try {
@@ -875,7 +935,7 @@ export function DepositRulesPage() {
                     url: "/config/deposit-rules",
                     method: "PUT",
                     data: {
-                      deposit_percent: percent,
+                      deposit_percent: percentValue,
                       expected_deposit_percent: result.data?.deposit_percent,
                     },
                   })
@@ -911,16 +971,22 @@ function GiftSettlementClocks() {
   const aftersale = saved.aftersale, freeze = saved.freeze
   const setAftersale = (value: string) => setDraft({ ...saved, aftersale: value })
   const setFreeze = (value: string) => setDraft({ ...saved, freeze: value })
-  const valid = /^\d+$/.test(aftersale) && /^\d+$/.test(freeze) && Number(aftersale) <= 8760 && Number(freeze) <= 8760
+  const validHours = (value: string) => /^\d+$/.test(value) && Number(value) <= 8760
+  const valid = validHours(aftersale) && validHours(freeze)
   const locked = result.loading || !!result.error || !result.data || needsRefresh || !auth.hasPerm("deposit_rule:edit")
-  return <PageDataContext.Provider value={{ loading: result.loading, hasSnapshot: !!result.data, error: result.error, retry: result.reload, noticeTarget: "region" }}><FinancialSection title="售后与收益冻结时限" description="新礼物及服务订单付款时保存时限；礼物的两段时间同时计算，普通服务的收益冻结改造仍在进行。已成交订单按各自原规则处理。" icon={Clock3}>
+  const loaded = !!result.data && !result.loading && !result.error
+  const hoursError = "请输入 0～8760 的整数"
+  const aftersaleError = loaded && !validHours(aftersale) ? hoursError : ""
+  const freezeError = loaded && !validHours(freeze) ? hoursError : ""
+  return <PageDataContext.Provider value={{ loading: result.loading, hasSnapshot: !!result.data, error: result.error, retry: result.reload, noticeTarget: "region" }}><FinancialSection title="售后与收益冻结时限" description="新礼物及服务订单付款时保存时限；礼物的两段时间同时计算，普通服务的收益冻结尚未完整生效，已成交订单按各自原规则处理。" icon={Clock3}>
     {result.data && <ReadErrorNotice error={result.error} retry={result.reload} hasSnapshot />}
     <Feedback message={needsRefresh ? "保存结果待核对，请重新读取时限。" : ""} retry={result.reload} />
     {!result.data && <DataRegion label="售后与收益冻结时限" loading={result.loading} hasSnapshot={false} error={result.error} retry={result.reload}>{null}</DataRegion>}
-    <div className="grid max-w-3xl grid-cols-2 gap-6">
-      <Field field={{ key: "gift-aftersale-hours", label: "售后时限（小时）", type: "number", min: 0, max: 8760, step: 1, disabled: locked }} value={aftersale} onChange={value => setAftersale(String(value))} />
-      <Field field={{ key: "gift-freeze-hours", label: "收益冻结时限（小时）", type: "number", min: 0, max: 8760, step: 1, disabled: locked }} value={freeze} onChange={value => setFreeze(String(value))} />
-    </div>{auth.hasPerm("deposit_rule:edit") && <Button disabled={locked || !valid || (!!result.data && result.data.version > 0 && Number(aftersale) === result.data.aftersale_hours && Number(freeze) === result.data.income_freeze_hours)} onClick={() => setConfirming(true)}>保存时限</Button>}
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-4">
+      <Field field={{ key: "gift-aftersale-hours", label: "售后时限（小时）", type: "number", min: 0, max: 8760, step: 1, disabled: locked }} value={aftersale} onChange={value => setAftersale(String(value))} error={aftersaleError} />
+      <Field field={{ key: "gift-freeze-hours", label: "收益冻结时限（小时）", type: "number", min: 0, max: 8760, step: 1, disabled: locked }} value={freeze} onChange={value => setFreeze(String(value))} error={freezeError} />
+      {auth.hasPerm("deposit_rule:edit") && <Button variant="outline" className="mt-[22px] min-w-28" disabled={locked || !valid || (!!result.data && result.data.version > 0 && Number(aftersale) === result.data.aftersale_hours && Number(freeze) === result.data.income_freeze_hours)} onClick={() => setConfirming(true)}>保存时限</Button>}
+    </div>
     {confirming && result.data && <MutationDialog title="确认售后与收益冻结时限" readOnly={locked}
       description={`售后 ${result.data.aftersale_hours} → ${aftersale} 小时；冻结 ${result.data.income_freeze_hours} → ${freeze} 小时。`}
       onClose={() => setConfirming(false)} onSubmit={async () => {

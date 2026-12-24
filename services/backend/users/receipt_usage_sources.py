@@ -1,16 +1,13 @@
-"""Receipt-local source checks for the isolated usage ledger.
+"""Verify each release against its own source under the store receipt lock."""
 
-Reservation cancellation, the first points main refund, the narrowly scoped
-unpaid followup refund and first points add-on refund use isolated switches.
-Other release writers remain blocked.
-"""
-
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError
 from stores.db import transaction
 from common.canonical_json import digest as compute_digest
 from .models import PassReceiptUsageState, PassRefundRepaymentAllocation
-from .receipt_usage_ledger import _locked_receipt, _validate_locked, append_locked
+from .receipt_usage_guard import transfer_proofs
+from .receipt_usage_ledger import _locked_receipt, _validate_state, append_locked
 
 
 def _digest(parts):
@@ -102,7 +99,7 @@ def record_referral_release_locked(row):
 
 def reservation_release_facts(row):
     """Check a cancellation's frozen sources using reads local to this receipt."""
-    from orders.reservation_cancel_funding_test import _digest as evidence_digest
+    from orders.reservation_cancel_funding import _digest as evidence_digest
     from stores.context import current_store
     allocation, evidence = row.allocation, row.evidence
     proof, redemption = evidence.points_refund, evidence.points_refund.redemption
@@ -152,15 +149,18 @@ def reservation_release_facts(row):
     return ('RELEASE', f'order:{allocation.pk}', f'reservation-release:{row.pk}', row.amount, _digest(payload))
 
 
-def record_reservation_release_locked(row):
-    """Append the release while its writer owns the order and receipt locks."""
+def _release_event_locked(row, facts, source):
     if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('预约补资释放不属于当前门店')
+        raise ValidationError(f'{source}不属于当前门店')
     receipt = _locked_receipt(row.allocation.receipt_id)
     _require_current_unlocked_reads()
-    kind, key, request, amount, digest = reservation_release_facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    kind, key, request, amount, digest = facts(row)
+    return dict(receipt_id=receipt.pk, request_key=request, kind=kind, allocation_key=key,
+                amount=amount, source_digest=digest)
+
+
+def record_reservation_release_locked(row):
+    return append_locked(**_release_event_locked(row, reservation_release_facts, '预约补资释放'))
 
 
 def prestart_cancel_release_facts(row):
@@ -224,13 +224,7 @@ def prestart_cancel_release_facts(row):
 
 
 def record_prestart_cancel_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('服务前取消释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
-    kind, key, request, amount, digest = prestart_cancel_release_facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    return append_locked(**_release_event_locked(row, prestart_cancel_release_facts, '服务前取消释放'))
 
 
 def _first_refund_addon_history(posting, evidence, *, read_receipt_id):
@@ -349,11 +343,11 @@ def _first_refund_addon_history(posting, evidence, *, read_receipt_id):
 
 
 def _read_first_refund_addon_history(posting, evidence, allocation, *, read_receipt_id):
-    from orders.points_addon_receipt_usage import _history_scope
+    from .receipt_usage_guard import history_scope
 
     # Only the shared historical add-on reconstruction is reused. The caller
     # still checks and hashes the specific allocation and RELEASE for each row.
-    scope = _history_scope(read_receipt_id, posting)
+    scope = history_scope(read_receipt_id, posting)
     if (scope is None or read_receipt_id != allocation.receipt_id
             or evidence._state.db != posting._state.db or allocation._state.db != posting._state.db
             or scope[0] != posting.points_refund.redemption.order_id):
@@ -519,13 +513,7 @@ def first_negotiation_release_facts(row):
 
 
 def record_first_negotiation_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('积分退款释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
-    kind, key, request, amount, digest = first_negotiation_release_facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    return append_locked(**_release_event_locked(row, first_negotiation_release_facts, '积分退款释放'))
 
 
 def first_addon_release_facts(row, *, witness_receipt_id=None):
@@ -936,68 +924,53 @@ def after_main_addon_release_facts(row, *, witness_receipt_id=None):
 
 
 
+def record_release_rows_locked(rows, record, *, witnesses=()):
+    """先按到账和明细顺序登记整批事件，再逐张核验用途，含零释放见证。"""
+    touched = set(witnesses)
+    for row in rows:
+        record(row)
+        touched.add(row.allocation.receipt_id)
+    for receipt_id in sorted(touched):
+        verify_allocations_locked(receipt_id)
+
+
+def record_release_usage_locked(releases, record, *related, versioned_only):
+    rows = releases.select_related('allocation__receipt', *related).order_by('allocation__receipt_id', 'pk')
+    if versioned_only:
+        rows = (row for row in rows if row.allocation.receipt.usage_version is not None)
+    record_release_rows_locked(rows, record)
+
+
 def record_third_transfer_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('第三轮后转单释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
     from orders.points_third_addon_receipt_usage import third_transfer_facts
-    kind, key, request, amount, digest = third_transfer_facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    return append_locked(**_release_event_locked(row, third_transfer_facts, '第三轮后转单释放'))
 
 
 
 def record_round_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('多轮退款释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
     from orders.points_round_receipt_usage import facts
-    kind, key, request, amount, digest = facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    return append_locked(**_release_event_locked(row, facts, '多轮退款释放'))
 
 
 def record_third_addon_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('第三轮后加购释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
     from orders.points_third_addon_receipt_usage import facts
-    kind, key, request, amount, digest = facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
-
-
-def _first_addon_release_event_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('加购退款释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
-    kind, key, request, amount, digest = _addon_release_facts(row)
-    return dict(receipt_id=receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                amount=amount, source_digest=digest)
+    return append_locked(**_release_event_locked(row, facts, '第三轮后加购释放'))
 
 
 def record_first_addon_release_locked(row):
-    return append_locked(**_first_addon_release_event_locked(row))
+    return append_locked(**_release_event_locked(row, _addon_release_facts, '加购退款释放'))
 
 
 def record_first_addon_releases_locked(order, rows):
     """Check persisted sources together before any append changes a receipt version."""
     from orders.points_addon_receipt_usage import reuse_history_locked
     with reuse_history_locked(order, {row.allocation.receipt_id for row in rows}):
-        events = [_first_addon_release_event_locked(row) for row in rows]
+        events = [_release_event_locked(row, _addon_release_facts, '加购退款释放') for row in rows]
     for event in events:
         append_locked(**event)
 
 
-def record_followup_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('后续退款释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
+def _followup_release_facts(row):
     from orders.models import OrderPointsTransferFollowupFundingRevision, PointsRefundRoundEvidence
     if PointsRefundRoundEvidence.objects.filter(posting_id=row.posting_id).exists():
         from orders.points_third_refund_receipt_usage import facts
@@ -1005,53 +978,31 @@ def record_followup_release_locked(row):
         from orders.points_transfer_followup_receipt_usage import facts
     else:
         from orders.points_followup_receipt_usage import facts
-    kind, key, request, amount, digest = facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    return facts(row)
+
+
+def record_followup_release_locked(row):
+    return append_locked(**_release_event_locked(row, _followup_release_facts, '后续退款释放'))
 
 
 def record_transfer_refund_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('转单退款释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
     from orders.points_transfer_refund_receipt_usage import facts
-    kind, key, request, amount, digest = facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    return append_locked(**_release_event_locked(row, facts, '转单退款释放'))
 
 
 def record_transfer_revision_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('转单补资释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
     from orders.points_transfer_receipt_usage import facts
-    kind, key, request, amount, digest = facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    return append_locked(**_release_event_locked(row, facts, '转单补资释放'))
 
 
 def record_post_refund_transfer_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('退款后转单释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
     from orders.points_post_refund_transfer_receipt_usage import facts
-    kind, key, request, amount, digest = facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    return append_locked(**_release_event_locked(row, facts, '退款后转单释放'))
 
 
 def record_followup_transfer_release_locked(row):
-    if row._state.db != transaction.get_connection().alias:
-        raise ValidationError('二次退款后转单释放不属于当前门店')
-    receipt = _locked_receipt(row.allocation.receipt_id)
-    _require_current_unlocked_reads()
     from orders.points_followup_transfer_receipt_usage import facts
-    kind, key, request, amount, digest = facts(row)
-    return append_locked(receipt.pk, request_key=request, kind=kind, allocation_key=key,
-                         amount=amount, source_digest=digest)
+    return append_locked(**_release_event_locked(row, facts, '二次退款后转单释放'))
 
 
 def _require_current_unlocked_reads():
@@ -1063,6 +1014,10 @@ def _require_current_unlocked_reads():
         return  # Isolated test database; not evidence of MySQL concurrency.
     if connection.vendor != 'mysql':
         raise ValidationError('当前数据库不支持到账用途当前读')
+    # 同一活动事务的隔离级别不变。回滚、写入或事务切换后重新核对。
+    proofs = transfer_proofs()
+    if proofs is not None and _require_current_unlocked_reads in proofs:
+        return
     # @@transaction_isolation is only the session default: SET TRANSACTION
     # can override the active transaction without changing that variable.
     # The receipt lock has already started the transaction, so inspect its
@@ -1078,6 +1033,8 @@ def _require_current_unlocked_reads():
     value = row[0] if row else None
     if str(value).upper().replace('_', '-').replace(' ', '-') != 'READ-COMMITTED':
         raise ValidationError('到账用途核对要求 MySQL READ COMMITTED 隔离级别')
+    if proofs is not None:
+        proofs[_require_current_unlocked_reads] = True
 
 
 def record_pass_locked(row):
@@ -1107,20 +1064,28 @@ def record_order_locked(row):
 
 def verify_allocations_locked(receipt_id):
     """Verify the complete receipt chain and every source under one receipt lock."""
-    receipt = _locked_receipt(receipt_id)
-    _require_current_unlocked_reads()
-    state = PassReceiptUsageState.objects.select_for_update().filter(receipt=receipt).first()
+    receipt = _locked_receipt(receipt_id, with_state=True)
+    if getattr(settings, 'RECEIPT_USAGE_LEDGER_INTERNAL_TESTING', False) is True:
+        _require_current_unlocked_reads()
+    state = getattr(receipt, 'usage_state', None)
     if not state:
         raise ValidationError('到账用途账本尚未初始化')
-    _validate_locked(receipt, state)
+    proofs = transfer_proofs(receipt=receipt)
+    key = (verify_allocations_locked, receipt.pk, receipt.usage_version, state.pk, state.version)
+    if proofs is not None and key in proofs:
+        return state
+    events = {}
+    _validate_state(receipt, state, lock=True, events_by_request=events)
     from .receipt_usage_paged import verify_sources
-    return verify_sources(receipt, state)
+    verify_sources(receipt, state, events=events)
+    if proofs is not None:
+        proofs[key] = True
+    return state
 
 
 def verify_allocations_for_read(receipt):
     """Review an existing allocation without taking a lock or authorizing a write."""
     from stores.context import current_store
-    from .receipt_usage_ledger import _validate_state
     from .receipt_usage_paged import verify_sources
 
     store = current_store()
@@ -1129,5 +1094,6 @@ def verify_allocations_for_read(receipt):
     state = PassReceiptUsageState.objects.filter(receipt=receipt).first()
     if not state:
         raise ValidationError('到账用途账本尚未初始化')
-    _validate_state(receipt, state, lock=False)
-    return verify_sources(receipt, state)
+    events = {}
+    _validate_state(receipt, state, lock=False, events_by_request=events)
+    return verify_sources(receipt, state, events=events)

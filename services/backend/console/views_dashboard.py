@@ -17,7 +17,7 @@ from engagement.queries import tags_ready_for_review
 from engagement.serializers import with_claim_return_status
 from orders.amount_contract import order_amount_units
 from orders.models import AfterSale, Evaluation, Order, OrderRefund, Reservation
-from orders.refunds import PAID_STATES, with_net_amount
+from orders.analytics import with_net_amount
 from orders.reservation_expiration import expire_due_reservations
 from orders.subsidies import pending_subsidy_shares, with_subsidy_obligation
 from .permissions import IsConsoleUser, get_account_permissions, get_user_permissions
@@ -52,7 +52,7 @@ class DashboardView(APIView):
         operational_reports = ProviderReport.objects.filter(
             Q(order__isnull=True) | Q(order__direct_payment__isnull=True)
         )
-        paid = with_net_amount(orders.filter(payment_status__in=PAID_STATES)).aggregate(
+        paid = with_net_amount(orders.filter(payment_status__in=Order.PAID_STATES)).aggregate(
             amount=Sum("_net_paid_amount"),
             count=Count("id"),
             gift_amount=Sum("_net_paid_amount", filter=Q(is_gift_snapshot=True)),
@@ -175,7 +175,7 @@ class DashboardView(APIView):
                 orders.filter(
                     created_at__gte=start,
                     created_at__lt=end,
-                    payment_status__in=PAID_STATES,
+                    payment_status__in=Order.PAID_STATES,
                 )
             )
             .annotate(day=TruncDate("created_at", tzinfo=zone))
@@ -323,7 +323,7 @@ class PlayerDashboardView(APIView):
             return error_from_status(403, "无操作权限")
 
         snapshot_at = timezone.now()
-        order_qs = Order.objects.filter(payment_status__in=PAID_STATES, direct_payment__isnull=True)
+        order_qs = Order.objects.filter(payment_status__in=Order.PAID_STATES, direct_payment__isnull=True)
         date_range = DashboardRangeSerializer(data=request.query_params)
         date_range.is_valid(raise_exception=True)
         start_date = date_range.validated_data.get("start_date")

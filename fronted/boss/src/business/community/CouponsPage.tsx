@@ -2,8 +2,8 @@ import { couponPresentation } from "@pilot/shared"
 import { ChevronDown, ChevronUp, Clock3 } from "lucide-react"
 import { useState } from "react"
 import { useNavigate } from "react-router"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
 import {
   api,
   BackLink,

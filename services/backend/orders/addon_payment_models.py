@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models.lookups import Exact
 from wallet.money import LEGACY_COIN_UNITS, convert_coin_units
 
 
@@ -16,6 +17,7 @@ class OrderAddonPayment(models.Model):
     inviter_rate = models.PositiveSmallIntegerField()
     store_income = models.PositiveIntegerField()
     principal = models.PositiveIntegerField()
+    collected_units = models.PositiveIntegerField(default=0)
     funding_required = models.PositiveIntegerField()
     benefit_terms = models.JSONField()
     paid_at = models.DateTimeField()
@@ -36,9 +38,10 @@ class OrderAddonPayment(models.Model):
 
     class Meta:
         constraints = [
-            models.CheckConstraint(condition=models.Q(
-                principal=models.F('provider_income') + models.F('inviter_income') + models.F('store_income')
-                - models.F('funding_required')), name='addon_payment_funding_balance'),
+            models.CheckConstraint(condition=Exact(
+                models.F('principal') + models.F('collected_units') + models.F('funding_required'),
+                models.F('provider_income') + models.F('inviter_income') + models.F('store_income')),
+                name='addon_payment_funding_balance'),
             models.CheckConstraint(condition=models.Q(inviter_rate__range=(0, 100)), name='addon_payment_inviter_rate_valid'),
         ]
 

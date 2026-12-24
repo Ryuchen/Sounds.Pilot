@@ -3,10 +3,10 @@
 
 def eligible(order, *, allow_unpaid=False, proposal=None, allow_open=False, payment_intent_id=None):
     from django.conf import settings
-    from .points_checkout_test import ordinary_production_enabled
+    from .points_checkout import ordinary_production_enabled
     from .points_service_payment import needs_integrated_processing
     from .staff_grab_funding import marked, recorded_shortfall
-    from .models import (NegotiationExecution, OrderAddonHandover, OrderAddonPayment,
+    from .models import (NegotiationExecution, OrderAddonHandover, OrderAddonIntent,
                          OrderOriginalShareTransfer, OrderPlatformSubsidy, OrderPrestartHandoff, OrderStatusLog)
     if (not ordinary_production_enabled() or not order or order.is_gift_snapshot or order.source_order_id
             or not order.customer_account_id or order.funding_terms is None or not order.funding_allocations.exists()
@@ -41,17 +41,7 @@ def eligible(order, *, allow_unpaid=False, proposal=None, allow_open=False, paym
         providers = list(order.providers.order_by('pk'))
     else:
         providers = list(order.providers.filter(released_at__isnull=True).order_by('pk'))
-    intents_query = order.addon_intents.select_related('segment')
-    if allow_unpaid and payment_intent_id is not None:
-        from django.db.models import Q
-        intents_query = intents_query.filter(Q(payment__isnull=False) | Q(pk=payment_intent_id))
-        if not order.addon_intents.filter(pk=payment_intent_id).exists():
-            return False
-    elif not allow_unpaid:
-        # A draft does not alter the paid order or an existing add-on's
-        # refund/settlement. Payment preparation still examines its target.
-        intents_query = intents_query.filter(payment__isnull=False)
-    intents = list(intents_query.order_by('pk'))
+    intents = OrderAddonIntent.payment_scope(order, allow_unpaid=allow_unpaid, payment_intent_id=payment_intent_id)
     if len(intents) >= 2:
         from .ordinary_two_addon_scope import eligible as two_addon_eligible
         return two_addon_eligible(order, providers, intents, allow_unpaid=allow_unpaid,
@@ -65,9 +55,9 @@ def eligible(order, *, allow_unpaid=False, proposal=None, allow_open=False, paym
             or intent.segment.provider_account_id != intent.provider_id
             or intent.segment.attribution.order_id != order.pk):
         return False
-    payments = list(OrderAddonPayment.objects.filter(intent=intent).order_by('pk'))
-    if len(payments) != 1:
-        if allow_unpaid and not payments and order.refund_records.count() == 1:
+    payment = getattr(intent, 'payment', None)
+    if payment is None:
+        if allow_unpaid and order.refund_records.count() == 1:
             # The payment writer rebalances verified store allocations in the
             # same transaction. Keep normal selection and actor checks.
             executions = list(NegotiationExecution.objects.filter(
@@ -79,9 +69,8 @@ def eligible(order, *, allow_unpaid=False, proposal=None, allow_open=False, paym
                 and not order.providers.filter(settled_at__isnull=False).exists()
                 and order.providers.filter(provider_account_id=intent.provider_id,
                                            released_at__isnull=True).exists())
-        return bool(allow_unpaid and not payments and not order.aftersales.filter(status='OPEN').exists()
+        return bool(allow_unpaid and not order.aftersales.filter(status='OPEN').exists()
                     and not order.refund_records.exists() and not NegotiationExecution.objects.filter(proposal__case__order=order).exists())
-    payment = payments[0]
     addon_refunds = list(payment.refund_records.select_related('proposal').order_by('created_at', 'pk'))
     main_refunds = list(order.refund_records.order_by('created_at', 'pk')[:2])
     from .ordinary_refunded_team_handover import permits as team_handover_permits

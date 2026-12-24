@@ -56,6 +56,19 @@ class ServicePointsRefundTests(TestCase):
         first = self.refund(500, 480)
         self.assertEqual((first.coin_units, first.points_hundredths, first.prepaid_units,
                           first.gift_units, first.compensation_units, first.is_final), (480, 5000, 480, 0, 0, False))
+        from orders.points_service_refund import verified_history_locked
+        from orders.points_funding_plan import load_service_inputs, calculate_funding
+        from orders.settlement import ProviderShare
+
+        history = verified_history_locked(self.order.pk)
+        inputs = load_service_inputs(order=history.order, deal_units=1000, point_discount_units=30,
+                                     principal_units=770, gift_units=100, compensation_units=100)
+        with self.assertNumQueries(0):
+            plan, sources = history.plan(500)
+            funding = calculate_funding(inputs, [ProviderShare(1000, 'PERCENT', 20, 0, 800)])
+            self.assertEqual((funding.provider_income_units, funding.additional_store_funding_units), (800, 30))
+            self.assertEqual((plan.coin_units, plan.point_hundredths, sources.prepaid_units,
+                              sources.gift_units, sources.compensation_units), (490, 5000, 290, 100, 100))
         operation = config(); operation.points_enabled = False; operation.save(update_fields=['points_enabled'])
         final = self.refund(500, 490)
         self.assertEqual((final.coin_units, final.points_hundredths, final.prepaid_units,
@@ -64,6 +77,50 @@ class ServicePointsRefundTests(TestCase):
         self.assertEqual((self.wallet.balance, self.profile.points_balance), (2000, 15000))
         self.assertEqual(list(PointFundingLot.objects.order_by('kind').values_list('remaining', flat=True)),
                          [100, 100, 1800])
+
+    def test_signed_history_advances_once_and_audit_recalculates_each_return(self):
+        from orders import points_service_refund as refunds
+        from django.utils.crypto import get_random_string
+
+        old_key = get_random_string(48)
+        with self.settings(FUNDING_SNAPSHOT_KEY=old_key):
+            first = self.refund(500, 480)
+        self.assertEqual(first.funding_snapshot['totals'], [500, 480, 5000, 480, 0, 0])
+        with self.settings(FUNDING_SNAPSHOT_KEY=get_random_string(48), FUNDING_SNAPSHOT_PREVIOUS_KEYS=[]):
+            with self.assertRaisesMessage(ValidationError, '签名无效'):
+                self.refund(500, 490)
+            self.assertEqual(OrderRefund.objects.filter(order=self.order).count(), 1)
+            with self.settings(FUNDING_SNAPSHOT_PREVIOUS_KEYS=[old_key]):
+                with patch.object(refunds, 'payment_refund', wraps=refunds.payment_refund) as calculate:
+                    final = self.refund(500, 490)
+                    self.assertEqual(calculate.call_count, 1)
+                    self.assertEqual(final.funding_snapshot['totals'], [1000, 970, 10000, 770, 100, 100])
+                    history = refunds.verified_history_locked(self.order.pk)
+                    self.assertEqual(calculate.call_count, 1)
+                    with self.assertNumQueries(0):
+                        history.verify()
+                    self.assertEqual(calculate.call_count, 3)
+
+    def test_tampered_snapshot_or_time_blocks_refund_and_legacy_rows_are_recomputed(self):
+        from datetime import timedelta
+        from orders import points_service_refund as refunds
+
+        first = self.refund(500, 480)
+        rows = OrderPointsRefund.objects.filter(pk=first.pk)
+        for changes in ({'created_at': first.created_at + timedelta(seconds=1)},
+                        {'funding_snapshot': dict(first.funding_snapshot, totals=[0] * 6)},
+                        {'funding_snapshot': dict(first.funding_snapshot, signature='invalid')}):
+            with self.subTest(fields=tuple(changes)), transaction.atomic():
+                rows.update(**changes)
+                with self.assertRaises(ValidationError):
+                    self.refund(500, 490)
+                self.assertEqual(OrderRefund.objects.filter(order=self.order).count(), 1)
+                transaction.set_rollback(True)
+        rows.update(funding_snapshot=None)
+        with patch.object(refunds, 'payment_refund', wraps=refunds.payment_refund) as calculate:
+            self.assertEqual(self.refund(500, 490).funding_snapshot['version'], 2)
+            self.assertEqual(calculate.call_count, 2)
+        self.assertIsNone(rows.get().funding_snapshot)
 
     def test_small_partial_can_return_only_points_then_final_remainder(self):
         from orders.payment_compare import point_credit_value

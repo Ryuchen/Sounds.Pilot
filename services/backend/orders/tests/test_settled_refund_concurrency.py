@@ -1,18 +1,25 @@
 """Run against a disposable MySQL database: real refund arbitration and row locks."""
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, Event
-from unittest.mock import patch
-from django.db import close_old_connections, connections, transaction
+from datetime import timedelta
+from threading import Barrier
+from django.db import close_old_connections, connections
 from django.test import skipUnlessDBFeature, override_settings
 from rest_framework.test import APITransactionTestCase
 from club_accounts.services import get_or_create_account_for_legacy_user
 from engagement.confirmation import process_order
+from common.mysql_test_support import mysql_settlement_time
 from orders.models import Order, OrderRefund
+from stores.context import current_store, store_context
 from orders.tests import test_settled_refunds as fixture_module
 from orders.tests.factories import make_user
 from wallet.income import release_due_income
 from wallet.models import IncomeHold, Transaction, WithdrawRequest
 from wallet.services import get_wallet
+
+
+def release_at(hold):
+    with mysql_settlement_time(hold.release_at + timedelta(seconds=1)):
+        return release_due_income(limit=1)
 
 
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',LEGACY_FORCE_AUTH_COMPAT=False,REQUIRE_ORDER_EVIDENCE_IMAGES=False)
@@ -25,6 +32,7 @@ class SettledRefundConcurrencyTest(APITransactionTestCase):
     ok = fixture_module.SettledRefundTest.ok
 
     def race(self,*actions):
+        store = current_store()
         barrier = Barrier(len(actions))
         def run(action):
             close_old_connections()
@@ -32,7 +40,8 @@ class SettledRefundConcurrencyTest(APITransactionTestCase):
                 with connections['default'].cursor() as cursor:
                     cursor.execute('SET SESSION innodb_lock_wait_timeout=8')
                 barrier.wait(timeout=8)
-                return action()
+                with store_context(store):
+                    return action()
             finally:
                 connections['default'].close()
         with ThreadPoolExecutor(max_workers=len(actions)) as executor:
@@ -52,25 +61,30 @@ class SettledRefundConcurrencyTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.filter(order=order,tx_type='REFUND').count(),1)
 
     def test_simultaneous_same_order_refunds_reverse_each_credit_once(self):
-        order = self.settled()
+        order = self.settled(timely_case=True)
+        profile = self.provider.escort_profile
+        profile.completed_order_count = 3
+        profile.save(update_fields=['completed_order_count'])
         token = self.preview(order)['plan_token']
         results = self.race(self.refund_action(order,token),self.refund_action(order,token))
         self.assertEqual(sum(row['code']==0 for row in results),1)
         self.finish_refund(order)
+        profile.refresh_from_db()
+        self.assertEqual(profile.completed_order_count, 2)
         self.assertEqual(Transaction.objects.filter(order=order,tx_type='INCOME',amount__lt=0).count(),1)
 
     def test_refund_racing_release_never_releases_cancelled_hold_or_double_credits(self):
-        order = self.settled(hold=72)
+        order = self.settled(hold=72, timely_case=True)
         hold = IncomeHold.objects.get(income_transaction__order=order)
         token = self.preview(order)['plan_token']
-        self.race(self.refund_action(order,token),lambda:release_due_income(now=hold.release_at,limit=1))
+        self.race(self.refund_action(order,token),lambda:release_at(hold))
         self.finish_refund(order)
         self.provider_wallet.refresh_from_db()
         self.assertEqual((self.provider_wallet.balance,self.provider_wallet.frozen_amount),(0,0))
-        self.assertEqual(release_due_income(now=hold.release_at,limit=1),0)
+        self.assertEqual(release_at(hold),0)
 
     def test_refund_racing_withdrawal_never_spends_pending_frozen_money(self):
-        order = self.settled(amount=20000)
+        order = self.settled(amount=20000, timely_case=True)
         token = self.preview(order)['plan_token']
         provider_client = self.client_for(self.provider_account)
         def withdraw():
@@ -88,7 +102,7 @@ class SettledRefundConcurrencyTest(APITransactionTestCase):
         self.assertEqual((self.provider_wallet.balance,self.provider_wallet.frozen_amount),(0,0))
 
     def test_refund_racing_settlement_cannot_leave_a_refunded_order_credited(self):
-        order = self.settled(perform_settlement=False)
+        order = self.settled(perform_settlement=False, timely_case=True)
         token = self.preview(order)['plan_token']
         self.race(self.refund_action(order,token),lambda:process_order(order.pk))
         self.finish_refund(order)
@@ -101,6 +115,9 @@ class SettledRefundConcurrencyTest(APITransactionTestCase):
         second_wallet = get_wallet(user=second_boss,account=second_account)
         second_wallet.balance = 100000
         second_wallet.save(update_fields=['balance'])
+        from engagement.models import PointFundingLot
+        PointFundingLot.objects.create(account=second_account, source_key='second-prepaid',
+                                       kind='PREPAID', remaining=second_wallet.balance)
         first = self.settled(inviter=second_boss,perform_settlement=False)
         original = self.boss,self.boss_account,self.boss_wallet
         self.boss,self.boss_account,self.boss_wallet = second_boss,second_account,second_wallet
@@ -111,32 +128,43 @@ class SettledRefundConcurrencyTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.filter(order_id__in=[first.pk,second.pk],tx_type='INCOME').count(),4)
 
     def test_zero_income_participant_refund_races_cash_deposit_return_without_lock_inversion(self):
+        role = self.admin_user.admin_membership.roles.get()
+        role.permissions = [*role.permissions, 'escort:view', 'escort:deposit_topup']
+        role.save(update_fields=['permissions'])
+        profile = self.provider.escort_profile
+        self.ok(self.admin.post(f'/api/admin/escorts/{profile.pk}/deposit-topups/', {
+            'amount': 1000, 'reason': '隔离押金并发退还', 'reference': 'concurrent-deposit',
+            'client_request_id': 'concurrent-deposit-topup'}, format='json'))
         order = self.settled(perform_settlement=False)
         Order.objects.filter(pk=order.pk).update(provider_income=0,shop_income=order.amount,commission_rate=100)
+        order.provider_reports.update(payout_amount=0, commission_rate=100)
         process_order(order.pk)
-        profile = self.provider.escort_profile
-        profile.deposit_paid = 1000
-        profile.save(update_fields=['deposit_paid'])
-        self.platform.refresh_from_db()
-        self.platform.balance += 1000
-        self.platform.save(update_fields=['balance'])
-        Transaction.objects.create(wallet=self.provider_wallet,tx_type='DEPOSIT',amount=-1000)
-        Transaction.objects.create(wallet=self.platform,tx_type='DEPOSIT_INCOME',amount=1000)
+        from django.utils import timezone
+        from unittest.mock import patch
+        with patch('django.utils.timezone.now', return_value=order.completed_at + timedelta(hours=1)):
+            self.ok(self.customer.post(f'/api/orders/orders/{order.pk}/aftersale/', {
+                'reason': '零收益订单退款', 'client_request_id': 'deposit-order-refund'}, format='json'))
         token = self.preview(order)['plan_token']
         client = self.client_for(self.admin_account)
         def return_deposit():
             return client.post(f'/api/admin/escorts/{profile.pk}/deposit-refund/',
                 {'amount':1000,'reason':'MySQL隔离现金押金退还','client_request_id':'mysql-zero-income-deposit'},format='json').data
         _,deposit = self.race(self.refund_action(order,token),return_deposit)
-        self.assertEqual(deposit['code'],0,deposit)
+        self.assertEqual(deposit['errorCode'], 'DEPOSIT_REFUND_REFUSED', deposit)
         self.finish_refund(order)
+        self.ok(self.admin.post(f'/api/admin/aftersales/{order.aftersales.get().pk}/resolve/',
+                                {'resolution': '本单已退清'}, format='json'))
+        with mysql_settlement_time(timezone.now() + timedelta(days=8)):
+            self.ok(client.post(f'/api/admin/escorts/{profile.pk}/deposit-refund/',
+                {'amount':1000,'reason':'MySQL隔离现金押金退还','client_request_id':'mysql-zero-income-deposit-due'},
+                format='json'))
         self.provider_wallet.refresh_from_db();profile.refresh_from_db()
         self.assertEqual((self.provider_wallet.balance,profile.deposit_paid,profile.completed_order_count),(1000,0,0))
 
     def test_source_order_refund_racing_gift_checkout_has_consistent_order_first_locks(self):
         from orders.models import ServiceCategory
         from orders.tests.factories import make_service
-        order = self.settled()
+        order = self.settled(timely_case=True)
         category = ServiceCategory.objects.create(name='并发赠礼退款',is_gift=True)
         gift = make_service(price=2100,service_category=category,commission_rate=20)
         token = self.preview(order)['plan_token']
@@ -147,41 +175,31 @@ class SettledRefundConcurrencyTest(APITransactionTestCase):
         _,sent = self.race(self.refund_action(order,token),send)
         self.finish_refund(order)
         self.provider_wallet.refresh_from_db()
-        self.assertEqual(self.provider_wallet.balance,1680 if sent['code']==0 else 0)
+        expected = 1680 if sent['code'] == 0 else 0
+        self.assertEqual((self.provider_wallet.balance, self.provider_wallet.frozen_amount), (0, expected))
+        if expected:
+            hold = IncomeHold.objects.get(wallet=self.provider_wallet, income_transaction__tx_type='GIFT')
+            self.assertEqual((hold.amount, hold.recovered_amount), (expected, 0))
 
-    def test_confirmed_refund_racing_vip_tag_delivery_locks_claim_before_account_update(self):
-        from engagement.models import MemberTag, RewardClaim, RewardItem, VipTier
+    def test_confirmed_refund_racing_vip_tag_delivery_preserves_granted_reward(self):
+        from engagement.models import MemberTag, RewardItem, VipTier
         from engagement.services import grant_entitlement, process_claim
-        from engagement.refunds import _locked_refund_claims
         from orders.tests.factories import make_boss_type
         VipTier.objects.create(level=4,boss_type=make_boss_type(),recharge_threshold=10000)
-        order = self.settled(confirmed=True)
+        order = self.settled(confirmed=True, timely_case=True)
         reward = RewardItem.objects.create(code='mysql-vip-refund-tag',name='隔离VIP标签',kind='TAG',in_shop=False)
         claim = grant_entitlement(self.boss_account,reward,
             f'vip-quota:{self.boss_account.pk}:{self.boss_account.business_cycle}:TAG:1','VIP',{'tag':'并发交付标签'})
         claim.details = {'tag':'并发交付标签'}
         claim.save(update_fields=['details'])
         token = self.preview(order)['plan_token']
-        held,attempt = Event(),Event()
-        def delivery():
-            with transaction.atomic():
-                RewardClaim.objects.select_for_update().get(pk=claim.pk)
-                held.set()
-                if not attempt.wait(timeout=8):
-                    raise AssertionError('refund did not reach claim lock')
-                return process_claim(claim.pk,'COMPLETED','MySQL隔离交付',self.admin_account,tag_reviewed=True).status
-        def observe(order,**kwargs):
-            attempt.set()
-            return _locked_refund_claims(order,**kwargs)
-        def refund():
-            if not held.wait(timeout=8):
-                raise AssertionError('delivery did not lock claim')
-            return self.refund_action(order,token)()
-        with patch('engagement.refunds._locked_refund_claims',side_effect=observe):
-            result,delivered = self.race(refund,delivery)
-        self.assertEqual(result['code'],0,result)
-        self.assertEqual(delivered,'COMPLETED')
+        result, delivered = self.race(self.refund_action(order, token),
+            lambda: process_claim(claim.pk, 'COMPLETED', 'MySQL隔离交付', self.admin_account, tag_reviewed=True).status)
+        self.assertEqual(result['code'], 0, result)
+        self.assertEqual(delivered, 'COMPLETED')
         claim.refresh_from_db()
-        self.assertEqual(claim.status,'COMPLETED')
-        self.assertFalse(MemberTag.objects.get(event_key=f'claim:{claim.pk}:tag').is_active)
-        self.assertIn(claim.pk,OrderRefund.objects.get(order=order).benefit_effects['delivered_claim_ids'])
+        self.assertEqual(claim.status, 'COMPLETED')
+        self.assertTrue(MemberTag.objects.get(event_key=f'claim:{claim.pk}:tag').is_active)
+        effects = OrderRefund.objects.get(order=order).benefit_effects
+        self.assertTrue(effects['confirmation_reversed'])
+        self.assertNotIn(claim.pk, effects['cancelled_claim_ids'])

@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
@@ -82,6 +83,38 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             provider.escort_profile.save(update_fields=['account'])
             ClubOperationConfig.objects.update_or_create(pk=1, defaults={'points_enabled': False})
             self.bearer = 'Bearer ' + issue_account_tokens(self.account)[0]
+
+    def test_store_card_resolve_replay_conflicts_seal_and_cross_store_isolation(self):
+        client = self.boss_http()
+        payload = self.payload()
+        body = {'client_request_id': payload['client_request_id'], 'payload': payload}
+        url = CARD_PATH + 'resolve/'
+        paid = self.pay()
+        self.assertEqual((paid.status_code, paid.data['code']), (200, 0), paid.data)
+        response = client.post(url, body, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data['data'], {'status': 'COMMITTED', 'fundResult': paid.data})
+        tampered = client.post(url, {
+            'client_request_id': payload['client_request_id'],
+            'payload': self.payload(expected_amount=1001),
+        }, format='json')
+        self.assertEqual((tampered.status_code, tampered.data['errorCode']), (409, 'REQUEST_ID_CONFLICT'))
+        wrong_path = client.post(ORDER_PATH + 'resolve/', body, format='json')
+        self.assertEqual((wrong_path.status_code, wrong_path.data['errorCode']), (409, 'REQUEST_ID_CONFLICT'))
+        wrong_store = self.make_store('xinan', 'store_b')
+        denied = self.boss_http(store=wrong_store).post(url, body, format='json')
+        self.assertEqual(denied.status_code, 401, denied.data)
+        seal_payload = self.payload(client_request_id='seal-card-unused')
+        sealed = client.post(url, {
+            'client_request_id': seal_payload['client_request_id'], 'payload': seal_payload,
+        }, format='json')
+        self.assertEqual((sealed.status_code, sealed.data['data']), (200, {'status': 'SEALED'}))
+        blocked = self.pay(client_request_id='seal-card-unused')
+        self.assertEqual((blocked.status_code, blocked.data['errorCode']), (409, 'FUND_REQUEST_SEALED'))
+        with store_context(self.store):
+            self.assertEqual(StoreCardOrderPayment.objects.count(), 1)
+            self.assertEqual(Order.objects.count(), 1)
+            self.assert_wallet_unchanged()
 
     def payload(self, **overrides):
         return {
@@ -173,6 +206,14 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                        PAYROLL_REFUND_ACCOUNTING_ENABLED=True,
                        ORDER_SETTLEMENT_MODE="REPORT_APPROVAL", REQUIRE_ORDER_EVIDENCE_IMAGES=True)
     @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    def test_discounted_card_first_negotiated_partial_return(self):
+        change_feature(self.token, tier="BASIC", feature="VIP_GROWTH", mode="FULL")
+        self.assert_card_partial_return(discounted=True)
+
+    @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+                       PAYROLL_REFUND_ACCOUNTING_ENABLED=True,
+                       ORDER_SETTLEMENT_MODE="REPORT_APPROVAL", REQUIRE_ORDER_EVIDENCE_IMAGES=True)
+    @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
     def test_completed_service_first_negotiated_partial_return(self):
         from orders.models import NegotiationExecution
 
@@ -188,12 +229,19 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         with store_context(first_store):
             self.assertEqual(NegotiationExecution.objects.count(), 1)
 
-    def assert_card_partial_return(self, *, check_owner_history=False):
+    def assert_card_partial_return(self, *, check_owner_history=False, discounted=False):
         from engagement.confirmation import aftersale_deadline, process_order
         from engagement.services import completed_consumption
         from orders.models import NegotiationExecution
 
-        order = self.card_paid_order()
+        if discounted:
+            _, self.card = self.open_discounted_card()
+            response = self.pay(expected_amount=950)
+            self.assertEqual((response.status_code, response.data['code']), (200, 0), response.data)
+            with store_context(self.store):
+                order = Order.objects.get(pk=response.data['data']['id'])
+        else:
+            order = self.card_paid_order()
         neighbor = self.open_neighbor_card()
         with store_context(self.store):
             provider = self.boss_http(bearer="Bearer " + issue_account_tokens(self.provider)[0])
@@ -238,7 +286,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         self.assertGreaterEqual(aborted.status_code, 400, aborted.data)
         with store_context(self.store):
             self.card.refresh_from_db()
-            self.assertEqual(self.card.principal_hundredths, OPENING_FEN * 10 - 10_000)
+            self.assertEqual(self.card.principal_hundredths, OPENING_FEN * 10 - (9_500 if discounted else 10_000))
             self.assertFalse(StoreCardOrderReturn.objects.exists())
             self.assertFalse(order.refund_records.exists())
             self.assertTrue(order.aftersales.filter(status="OPEN").exists())
@@ -270,17 +318,17 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             debit = order.store_card_payment
             receipt = NegotiationExecution.objects.get(refund__order=order)
             returned = receipt.store_card_return
-            self.assertEqual((order.status, order.payment_status, order.amount), ("COMPLETED", "PARTIALLY_REFUNDED", 1000))
+            self.assertEqual((order.status, order.payment_status, order.amount), ("COMPLETED", "PARTIALLY_REFUNDED", 950 if discounted else 1000))
             self.assertEqual((returned.payment_id, returned.refund_id), (debit.pk, receipt.refund_id))
-            self.assertEqual((debit.debited_hundredths, returned.returned_hundredths), (10_000, 2_000))
-            self.assertEqual(self.card.principal_hundredths, OPENING_FEN * 10 - 8_000)
+            self.assertEqual((debit.debited_hundredths, returned.returned_hundredths), (9_500 if discounted else 10_000, 2_000))
+            self.assertEqual(self.card.principal_hundredths, OPENING_FEN * 10 - (7_500 if discounted else 8_000))
             self.assertEqual(neighbor.principal_hundredths, OPENING_FEN * 10)
             self.assertIsNone(receipt.customer_transaction_id)
             with self.assertRaises(IntegrityError), transaction.atomic():
                 NegotiationExecution.objects.filter(pk=receipt.pk).update(store_card_return=None)
             self.assertFalse(order.transactions.exists())
             share = receipt.shares.get()
-            self.assertEqual((share.pending_deduction, share.retained_income, order.shop_income), (200, 600, 200))
+            self.assertEqual((share.pending_deduction, share.retained_income, order.shop_income), (200, 600, 150 if discounted else 200))
             from django.utils import timezone
             from datetime import datetime, time
             from console.dictionary_models import BusinessDictionaryItem
@@ -294,7 +342,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             events = monthly_payment_refund_events(month)
             self.assertEqual([(event['kind'], event['id'], event['account_id'], event['occurred_at'], event['amount_fen'])
                               for event in events],
-                             [('PAYMENT', debit.pk, None, debit.created_at, 1000),
+                             [('PAYMENT', debit.pk, None, debit.created_at, 950 if discounted else 1000),
                               ('REFUND', receipt.refund_id, None, order.refunded_at, -200)])
             self.assertEqual(monthly_payment_refund_events(month, period_end=order.refunded_at), events[:1])
             later = timezone.localtime(refund.created_at).replace(day=28) + timedelta(days=4)
@@ -333,7 +381,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             self.assertEqual(preview.status_code, 200, preview.data)
             line, = preview.data['data']['lines']
             self.assertEqual((line['account'], line['performance_basis_fen'], line['total_fen']),
-                             (owner.account_id, 800, 1800))
+                             (owner.account_id, 750 if discounted else 800, 1775 if discounted else 1800))
             self.assert_wallet_unchanged()
             ClubOperationConfig.objects.filter(pk=1).update(points_enabled=True)
             deadline = max(aftersale_deadline(order), order.consumption_ready_at)
@@ -343,16 +391,16 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             with settlement_time(deadline):
                 process_order(order.pk)
                 self.assertFalse(process_order(order.pk))
-            self.assertCountEqual(order.transactions.values_list("tx_type", "amount"), [("INCOME", 600), ("SHOP_INCOME", 200)])
+            self.assertCountEqual(order.transactions.values_list("tx_type", "amount"), [("INCOME", 600), ("SHOP_INCOME", 150 if discounted else 200)])
             self.assert_card_fee(order, 10000, 8000, 80)
             credit = order.transactions.get(tx_type="INCOME")
             with self.assertRaises(IntegrityError), transaction.atomic():
                 NegotiationExecution.objects.filter(pk=receipt.pk).update(customer_transaction=credit)
             confirmation = ConsumptionConfirmation.objects.get(order=order)
-            self.assertEqual((confirmation.amount, confirmation.refunded_amount), (1000, 200))
-            self.assertEqual(completed_consumption(self.account), 800)
+            self.assertEqual((confirmation.amount, confirmation.refunded_amount), (950 if discounted else 1000, 200))
+            self.assertEqual(completed_consumption(self.account), 750 if discounted else 800)
             decision = LicenseRefundVipDecision.objects.get(order=order)
-            self.assertEqual((decision.paid_units, decision.refunded_units, decision.outcome), (1000, 200, "ALLOW"))
+            self.assertEqual((decision.paid_units, decision.refunded_units, decision.outcome), (950 if discounted else 1000, 200, "ALLOW"))
             self.assertFalse(PointLedger.objects.filter(account=self.account).exists())
             print(f"{self.store.slug} {order.order_no} case={case_id} proposal={proposal_id} "
                   f"buyer={self.account.pk} provider={self.provider.pk} staff={receipt.operator_id} "
@@ -414,9 +462,23 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
             self.assert_bad_card_history(boss, detail_url, IdempotencyKey, request.pk, 'response',
                                          original, damaged, (None, None))
 
+    def write_json_evidence(self, model, pk, field, value):
+        # MySQL may skip a same-value JSON update because 880 equals 880.0
+        # numerically, so first reset the column to an independent empty object,
+        # then write the real evidence and read it back for strict comparison.
+        rows = model.objects.filter(pk=pk)
+        rows.update(**{field: {}})
+        rows.update(**{field: value})
+        stored = rows.values_list(field, flat=True).get()
+        self.assertEqual(json.dumps(stored, sort_keys=True), json.dumps(value, sort_keys=True))
+
     def assert_bad_card_history(self, boss, url, model, pk, field, original, damaged, expected):
+        json_evidence = isinstance(original, dict)
         with store_context(self.store):
-            model.objects.filter(pk=pk).update(**{field: damaged})
+            if json_evidence:
+                self.write_json_evidence(model, pk, field, damaged)
+            else:
+                model.objects.filter(pk=pk).update(**{field: damaged})
         try:
             response = boss.get(url)
             self.assertEqual(response.status_code, 200, response.data)
@@ -424,7 +486,10 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                              expected)
         finally:
             with store_context(self.store):
-                model.objects.filter(pk=pk).update(**{field: original})
+                if json_evidence:
+                    self.write_json_evidence(model, pk, field, original)
+                else:
+                    model.objects.filter(pk=pk).update(**{field: original})
 
     @contextmanager
     def paused_card_wallet_book(self):
@@ -1316,6 +1381,13 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
         denied = self.pay()
         self.assertEqual((denied.status_code, denied.data['errorCode']), (409, 'FUND_RESULT_UNAVAILABLE'), denied.data)
         self.assertNotIn('fundResult', denied.data)
+        reconciled = self.boss_http().post(
+            CARD_PATH.rstrip('/') + '/resolve/',
+            {'client_request_id': 'pilot-card-service-order-a', 'payload': self.payload()},
+            format='json',
+        )
+        self.assertEqual((reconciled.status_code, reconciled.data['errorCode']), (409, 'FUND_RESULT_UNAVAILABLE'), reconciled.data)
+        self.assertNotIn('fundResult', reconciled.data)
         second = self.pay(client_request_id='pilot-card-unmatched-earlier-debit')
         self.assertEqual(second.status_code, 409, second.data)
         self.assertIn('本金流水与余额不一致', second.data['msg'])
@@ -1386,7 +1458,7 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
     def test_valid_points_checkout_token_is_rejected_before_any_order_funds(self):
         from console.points_redemption_config import save_points_terms
         from orders.points_business_access import checkout
-        from orders.points_checkout_test import verify_checkout_quote
+        from orders.points_checkout import verify_checkout_quote
 
         with store_context(self.store):
             ClubOperationConfig.objects.filter(pk=1).update(points_enabled=True)
@@ -1676,8 +1748,8 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                         else:
                             damaged[key] = value
                     with store_context(self.store):
-                        IdempotencyKey.objects.filter(pk=debit.request_id).update(
-                            response=original_result | {'data': damaged})
+                        self.write_json_evidence(IdempotencyKey, debit.request_id, 'response',
+                                                 original_result | {'data': damaged})
                     try:
                         blocked = staff.post(transfer_url, fields, format='json')
                         self.assertIn('原价签证或原分账待核对', blocked.data['msg'])
@@ -1691,7 +1763,8 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                             self.assertEqual(card.principal_hundredths, OPENING_FEN * 10 - 10500)
                     finally:
                         with store_context(self.store):
-                            IdempotencyKey.objects.filter(pk=debit.request_id).update(response=original_result)
+                            self.write_json_evidence(IdempotencyKey, debit.request_id, 'response',
+                                                     original_result)
         else:
             with store_context(self.store):
                 level.commission_rate = 4
@@ -1776,12 +1849,13 @@ class StoreCardOrderPaymentTest(StoreCardIssuanceFixtures, TransactionTestCase):
                 saved = handoff.new_snapshot
                 for changes in ({'provider_income': float(income)}, {'commission_fixed': False}):
                     handoff.new_snapshot = saved | changes
-                    handoff.save(update_fields=['new_snapshot'])
+                    self.write_json_evidence(type(handoff), handoff.pk, 'new_snapshot',
+                                             handoff.new_snapshot)
                     with self.assertRaisesRegex(SettlementError, '服务前改派原分账待核对'):
                         process_order(order.pk)
                     self.assertFalse(order.transactions.exists())
                 handoff.new_snapshot = saved
-                handoff.save(update_fields=['new_snapshot'])
+                self.write_json_evidence(type(handoff), handoff.pk, 'new_snapshot', saved)
                 process_order(order.pk)
                 self.assertFalse(process_order(order.pk))
             order.refresh_from_db()

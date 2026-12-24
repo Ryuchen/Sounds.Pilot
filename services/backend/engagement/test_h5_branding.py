@@ -121,6 +121,7 @@ class H5BrandingTests(H5ModulesAPITestCase):
         self.assertEqual(module['allowed_actions'], ['SAVE_BRANDING'])
         current = self.ok(self.public.get(CURRENT))
         self.assertIn(CAPABILITY, current['capabilities'])
+        self.assertIn('SAAS_MODULES_V1', current['capabilities'])
         self.assertEqual(current['boss_h5']['branding'], self.brand(primary_color='#B22234'))
         self.assertEqual(set(current['boss_h5']), {'entitlement', 'branding'})
         with store_context(self.first):

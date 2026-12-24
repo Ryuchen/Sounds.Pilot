@@ -1,7 +1,5 @@
 """Real prior negotiations feed a locked, read-only follow-up calculation."""
-import os
 from datetime import timedelta
-from unittest import skipUnless
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -546,8 +544,6 @@ class FollowupPreviewTests(APITestCase):
 
     @override_settings(NEGOTIATION_FOLLOWUP_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True,
                        ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
     def test_second_refund_deposit_gap_is_repaid_by_next_real_order(self):
         from unittest.mock import patch
         from engagement.confirmation import process_order
@@ -556,6 +552,9 @@ class FollowupPreviewTests(APITestCase):
         from wallet.models import ProviderReport, RefundDepositDeficit, RefundDepositRecoveryPermit, RefundDepositRepayment
         wallet = get_wallet(user=self.b, account=self.b_account)
         wallet.balance = 600; wallet.save(update_fields=['balance'])
+        from engagement.models import PointFundingLot
+        PointFundingLot.objects.create(account=self.boss_account, source_key='initial-boss-balance',
+                                       kind='PREPAID', remaining=9000)
         profile = self.setup_b_cash_deposit(amount=40000)
         case, _, proposal = self.accepted_followup(second_refund=5000)
         link = terminate_followup_internal(case.pk, proposal.pk, operator=self.operator_account,
@@ -563,8 +562,7 @@ class FollowupPreviewTests(APITestCase):
         deficit = RefundDepositDeficit.objects.get(refund=link.execution.refund, account=self.b_account)
         profile.refresh_from_db()
         self.assertEqual((profile.deposit_paid, deficit.remaining), (39600, 400))
-        boss_wallet = get_wallet(user=self.boss, account=self.boss_account)
-        boss_wallet.balance = 50000; boss_wallet.save(update_fields=['balance'])
+        self.assertEqual(get_wallet(user=self.boss, account=self.boss_account).balance, 15000)
         role = self.operator.admin_membership.roles.first()
         role.permissions = [*role.permissions, 'report:view', 'report:audit', 'order:settle']
         role.save(update_fields=['permissions'])
@@ -769,8 +767,6 @@ class FollowupPreviewTests(APITestCase):
         self.assertFalse(NegotiationFollowupLink.objects.exists())
 
     @override_settings(NEGOTIATION_FOLLOWUP_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '多笔退款后的正式结算入口仍在接线（18-盘点积分后续退款/普通退款补充），门禁保持关闭；最终联调启用')
     def test_followup_settlement_entry_uses_linked_receipts_even_after_flag_disabled(self):
         from unittest.mock import patch
         from stores.db import transaction
@@ -820,7 +816,7 @@ class FollowupPreviewTests(APITestCase):
             return settle_followup_internal(order, link, now=when)
 
     @override_settings(NEGOTIATION_FOLLOWUP_ENABLED=True)
-    def test_followup_referral_uses_net_paid_after_both_refunds(self):
+    def test_legacy_followup_referral_uses_net_paid_after_both_refunds(self):
         from unittest.mock import patch
         from engagement.models import PointFundingLot
         from orders.negotiation_followup_accounting import terminate_followup_internal
@@ -955,8 +951,6 @@ class FollowupPreviewTests(APITestCase):
                 transaction.set_rollback(True)
 
     @override_settings(NEGOTIATION_FOLLOWUP_ENABLED=True)
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '多笔退款后的正式结算入口仍在接线（18-盘点积分后续退款/普通退款补充），门禁保持关闭；最终联调启用')
     def test_confirmation_worker_settles_then_awards_only_net_principal(self):
         from unittest.mock import patch
         from engagement.confirmation import process_order

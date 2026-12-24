@@ -65,22 +65,13 @@ def preflight_locked(order, *, payment_id=None, intent_id=None, handover_id=None
         from .points_voluntary_paid_evidence import capture_before_locked
         if not manifest or manifest.finalized_at or not capture_before_locked(order):
             raise ValidationError('转单后续加购退款已付清单待核对')
-    if paid_payment and (manifest or paid):
-        from .points_transfer_refund_evidence import _prior_settlement, _verify_prior_settlement
-        from .segment_addon_settlement_revision import verify_revisions
-        snapshot = _prior_settlement(order)
-        if not manifest or manifest.finalized_at or not snapshot:
-            raise ValidationError('转单后续加购付款已付清单待核对')
-        verify_revisions(manifest)
-        _verify_prior_settlement(order, snapshot)
-    if paid_handover or paid_refund:
-        from .points_transfer_refund_evidence import _prior_settlement, _verify_prior_settlement
-        from .segment_addon_settlement_revision import verify_revisions
-        snapshot = _prior_settlement(order)
-        if not manifest or manifest.finalized_at or not snapshot or snapshot.get('manifest_id') != manifest.pk:
-            raise ValidationError('已付加购事件的清单待核对')
-        verify_revisions(manifest)
-        _verify_prior_settlement(order, snapshot)
+    if (paid_payment and (manifest or paid)) or paid_handover or paid_refund:
+        from .points_transfer_refund_evidence import verified_addon_snapshot_locked
+        message = '转单后续加购付款已付清单待核对' if paid_payment else '已付加购事件的清单待核对'
+        if not manifest or manifest.finalized_at:
+            raise ValidationError(message)
+        if verified_addon_snapshot_locked(order, message)['manifest_id'] != manifest.pk:
+            raise ValidationError(message)
     plan_locked(order.pk, allow_recorded=bool((voluntary_refund or paid_payment or paid_handover or paid_refund) and manifest),
                 allow_in_service=bool(intent_id or handover_id or payment_id))
     revision = OrderPointsTransferFollowupFundingRevision.objects.filter(
@@ -155,16 +146,11 @@ def latest_run_locked(order, revision, *, before=None, receipt_id=None):
 
 
 def _latest_run_locked(order, revision, *, before=None, receipt_id=None):
-    from .models import OrderAddonFundingReleaseRun, OrderAddonRefund, OrderAddonPayment, OrderAddonHandover
+    from .models import OrderAddonFundingReleaseRun
+    from .points_receipt_usage import addon_timeline
     from .addon_funding_release import verify_run
-    refunds = list(OrderAddonRefund.objects.filter(order=order,
-        created_at__gt=revision.posting.created_at).order_by('created_at', 'pk'))
-    payments = list(OrderAddonPayment.objects.filter(intent__order=order,
-        buyer_transaction__created_at__gt=revision.posting.created_at).select_related('buyer_transaction'))
-    events = [(row.created_at, 'refund', row) for row in refunds]
-    events += [(row.buyer_transaction.created_at, 'payment', row) for row in payments]
-    events += [(row.accepted_at, 'handover', row) for row in OrderAddonHandover.objects.filter(
-        payment__intent__order=order, status='ACCEPTED', accepted_at__gt=revision.posting.created_at)]
+    events = [(at, kind, pk) for at, kind, pk in addon_timeline(order, witness=receipt_id)
+              if kind in ('refund', 'payment', 'handover') and at > revision.posting.created_at]
     if before is not None:
         if any(event_at == before for event_at, _, _ in events):
             raise ValidationError('加购与转单事件时间无法区分')
@@ -174,8 +160,8 @@ def _latest_run_locked(order, revision, *, before=None, receipt_id=None):
     if len({row[0] for row in events}) != len(events):
         raise ValidationError('转单后续加购退款时间无法区分')
     previous = None
-    for event_at, kind, event in sorted(events, key=lambda row: row[0]):
-        run = OrderAddonFundingReleaseRun.objects.filter(**{kind: event}).first()
+    for event_at, kind, event_id in events:
+        run = OrderAddonFundingReleaseRun.objects.filter(**{kind + '_id': event_id}).first()
         if (not run or not isinstance(run.points_followup_snapshot, dict)
                 or run.points_followup_snapshot.get('kind') != 'TRANSFER_FOLLOWUP_V1'
                 or run.points_followup_snapshot.get('followup_revision_id') != revision.pk
@@ -193,7 +179,7 @@ def _latest_run_locked(order, revision, *, before=None, receipt_id=None):
 def capture(order, revision, net_allocations, at, *, receipt_id=None, _historical=False):
     from stores.db import transaction
     from .models import PointsNegotiationPosting
-    from .points_negotiation_preview import funding_after_refund
+    from .points_negotiation_preview import posted_funding
     from .points_transfer_followup_scope import combine_addon
     from .points_transfer_refund_evidence import _reconstruct_from_verified_facts
 
@@ -277,22 +263,12 @@ def capture(order, revision, net_allocations, at, *, receipt_id=None, _historica
         history = _reconstruct_from_verified_facts(order.pk, facts,
             refund_id=first.points_refund.refund_id, through_transfer_id=transfers[-1]['id'])
     original = history.funding
-    proofs = [first.points_refund, second.points_refund]
     shares = [*first.shares.all(), *second.shares.all()]
     if (not shares or any(type(item) is not list or len(item) != 3
             or any(type(value) is not int or value < 0 for value in item) for item in net_allocations)):
         raise ValidationError('转单后续加购的到账依据异常')
-    main = funding_after_refund(principal_units=original.principal_units, gift_units=original.gift_units,
-        compensation_units=original.compensation_units,
-        returned_prepaid_units=sum(item.prepaid_units for item in proofs),
-        returned_gift_units=sum(item.gift_units for item in proofs),
-        returned_compensation_units=sum(item.compensation_units for item in proofs),
-        provider_income_units=original.provider_income_units,
-        pending_deduction_units=sum(item.pending_deduction for item in shares),
-        provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in shares),
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
-        allocated_units=sum(item[1] for item in net_allocations),
-        rounding_reserved_units=first.rounding_to_store_units + second.rounding_to_store_units)
+    main = posted_funding(order, original, [first, second], shares,
+        allocated=sum(item[1] for item in net_allocations))
     deductions = [(item.account_id, item.pending_deduction,
         set(item.posting.proposal.affected_segment_ids or []),
         list(item.segment_deductions.values_list('segment_id', 'amount')) or None) for item in shares]
@@ -606,12 +582,12 @@ def record_locked(order, refund=None, *, payment=None, handover=None):
     """Write one payment or refund release within its locked order transaction."""
     from django.utils import timezone
     from stores.db import transaction
-    from .models import (OrderAddonFundingRelease, OrderAddonFundingReleaseRun, OrderPointsFundingRelease,
+    from .models import (OrderAddonFundingReleaseRun, OrderPointsFundingRelease,
                          OrderPointsTransferFundingRelease, PointsPostRefundTransferRelease,
                          PointsFollowupTransferRelease, PointsFollowupTransferRevision)
     from .points_funding_evidence import verified_order_allocations_locked
     from .points_funding_allocation import plan_release
-    from .addon_funding_release import addon_release_totals
+    from .addon_funding_release import release_inputs
     if (not transaction.get_connection().in_atomic_block or sum(bool(x) for x in (refund, payment, handover)) != 1
             or (refund and refund.order_id != order.pk)
             or (payment and payment.intent.order_id != order.pk)
@@ -629,33 +605,28 @@ def record_locked(order, refund=None, *, payment=None, handover=None):
     if existing:
         raise ValidationError('转单后续加购资金事件已存在，请按原凭证核对')
     allocations = verified_order_allocations_locked(order)
-    previous = addon_release_totals(allocations)
-    rows = []
-    for allocation in allocations:
-        transfers = list(OrderPointsTransferFundingRelease.objects.filter(allocation=allocation).order_by('pk'))
-        main = list(OrderPointsFundingRelease.objects.filter(allocation=allocation).order_by('pk'))
-        post = list(PointsPostRefundTransferRelease.objects.filter(allocation=allocation).order_by('pk'))
-        if (any(row.revision.order_id != order.pk for row in transfers + post)
-                or any(row.posting.proposal.case.order_id != order.pk for row in main)):
-            raise ValidationError('转单后续加购释放来源不属于本单')
-        row = [allocation.pk, allocation.amount, previous[allocation.pk],
-            [[item.pk, item.amount] for item in transfers], [[item.pk, item.amount] for item in main],
-            [[item.pk, item.amount] for item in post]]
-        if PointsFollowupTransferRevision.objects.filter(order=order).exists():
-            followup_transfers = list(PointsFollowupTransferRelease.objects.filter(allocation=allocation)
-                                      .select_related('revision').order_by('pk'))
-            if any(item.revision.order_id != order.pk for item in followup_transfers):
-                raise ValidationError('后续转单释放来源不属于本单')
-            row.append([[item.pk, item.amount] for item in followup_transfers])
-        rows.append(row)
-    normalized = [[row[0], row[1], row[2] + sum(item[1] for group in row[3:] for item in group)]
-                  for row in rows]
+    def revisions(model):
+        return model.objects.filter(allocation__in=allocations).select_related('revision').order_by('pk')
+
+    transfers = revisions(OrderPointsTransferFundingRelease)
+    post = revisions(PointsPostRefundTransferRelease)
+    main = OrderPointsFundingRelease.objects.filter(allocation__in=allocations).select_related(
+        'posting__proposal__case').order_by('pk')
+    if (any(row.revision.order_id != order.pk for group in (transfers, post) for row in group)
+            or any(row.posting.proposal.case.order_id != order.pk for row in main)):
+        raise ValidationError('转单后续加购释放来源不属于本单')
+    groups = [transfers, main, post]
+    if allocations and PointsFollowupTransferRevision.objects.filter(order=order).exists():
+        followup = revisions(PointsFollowupTransferRelease)
+        if any(item.revision.order_id != order.pk for item in followup):
+            raise ValidationError('后续转单释放来源不属于本单')
+        groups.append(followup)
+    rows, normalized, before = release_inputs(allocations, *groups)
     if any(used > amount for _, amount, used in normalized):
         raise ValidationError('转单后续加购此前释放超过原分配')
     net = [[row[0], row[1] - row[2], allocation.receipt_id]
            for row, allocation in zip(normalized, allocations)]
     snapshot = capture(order, revision, net, timezone.now())
-    before = sum(row[1] for row in net)
     required = snapshot['funding']['required_units']
     amount = max(before - required, 0)
     parts = plan_release(allocations=normalized, amount=amount)
@@ -667,17 +638,8 @@ def record_locked(order, refund=None, *, payment=None, handover=None):
         points_followup_snapshot=snapshot)
     run.points_followup_hash = digest(run, snapshot)
     run.save(update_fields=['points_followup_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
-    from .addon_funding_release import verify_run
+    run.record_parts(parts)
+    from .addon_funding_release import verify_run, record_release_usage
     verify_run(run, _skip_usage=True)
-    from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
-    touched = set()
-    for release in run.releases.select_related('allocation__receipt', 'allocation__redemption', 'run').order_by(
-            'allocation__receipt_id', 'pk'):
-        if release.allocation.receipt.usage_version is not None:
-            record_first_addon_release_locked(release)
-            touched.add(release.allocation.receipt_id)
-    for receipt_id in sorted(touched):
-        verify_allocations_locked(receipt_id)
+    record_release_usage(run, 'allocation__redemption', 'run')
     return run

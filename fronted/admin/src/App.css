@@ -1,11 +1,15 @@
 :root:has(.admin-application) {
   --control-size-medium: 40px;
+  --ring: var(--primary);
+}
+.dark:has(.admin-application) {
+  --ring: var(--sidebar-primary);
 }
 .admin-application {
   --control-size-medium: 40px;
   font-variant-numeric: tabular-nums;
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 1.6;
 }
 :root:has(.admin-application) :is(
   [data-slot="button"]:not([data-variant="link"]),
@@ -85,24 +89,32 @@ html:root {
 [data-slot="input"],
 [data-slot="textarea"],
 [data-slot="select-trigger"],
+[data-slot="dropdown-menu-item"],
+[data-slot="select-item"],
+[data-slot="tabs-trigger"],
+select {
+  border-radius: 6px;
+}
 [data-slot="select-content"],
 [data-slot="dropdown-menu-content"],
-[data-slot="dropdown-menu-item"],
 [data-slot="tabs-list"],
-[data-slot="tabs-trigger"],
 [data-slot="dialog-content"],
 [data-slot="alert-dialog-content"],
 [data-slot="popover-content"],
 [data-slot="tooltip-content"],
-select {
+[data-slot="card"] {
   border-radius: 8px;
 }
 [data-slot="badge"] {
   border-radius: 4px;
 }
-.rounded-2xl,
-.rounded-3xl {
-  border-radius: 12px;
+:root:has(.admin-application) input:not(
+  [type="checkbox"],
+  [type="radio"],
+  [type="file"],
+  [type="hidden"]
+) {
+  border-radius: 6px;
 }
 [data-slot="button"][data-variant="ghost"]:not([data-size^="icon"]) {
   padding-inline: 12px;
@@ -110,9 +122,23 @@ select {
 [data-slot="button"][data-variant="ghost"]:active {
   background-color: var(--accent);
 }
-.admin-feature-header,
-.admin-table-panel {
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+.admin-topbar {
+  background: var(--background);
+}
+:root:has(.admin-application) [data-slot="skeleton"]:not(.rounded-full) {
+  border-radius: var(--radius);
+}
+:root:has(.admin-application) :is(
+  [data-slot="button"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="select-trigger"],
+  [data-slot="dropdown-menu-item"],
+  [data-slot="select-item"],
+  [data-slot="tabs-trigger"],
+  [data-slot="switch"]
+) {
+  transition-duration: 160ms;
 }
 .admin-sidebar {
   scrollbar-gutter: auto;
@@ -149,13 +175,6 @@ select {
   min-width: 0;
   margin-inline: auto;
 }
-.admin-page-header {
-  min-height: 44px;
-  align-items: center;
-}
-.admin-page-header h1 {
-  line-height: 1.3;
-}
 .admin-content :is(section, form, [data-slot="card"]) {
   min-width: 0;
 }
@@ -165,8 +184,11 @@ select {
 .admin-table-panel [data-slot="table-row"] {
   transition: background-color 160ms ease-out;
 }
+.admin-source-directory [data-slot="table-row"] {
+  transition: background-color 160ms ease-out;
+}
 .admin-table-panel [data-slot="table-cell"] {
-  line-height: 1.6;
+  line-height: 20px;
 }
 .admin-table-panel td[data-table-action] {
   text-align: right;
@@ -175,12 +197,13 @@ select {
 .admin-table-panel td[data-table-action] > * {
   justify-content: flex-end;
 }
-.admin-application [data-slot="table"] :is(th, td) {
-  vertical-align: middle;
-}
 .admin-table-panel > div:first-child,
 .admin-source-directory > [data-slot="card-header"] {
   align-items: center;
+}
+.admin-source-directory {
+  gap: 0;
+  padding-block: 0;
 }
 .admin-table-panel h2,
 .admin-source-directory [data-slot="card-title"] {
@@ -188,19 +211,51 @@ select {
   align-items: center;
 }
 [data-slot="table-container"] {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 [data-slot="table-container"]::-webkit-scrollbar {
-  display: none;
+  display: block;
+  height: 8px;
+}
+.admin-table-panel [data-slot="table-container"]::-webkit-scrollbar-thumb,
+.admin-source-directory [data-slot="table-container"]::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border: 2px solid var(--card);
+  border-radius: 4px;
 }
 [data-slot="table-container"]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+.admin-table-panel [data-slot="table-header"],
+.admin-source-directory [data-slot="table-header"],
+.platform-content table thead {
+  background: color-mix(in oklab, var(--muted) 35%, var(--card));
+}
+.admin-table-panel [data-slot="table-row"]:has(:focus-visible),
+.admin-source-directory [data-slot="table-row"]:has(:focus-visible),
+.platform-content table tbody tr:has(:focus-visible) {
+  background-color: color-mix(in oklab, var(--primary) 8%, var(--card));
+}
+.admin-table-panel [data-slot="table-row"]:has(:focus-visible) > :first-child,
+.admin-source-directory [data-slot="table-row"]:has(:focus-visible) > :first-child,
+.platform-content table tbody tr:has(:focus-visible) > :first-child {
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+.dark .admin-table-panel [data-slot="table-row"]:has(:focus-visible),
+.dark .admin-source-directory [data-slot="table-row"]:has(:focus-visible),
+.dark .platform-content table tbody tr:has(:focus-visible) {
+  background-color: color-mix(in oklab, var(--sidebar-primary) 10%, var(--card));
+}
+.dark .admin-table-panel [data-slot="table-row"]:has(:focus-visible) > :first-child,
+.dark .admin-source-directory [data-slot="table-row"]:has(:focus-visible) > :first-child,
+.dark .platform-content table tbody tr:has(:focus-visible) > :first-child {
+  box-shadow: inset 2px 0 0 var(--sidebar-primary);
+}
 .admin-pagination {
-  min-height: 44px;
-  padding-inline: 4px;
+  min-height: 40px;
+  padding-inline: 0;
 }
 .admin-detail-list > div {
   padding-bottom: 12px;
@@ -208,11 +263,6 @@ select {
 }
 .admin-detail-list dd {
   overflow-wrap: anywhere;
-}
-.admin-login-brand {
-  background-image:
-    radial-gradient(circle at 18% 12%, rgb(56 189 248 / 18%), transparent 38%),
-    radial-gradient(circle at 90% 72%, rgb(37 99 235 / 22%), transparent 42%);
 }
 .admin-dashboard > section > h2 {
   font-size: 16px;
@@ -266,11 +316,21 @@ select {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+.admin-content:focus-visible:has(h1) {
+  outline: none;
+}
+.admin-content:focus-visible h1:first-of-type {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 2px;
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
 .admin-application :is(input, textarea) {
   caret-color: var(--primary);
 }
 .admin-application :is(th, td) {
-  vertical-align: top;
+  vertical-align: middle;
 }
 .admin-application [data-slot="dialog-content"] {
   scrollbar-gutter: stable;
@@ -283,10 +343,4 @@ select {
   border: 2px solid var(--background);
   border-radius: 8px;
   background: var(--border);
-}
-@media (prefers-reduced-motion: reduce) {
-  .admin-application * {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-  }
 }

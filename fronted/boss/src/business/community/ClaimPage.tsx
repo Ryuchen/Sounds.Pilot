@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router"
 import { toast } from "sonner"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import {
   api,
   BackLink,

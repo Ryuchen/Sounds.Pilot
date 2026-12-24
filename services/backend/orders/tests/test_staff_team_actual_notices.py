@@ -1,9 +1,8 @@
 """Actual inbox records for a customer-created staff-dispatched two-person order."""
-import os
-from unittest import skipUnless
 from django.test import override_settings
 from rest_framework.test import APIClient, APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
 from orders.tests.factories import make_console_user, make_provider, make_service, make_user, make_wallet
@@ -13,8 +12,7 @@ from wallet.models import Transaction
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
 class StaffTeamActualNoticesTest(APITransactionTestCase):
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '客服指派通知逐方送达属正式契约深水区（18-盘点 派单通知待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_customer_order_staff_assignment_reaches_each_party_once(self):
         boss = make_user()
         staff = make_console_user(['order:view', 'order:dispatch'])

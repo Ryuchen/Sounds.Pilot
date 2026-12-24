@@ -42,12 +42,14 @@ def service_discount_options(account, service, units, reservation_minutes=None, 
         promotions = promotions.filter(pk=promotion_id) if promotion_id else promotions.none()
     if locked:
         promotions = promotions.select_for_update()
+    item_promotions = [promo.pk for promo in promotions if promo.scope == Promotion.Scope.ITEMS]
+    matches = Promotion.items.through.objects.filter(
+        promotion_id__in=item_promotions, serviceitem_id=service.pk).order_by('promotion_id')
+    if locked:
+        matches = matches.select_for_update()
+    matching_ids = set(matches.values_list('promotion_id', flat=True))
     for promo in promotions:
-        if locked and promo.scope == Promotion.Scope.ITEMS:
-            applicable = promo.items.through.objects.select_for_update().filter(
-                promotion_id=promo.pk, serviceitem_id=service.pk).exists()
-        else:
-            applicable = promo.applies_to(service)
+        applicable = promo.pk in matching_ids if promo.scope == Promotion.Scope.ITEMS else promo.applies_to(service)
         if applicable:
             percentages.append(PercentageOption(f'promotion:{promo.pk}', promo.title,
                                                 promo.discount_rate, 'PROMOTION', promo.pk))

@@ -9,15 +9,16 @@ from unittest.mock import patch
 from django.db import close_old_connections, connection
 from django.test import TransactionTestCase, override_settings
 from common.mysql_test_support import mysql_locking_statements, require_disposable_mysql
+from stores.context import resolve_store, store_context
 from console import payroll, test_payroll_late_activity as fixture_module
-from console.payroll_models import PayrollRefundApplication
+from console.payroll_models import PayrollEventBarrier, PayrollRefundApplication
 from orders.models import Order, OrderStatusLog
 from orders.tests import test_negotiation_execution
 from wallet.models import Transaction
 
 
 @skipUnless(connection.vendor == 'mysql', 'Requires disposable MySQL and InnoDB row locks')
-@override_settings(PAYROLL_REFUND_ACCOUNTING_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
+@override_settings(PAYROLL_REFUND_ACCOUNTING_ENABLED=True, PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED=True, NEGOTIATION_PROPOSAL_ENABLED=True,
     REFUND_DEPOSIT_DEFICIT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
     ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class PayrollRefundMySQLTest(TransactionTestCase):
@@ -43,6 +44,7 @@ class PayrollRefundMySQLTest(TransactionTestCase):
         salary.assign(salary.current_text)
         case, proposal = flow.accepted(1000)
         preview = salary.preview(salary.current_text)
+        store = resolve_store()
         entered, release = Event(), Event()
         calculate = payroll.calculate_payroll
 
@@ -55,15 +57,17 @@ class PayrollRefundMySQLTest(TransactionTestCase):
         def confirm():
             close_old_connections()
             try:
-                return salary.client.post('/api/admin/payroll/confirm/', {'month': salary.current_text,
-                    'fingerprint': preview['fingerprint']}, format='json')
+                with store_context(store):
+                    return salary.client.post('/api/admin/payroll/confirm/', {'month': salary.current_text,
+                        'fingerprint': preview['fingerprint']}, format='json')
             finally:
                 close_old_connections()
 
         def refund():
             close_old_connections()
             try:
-                return flow.execute(case, proposal).refund_id
+                with store_context(store):
+                    return flow.execute(case, proposal).refund_id
             finally:
                 close_old_connections()
 
@@ -74,10 +78,17 @@ class PayrollRefundMySQLTest(TransactionTestCase):
                 pending = pool.submit(refund)
                 try:
                     deadline = monotonic() + 8
-                    while monotonic() < deadline and not mysql_locking_statements(connection, 'orders_order'):
+                    barrier_table = PayrollEventBarrier._meta.db_table
+                    while monotonic() < deadline and not mysql_locking_statements(
+                            connection, barrier_table, include_shared=True):
+                        if pending.done():
+                            self.fail(f'Refund finished before waiting on the event barrier: {pending.result()}')
                         sleep(0.05)
-                    self.assertFalse(pending.done(), 'Refund should wait on the original order lock')
-                    self.assertGreater(mysql_locking_statements(connection, 'orders_order'), 0)
+                    self.assertGreater(mysql_locking_statements(connection, barrier_table, include_shared=True), 0,
+                        'Refund did not wait on the payroll event barrier share lock')
+                    self.assertFalse(pending.done(), 'Refund should still wait on the event barrier')
+                    self.assertEqual(mysql_locking_statements(connection, 'orders_order'), 0,
+                        'Refund must not enter the original order lock before confirmation releases the barrier')
                 finally:
                     release.set()
                 confirmed = confirmation.result(timeout=20)

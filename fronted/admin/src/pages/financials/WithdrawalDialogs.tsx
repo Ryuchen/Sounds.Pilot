@@ -70,7 +70,7 @@ export function WithdrawalDetailDialog({
         if (!value) onClose()
       }}
     >
-      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="fin-dialog max-h-[88vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
             提现申请 #{detail?.id || detailTarget}
@@ -114,7 +114,7 @@ export function WithdrawalDetailDialog({
                   ["audited_at", "审核时间"],
                 ]}
               />
-              <div className="grid grid-cols-3 gap-4 rounded-lg border bg-muted/40 p-4">
+              <div className="fin-dialog-metrics">
                 {[
                   ["amount", "申请金额"],
                   ["tax_amount", "扣除费用"],
@@ -125,11 +125,11 @@ export function WithdrawalDetailDialog({
                 ].map(([key = "", label = ""]) => (
                   <div key={key}>
                     <p className="text-xs text-muted-foreground">{label}</p>
-                    <p className="mt-1 font-semibold">
+                    <strong>
                       {key === "actual_amount"
                         ? financialRmb(withdrawalPayoutFen(detail))
                         : `${displayCoin(detail[key], detail.coin_units_per_coin)} ${coinUnit()}`}
-                    </p>
+                    </strong>
                   </div>
                 ))}
               </div>
@@ -215,6 +215,7 @@ export function WithdrawalActionDialog({
   const [unknown, setUnknown] = useState(false)
   return (
     <MutationDialog
+      contentClassName="fin-dialog sm:max-w-2xl"
       title={
         action === "claim"
           ? "领取提现申请"

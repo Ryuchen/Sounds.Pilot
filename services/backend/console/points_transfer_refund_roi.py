@@ -126,11 +126,10 @@ def costs(order_id, start, end):
                 for kind in ('prepaid', 'gift', 'compensation'):
                     if sum(row.refunded_amount for row in sources if row.kind == kind.upper()) != getattr(proof, f'{kind}_units'):
                         return None
-                rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-                if type(rate) is not int or not 0 <= rate <= 100:
-                    return None
-                original_referral = order.amount * rate // 100
-                net_referral = (order.amount - refund.amount) * rate // 100
+                from orders.referral import history as referral_history
+                burden = sum(posting.shares.values_list('burden', flat=True))
+                original_referral, net_referral = referral_history(order, sources, gross_income,
+                    [(refund.amount, proof.prepaid_units, burden)])
                 credits = paid_referral_credits(order, list(order.transactions.filter(status='SUCCESS',
                     tx_type__in=['INCOME', 'GIFT'], amount__gt=0, reversal_of__isnull=True).select_related('wallet')))
                 if any(tx.reversals.exists() or tx.balance_after != tx.balance_before + tx.amount for tx in credits):
@@ -148,7 +147,7 @@ def costs(order_id, start, end):
                     return None
                 paid, refunded = start <= payment.created_at < end, start <= refund_at < end
                 result = {'provider': (gross_income if paid else 0)
-                                    - (sum(posting.shares.values_list('burden', flat=True)) if refunded else 0)
+                                    - (burden if refunded else 0)
                                     + addon_costs['provider'],
                         'referral': (original_referral if paid else 0)
                                     - (original_referral - net_referral if refunded else 0),

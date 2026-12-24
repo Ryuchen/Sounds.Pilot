@@ -33,7 +33,7 @@ def admin_origin(request):
 def profile(account):
     grants = PlatformRoleGrant.objects.filter(account=account, is_active=True).values('role', 'scope_slug')
     capabilities = ['STORE_MANAGEMENT_V1', 'PLATFORM_SETUP_V1', 'PLATFORM_CLOCKS_V1', 'PLATFORM_DEPOSIT_V1', 'PLATFORM_WITHDRAW_V1',
-                    'PLATFORM_ORDERS_V1']
+                    'PLATFORM_ORDERS_V1', 'SAAS_MODULES_V1']
     if getattr(settings, 'PLATFORM_PASS_REPAYMENT_ENABLED', False):
         capabilities.append('PLATFORM_PASS_REPAYMENT_V1')
     return {'id': str(account.pk), 'username': account.username, 'nickname': account.nickname,

@@ -2,21 +2,20 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from django.test import SimpleTestCase, override_settings
+from django.test import TestCase, override_settings
 
 from orders.aftersale import AfterSaleViewSet
 
 
-class PointsTransferFirstFundingPreviewTests(SimpleTestCase):
+class PointsTransferFirstFundingPreviewTests(TestCase):
     def setUp(self):
         self.order = Mock(pk=1)
         self.order.refund_records.exists.return_value = False
+        self.order.refund_records.count.return_value = 0
         self.case = SimpleNamespace(pk=2, order=self.order, client_request_id='transfer-case', addon_payment_id=None)
         self.view = AfterSaleViewSet()
         self.enterContext(patch.object(self.view, 'get_object', return_value=self.case))
-        self.enterContext(patch('stores.db.Atomic.__enter__'))
         for target, value in (
-            ('stores.db.Atomic.__exit__', False),
             ('orders.points_business_access.case_refund_scope', nullcontext()),
             ('orders.negotiation_proposals._lock_case', (self.order, self.case)),
             ('orders.negotiation_proposals.enabled', True),

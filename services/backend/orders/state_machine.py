@@ -92,7 +92,7 @@ def transition(
     if to_status == Order.Status.GRABBED:
         from .points_service_payment import needs_integrated_processing
         if needs_integrated_processing(order):
-            from .points_checkout_test import assignment_enabled
+            from .points_checkout import assignment_enabled
             if not assignment_enabled():
                 raise IllegalTransitionError('积分订单的陪玩收益尚待接通，暂不能派单')
             from .points_business_access import configured, permits
@@ -108,7 +108,7 @@ def transition(
     if to_status == Order.Status.IN_SERVICE:
         from .points_service_payment import needs_integrated_processing
         if needs_integrated_processing(order):
-            from .points_checkout_test import report_enabled
+            from .points_checkout import report_enabled
             from .points_funding_plan import PointsFundingPlanError, plan_verified_order
             if not report_enabled():
                 raise IllegalTransitionError('积分订单履约与结算尚未接通，暂不能开始服务')

@@ -1,0 +1,149 @@
+.boss-store-card-picker {
+  min-width: 0;
+  min-inline-size: 0;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 16px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.boss-store-card-picker > legend {
+  margin: 0 0 8px;
+  padding: 0;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.boss-store-card-options {
+  display: grid;
+  min-width: 0;
+}
+
+.boss-store-card-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 4px;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.boss-store-card-picker > .boss-store-card-option {
+  border-top: 0;
+  padding-inline: 0;
+}
+
+.boss-store-card-options > .boss-store-card-option {
+  padding-inline: 0;
+}
+
+.boss-store-card-option:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.boss-store-card-option input {
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  accent-color: var(--primary);
+}
+
+.boss-store-card-option.is-selected {
+  background: color-mix(in oklab, var(--primary) 6%, transparent);
+}
+
+.boss-store-card-option.is-disabled {
+  cursor: not-allowed;
+  color: var(--muted-foreground);
+}
+
+.boss-store-card-option-body {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.boss-store-card-option-body > strong {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.boss-store-card-option-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.boss-store-card-option-head > strong {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.boss-store-card-option-head > span,
+.boss-store-card-option-prices {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.boss-store-card-option small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.boss-store-card-note {
+  margin: 8px 0 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.boss-store-card-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--destructive);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.boss-store-card-error [data-slot="button"] {
+  min-height: 32px;
+}
+
+.boss-store-card-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 0;
+  color: var(--warning-foreground);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.dark .boss-store-card-alert {
+  color: var(--warning);
+}
+
+.boss-store-card-alert [data-slot="button"] {
+  min-height: 32px;
+}

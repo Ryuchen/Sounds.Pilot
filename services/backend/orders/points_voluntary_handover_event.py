@@ -14,6 +14,8 @@ from rest_framework.exceptions import ValidationError
 from stores.context import current_store
 from stores.db import transaction
 
+from . import addon_handover_evidence as handover_facts
+
 KIND = 'POINTS_VOLUNTARY_HANDOVER_V1'
 _accepting = ContextVar('points_voluntary_handover_accepting', default=None)
 _entry = ContextVar('points_voluntary_handover_entry', default=None)
@@ -85,12 +87,11 @@ def provisional(handover):
 
 def facts(run, *, receipt_id=None, provisional=False):
     """Rebuild the actual confirmed parties and split, without posting money."""
-    from .addon_handover import current_responsibilities, verify_handover, _income
+    from .addon_handover import current_responsibilities, verify_handover
     from .addon_intents import _commission
     from .addon_offers import AddonSelectionError
     from .addon_payment import verify_receipt
     from .models import OrderAddonFundingReleaseRun
-    from console.models import AdminAuditLog
 
     handover = run.handover
     if (not handover or run.refund_id or run.payment_id or not run.created_at
@@ -155,39 +156,18 @@ def facts(run, *, receipt_id=None, provisional=False):
             or not handover.transferred_basis or handover.retained_basis + handover.transferred_basis != active[0]['basis']
             or not handover.remaining_work or (handover.retained_basis and not handover.completed_work)):
         raise ValidationError('自愿接替的履约范围或份额异常')
-    decisions = list(handover.decisions.order_by('account_id').values_list('account_id', 'role', 'accepted', 'decided_at'))
-    expected = {(payment.intent.buyer_id, 'BOSS', True), (source.provider_account_id, 'PROVIDER', True),
-                (target.provider_account_id, 'PROVIDER', True)}
-    if (len(decisions) != 3 or {(a, role, accepted) for a, role, accepted, _ in decisions} != expected
-            or any(not at or at < handover.created_at for _, _, _, at in decisions)
-            or max(at for _, _, _, at in decisions) != handover.accepted_at):
+    decisions = handover_facts.approvals(payment, handover)
+    if not decisions:
         raise ValidationError('自愿接替三方确认异常')
     try:
         commission = _commission(target, lock=False)
     except AddonSelectionError as exc:
         raise ValidationError('自愿接替抽成凭证异常') from exc
-    source_row = active[0]
-    expected_shares = [row for row in shares if not row['is_current']]
-    if handover.retained_basis:
-        full = _income(source_row['basis'], source_row['commission_snapshot'])
-        retained = (_income(handover.retained_basis, source_row['commission_snapshot'])
-                    if source_row['income'] == full else source_row['income'] * handover.retained_basis // source_row['basis'])
-        expected_shares.append({**source_row, 'basis': handover.retained_basis, 'income': retained, 'is_current': False})
-    expected_shares.append({'segment_id': target.pk, 'basis': handover.transferred_basis,
-        'income': _income(handover.transferred_basis, commission), 'commission_snapshot': commission, 'is_current': True})
+    expected = handover_facts.split(handover, active[0], commission, shares)
     rows = list(handover.shares.order_by('position'))
-    if ([row.position for row in rows] != list(range(len(rows))) or
-            [(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in rows] !=
-            [(row['segment_id'], row['basis'], row['income'], row['commission_snapshot'], row['is_current'])
-             for row in expected_shares]):
+    if not handover_facts.matches(rows, expected):
         raise ValidationError('自愿接替逐段收益异常')
-    path = f'/api/admin/orders/{order.pk}/addons/payments/{payment.pk}/handovers/'
-    audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(handover.pk),
-                                               path=path, method='POST', status_code=200))
-    body = {'order_id': order.pk, 'payment_id': payment.pk, 'source_provider': source.provider_account_id,
-            'target_provider': target.provider_account_id, 'retained_basis': handover.retained_basis,
-            'completed_work': handover.completed_work, 'remaining_work': handover.remaining_work}
-    if len(audits) != 1 or audits[0].operator_account_id != handover.created_by_id or audits[0].request_body != body:
+    if not handover_facts.matches_audit(payment, handover):
         raise ValidationError('自愿接替客服审计异常')
     if provisional:
         return None

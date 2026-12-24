@@ -1,7 +1,6 @@
 from django.test import override_settings
 from django.test import TestCase
 from django.conf import settings
-import os
 from unittest import skipUnless
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase, APITransactionTestCase
@@ -97,6 +96,20 @@ class NegotiationExecutionPostingTests(APITestCase):
             reason='隔离测试收款', reference='cash-proof', client_request_id='cash-proof', platform_transaction=source)
         return profile, platform
 
+    def test_refund_wallet_rejects_unit_mismatch_overdraft_and_overflow_before_writing(self):
+        from orders.refunds import post_refund_locked
+        from wallet.money import coin_amount_limit
+        wallet = get_wallet(account=self.a_account, user=self.a, for_update=True)
+        units = wallet.coin_units_per_coin
+        before = wallet.balance, wallet.transactions.count()
+        for amount, unit in ((1, 100 if units == 10 else 10), (-wallet.balance - 1, units),
+                             (coin_amount_limit(units) + 1, units), (0, units)):
+            with self.subTest(amount=amount, units=unit), self.assertRaises(ValidationError):
+                post_refund_locked(wallet, amount, unit, order=self.order, operator=self.operator,
+                                   operator_account=self.operator_account, remark='拒绝无效退款')
+        wallet.refresh_from_db()
+        self.assertEqual((wallet.balance, wallet.transactions.count()), before)
+
     def test_deposit_clock_excludes_only_verified_unaffected_teammate(self):
         from console.deposit_clearance import _verified_unaffected_refund
         case, proposal = self.accepted(1000)
@@ -126,6 +139,12 @@ class NegotiationExecutionPostingTests(APITestCase):
                           profile.deposit_paid, platform.balance), (14000, 0, 900, 100, 100))
         self.assertEqual((share.pending_deduction, share.wallet_deduction, share.deposit_deduction,
                           share.retained_income), (4000, 600, 400, 0))
+        payment = self.order.transactions.get(tx_type='PAY', status='SUCCESS')
+        self.assertEqual(receipt.customer_transaction.wallet_id, payment.wallet_id)
+        self.assertEqual(share.wallet_transaction.wallet_id, player_wallet.pk)
+        for tx, delta in ((receipt.customer_transaction, 5000), (share.wallet_transaction, -600)):
+            self.assertEqual((tx.order_id, tx.amount, tx.balance_after - tx.balance_before),
+                             (self.order.pk, delta, delta))
         self.assertEqual((receipt.refund.amount, receipt.refund.recovered_amount, self.order.payment_status),
                          (5000, 1000, 'PARTIALLY_REFUNDED'))
         self.assertEqual(RefundDepositDeficit.objects.get(refund=receipt.refund).remaining, 400)
@@ -313,6 +332,31 @@ class NegotiationExecutionPostingTests(APITestCase):
         with transaction.atomic(), self.assertRaisesMessage(ValidationError, '尚未获得'):
             prepare_locked(case.pk, second.pk, operator=staff)
 
+    def test_inconsistent_payment_balance_blocks_refund_before_any_credit(self):
+        case, proposal = self.accepted(1000)
+        payment = self.order.transactions.get(tx_type='PAY', status='SUCCESS')
+        before = payment.wallet.balance
+        self.order.transactions.filter(pk=payment.pk).update(balance_after=payment.balance_after + 1)
+        with self.assertRaises(ValidationError):
+            self.execute(case, proposal)
+        payment.wallet.refresh_from_db()
+        self.assertEqual(payment.wallet.balance, before)
+        self.assertFalse(self.order.refund_records.exists())
+        self.assertFalse(self.order.transactions.filter(tx_type='REFUND').exists())
+
+    def test_reversed_payment_cannot_be_refunded_again(self):
+        case, proposal = self.accepted(1000)
+        payment = self.order.transactions.get(tx_type='PAY', status='SUCCESS')
+        before = payment.wallet.balance
+        Transaction.objects.create(wallet=payment.wallet, order=self.order, tx_type='PAY', reversal_of=payment,
+            amount=-payment.amount, balance_before=payment.balance_after, balance_after=payment.balance_before)
+        with self.assertRaisesMessage(ValidationError, '原订单支付流水不完整'):
+            self.execute(case, proposal)
+        payment.wallet.refresh_from_db()
+        self.assertEqual(payment.wallet.balance, before)
+        self.assertFalse(self.order.refund_records.exists())
+        self.assertFalse(self.order.transactions.filter(tx_type='REFUND').exists())
+
     def test_permission_and_changed_financial_snapshot_are_rechecked(self):
         case, proposal = self.accepted(refund=1000)
         with transaction.atomic(), self.assertRaisesMessage(ValidationError, '退款权限'):
@@ -351,6 +395,8 @@ class NegotiationExecutionPostingTests(APITestCase):
 
 
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
+                   ORDINARY_SERVICE_FUNDING_ENABLED=True, ORIGINAL_ATTRIBUTION_ENABLED=True,
+                   SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
                    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
@@ -360,8 +406,6 @@ class NegotiationPostingActualOrderTests(APITransactionTestCase):
     login = flow.login
     ok = flow.ok
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '普通订单正式资金结算链仍在接线（18-盘点订单售后资金组合），结算门禁保持关闭；最终联调启用')
     def test_real_order_and_confirmed_proposal_refund_the_boss_in_isolation(self):
         from orders.models import Order
         from orders.negotiation_execution import apply_refund

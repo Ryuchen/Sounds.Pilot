@@ -39,7 +39,9 @@ class ReservationExpiryRedisNetworkTest(TransactionTestCase):
         database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if os.environ.get('PILOT_ASGI_REDIS_NETWORK') != '1' or not node or not database or connection.settings_dict['NAME'] != database:
             self.skipTest('requires explicitly isolated ASGI database and Redis network opt-in')
-        boss, provider, unrelated = make_user(), make_provider(), make_user()
+        from console.reservation_deadlines import save_deadlines
+        save_deadlines(1, 1, 0, lambda *args: None)
+        boss, provider, unrelated = make_user(), make_provider(deposit_paid=40000), make_user()
         staff = make_console_user(['dashboard:view', 'order:view'])
         accounts = []
         for user in (boss, provider, staff, unrelated):
@@ -63,10 +65,9 @@ class ReservationExpiryRedisNetworkTest(TransactionTestCase):
             ids.append(result['data']['id'])
         result = provider_client.post(f'/api/orders/reservations/{ids[1]}/confirm/', {}, format='json').data
         self.assertEqual(result['code'], 0, result)
-        # Test fixture moves the already-created windows near their end; all expiration
-        # and event operations themselves run through the production service.
-        deadline = timezone.now() + timedelta(seconds=15)
-        Reservation.objects.filter(pk__in=ids).update(start_time=deadline - timedelta(hours=1), end_time=deadline)
+        from orders.reservation_deadlines import saved_deadline
+        deadline = max(saved_deadline(r) for r in Reservation.objects.filter(pk__in=ids))
+        self.assertGreater(deadline, timezone.now())
         ports = set()
         while len(ports) < 3:
             ports.add(unused_port())
@@ -113,7 +114,7 @@ class ReservationExpiryRedisNetworkTest(TransactionTestCase):
             result = subprocess.run([node, str(repo / 'scripts/asgi-expired-reservation-network.cjs')],
                 input=json.dumps({'httpPort': http_port, 'socketPort': socket_port, 'tokens': tokens, 'ids': ids,
                     'deadline': deadline.isoformat(), 'python': sys.executable, 'backend': str(settings.BASE_DIR)}),
-                text=True, encoding='utf-8', capture_output=True, timeout=60, cwd=repo, env=env)
+                text=True, encoding='utf-8', capture_output=True, timeout=110, cwd=repo, env=env)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertEqual(Reservation.objects.filter(pk__in=ids, status='EXPIRED').count(), 2)
             self.assertEqual(ReservationStatusLog.objects.filter(reservation_id__in=ids, action='EXPIRE').count(), 2)

@@ -5,40 +5,30 @@ from django.core.exceptions import ValidationError
 
 
 def historical_plan(facts, redemption, paid, through):
-    """Recompute immutable entry/transfer shares without locking an order."""
-    from .points_funding_plan import plan_service_funding, PointsFundingPlanError
-    from .settlement import ProviderShare
-    transfers, segments = facts['transfers'], facts['segments']
-    incoming = {event['next_segment_id']: event for event in transfers}
-    outgoing = {event['previous_segment_id']: event for event in transfers}
-    shares, lines = [], []
-    for item in segments:
-        arrived, left = incoming.get(item['id']), outgoing.get(item['id'])
-        if arrived and arrived['id'] > through:
-            continue
-        ended = left is not None and left['id'] <= through
-        if item['pre_service_released'] and not left:
-            basis = 0
-        else:
-            basis = left['retained_basis'] if ended else item['incoming_basis']
-        fee = ((item['fixed_rule_total'] * basis // facts['deal_amount']) if ended
-               else 0 if item['pre_service_released'] else item['commission_fixed']) if item['commission_type'] == 'FIXED' else basis * item['commission_rate'] // 100
-        shares.append(ProviderShare(basis, item['commission_type'], item['commission_rate'],
-                                    fee if item['commission_type'] == 'FIXED' else 0, basis - fee))
-        lines.append((item['id'], item['account_id'], basis, fee, basis - fee))
+    from .points_transfer_refund_evidence import transfer_inputs
+    from .points_funding_plan import PointsFundingPlanError
     try:
-        plan = plan_service_funding(deal_units=redemption.deal_units,
-            point_discount_units=redemption.discount_units, shares=shares,
-            inviter_rate=facts['inviter_commission_rate'] if facts['inviter_id'] or facts['inviter_account_id'] else 0,
-            principal_units=paid['PREPAID'], gift_units=paid['GIFT'], compensation_units=paid['COMPENSATION'])
+        inputs = transfer_inputs(facts, redemption.order, redemption, paid)
     except (PointsFundingPlanError, TypeError, ValueError) as exc:
         raise ValidationError('积分转单历史收益重算异常') from exc
-    return plan, lines
+    return _historical(facts, inputs, through)
+
+
+def _historical(facts, inputs, through):
+    from rest_framework.exceptions import ValidationError as RestValidationError
+    from .points_transfer_refund_evidence import funding_at
+    from .points_funding_plan import PointsFundingPlanError
+    try:
+        result = funding_at(facts, inputs, through)
+    except (PointsFundingPlanError, RestValidationError, TypeError, ValueError) as exc:
+        raise ValidationError('积分转单历史收益重算异常') from exc
+    return result.funding, list(result.segment_shares)
 
 
 def facts(row):
+    from .points_receipt_usage import payment_sources, addon_payments_at
     from users.receipt_usage_sources import _digest
-    from .models import (OrderAddonPayment, OrderPointsFundingAllocation, OrderPointsTransferFundingRelease)
+    from .models import OrderPointsFundingAllocation, OrderPointsTransferFundingRelease
     from .points_transfer_refund_evidence import _facts_current_read
     from .points_transfer_revision import _digest as revision_digest
     from .points_funding_allocation import plan_rebalance, PointsFundingAllocationError
@@ -73,10 +63,8 @@ def facts(row):
         raise ValidationError('积分转单到账版本时间异常')
     if order.refund_records.filter(created_at__lte=boundary).exists():
         raise ValidationError('转单时主单退款到账版本尚未接入')
-    addons = list(OrderAddonPayment.objects.filter(intent__order=order,
-        buyer_transaction__created_at__lt=boundary).select_related('intent', 'buyer_transaction__wallet'))
-    if (OrderAddonPayment.objects.filter(intent__order=order,
-            buyer_transaction__created_at=boundary).exists()
+    addons, simultaneous = addon_payments_at(order, boundary)
+    if (simultaneous
             or any(item.refund_records.filter(created_at=boundary).exists() for item in addons)):
         raise ValidationError('转单时加购来源或时序尚未接入')
     addon_events = None
@@ -150,7 +138,7 @@ def facts(row):
             or spent.kind != 'ORDER_POINTS_REDEEM' or spent.amount != -redemption.points_hundredths
             or spent.event_key != f'order:{order.pk}:points-redemption'):
         raise ValidationError('积分转单原付款或积分流水异常')
-    sources = list(order.funding_allocations.select_related('lot').order_by('pk'))
+    sources = payment_sources(order)
     try:
         validate_order_funding_sources(order, sources)
     except RestValidationError as exc:
@@ -174,12 +162,19 @@ def facts(row):
     if any(count > 2 for count in counts.values()):
         raise ValidationError('积分转单超过席位次数上限')
 
-    before_plan, before_lines = historical_plan(facts, redemption, paid, revision.previous_transfer_id)
-    after_plan, after_lines = historical_plan(facts, redemption, paid, revision.last_transfer_id)
+    from .points_transfer_refund_evidence import transfer_inputs
+    from .points_funding_plan import PointsFundingPlanError
+    try:
+        inputs = transfer_inputs(facts, order, redemption, paid)
+    except (PointsFundingPlanError, TypeError, ValueError) as exc:
+        raise ValidationError('积分转单历史收益重算异常') from exc
+    before_plan, before_lines = _historical(facts, inputs, revision.previous_transfer_id)
+    after_plan, after_lines = _historical(facts, inputs, revision.last_transfer_id)
     if addons:
-        from .addon_funding_history import combined_at
-        before = combined_at(order, before_plan, boundary, segment_shares=before_lines)
-        after = combined_at(order, after_plan, boundary, segment_shares=after_lines)
+        from .addon_funding_history import load_addons_at, combine
+        evidence = load_addons_at(order, boundary)
+        before = combine(before_plan, before_lines, evidence)
+        after = combine(after_plan, after_lines, evidence)
     else:
         before, after = asdict(before_plan), asdict(after_plan)
     if (before != revision.before_funding or after != revision.after_funding
@@ -194,16 +189,26 @@ def facts(row):
     for item in revision.allocations:
         if not isinstance(item, list) or len(item) != 4 or any(type(value) is not int for value in item):
             raise ValidationError('积分转单到账分配快照异常')
-        allocation_id, receipt_id, amount, previous = item
-        linked = OrderPointsFundingAllocation.objects.select_related('receipt').filter(pk=allocation_id, redemption=redemption).first()
-        released = sum(OrderPointsTransferFundingRelease.objects.filter(allocation_id=allocation_id,
-            revision__last_transfer_id__lt=revision.last_transfer_id).values_list('amount', flat=True))
-        from .models import OrderAddonFundingRelease
-        addon_rows = list(OrderAddonFundingRelease.objects.filter(allocation_id=allocation_id,
-            run__created_at__lt=boundary).select_related('run', 'allocation__redemption').order_by('pk'))
-        from users.receipt_usage_sources import _addon_release_facts
+    from collections import Counter
+    from .models import OrderAddonFundingRelease
+    from .points_receipt_usage import releases_by_allocation
+    from users.receipt_usage_sources import _addon_release_facts
+    ids = {item[0] for item in revision.allocations}
+    linked_rows = OrderPointsFundingAllocation.objects.select_related('receipt').filter(redemption=redemption).in_bulk(ids)
+    if linked_rows.keys() != ids:
+        raise ValidationError('积分转单到账分配或前次释放异常')
+    transfers_used = Counter()
+    for pk, amount in OrderPointsTransferFundingRelease.objects.filter(allocation_id__in=ids,
+            revision__last_transfer_id__lt=revision.last_transfer_id).values_list('allocation_id', 'amount'):
+        transfers_used[pk] += amount
+    releases = releases_by_allocation(list(linked_rows.values()), OrderAddonFundingRelease.objects.filter(
+        run__created_at__lt=boundary).select_related('run__refund', 'allocation__redemption'))
+    addon_ids = {item.pk for item in addons}
+    for allocation_id, receipt_id, amount, previous in revision.allocations:
+        linked = linked_rows[allocation_id]
+        released = transfers_used[allocation_id]
+        addon_rows = releases[allocation_id]
         for addon_row in addon_rows:
-            addon_ids = {item.pk for item in addons}
             if not addon_row.run.prestart_handoff_id and (not addons or not (addon_row.run.payment_id in addon_ids
                     or (addon_row.run.refund_id and addon_row.run.refund.payment_id in addon_ids
                         and addon_row.run.refund.created_at < boundary)
@@ -214,26 +219,14 @@ def facts(row):
         if (not linked or linked.receipt_id != receipt_id or linked.amount != amount
                 or linked.created_at > boundary or previous != released):
             raise ValidationError('积分转单到账分配或前次释放异常')
-        from uuid import UUID
-        import json
         from stores.context import current_store
-        from stores.models import PlatformPointsFundingOperation, PlatformPassRepaymentOperation
-        from stores.platform_pass_repayment import _claimed_receipt, _sha, RepaymentError
+        from stores.models import PlatformPassRepaymentOperation
+        from stores.platform_pass_repayment import _claimed_receipt, RepaymentError
+        from .points_funding_evidence import legacy_allocation_records
         from users.models import PassRefundRepaymentAction
-        from .models import OrderPointsFundingAction
         try:
-            if not linked.request_key.startswith('points:') or len(linked.request_key) != 39:
-                raise ValueError('allocation request')
-            operation = PlatformPointsFundingOperation.objects.using('default').select_related('claim').get(
-                pk=UUID(hex=linked.request_key[7:]), claim__store__slug=current_store().slug)
-            action = OrderPointsFundingAction.objects.get(request_key=linked.request_key, allocation=linked)
-            expected = {'receipt_id': receipt_id, 'allocation_id': allocation_id, 'order_id': order.pk, 'amount': amount}
-            if (not operation.completed_at or operation.completed_at > boundary or operation.rejected_at
-                    or operation.voided_at or operation.tenant_action_id != action.pk
-                    or action.actor != str(operation.actor_id) or linked.allocated_by != str(operation.actor_id)
-                    or action.result != expected or operation.claim.tenant_receipt_id != receipt_id
-                    or operation.payload_digest != _sha(json.dumps(
-                        [str(operation.claim_id), order.pk, amount], separators=(',', ':')))):
+            operation, _ = legacy_allocation_records(linked, order.pk)
+            if not operation or operation.completed_at > boundary:
                 raise ValueError('allocation proof')
             receipt = _claimed_receipt(operation.claim, current_store().slug, linked.receipt)
             verified = False
@@ -250,8 +243,7 @@ def facts(row):
                     break
             if not verified:
                 raise ValueError('receipt verification')
-        except (ValueError, TypeError, PlatformPointsFundingOperation.DoesNotExist,
-                OrderPointsFundingAction.DoesNotExist, RepaymentError) as exc:
+        except (ValueError, TypeError, RepaymentError) as exc:
             raise ValidationError('积分转单平台到账或分配授权异常') from exc
     from django.db.models import Q
     historical_empty = (row.pk == 0 and row.amount == 0 and revision.allocations == []

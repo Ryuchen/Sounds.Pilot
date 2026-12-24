@@ -53,6 +53,12 @@ class DeliveryDecision:
         )
 
     @classmethod
+    def order_notice(cls, intent, account, order, *, recipient_id=None, detail='', action_url='', assignment_alert=None):
+        return cls.send(account=account, business_cycle=intent.business_cycle, msg_type='ORDER',
+                        title=intent.title, preview=intent.preview, related_order_id=order.pk,
+                        recipient_id=recipient_id, detail=detail, action_url=action_url, assignment_alert=assignment_alert)
+
+    @classmethod
     def skip(cls, reason: str) -> 'DeliveryDecision':
         return cls(action='skip', reason=reason)
 
@@ -194,6 +200,27 @@ def deliver_intent(
             return None
         _apply_intent_decision(intent, decision, status_tracked=status_tracked, notifier=notifier)
         return intent
+
+
+def deliver_order_event(intent_id, model, source, evaluate, *, order_path='order', status_tracked=False):
+    """只用于依次锁定收件账号、订单、业务凭证和通知的投递。"""
+    from club_accounts.models import ClubAccount
+    from orders.models import Order
+
+    field = model._meta.get_field(source)
+    events = field.related_model.objects
+
+    def lock_targets(initial):
+        account = ClubAccount.objects.select_for_update().filter(pk=initial['account_id']).first()
+        event_id = initial[field.attname]
+        order_id = events.filter(pk=event_id).values_list(f'{order_path}_id', flat=True).first()
+        order = Order.objects.select_for_update().filter(pk=order_id).first()
+        event = events.select_for_update().filter(pk=event_id, **{order_path: order}).first() if order else None
+        intent = model.objects.select_for_update().filter(pk=intent_id, **initial).first()
+        return intent, (account, order, event)
+
+    return deliver_intent(intent_id, model=model, initial_fields=('account_id', field.attname),
+                          lock_targets=lock_targets, evaluate=evaluate, status_tracked=status_tracked)
 
 
 def deliver_delivery_record(

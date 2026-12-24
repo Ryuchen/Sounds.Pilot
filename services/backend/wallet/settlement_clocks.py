@@ -247,6 +247,10 @@ def receipt(order, subject_type, subject_id, operation):
 
 def verify(order, subject_type, subject_id, operation, observed_at, clock, *, deadline_at=None):
     row = receipt(order, subject_type, subject_id, operation)
+    return verify_observation(row, observed_at, clock, deadline_at=deadline_at)
+
+
+def verify_observation(row, observed_at, clock, *, deadline_at=None):
     if row is None or row.observed_at != observed_at or row.deadline_at != deadline_at:
         raise ClockConflict('结算记录缺少可信时钟证据，需人工核对')
     return validate_receipt(row.clock_evidence, row.observed_at, clock)

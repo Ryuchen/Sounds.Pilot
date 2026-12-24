@@ -10,10 +10,11 @@ from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
-from .models import OrderPointsFundingAllocation, OrderPointsFundingRelease, OrderPointsFundingReleaseEvidence
+from .points_receipt_usage import verified_shares
+from .models import OrderPointsFundingAllocation, OrderPointsFundingReleaseEvidence
 from .points_funding_allocation import PointsFundingAllocationError, plan_release
-from .points_funding_release import _digest, first_release_hash_matches
-from .points_negotiation_preview import funding_after_refund
+from .points_funding_release import first_allocations_locked, first_release_hash_matches, record_first_release_locked
+from .points_negotiation_preview import posted_funding
 from .points_transfer_refund_evidence import reconstruct_funding_locked, verify_transfer_revisions_after_refund_locked
 
 
@@ -32,23 +33,14 @@ def _compute(posting, items):
     facts = evidence['facts']
     latest = facts['transfers'][-1]['id']
     original = reconstruct_funding_locked(order.pk, evidence, refund_id=proof.refund_id,
-                                           through_transfer_id=latest).funding
+                                           through_transfer_id=latest, boundary=posting.created_at).funding
     return _compute_from_original(posting, items, original)
 
 
 def _compute_from_original(posting, items, original):
     """Calculate from previously verified transfer funding facts."""
-    order, proof = posting.proposal.case.order, posting.points_refund
-    shares = list(posting.shares.order_by('account_id'))
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    return original, funding_after_refund(principal_units=original.principal_units, gift_units=original.gift_units,
-        compensation_units=original.compensation_units, returned_prepaid_units=proof.prepaid_units,
-        returned_gift_units=proof.gift_units, returned_compensation_units=proof.compensation_units,
-        provider_income_units=original.provider_income_units,
-        pending_deduction_units=sum(item.pending_deduction for item in shares),
-        provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in shares),
-        inviter_rate=rate, allocated_units=sum(item[1] - item[3] for item in items),
-        rounding_reserved_units=posting.rounding_to_store_units)
+    return original, posted_funding(posting.proposal.case.order, original, [posting], verified_shares(posting),
+                                    allocated=sum(item[1] - item[3] for item in items))
 
 
 def _add_addon_history(posting, main):
@@ -96,7 +88,7 @@ def _add_addon_history(posting, main):
     selected = set(posting.proposal.affected_segment_ids or [])
     for line in history.segment_shares:
         retained[line[1]] += line[4]
-    for share in posting.shares.all():
+    for share in verified_shares(posting):
         retained[share.account_id] -= share.pending_deduction
         chosen = [line[0] for line in history.segment_shares if line[1] == share.account_id
                   and segments[line[0]]['started_at'] and (not selected or line[0] in selected)]
@@ -248,10 +240,7 @@ def record_release_locked(posting, calculation):
     if existing:
         return verify_release_locked(existing)
     order = posting.proposal.case.order
-    owner = Q(redemption__order=order) | Q(service_order=order)
-    allocations = list(OrderPointsFundingAllocation.objects.select_for_update().filter(owner).order_by('pk'))
-    if OrderPointsFundingRelease.objects.filter(allocation__in=allocations).exists():
-        raise ValidationError('订单已有退款补资释放记录，须先核对')
+    allocations = first_allocations_locked(order, '订单已有退款补资释放记录，须先核对')
     prior = verify_transfer_revisions_after_refund_locked(order.pk, posting.participants,
                                                           refund_id=posting.points_refund.refund_id)
     from .points_funding_release import _prior_addon_releases
@@ -264,31 +253,14 @@ def record_release_locked(posting, calculation):
     actual, addon_snapshot = _add_addon_history(posting, actual)
     if asdict(actual) != calculation['conditional_funding_if_recovered']:
         raise ValidationError('实际退款承担与补资测算不一致')
-    try:
-        parts = plan_release(allocations=[(row[0], row[1], row[3]) for row in items], amount=actual.release_units)
-    except PointsFundingAllocationError as exc:
-        raise ValidationError('转单退款补资释放金额异常') from exc
-    evidence = OrderPointsFundingReleaseEvidence.objects.create(posting=posting, allocations=items,
-        original_provider_income=original.provider_income_units, original_settlement_id=None,
-        expected_release=actual.release_units, addon_funding_snapshot=addon_snapshot,
-        prior_addon_release_snapshot=prior_addon,
-        evidence_hash=_digest(posting, items, original.provider_income_units, None, actual.release_units,
-                              addon_snapshot, prior_addon, sort_keys=True))
-    OrderPointsFundingRelease.objects.bulk_create([OrderPointsFundingRelease(posting=posting,
-        allocation_id=part.allocation_id, amount=part.amount) for part in parts])
-    # Checking the original allocations reads the whole receipt ledger, which
-    # must already include events for the release rows written in this transaction.
+    evidence = record_first_release_locked(posting, items, prior, income=original.provider_income_units,
+        settlement_id=None, release_units=actual.release_units, addon_snapshot=addon_snapshot,
+        prior_addon=prior_addon, invalid_amount='转单退款补资释放金额异常')
     from .points_transfer_refund_access import permits
     if permits(order, phase='refund') or getattr(settings, 'SERVICE_POINTS_TRANSFER_REFUND_RECEIPT_USAGE_TESTING', False):
-        from users.receipt_usage_sources import record_transfer_refund_release_locked as record_usage, verify_allocations_locked
-        touched = set()
-        rows = posting.funding_releases.select_related('allocation__receipt').order_by('allocation__receipt_id', 'pk')
-        for row in rows:
-            if row.allocation.receipt.usage_version is not None:
-                record_usage(row)
-                touched.add(row.allocation.receipt_id)
-        for receipt_id in sorted(touched):
-            verify_allocations_locked(receipt_id)
+        from users.receipt_usage_sources import record_transfer_refund_release_locked, record_release_usage_locked
+        record_release_usage_locked(posting.funding_releases, record_transfer_refund_release_locked,
+            versioned_only=True)
     verified = verify_release_locked(evidence, _skip_usage=True)
     _usage_scope_locked(evidence, verify_ledger=False)
     return verified

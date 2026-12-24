@@ -10,11 +10,12 @@ from dataclasses import asdict
 from datetime import timedelta
 
 from django.conf import settings
+from django.db.models import Exists, F, OuterRef
 from rest_framework.exceptions import ValidationError
 
 from .models import (OrderOriginalAttribution, OrderOriginalShareTransfer,
                      OrderSegmentFinancialCoverage, OrderSegmentFinancialSnapshot,
-                     OrderSegmentReport, OrderSegmentTransferBasis)
+                     OrderSegmentReportSubmission, OrderSegmentSubmissionImage, OrderSegmentTransferBasis)
 from .points_funding_plan import PointsFundingPlanError
 from .settlement import SettlementError, compute_provider_income
 from .transfer_economics import allocate_same_rule_fixed_seat, allocate_transfer_basis
@@ -63,19 +64,126 @@ class SegmentSettlementPlan:
         return COIN_HUNDREDTHS if self.native_wallet_transfer else LEGACY_COIN_UNITS
 
 
+@dataclass(frozen=True)
+class SettlementEvents:
+    """同一订单、同一计量单位。各来源只计扣除退款或释放后的净额。"""
+    principal: int
+    collected: int = 0
+    recovered: int = 0
+    allocated: int = 0
+
+    def verify(self, plan, parts=(), *, error='逐段收益与资金来源不守恒'):
+        income = sum(person.income for person in plan.persons) + sum(part['provider_income_units'] for part in parts)
+        if self.principal + self.collected + self.recovered + self.allocated != income + plan.inviter_income + plan.store_income:
+            raise SettlementError(error)
+
+
 def _fail(message):
     raise SettlementError(message)
 
 
-def approved_report_submission(report):
-    """Return the current approved version with its own result images."""
-    if not report or report.status != 'APPROVED':
-        return None
-    submission = report.submissions.order_by('-version').first()
-    if (submission and submission.status == 'APPROVED' and submission.version == report.version
-            and submission.result_images.exists()):
-        return submission
-    return None
+def paid_snapshot_plan(order, terms, paid_people):
+    """按当时的清单复原已付席位，供退款复核，不能用来发放收益。"""
+    from django.utils.dateparse import parse_datetime
+
+    by_account = {row['account_id']: row for row in terms['people']}
+    if len(by_account) != len(terms['people']):
+        raise ValueError('duplicate people')
+    people = []
+    for paid in paid_people:
+        person = by_account[paid['account_id']]
+        times = [parse_datetime(item['submitted_at']) for item in paid['report_versions']]
+        if (not times or any(value is None for value in times)
+                or paid['amount'] != person['income'] or paid['segment_ids'] != person['segment_ids']):
+            raise ValueError('paid share mismatch')
+        people.append(PersonAmount(paid['account_id'], tuple(paid['segment_ids']), paid['amount'],
+                                   max(times) + timedelta(hours=order.service_freeze_hours), ()))
+    if len({person.account_id for person in people}) != len(people):
+        raise ValueError('duplicate paid people')
+    native = terms.get('native_wallet_transfer')
+    if 'native_wallet_transfer' in terms and (not isinstance(native, dict)
+            or not isinstance(native.get('transfer'), dict)):
+        raise ValueError('invalid native wallet transfer')
+    return SegmentSettlementPlan(
+        terms['deal_amount'], tuple(SegmentAmount(**item) for item in terms['segments']), tuple(people),
+        terms['inviter_income'], terms['store_income'], terms['fixed_fee_shortfall'], native)
+
+
+def approved_report_submissions(segment_ids, *, evidence=False):
+    """只认最新提交，不能在新版待审或缺图时回退到旧版。"""
+    newer = OrderSegmentReportSubmission.objects.filter(report_id=OuterRef('report_id'), version__gt=OuterRef('version'))
+    images = OrderSegmentSubmissionImage.objects.filter(submission_id=OuterRef('pk'))
+    rows = OrderSegmentReportSubmission.objects.filter(
+        ~Exists(newer), Exists(images), report__segment_id__in=segment_ids,
+        version=F('report__version'),
+    ).select_related('report__segment')
+    if evidence:
+        rows = rows.select_related('report__segment__attribution').prefetch_related('result_images')
+    # 门店库的字符串比较可能忽略大小写或尾空格。
+    return {row.report.segment_id: row for row in rows
+            if row.status == 'APPROVED' and row.report.status == 'APPROVED'}
+
+
+def report_freeze_until(order, ids, submissions, now, blockers, *, clock=None, segments=None):
+    """逐人核验履约证据，按本人最后一次提交计算冻结期。"""
+    times = []
+    for pk in ids:
+        submission = submissions.get(pk)
+        if submission:
+            segment = segments[pk] if segments is not None else submission.report.segment
+        if (not submission or not submission.submitted_at or not submission.reviewed_at
+                or not submission.submitted_at <= submission.reviewed_at <= now or not submission.reviewer_id
+                or not submission.entry_image or not submission.completion_image
+                or submission.entry_image.name != segment.entry_image.name
+                or submission.completion_image.name != segment.completion_image.name):
+            blockers.append('本人履约报单未全部通过审核')
+            return None
+        if clock is not None:
+            try:
+                verify(order, 'SUBMISSION', submission.pk, 'SUBMIT', submission.submitted_at, clock)
+                verify(order, 'SUBMISSION', submission.pk, 'REVIEW', submission.reviewed_at, clock)
+            except ClockConflict:
+                blockers.append('本人履约报单时钟证据待核对')
+                return None
+        times.append(submission.submitted_at)
+    freeze = max(times) + timedelta(hours=order.service_freeze_hours)
+    if now < freeze:
+        blockers.append('本人报单冻结期尚未结束')
+    return freeze
+
+
+def refunded_people_locked(order, incomes, addon_parts, ended_at, *, now, error):
+    """保留已开工且仍有主单或加购份额的段，按本人最后一段和报单时间判断能否结算。"""
+    addon_segments = {part['segment_id'] for part in addon_parts}
+    grouped = defaultdict(list)
+    for segment in order.original_attribution.segments.select_for_update().order_by('pk'):
+        if segment.started_at and (not segment.released_at or segment.original_share or segment.pk in addon_segments):
+            grouped[segment.provider_account_id].append(segment.pk)
+    return people_from_shares(order, grouped, incomes, ended_at, now=now, error=error)
+
+
+def people_from_shares(order, grouped, incomes, ended_at, *, now, error):
+    from django.utils import timezone
+    from .aftersale_scope import applies_to
+
+    submissions = approved_report_submissions([pk for ids in grouped.values() for pk in ids])
+    cases, now, people = list(order.aftersales.filter(status='OPEN')), now or timezone.now(), []
+    for account, ids in sorted(grouped.items()):
+        ends = [ended_at.get(pk, order.completed_at) for pk in ids]
+        blockers = []
+        if not all(ends) or now < max(ends) + timedelta(hours=order.service_aftersale_hours):
+            blockers.append('售后等待期尚未结束')
+        if any(applies_to(case, account) for case in cases):
+            blockers.append('本人相关售后尚未结束')
+        freeze = report_freeze_until(order, ids, submissions, now, blockers)
+        try:
+            income = incomes[account]
+        except KeyError as exc:
+            raise SettlementError(error) from exc
+        if income < 0:
+            raise SettlementError(error)
+        people.append(PersonAmount(account, tuple(ids), income, freeze, tuple(blockers)))
+    return tuple(people)
 
 
 def build_segment_settlement_plan(order, *, now=None, allow_recorded=False, _allow_points=False,
@@ -224,6 +332,8 @@ def build_segment_settlement_plan(order, *, now=None, allow_recorded=False, _all
                 'deposit_debit_id': share.deposit_deficit.source_store_transaction_id if share.deposit_deficit_id else None,
             }
     units = COIN_HUNDREDTHS if native else LEGACY_COIN_UNITS
+    from .referral import provider_basis
+    denominator = provider_basis(order, coverage.deal_amount)
     by_id = {s.pk: s for s in segments}
     outgoing = {e.previous_segment_id: e for e in events}
     incoming = {e.next_segment_id: e for e in events}
@@ -257,7 +367,7 @@ def build_segment_settlement_plan(order, *, now=None, allow_recorded=False, _all
         if old.commission_type == 'FIXED' and new.commission_type == 'FIXED' and same_fixed_rule:
             try:
                 _, expected_fee, expected_shortfall = allocate_same_rule_fixed_seat(
-                    coverage.deal_amount, old.fixed_rule_total, old.commission_fixed, split.retained, split.transferred)
+                    denominator, old.fixed_rule_total, old.commission_fixed, split.retained, split.transferred)
             except (TypeError, ValueError) as exc:
                 raise SettlementError('固定抽成席位待核对') from exc
             if new.commission_fixed != expected_fee or allocation.fixed_fee_store_shortfall != expected_shortfall:
@@ -267,7 +377,7 @@ def build_segment_settlement_plan(order, *, now=None, allow_recorded=False, _all
             _fail('固定抽成门店差额来源不一致')
         elif new.commission_type == 'FIXED':
             fixed = new.fixed_rule_total
-            if fixed is None or new.commission_fixed != (fixed * split.transferred + coverage.deal_amount - 1) // coverage.deal_amount:
+            if fixed is None or new.commission_fixed != (fixed * split.transferred + denominator - 1) // denominator:
                 _fail('接替固定抽成快照不一致')
     lines = []
     required = defaultdict(list)
@@ -307,7 +417,7 @@ def build_segment_settlement_plan(order, *, now=None, allow_recorded=False, _all
         if snap.commission_type == 'FIXED':
             if snap.fixed_rule_total is None:
                 _fail('固定抽成规则快照缺失')
-            fee = (snap.fixed_rule_total * basis // coverage.deal_amount if event else
+            fee = (snap.fixed_rule_total * basis // denominator if event else
                    0 if segment.released_at and not (_allow_recorded_refunds and basis) else snap.commission_fixed)
             if fee > basis:
                 _fail('履约段固定抽成超过成交基数')
@@ -371,18 +481,18 @@ def build_segment_settlement_plan(order, *, now=None, allow_recorded=False, _all
                 if share.basis and segment.pk not in required[segment.provider_account_id]:
                     required[segment.provider_account_id].append(segment.pk)
     deal_amount = convert_coin_units(coverage.deal_amount, LEGACY_COIN_UNITS, units)
-    if sum(line.basis for line in lines) != deal_amount:
+    if sum(line.basis for line in lines) != convert_coin_units(denominator, LEGACY_COIN_UNITS, units):
         _fail('各履约段成交基数合计与订单不符')
     if any(line.basis and line.account_id not in required
            and not (_preview_unstarted and not by_id[line.segment_id].started_at) for line in lines):
         _fail('有收益份额缺少本人履约报单范围')
-    reports = {r.segment_id: r for r in OrderSegmentReport.objects.filter(segment_id__in=[i for ids in required.values() for i in ids])}
+    submissions = approved_report_submissions([pk for ids in required.values() for pk in ids])
     cases = list(order.aftersales.filter(status='OPEN'))
     native_first_case_pending = native_points and not native_refund and bool(cases)
     deadline = aftersale_deadline(order)
     people = []
     for account_id, ids in sorted(required.items()):
-        blockers, timestamps = [], []
+        blockers = []
         if order.status != order.Status.COMPLETED:
             blockers.append('整单尚未完成')
         if not deadline or now < deadline:
@@ -391,31 +501,14 @@ def build_segment_settlement_plan(order, *, now=None, allow_recorded=False, _all
             blockers.append('本人相关售后尚未结束')
         elif native_first_case_pending:
             blockers.append('同一席位的首笔积分售后尚未结束')
-        for segment_id in ids:
-            submission = approved_report_submission(reports.get(segment_id))
-            segment = by_id[segment_id]
-            if (not submission or not submission.submitted_at
-                    or submission.submitted_at > now or not submission.reviewed_at or submission.reviewed_at > now
-                    or submission.reviewed_at < submission.submitted_at or not submission.reviewer_id
-                    or not submission.entry_image or not submission.completion_image
-                    or submission.entry_image.name != segment.entry_image.name
-                    or submission.completion_image.name != segment.completion_image.name):
-                blockers.append('本人履约报单未全部通过审核'); break
-            try:
-                verify(order, 'SUBMISSION', submission.pk, 'SUBMIT', submission.submitted_at, clock)
-                verify(order, 'SUBMISSION', submission.pk, 'REVIEW', submission.reviewed_at, clock)
-            except ClockConflict:
-                blockers.append('本人履约报单时钟证据待核对'); break
-            timestamps.append(submission.submitted_at)
-        freeze_until = max(timestamps) + timedelta(hours=order.service_freeze_hours) if len(timestamps) == len(ids) else None
-        if freeze_until and now < freeze_until:
-            blockers.append('本人报单冻结期尚未结束')
+        freeze_until = report_freeze_until(order, ids, submissions, now, blockers, clock=clock, segments=by_id)
         people.append(PersonAmount(account_id, tuple(ids), sum(x.income for x in lines if x.account_id == account_id),
                                    freeze_until, tuple(blockers)))
     rate = order.inviter_commission_rate_snapshot
     if not 0 <= rate <= 100:
         _fail('推荐佣金比例快照无效')
-    inviter = order.amount * rate // 100 if order.inviter_account_id or order.inviter_id else 0
+    from .referral import original
+    inviter = original(order, income=sum(line.income for line in lines))
     paid_amount = convert_coin_units(order.amount, LEGACY_COIN_UNITS, units)
     if native_refund:
         paid_amount -= convert_coin_units(native_refund.amount, LEGACY_COIN_UNITS, units) - recovered
@@ -444,7 +537,7 @@ class SegmentSettlementPlanView(APIView):
             try:
                 with clock_scope(require_clock()):
                     from .dual_hourly_transfer_refund import transferred_refund, verify_transferred_refund, waits_for_refund
-                    from .segment_settlement import _ordinary_transfer_refund
+                    from .ordinary_transfer_end_scope import has_transfer_refund
                     if (getattr(settings, 'SERVICE_POINTS_MYSQL_ENABLED', False) is True
                             and order.status in (Order.Status.IN_SERVICE, Order.Status.COMPLETED)
                             and needs_integrated_processing(order)
@@ -471,7 +564,7 @@ class SegmentSettlementPlanView(APIView):
                         plan = verify_transferred_refund(order, refund).settlement
                     elif waits_for_refund(order):
                         raise SettlementError('同席提前完成待核对原返款')
-                    elif _ordinary_transfer_refund(order):
+                    elif has_transfer_refund(order):
                         from .negotiation_transfer_settlement import build_locked
                         plan, _ = build_locked(order)
                     else:

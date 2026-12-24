@@ -3,6 +3,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PlatformRequestError, platformRequest, platformSession } from "@/lib/platform-session"
 import { amountToPilotCoin } from "@/lib/format"
+import {
+  allocatablePassUnits,
+  formatResolvedCoin,
+  receiptUnallocatedAmount,
+  refundRemainingAmount,
+  validatePassAllocation,
+} from "@/lib/platform-order-funding"
 import type { Reconciliation } from "@/components/PlatformPassRepaymentRead"
 
 type Pending = { version: 1; actor: string; slug: string; kind: "register" | "verify" | "allocate";
@@ -53,8 +60,21 @@ export function PlatformPassRepaymentActions({ slug, data, onChanged }: Props) {
   const [coin, setCoin] = useState("")
   const locked = !!pending || !!blocked || busy || data.status !== "OK"
   const openClaims = data.claims.filter(row => row.status === "RECORDED" && row.receipt && !row.receipt.verified_at)
-  const verifiedClaims = data.claims.filter(row => row.status === "RECORDED" && row.receipt?.verified_at && (row.receipt.unallocated_amount ?? 0) > 0)
-  const openRefunds = data.refunds.filter(row => (row.remaining_amount ?? 0) > 0)
+  const verifiedClaims = data.claims.filter(row => {
+    if (row.status !== "RECORDED" || !row.receipt?.verified_at) return false
+    const limit = allocatablePassUnits(receiptUnallocatedAmount(row.receipt))
+    return limit !== null && limit > 0
+  })
+  const openRefunds = data.refunds.filter(row => {
+    const limit = allocatablePassUnits(refundRemainingAmount(row))
+    return limit !== null && limit > 0
+  })
+  const selectedClaim = verifiedClaims.find(row => row.claim_id === allocateId)
+  const selectedRefund = openRefunds.find(row => String(row.refund_id) === refundId)
+  const allocationCheck = selectedClaim?.receipt && selectedRefund
+    ? validatePassAllocation(coin, receiptUnallocatedAmount(selectedClaim.receipt), refundRemainingAmount(selectedRefund), data.status)
+    : null
+  const allocationBlocked = allocationCheck && !allocationCheck.ok && coin.trim() ? allocationCheck.message : ""
 
   const clearPending = () => {
     sessionStorage.removeItem(storageKey)
@@ -109,14 +129,12 @@ export function PlatformPassRepaymentActions({ slug, data, onChanged }: Props) {
   }
   const allocate = () => {
     try {
-      const selected = verifiedClaims.find(row => row.claim_id === allocateId)
-      const refund = openRefunds.find(row => String(row.refund_id) === refundId)
-      const amount = parseUnits(coin, 1)
-      if (!selected?.receipt || !refund) throw new Error("请选择已核实到账和退款记录。")
-      if (amount > (selected.receipt.unallocated_amount ?? 0) || amount > (refund.remaining_amount ?? 0))
-        throw new Error("分配金额不能超过到账未分配余额或退款剩余缺口。")
-      start("allocate", allocateId, { refund_id: refund.refund_id, amount },
-        `从流水 ${selected.receipt.external_reference} 向退款 #${refund.refund_id} 分配 ${amountToPilotCoin(amount)} ${data.currency_name}`)
+      if (!selectedClaim?.receipt || !selectedRefund) throw new Error("请选择已核实到账和退款记录。")
+      const checked = validatePassAllocation(coin, receiptUnallocatedAmount(selectedClaim.receipt), refundRemainingAmount(selectedRefund), data.status)
+      if (!checked.ok) throw new Error(checked.message)
+      const amount = checked.amount
+      start("allocate", allocateId, { refund_id: selectedRefund.refund_id, amount },
+        `从流水 ${selectedClaim.receipt.external_reference} 向退款 #${selectedRefund.refund_id} 分配 ${amountToPilotCoin(amount)} ${data.currency_name}`)
     } catch (cause) { setNotice(cause instanceof Error ? cause.message : "请检查分配信息。") }
   }
 
@@ -138,10 +156,11 @@ export function PlatformPassRepaymentActions({ slug, data, onChanged }: Props) {
       <Button actionTone="approve" type="button" size="sm" disabled={!openClaims.length} onClick={verify}>确认核实</Button>
     </fieldset>
     <fieldset disabled={locked} className="space-y-2 rounded-md border p-3 disabled:opacity-60"><legend className="px-1 text-sm font-medium">分配到账</legend>
-      <div className="grid gap-2 md:grid-cols-2"><label className="text-sm">已核实流水<select autoComplete="off" name="已核实流水" aria-label="已核实流水" className="mt-1 block w-full rounded-md border bg-background p-2" value={allocateId} onChange={event => setAllocateId(event.target.value)}><option value="">请选择</option>{verifiedClaims.map(row => <option key={row.claim_id} value={row.claim_id}>{row.receipt?.external_reference} · 剩余 {row.receipt?.unallocated_amount == null ? "—" : amountToPilotCoin(row.receipt.unallocated_amount)} {data.currency_name}</option>)}</select></label>
-        <label className="text-sm">退款记录<select autoComplete="off" name="退款记录" aria-label="退款记录" className="mt-1 block w-full rounded-md border bg-background p-2" value={refundId} onChange={event => setRefundId(event.target.value)}><option value="">请选择</option>{openRefunds.map(row => <option key={row.refund_id} value={row.refund_id}>#{row.refund_id} · 剩余 {row.remaining_amount == null ? "—" : amountToPilotCoin(row.remaining_amount)} {data.currency_name}</option>)}</select></label>
+      <div className="grid gap-2 md:grid-cols-2"><label className="text-sm">已核实流水<select autoComplete="off" name="已核实流水" aria-label="已核实流水" className="mt-1 block w-full rounded-md border bg-background p-2" value={allocateId} onChange={event => setAllocateId(event.target.value)}><option value="">请选择</option>{verifiedClaims.map(row => <option key={row.claim_id} value={row.claim_id}>{row.receipt?.external_reference} · 剩余 {row.receipt ? formatResolvedCoin(receiptUnallocatedAmount(row.receipt), data.currency_name) : "待核对"}</option>)}</select></label>
+        <label className="text-sm">退款记录<select autoComplete="off" name="退款记录" aria-label="退款记录" className="mt-1 block w-full rounded-md border bg-background p-2" value={refundId} onChange={event => setRefundId(event.target.value)}><option value="">请选择</option>{openRefunds.map(row => <option key={row.refund_id} value={row.refund_id}>#{row.refund_id} · 剩余 {formatResolvedCoin(refundRemainingAmount(row), data.currency_name)}</option>)}</select></label>
         <label className="text-sm">分配金额（{data.currency_name}）<Input aria-label={`分配金额（${data.currency_name}）`} inputMode="decimal" value={coin} onChange={event => setCoin(event.target.value)} /></label></div>
-      <Button actionTone="adjust" type="button" size="sm" disabled={!verifiedClaims.length || !openRefunds.length} onClick={allocate}>确认分配</Button>
+      {allocationBlocked && <p role="status" className="text-xs text-muted-foreground">{allocationBlocked}</p>}
+      <Button actionTone="adjust" type="button" size="sm" disabled={!verifiedClaims.length || !openRefunds.length || !allocationCheck?.ok} onClick={allocate}>确认分配</Button>
     </fieldset>
   </div>
 }

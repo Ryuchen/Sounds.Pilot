@@ -3,6 +3,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError as Django
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
+from orders.compensation import promotion_sources
 
 
 def costs(order_id, start, end):
@@ -10,7 +11,7 @@ def costs(order_id, start, end):
     from orders.financial_lock import lock_order_money
     from orders.referral_evidence import paid_referral_credits, ReferralEvidenceError
     from orders.referral_refund_funding import prelock, verify_referral_history
-    from orders.refunds import proportional_targets, RefundError
+    from orders.refund_math import proportional_targets, RefundError
     from engagement.models import OrderFundingAllocation
     from engagement.funding_wallet import validate_order_funding_sources
     from engagement.funding_plan import FundingPlanError, RefundablePart, plan_refund
@@ -50,7 +51,8 @@ def costs(order_id, start, end):
                 return None
             validate_order_funding_sources(order, sources)
             returned = {row.pk: 0 for row in sources}
-            gift_cost = sum(row.amount for row in sources if row.kind in ('GIFT', 'COMPENSATION')) if start <= payments[0].created_at < end else 0
+            promo = promotion_sources(sources, payments[0].wallet_id)
+            gift_cost = sum(row.amount for row in sources if row.pk in promo) if start <= payments[0].created_at < end else 0
             referral_ids = {tx.pk for tx in referral}
             provider_ids = {tx.pk for tx in credits if tx.pk not in referral_ids and tx.tx_type in ('INCOME', 'GIFT')}
             providers = set(order.providers.values_list('provider_id', 'provider_account_id'))
@@ -93,7 +95,7 @@ def costs(order_id, start, end):
                 allocation = plan_refund(parts, refund.amount)
                 for row in sources:
                     returned[row.pk] += allocation[row.pk]
-                    if start <= refund_at < end and row.kind in ('GIFT', 'COMPENSATION'):
+                    if start <= refund_at < end and row.pk in promo:
                         gift_cost -= allocation[row.pk]
             if any(row.refunded_amount != returned[row.pk] for row in sources):
                 return None

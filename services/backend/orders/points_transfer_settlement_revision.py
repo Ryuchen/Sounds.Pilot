@@ -9,7 +9,7 @@ from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
 from .models import OrderSegmentSettlementRevision, PointsNegotiationPosting
-from .points_checkout_test import require_isolated_checkout
+from .points_checkout import require_isolated_checkout
 from .settlement import SettlementError
 
 

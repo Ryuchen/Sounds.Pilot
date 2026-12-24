@@ -1,12 +1,11 @@
 from datetime import date
-import os
-from unittest import skipUnless
 from unittest.mock import patch
 from django.db import transaction
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from orders.tests.factories import make_user, make_order, make_wallet, make_console_user, make_provider, make_service
 from orders.models import ServiceCategory, Order
@@ -186,8 +185,7 @@ class EngagementTests(APITestCase):
         self.assertEqual(self.client.get('/api/admin/club-claims/').status_code, 403)
         self.assertEqual(self.client.get('/api/club/claims/').data['data'], [])
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 折扣与券择优、月度赠券补差属 VIP 权益正式契约深水区（18-盘点 VIP 权益待联调）；最终联调启用')
+    @integration_gates.vip_benefit
     def test_vip_and_rate_coupon_choose_best_without_consuming_weaker_coupon(self):
         from coupons.benefits import issue
         from coupons.models import UserCoupon
@@ -273,8 +271,7 @@ class EngagementTests(APITestCase):
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.points_balance, -5000)
 
-    @skipUnless(os.environ.get('PILOT_VIP_BENEFIT_FORMAL') == '1',
-                'VIP 月度赠券幂等与升档补差属 VIP 权益正式契约深水区（18-盘点 VIP 权益待联调）；最终联调启用')
+    @integration_gates.vip_benefit
     def test_monthly_coupon_grants_are_idempotent_and_top_up_difference_only(self):
         from coupons.benefits import grant_periodic
         from coupons.models import UserCoupon

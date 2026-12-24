@@ -1,6 +1,7 @@
 """Real completed orders remain navigable when a provider has many evaluations."""
 from django.test import LiveServerTestCase, override_settings
 from rest_framework.test import APIClient
+from engagement.models import PointFundingLot
 from orders.tests import test_provider_aftersale_status as flow
 from wallet.models import Wallet
 
@@ -20,6 +21,9 @@ class ProviderEvaluationPaginationTest(LiveServerTestCase):
 
     def test_old_order_review_deep_link_and_reply_with_21_real_orders(self):
         Wallet.objects.filter(user=self.boss).update(balance=500000)
+        lot_updated = PointFundingLot.objects.filter(account=self.accounts[self.boss.pk],
+            source_key='aftersale-status-prepaid', kind='PREPAID').update(remaining=500000)
+        self.assertEqual(lot_updated, 1)
         orders=[]; evaluations=[]
         for index in range(21):
             order_id, _ = self.prepare()
@@ -27,6 +31,7 @@ class ProviderEvaluationPaginationTest(LiveServerTestCase):
             self.login(self.boss)
             result=self.ok(self.client.post('/api/orders/evaluate/', {'order_id':order_id,
                 'provider_account_id':self.accounts[self.provider.pk].pk, 'score':5,
+                'skill_score':5, 'attitude_score':5, 'communication_score':5,
                 'content':f'评价{index:02d}'},format='json'))
             evaluations.append(result['id'])
         self.login(self.provider)
@@ -50,7 +55,7 @@ class ProviderEvaluationPaginationTest(LiveServerTestCase):
         self.login(self.provider)
         self.assertEqual(self.ok(self.client.get('/api/orders/evaluations/mine/', {'page':1,'page_size':20}))['pending_total'], 20)
         self.login(self.staff)
-        removed = self.client.delete(f'/api/admin/evaluations/{evaluations[0]}/', {'reply_version': 1}, format='json')
+        removed = self.client.delete(f'/api/admin/evaluations/{evaluations[0]}/', {'reply_version': 1, 'void_reason': '该评价内容与实际服务不符，经后台核实属于误评，按规则作废'}, format='json')
         self.assertEqual(removed.data['code'], 0, removed.data)
         self.login(self.provider)
         after = self.ok(self.client.get('/api/orders/evaluations/mine/', {'page':1,'page_size':20}))

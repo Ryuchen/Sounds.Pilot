@@ -158,7 +158,7 @@ def _completion_evidence_ready(order, participants):
         return (len(current) == len(participants) and {account for account, _, _ in current} == set(participants)
                 and all(started and image for _, started, image in current)
                 and not order.providers.filter(released_at__isnull=True, team_completion_pending=True).exists())
-    if order.escort_mode == 'DOUBLE' and order.requires_boss_selection:
+    if order.requires_team_evidence:
         from .team_progress import team_progress
         progress = team_progress(order)
         return bool(progress and progress['stage'] == 'COMPLETION'
@@ -265,8 +265,7 @@ class RoomCompletionRequestView(APIView):
             return error_from_status(409, '订单当前不能申请房间结单')
         if room.objections.filter(status='OPEN').exists():
             return error_from_status(409, '房间异议尚未处理')
-        from .refunds import negotiated_aftersale_blocks_completion
-        if negotiated_aftersale_blocks_completion(order):
+        if order.completion_block_reason():
             return error_from_status(409, '售后处理中，暂不能结单')
         blocker = _addon_handover_blocker(order)
         if blocker:
@@ -376,7 +375,6 @@ class RoomCompletionReviewView(APIView):
         if order.status != Order.Status.IN_SERVICE:
             return error_from_status(409, '订单状态已变化，请核对')
         if decision == 'VERIFIED':
-            from .refunds import negotiated_aftersale_blocks_completion
             blocker = _addon_handover_blocker(order)
             if blocker:
                 return error_from_status(409, blocker)
@@ -384,7 +382,7 @@ class RoomCompletionReviewView(APIView):
             if (room.objections.filter(status='OPEN').exists() or participants != row.participants
                     or not _payment_eligible(order, participants)
                     or not _completion_evidence_ready(order, participants)
-                    or negotiated_aftersale_blocks_completion(order)):
+                    or order.completion_block_reason()):
                 return error_from_status(409, '房间异议、售后、结单凭证或陪玩人员待核对')
             from .room_confirmation_config import required_rules
             try:

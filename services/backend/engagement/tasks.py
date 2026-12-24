@@ -235,7 +235,7 @@ def confirm_due_consumption():
     if subsidy_segment_enabled():
         report_filter |= Q(original_attribution__financial_coverage__source='PLATFORM_SUBSIDY',
                            original_attribution__segments__segment_report__status='APPROVED')
-    payment_filter = Q(payment_status__in=['PAID', 'PARTIALLY_REFUNDED'])
+    payment_filter = Q(payment_status__in=Order.PAID_STATES)
     # A zero-net negotiated order can still owe retained provider income and
     # must reach final settlement. Discovery runs outside the order-scoped
     # capability, so do not use enabled() here: the locked processor grants
@@ -368,21 +368,4 @@ def retry_completion_subsidies():
             raise
         except Exception:
             logging.getLogger(__name__).exception('Platform subsidy settlement retry failed for order %s', order_id)
-    terminated = Order.objects.filter(status='CANCELLED', payment_status='REFUNDED', settled_at__isnull=True,
-        refund_records__benefit_effects__subsidy_negotiated=True).order_by('pk').values_list('pk', flat=True).distinct()
-    for order_id in terminated.iterator(chunk_size=200):
-        try:
-            from orders.subsidies import settle_terminated_subsidy
-            with transaction.atomic():
-                admit_wallet_write()
-                if settle_terminated_subsidy(order_id):
-                    count += 1
-                    order = Order.objects.get(pk=order_id)
-                    transaction.on_commit(lambda order=order: notify_order_update(order))
-        except WalletBookWritePaused:
-            break
-        except WalletBookGateUnavailable:
-            raise
-        except Exception:
-            logging.getLogger(__name__).exception('Terminated subsidy settlement retry failed for order %s', order_id)
     return count

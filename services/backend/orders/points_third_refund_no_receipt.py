@@ -73,13 +73,14 @@ def verify_locked(order, posting, transfer, current):
         verify_debits(order, posting, shares[0])
     except DjangoValidationError as exc:
         raise ValidationError('无到账退款本人承担凭证异常') from exc
-    expected = funding_after_refund(principal_units=old['net_principal_units'], gift_units=old['net_gift_units'],
-        compensation_units=old['net_compensation_units'], returned_prepaid_units=proof.prepaid_units,
+    expected = funding_after_refund(through=proof, principal_units=old['net_principal_units'], gift_units=old['net_gift_units'],
+        compensation_units=old['net_compensation_units'], prior_collected=old.get('collected_units', 0),
+        returned_prepaid_units=proof.prepaid_units,
         returned_gift_units=proof.gift_units, returned_compensation_units=proof.compensation_units,
         provider_income_units=old['provider_income_units'], pending_deduction_units=shares[0].pending_deduction,
         provider_external_units=(old['planned_provider_external_units']
                                  + shares[0].wallet_deduction + shares[0].deposit_deduction),
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+        order=order,
         allocated_units=0, rounding_reserved_units=old['rounding_reserved_units'] + posting.rounding_to_store_units)
     if asdict(expected) != current['funding'] or expected.release_units:
         raise ValidationError('无到账退款资金不守恒')

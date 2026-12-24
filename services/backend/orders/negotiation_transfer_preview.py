@@ -195,7 +195,7 @@ def preview_locked(case_id, refund_units):
         provider_income_units=sum(line.income for line in plan.segments),
         pending_deduction_units=sum(row['pending_income_units'] for row in rows),
         provider_external_units=sum(row['wallet_units'] + row['deposit_units'] + row['shortfall_units'] for row in rows),
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+        order=order,
         allocated_units=allocated)
     if paid_case and order.addon_intents.filter(payment__isnull=False).exists():
         from .addon_funding_history import combined_at

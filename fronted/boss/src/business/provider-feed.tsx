@@ -1,13 +1,14 @@
 import { useState } from "react"
-import { getStoreSlug, useSession } from "@pilot/shared"
+import { getStoreSlug, useCurrentStore, useSession } from "@pilot/shared"
 import { Link } from "react-router"
 import { Sparkles } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
+import { Button } from "@pilot/shared/ui/button"
+import { Textarea } from "@pilot/shared/ui/textarea"
 import { ProviderName } from "./provider-name"
+import { h5OrderGateBlocks } from "./h5-module"
 import {
   api, Choice, date, queryUrl, readIntent, requestId, rows, State, storeIntent,
-  submitIntent, useAction, useLoad, type Intent,
+  submitIntent, useAction, useLoad, type Intent, type Row,
 } from "./ui"
 
 const feedPath = "/club/provider-feed"
@@ -26,6 +27,20 @@ type EvaluationReceipt = Evaluation & { order_id: number; status: "PENDING_REVIE
 
 export function publicationPath(id: string | number) {
   return `${feedPath}/publications/${id}/`
+}
+
+function accountId(value: unknown) {
+  const id = typeof value === "number"
+    ? value
+    : typeof value === "string" && /^[1-9]\d*$/.test(value) ? Number(value) : NaN
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+function servedByAuthor(order: Row, authorId: number) {
+  const participants = rows(order.participants)
+  if (participants.length) return participants.some(participant => accountId(participant?.id) === authorId)
+  const provider = order.provider
+  return !!provider && typeof provider === "object" && accountId(provider.account_id) === authorId
 }
 
 function Pagination({ before, next, setBefore }: {
@@ -50,6 +65,21 @@ export function accountCycle(token: string): number | undefined {
   } catch {
     return undefined
   }
+}
+
+export function feedGiftScope(cycle?: number) {
+  return cycle ? `feed-gift:${cycle}` : ""
+}
+
+export function readPendingGift(cycle?: number) {
+  const current = readIntent(cycle ? `gift:${cycle}` : "gift")
+  if (current) return current
+  const feed = feedGiftScope(cycle)
+  if (feed) {
+    const pending = readIntent(feed)
+    if (pending) return pending
+  }
+  return cycle ? readIntent("gift") : null
 }
 
 export function ProviderFeed({ publicationId, serviceOrderId }: {
@@ -130,13 +160,17 @@ function PublicationDetail({ id, serviceOrderId, messages, cycle }: {
   messages: string
   cycle?: number
 }) {
+  const store = useCurrentStore()
+  const session = useSession("boss")
+  const pendingGift = session.user?.id ? readPendingGift(cycle) : null
+  const giftBlocked = h5OrderGateBlocks(store)
   const path = publicationPath(id)
   const load = useLoad(() => api.get<Publication>(path), [path])
   const item = load.data
   return <>
     <div className="boss-message-filters"><div className="boss-actions">
       <Button asChild variant="ghost"><Link to={messages}>返回陪玩动态</Link></Button>
-      <Button asChild variant="outline"><Link to="/gifts">核对赠礼</Link></Button>
+      {pendingGift && <Button asChild variant="outline"><Link to="/gifts">核对赠礼</Link></Button>}
     </div></div>
     <State {...load}>
       {item && <article className="boss-feed-row">
@@ -144,18 +178,19 @@ function PublicationDetail({ id, serviceOrderId, messages, cycle }: {
         <div>
           <header><h2><ProviderName value={item.author.nickname} /></h2><time>{date(item.published_at)}</time></header>
           <p className="whitespace-pre-wrap break-words">{item.text}</p>
-          <Button asChild variant="outline"><Link to={queryUrl("/gifts", {
+          {!giftBlocked && <Button asChild variant="outline"><Link to={queryUrl("/gifts", {
             publication_id: item.id, published_version: item.published_version, provider_id: item.author.id,
-          })}>送礼物</Link></Button>
+          })}>送礼物</Link></Button>}
         </div>
       </article>}
     </State>
-    <Evaluations key={serviceOrderId} id={id} available={!!item && !load.error && !load.loading} serviceOrderId={serviceOrderId} cycle={cycle} />
+    <Evaluations key={serviceOrderId} id={id} authorId={item?.author.id} available={!!item && !load.error && !load.loading} serviceOrderId={serviceOrderId} cycle={cycle} />
   </>
 }
 
-function Evaluations({ id, available, serviceOrderId, cycle }: {
+function Evaluations({ id, authorId, available, serviceOrderId, cycle }: {
   id: string
+  authorId?: number
   available: boolean
   serviceOrderId: string | null
   cycle?: number
@@ -175,10 +210,12 @@ function Evaluations({ id, available, serviceOrderId, cycle }: {
     ? api.get<Page<Evaluation>>(queryUrl(path, { before_id: before }))
     : Promise.resolve(null), [path, before, available])
 
-  const orders = useLoad(() => available && cycle
-    ? api.get("/orders/orders/?status=completed")
-    : Promise.resolve(null), [available, cycle])
-  const serviceOrders = rows(orders.data).filter(order => !(order.is_gift_snapshot ?? order.service?.is_gift))
+  const authorAccountId = accountId(authorId)
+  const orders = useLoad(() => available && cycle && authorAccountId !== null
+    ? api.get<unknown>("/orders/orders/?status=completed")
+    : Promise.resolve(null), [available, cycle, authorAccountId])
+  const serviceOrders = authorAccountId === null ? [] : rows(orders.data).filter(order =>
+    !(order.is_gift_snapshot ?? order.service?.is_gift) && servedByAuthor(order, authorAccountId))
   const selectedOrder = serviceOrders.find(order => String(order.id) === orderId)
 
   async function send(original: Intent) {

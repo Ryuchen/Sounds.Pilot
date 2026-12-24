@@ -6,7 +6,7 @@ import {
   Ticket as PointsTicket,
   Trophy,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import { Image, type Row } from "../ui"
 import { EmptySurface } from "../visual-states"
 

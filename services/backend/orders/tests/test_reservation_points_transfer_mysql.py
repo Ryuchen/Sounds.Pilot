@@ -52,6 +52,25 @@ from wallet.models import IdempotencyKey, Transaction, Wallet
 from wallet.services import get_wallet
 
 
+ROOM_REPORT_SETTINGS = dict(
+    SEGMENT_REPORT_ENABLED=True,
+    SEGMENT_SETTLEMENT_ENABLED=True,
+    ROOM_COMPLETION_REVIEW_ENABLED=True,
+    ROOM_BOSS_CONFIRMATION_ENABLED=True,
+)
+
+ROOM_AUTO_CONFIRMATION_SETTINGS = dict(
+    **ROOM_REPORT_SETTINGS,
+    ROOM_AUTO_CONFIRMATION_ENABLED=True,
+)
+
+ROOM_NEGOTIATION_SETTINGS = dict(
+    **ROOM_REPORT_SETTINGS,
+    NEGOTIATION_PROPOSAL_ENABLED=True,
+    NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
+)
+
+
 @skipUnless(connection.vendor == 'mysql', 'Requires formal MySQL points and row locks')
 @override_settings(**{**transfer_fixture.ReservationTransferScheduleMySQLTest._overridden_settings,
     'PROVIDER_LIFECYCLE_INTEGRATION_ENABLED': True, 'PROVIDER_RETIREMENT_ENABLED': True,
@@ -3090,66 +3109,56 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.team_returned_addon = True
         self.run_in_stores(self.exercise_paid_team_transfer_completion_actions)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True, ROOM_AUTO_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_AUTO_CONFIRMATION_SETTINGS)
     def test_paid_single_transfer_room_requires_current_evidence_and_boss_confirmation(self):
         self.room_service = True
         self.run_in_stores(self.exercise_paid_transfer_room_confirmation)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True, ROOM_AUTO_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_AUTO_CONFIRMATION_SETTINGS)
     def test_paid_team_transfer_room_requires_both_current_screenshots_before_auto_confirmation(self):
         self.room_service = True
         self.team_returned_addon = True
         self.defer_funding = True
         self.run_in_stores(self.exercise_paid_transfer_room_confirmation)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True, ROOM_AUTO_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_AUTO_CONFIRMATION_SETTINGS)
     def test_paid_single_points_room_allows_boss_confirmation(self):
         self.room_service = True
         self.run_in_stores(self.exercise_paid_points_room_confirmation)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True, ROOM_AUTO_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_AUTO_CONFIRMATION_SETTINGS)
     def test_paid_team_points_room_auto_confirms_before_funding(self):
         self.room_service = True
         self.team_returned_addon = True
         self.defer_funding = True
         self.run_in_stores(self.exercise_paid_points_room_confirmation)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True, ROOM_AUTO_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_AUTO_CONFIRMATION_SETTINGS)
     def test_transferred_points_room_objection_resumes_original_timer_and_serializes_confirmation(self):
         self.room_service = self.team_returned_addon = self.defer_funding = True
         self.room_confirmation_minutes = 60
         self.run_in_stores(self.exercise_paid_points_room_objections)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True, ROOM_AUTO_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_AUTO_CONFIRMATION_SETTINGS)
     def test_points_room_transfer_invalidates_timer_without_dismissing_open_objection(self):
         self.room_service = self.team_returned_addon = self.defer_funding = True
         self.run_in_stores(self.exercise_paid_points_room_transfer_during_objection)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_paid_transfer_room_keeps_addon_on_replacement_segment_after_confirmation(self):
         self.room_service = self.room_addon_purchase = True
         self.run_in_stores(self.exercise_paid_transfer_room_addon)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_paid_room_hands_over_existing_addon_before_confirmation(self):
         self.room_service = self.room_addon_purchase = True
         self.run_in_stores(self.exercise_paid_room_addon_handover)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_paid_room_addon_handover_settles_after_wallet_cutover(self):
         self.run_paid_room_addon_settlement_cutover()
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_paid_room_addon_handover_settles_remaining_provider_after_wallet_cutover(self):
         self.run_paid_room_addon_settlement_cutover(settle_first_before_cutover=True)
 
@@ -3166,13 +3175,11 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
 
         self.run_in_stores(exercise)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_addon_handover_votes_wait_and_replay_during_wallet_cutover(self):
         self.run_paid_room_handover_cutover()
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_addon_handover_rejected_vote_replays_during_wallet_cutover(self):
         self.run_paid_room_handover_cutover(reject=True)
 
@@ -3188,29 +3195,23 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
 
         self.run_in_stores(exercise)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True, ROOM_AUTO_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_AUTO_CONFIRMATION_SETTINGS)
     def test_paid_room_waits_for_addon_handover_before_review(self):
         self.room_service = self.room_addon_purchase = True
         self.run_in_stores(self.exercise_paid_room_waits_for_addon_handover)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True,
-        NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**ROOM_NEGOTIATION_SETTINGS)
     def test_refunded_points_room_preview_uses_net_segment_income(self):
         self.room_service = True
         self.run_in_stores(self.exercise_refunded_points_room_preview)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True,
-        NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
-        REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
+    @override_settings(**ROOM_NEGOTIATION_SETTINGS, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
+         REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
     def test_refunded_points_preview_never_creates_platform_wallet(self):
         self.room_service = True
         self.run_in_stores(lambda: self.exercise_refunded_points_room_preview(deposit_recovery=True))
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_room_addon_refund_before_confirmation_can_be_read_back_after_settlement(self):
         self.room_service = self.room_addon_purchase = True
         self.addon_receipt_reads = []
@@ -3220,8 +3221,7 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
                 wrong_host = next(host for other_slug, host, _ in self.routes if other_slug != slug)
                 self.assertEqual(staff.get(path, HTTP_HOST=wrong_host).status_code, 401)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_room_addon_payment_and_refund_replay_during_wallet_cutover(self):
         self.room_service = self.room_addon_purchase = True
         self.addon_receipt_reads = []
@@ -3233,13 +3233,11 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
                 self.assertEqual(boss.post(boss_path, {}, format='json', HTTP_HOST=wrong_host).status_code, 401)
                 self.assertEqual(staff.post(execute, {}, format='json', HTTP_HOST=wrong_host).status_code, 401)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_room_partial_addon_refund_settles_after_wallet_cutover(self):
         self.run_room_partial_addon_refund_cutover()
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True)
+    @override_settings(**ROOM_REPORT_SETTINGS)
     def test_room_partial_addon_refund_settles_remaining_provider_after_wallet_cutover(self):
         self.run_room_partial_addon_refund_cutover(cutover_after_first=True)
 
@@ -3380,16 +3378,12 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.assertEqual(list(refund.payment.refund_records.values_list('pk', flat=True)), [refund.pk])
         self.assertEqual(AdminAuditLog.objects.filter(resource='addon-refund', object_id=str(refund.pk)).count(), 1)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True,
-        NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**ROOM_NEGOTIATION_SETTINGS)
     def test_room_main_refund_after_addon_refund_keeps_original_receipts(self):
         self.room_service = self.room_addon_purchase = True
         self.run_in_stores(lambda: self.exercise_room_addon_refund_before_confirmation(refund_main=True))
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True,
-        NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**ROOM_NEGOTIATION_SETTINGS)
     def test_room_main_refund_after_addon_refund_settles_after_wallet_cutover(self):
         self.room_service = self.room_addon_purchase = True
 
@@ -3402,23 +3396,17 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
 
         self.run_in_stores(exercise)
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True,
-        NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**ROOM_NEGOTIATION_SETTINGS)
     def test_room_refunded_addon_completion_waits_and_replays_during_wallet_cutover(self):
         self.room_service = self.room_addon_purchase = self.check_addon_completion_cutover = True
         self.run_in_stores(lambda: self.exercise_room_addon_refund_before_confirmation(refund_main=True))
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True,
-        NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**ROOM_NEGOTIATION_SETTINGS)
     def test_team_room_other_seat_finishes_after_separate_addon_and_main_refunds(self):
         self.room_service = self.room_addon_purchase = self.team_returned_addon = True
         self.run_in_stores(lambda: self.exercise_room_addon_refund_before_confirmation(refund_main=True))
 
-    @override_settings(SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
-        ROOM_COMPLETION_REVIEW_ENABLED=True, ROOM_BOSS_CONFIRMATION_ENABLED=True,
-        NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @override_settings(**ROOM_NEGOTIATION_SETTINGS)
     def test_team_room_main_and_addon_refunds_keep_the_second_addon(self):
         self.room_service = self.room_addon_purchase = self.team_returned_addon = self.teammate_paid_addon = True
         self.run_in_stores(lambda: self.exercise_room_addon_refund_before_confirmation(refund_main=True))

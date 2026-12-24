@@ -1,26 +1,23 @@
 """Partial refunds preserve cumulative money, source locks and net benefits."""
-import os
 from datetime import timedelta
-from unittest import skipUnless
 from unittest.mock import patch
 from django.db.models import Sum
 from django.test import override_settings
 from rest_framework.test import APITestCase
+from common import integration_gates
 from engagement.confirmation import process_order
 from engagement.models import ConsumptionConfirmation,MemberProfile,RewardClaim,RewardItem,VipTier
 from engagement.services import completed_consumption
 from orders.models import Order,OrderRefund,ServiceCategory
-from orders.refunds import proportional_targets,refund_summary
+from orders.refund_math import proportional_targets
+from orders.refunds import refund_summary
 from orders.tests import test_settled_refunds as fixtures
 from orders.tests.factories import make_user,make_service,make_boss_type
 from wallet.income import release_due_income
 from wallet.models import IncomeHold,Transaction,ProviderReport,WithdrawRequest
 
 
-@skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-            '部分退款依赖正式报单结算链（复用 SettledRefundTest 夹具，凭证＋时点＋份额＋守恒，18-盘点订单售后资金组合），门禁保持关闭；最终联调启用')
-@override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',LEGACY_FORCE_AUTH_COMPAT=False,REQUIRE_ORDER_EVIDENCE_IMAGES=False)
-class PartialRefundTest(APITestCase):
+class RefundFixture:
     setUp = fixtures.SettledRefundTest.setUp
     client_for = fixtures.SettledRefundTest.client_for
     settled = fixtures.SettledRefundTest.settled
@@ -41,26 +38,66 @@ class PartialRefundTest(APITestCase):
         path = f'/api/admin/aftersales/{ticket.pk}/refund/' if ticket else f'/api/admin/orders/{order.pk}/refund/'
         return self.admin.post(path,data,format='json')
 
+
+@override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', LEGACY_FORCE_AUTH_COMPAT=False, REQUIRE_ORDER_EVIDENCE_IMAGES=False)
+class RefundPostingTest(RefundFixture, APITestCase):
     def test_multiple_partial_and_default_remainder_preserve_original_clocks(self):
-        order = self.settled()
+        order = self.settled(timely_case=True)
         clocks = order.completed_at,order.settled_at
         profile = self.provider.escort_profile
         profile.refresh_from_db()
-        count = profile.completed_order_count
+        self.assertEqual(profile.completed_order_count, 1)
+        profile.completed_order_count = count = 3  # 另两单不能被重试扣掉。
+        profile.save(update_fields=['completed_order_count'])
         for amount in (2500,2500):
             self.ok(self.pay_refund(order,amount))
             order.refresh_from_db();profile.refresh_from_db()
             self.assertEqual((order.status,order.payment_status),('COMPLETED','PARTIALLY_REFUNDED'))
             self.assertEqual((order.completed_at,order.settled_at),clocks)
             self.assertEqual(profile.completed_order_count,count)
-        result = self.ok(self.pay_refund(order))
+        token = self.preview_amount(order, None)['plan_token']
+        result = self.ok(self.pay_refund(order, key='final', token=token))
+        profile.refresh_from_db()
+        self.assertEqual(profile.completed_order_count, count - 1)
+        self.ok(self.pay_refund(order, key='final', token=token))
         order.refresh_from_db();profile.refresh_from_db();self.provider_wallet.refresh_from_db();self.platform.refresh_from_db()
         self.assertEqual((order.status,order.payment_status),('CANCELLED','REFUNDED'))
         self.assertEqual((self.provider_wallet.balance,self.platform.balance),(0,0))
-        self.assertEqual(profile.completed_order_count,max(0,count-1))
+        self.assertEqual(profile.completed_order_count, count - 1)
         self.assertEqual((result['refund_summary']['amount'],result['refund_summary']['remaining_amount']), (10000,0))
         self.assertEqual([r['amount'] for r in result['refund_summary']['records']],[5000,2500,2500])
 
+    def test_two_providers_each_lose_only_their_own_completed_order(self):
+        profiles = [user.escort_profile for user in (self.provider, self.other)]
+        for profile in profiles:
+            profile.completed_order_count = 2
+            profile.save(update_fields=['completed_order_count'])
+        order = self.settled(double=True, timely_case=True)
+
+        def counts():
+            for profile in profiles:
+                profile.refresh_from_db()
+            return [profile.completed_order_count for profile in profiles]
+
+        self.assertEqual(counts(), [3, 3])
+        self.ok(self.pay_refund(order, 2500))
+        self.assertEqual(counts(), [3, 3])
+        token = self.preview_amount(order, None)['plan_token']
+        for _ in range(2):
+            self.ok(self.pay_refund(order, key='double-final', token=token))
+            self.assertEqual(counts(), [2, 2])
+
+    def test_unfunded_paid_referral_cannot_change_either_count(self):
+        order = self.settled(inviter=self.other, timely_case=True)
+        before = self.snapshot()
+        result = self.admin.get(f'/api/admin/orders/{order.pk}/refund-preview/')
+        self.assertEqual(result.data['errorCode'], 'REFUND_REFERRAL_STORE_FUNDING_REQUIRED')
+        self.assertEqual(self.snapshot(), before)
+
+
+@integration_gates.ordinary_settlement
+@override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',LEGACY_FORCE_AUTH_COMPAT=False,REQUIRE_ORDER_EVIDENCE_IMAGES=False)
+class PartialRefundTest(RefundFixture, APITestCase):
     def test_partial_hold_releases_only_remaining_at_original_time(self):
         order = self.settled(hold=72)
         hold = IncomeHold.objects.get(income_transaction__order=order)

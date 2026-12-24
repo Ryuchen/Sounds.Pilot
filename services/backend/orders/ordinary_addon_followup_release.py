@@ -2,7 +2,7 @@
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
-from .models import NegotiationFollowupLink, OrderAddonFundingRelease, OrderAddonFundingReleaseRun
+from .models import NegotiationFollowupLink, OrderAddonFundingReleaseRun
 from .points_funding_allocation import PointsFundingAllocationError, plan_release
 
 
@@ -47,16 +47,13 @@ def record_locked(link):
         return verified
     order = link.order
     from .points_funding_evidence import verified_order_allocations_locked
-    from .addon_funding_release import addon_release_totals, verify_run
+    from .addon_funding_release import release_inputs
     allocations = verified_order_allocations_locked(order)
     if not allocations:
         if link.projected_ledger['estimate']['allocated_funding']:
             raise ValidationError('追加退款补资分配缺失')
         return None
-    prior = addon_release_totals(allocations)
-    snapshot = [[item.pk, item.amount, prior[item.pk], []] for item in allocations]
-    normalized = [[item[0], item[1], item[2]] for item in snapshot]
-    before = sum(item[1] - item[2] for item in normalized)
+    snapshot, normalized, before = release_inputs(allocations)
     estimate = link.projected_ledger['estimate']
     if before != estimate['allocated_funding']:
         raise ValidationError('追加退款前的补资分配已变化')
@@ -67,21 +64,5 @@ def record_locked(link):
     run = OrderAddonFundingReleaseRun.objects.create(negotiation=link.execution,
         required_amount=estimate['required_funding'], allocated_before=before,
         released_amount=estimate['funding_to_release'], allocation_snapshot=snapshot)
-    facts = facts_locked(run)
-    from .ordinary_refunded_addon_release import _digest
-    run.ordinary_refund_snapshot = facts
-    run.ordinary_refund_hash = _digest(run, facts)
-    run.save(update_fields=['ordinary_refund_snapshot', 'ordinary_refund_hash'])
-    OrderAddonFundingRelease.objects.bulk_create([
-        OrderAddonFundingRelease(run=run, allocation_id=part.allocation_id, amount=part.amount) for part in parts])
-    verified = verify_run(run)
-    from users.receipt_usage_sources import record_first_addon_release_locked, verify_allocations_locked
-    touched = set()
-    for release in run.releases.select_related('allocation__receipt', 'allocation__service_order',
-                                               'run__negotiation__refund').order_by('allocation__receipt_id', 'pk'):
-        if release.allocation.receipt.usage_version is not None:
-            record_first_addon_release_locked(release)
-            touched.add(release.allocation.receipt_id)
-    for receipt_id in sorted(touched):
-        verify_allocations_locked(receipt_id)
-    return verified
+    from .ordinary_refunded_addon_release import finish_negotiation_release
+    return finish_negotiation_release(run, facts_locked(run), parts)

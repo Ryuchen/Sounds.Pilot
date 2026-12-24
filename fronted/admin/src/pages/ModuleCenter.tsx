@@ -1,5 +1,5 @@
 import { DataValue, ReadErrorNotice } from "@/components/page-data-state"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import {
   SAAS_MODULES,
   SAAS_CAPABILITIES,
@@ -15,13 +15,17 @@ import {
   type H5Branding,
   type ModuleContract,
 } from "@pilot/shared"
-import { Check, Eye, Package, RefreshCw } from "lucide-react"
+import { Check, Eye, KeyRound, Package, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PageHeader, Status } from "@/components/business"
 import { SaasField as Field } from "@/components/SaasField"
+import PlatformH5Contracts from "@/components/PlatformH5Contracts"
+import { PlatformH5Customization } from "@/components/PlatformH5Customization"
+import { StoreLicenseActivation } from "@/components/StoreLicenseActivation"
 import { adminClient } from "@/api/request"
 import { useAdminAuth } from "@/lib/auth"
 import {
@@ -34,6 +38,8 @@ import {
   rememberSaasPending,
   clearSaasPending,
   verifySaasReceipt,
+  moduleRequestAvailability,
+  type ModuleRequestKind,
   type SaasReceipt,
 } from "@/lib/saas-intent"
 import "./saas.css"
@@ -65,7 +71,7 @@ export function PlatformModulesPage({
     (grant) => grant.role === "SUPER_ADMIN" && grant.scope_slug === "*"
   )
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader title="模块与购买管理" />
       <label className="flex items-center gap-3 text-sm">
         目标俱乐部
@@ -87,6 +93,7 @@ export function PlatformModulesPage({
           key={slug}
           store={target}
           platform
+          superAdmin={superAdmin}
           supported={
             profile.capabilities?.includes(SAAS_CAPABILITIES.modules) === true
           }
@@ -98,10 +105,9 @@ export function PlatformModulesPage({
     </div>
   )
 }
-function ModuleBoundaries() {
+function ModuleBoundaryContent() {
   return (
-    <section className="saas-section">
-      <h2>模块交付边界</h2>
+    <>
       <div className="overflow-x-auto">
         <table className="saas-table">
           <caption className="sr-only">模块、售卖和私人定制范围</caption>
@@ -136,20 +142,29 @@ function ModuleBoundaries() {
         </table>
       </div>
       <p className="saas-note">
-        老板端 H5
-        定制沿用同一订单、报价、支付、权限与售后规则。后台与陪玩工作台的功能、角色、资金和状态流转由平台统一维护。
+        老板端 H5 定制只影响客户侧展示，交易规则沿用；后台与陪玩端保持平台统一规范。
       </p>
+    </>
+  )
+}
+function ModuleBoundaries() {
+  return (
+    <section className="saas-section">
+      <h2>模块交付边界</h2>
+      <ModuleBoundaryContent />
     </section>
   )
 }
 function ModuleCenter({
   store,
   platform = false,
+  superAdmin = false,
   supported,
   canEdit,
 }: {
   store: Club
   platform?: boolean
+  superAdmin?: boolean
   supported: boolean
   canEdit: boolean
 }) {
@@ -175,13 +190,15 @@ function ModuleCenter({
     ...DEFAULT_H5_BRANDING,
     display_name: store.name,
   })
-  const [kind, setKind] = useState<"PURCHASE" | "CUSTOMIZATION">("PURCHASE")
+  const [kind, setKind] = useState<ModuleRequestKind>("PURCHASE")
+  const kindNoteId = useId()
   const [note, setNote] = useState("")
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(!!saved.current)
   const [review, setReview] = useState(false)
+  const [tab, setTab] = useState<"modules" | "license">("modules")
   // 草稿由渲染期派生：未手动编辑时跟随最新读取的品牌设置，编辑后以本地草稿为准
   const [draft, setDraft] = useState<{ source: H5Branding | null; branding: H5Branding } | null>(null)
   const locked = useRef(false)
@@ -203,14 +220,18 @@ function ModuleCenter({
   })
   const contract = load.data
   const h5 = contract?.h5
+  const contractPlatformSession = platform ? platformSession() : null
   const contractReadState = contract ? undefined : load.loading ? "loading" : load.error ? "error" : "unread"
-  const action =
-    kind === "PURCHASE" ? "REQUEST_PURCHASE" : "REQUEST_CUSTOMIZATION"
-  const canSubmit =
-    canEdit &&
-    !!contract?.allowed_actions.includes(action) &&
-    !load.loading &&
-    !load.error
+  const availability = moduleRequestAvailability({
+    kind,
+    allowedActions: contract?.allowed_actions,
+    canEdit,
+    supported,
+    loading: load.loading,
+    error: !!load.error,
+    hasContract: !!contract,
+  })
+  const canSubmit = availability.canSubmit
   const canSave =
     canEdit &&
     contract?.h5?.can_customize === true &&
@@ -318,25 +339,50 @@ function ModuleCenter({
     }
   }
   return (
-    <div className="saas-module-center space-y-6">
+    <div className="saas-module-center space-y-4">
+      <PageHeader title={platform ? `${store.name} · 模块授权` : "模块与品牌"}
+        headingLevel={platform ? 2 : 1} tone={platform ? "plain" : "feature"}
+        description={platform ? "核对本俱乐部老板端 H5 授权与品牌草稿。品牌定制仅影响老板端展示，交易规则不变。" : undefined}>
+        {(platform || tab !== "license") && (
+          <Button
+            variant="outline"
+            disabled={load.loading}
+            onClick={() => void verify()}
+          >
+            <RefreshCw size={16} />
+            核对授权
+          </Button>
+        )}
+      </PageHeader>
+      <Tabs
+        value={platform ? "modules" : tab}
+        onValueChange={(value) =>
+          setTab(value === "license" ? "license" : "modules")
+        }
+        className="gap-4"
+      >
+        {!platform && (
+          <TabsList aria-label="模块中心页签">
+            <TabsTrigger value="modules">
+              <Package size={16} aria-hidden="true" />
+              模块与品牌
+            </TabsTrigger>
+            <TabsTrigger value="license">
+              <KeyRound size={16} aria-hidden="true" />
+              门店授权
+            </TabsTrigger>
+          </TabsList>
+        )}
+        <TabsContent value="modules" forceMount>
+          <div
+            hidden={!platform && tab === "license"}
+            className="space-y-4"
+          >
       {uncertain && (
         <p role="alert" className="rounded-md border p-4 text-sm">
           有一笔操作结果待核对。请点击核对授权，取得最终回执后继续。
         </p>
       )}
-      <PageHeader title={platform ? `${store.name} · 模块授权` : "模块与品牌"}
-        headingLevel={platform ? 2 : 1} tone={platform ? "plain" : "feature"}
-        description={platform ? "核对本俱乐部老板端 H5 的授权与品牌草稿，发布范围仅限客户侧。" : undefined}>
-        <Button
-          variant="outline"
-          disabled={load.loading}
-          onClick={() => void verify()}
-        >
-          <RefreshCw size={16} />
-          核对授权
-        </Button>
-      </PageHeader>
-      <ModuleBoundaries />
       <ReadErrorNotice error={load.error?.message} retry={load.reload} hasSnapshot={!!contract} />
       <section className="saas-section">
         <div className="flex items-center justify-between gap-4">
@@ -366,16 +412,37 @@ function ModuleCenter({
               <dd><Status value={h5?.can_customize == null ? undefined : h5.can_customize ? "ENABLED" : "DISABLED"} label={h5?.can_customize == null ? undefined : h5.can_customize ? "允许" : "暂未开放"} readState={contractReadState} /></dd>
             </div>
           </dl>
-        {!contract && <p className="saas-note">
+        {!contract && !load.loading && !load.error && <p className="saas-note">
             {supported
               ? "暂未取得有效授权信息，请核对后继续。"
               : "模块购买与开通服务尚未开放，请联系平台确认授权。"}{" "}
             客服派单、陪玩履约和既有订单继续按当前业务授权处理。
           </p>}
         <p className="saas-note">
-          H5 模块与私人定制分别按需报价。SaaS License 年费和账号配额单独管理，实际费用与交付时间由平台确认。
+          费用与交付时间由平台确认，授权年费和账号配额单独管理。
         </p>
       </section>
+      {platform && superAdmin && supported && (
+        <>
+          <PlatformH5Contracts
+            key={`${store.slug}:${contractPlatformSession?.profile.id ?? ""}:${contractPlatformSession?.sessionId ?? ""}`}
+            store={store}
+            authorized={platform && superAdmin && supported}
+            onModuleRefresh={load.reload}
+          />
+          <PlatformH5Customization
+            key={`customization:${store.slug}:${contractPlatformSession?.profile.id ?? ""}:${contractPlatformSession?.sessionId ?? ""}`}
+            storeSlug={store.slug}
+            storeName={store.name}
+          />
+        </>
+      )}
+      <details className="rounded-md border border-border bg-card px-4 py-3">
+        <summary className="cursor-pointer rounded-sm text-sm font-medium outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          模块说明与交付边界
+        </summary>
+        <ModuleBoundaryContent />
+      </details>
       <div className="saas-customization-grid">
         <section className="saas-section">
           <h2>老板端 H5 品牌定制</h2>
@@ -444,7 +511,7 @@ function ModuleCenter({
             </Field>
           </fieldset>
           <p className="saas-note">
-            后台与陪玩端保持平台统一的字体、组件、状态色及交互。定制不包含派单算法、资金规则、权限或自定义脚本。
+            定制仅作用于老板端，后台与陪玩端保持平台统一规范。
           </p>
           <Button
             className="mt-4"
@@ -521,59 +588,77 @@ function ModuleCenter({
       </div>
       <section className="saas-section">
         <h2>购买与私人定制需求</h2>
-        <form
-          className="mt-4 grid gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void send("request")
-          }}
-        >
-          <fieldset
-            disabled={busy || uncertain || !canEdit}
-            className="grid gap-4"
+        {availability.purchaseEnabled || availability.customizationEnabled ? (
+          <form
+            className="mt-4 grid gap-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void send("request")
+            }}
           >
-            <Field label="需求类型">
-              <select
-                className="saas-select"
-                value={kind}
-                onChange={(event) => {
-                  setKind(event.target.value as typeof kind)
-                  setSuccess("")
-                }}
-              >
-                <option value="PURCHASE">单独购买老板端 H5</option>
-                <option value="CUSTOMIZATION">老板端 H5 私人定制</option>
-              </select>
-            </Field>
-            <Field label="具体需求">
-              <Textarea
-                required
-                value={note}
-                maxLength={2000}
-                placeholder="填写使用场景、客户侧品牌或页面需求"
-                onChange={(event) => setNote(event.target.value)}
-              />
-            </Field>
-          </fieldset>
-          <p className="saas-note">
-            {kind === "PURCHASE"
-              ? "适合准备开放客户自助下单的俱乐部。说明需要开放的服务和期望启用时间，供平台报价。"
-              : "适合需要自有品牌客户入口的俱乐部。说明品牌、首页展示或内容需求，供平台评估定制费用。"}
-            提交后可在处理记录中核对进展。
-          </p>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={busy || uncertain || !canSubmit}>
-              {busy ? "提交中…" : "提交需求"}
-            </Button>
-            {!canSubmit && (
-              <span className="saas-note">
-                {canEdit
-                  ? "需求受理暂未开放，请联系平台。"
-                  : "当前身份仅可查看，请由俱乐部管理员处理。"}
-              </span>
+            <fieldset
+              disabled={busy || uncertain || !canEdit}
+              className="grid gap-4"
+            >
+              <Field label="需求类型">
+                <select
+                  className="saas-select"
+                  value={kind}
+                  aria-describedby={availability.customizationNote ? kindNoteId : undefined}
+                  onChange={(event) => {
+                    const next = event.target.value === "CUSTOMIZATION" ? "CUSTOMIZATION" : "PURCHASE"
+                    if (next === "PURCHASE" && !availability.purchaseEnabled) return
+                    if (next === "CUSTOMIZATION" && !availability.customizationEnabled) return
+                    setKind(next)
+                    setSuccess("")
+                  }}
+                >
+                  <option value="PURCHASE" disabled={!availability.purchaseEnabled}>单独购买老板端 H5</option>
+                  <option value="CUSTOMIZATION" disabled={!availability.customizationEnabled}>老板端 H5 私人定制</option>
+                </select>
+              </Field>
+              {availability.customizationNote && (
+                <p id={kindNoteId} className="-mt-2 text-xs leading-5 text-muted-foreground">
+                  {availability.customizationNote}
+                </p>
+              )}
+              <Field label="具体需求">
+                <Textarea
+                  required
+                  value={note}
+                  maxLength={2000}
+                  placeholder="填写使用场景、客户侧品牌或页面需求"
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </Field>
+            </fieldset>
+            <p className="saas-note">
+              {kind === "PURCHASE"
+                ? "说明需要开放的服务和期望启用时间，提交后可在处理记录核对进展。"
+                : "说明品牌、首页展示或内容需求，提交后可在处理记录核对进展。"}
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" disabled={busy || uncertain || !canSubmit}>
+                {busy ? "提交中…" : "提交需求"}
+              </Button>
+              {availability.notice && (
+                <span className="saas-note">{availability.notice}</span>
+              )}
+            </div>
+          </form>
+        ) : (
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {availability.notice && (
+              <span className="saas-note">{availability.notice}</span>
+            )}
+            {availability.customizationNote && (
+              <span className="saas-note">{availability.customizationNote}</span>
+            )}
+            {!availability.notice && !availability.customizationNote && contractReadState && (
+              <Status readState={contractReadState} />
             )}
           </div>
-        </form>
+        )}
       </section>
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -623,6 +708,14 @@ function ModuleCenter({
             </tbody>
           </table>
       </section>
+          </div>
+        </TabsContent>
+        {!platform && (
+          <TabsContent value="license">
+            {tab === "license" && <StoreLicenseActivation />}
+          </TabsContent>
+        )}
+      </Tabs>
     </div>
   )
 }

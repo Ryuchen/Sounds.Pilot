@@ -1,12 +1,11 @@
 """A store's configured limit is shared by actual order entry points."""
-import os
 from datetime import timedelta
-from unittest import skipUnless
 
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from console.models import AdminAuditLog
@@ -129,8 +128,7 @@ class CapacityConfigurationTest(APITestCase):
         self.assertFalse(boss.get(f'/api/users/escorts/{self.accounts[self.provider.pk].pk}/',
                                   {'service_item': self.service.pk}).data['data']['can_order'])
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '池内订单抢单须正式入池快照（raw 订单无快照）＋产能配置联动（18-盘点客服安排抢单）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_new_limit_applies_to_pool_and_existing_orders_remain(self):
         self.assertEqual(self.configure(1).data['code'], 0)
         active = self.add_active()
@@ -145,8 +143,7 @@ class CapacityConfigurationTest(APITestCase):
         active.refresh_from_db(); waiting.refresh_from_db()
         self.assertEqual((active.status, waiting.status), ('IN_SERVICE', 'GRABBED'))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '未来预约不占产能须本人录音资格＋正式入池快照抢单（18-盘点客服安排抢单/试音录音）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_future_booking_does_not_make_candidate_look_full(self):
         self.assertEqual(self.configure(1).data['code'], 0)
         booked_order = make_order(self.boss, service=self.service, customer_account=self.accounts[self.boss.pk],

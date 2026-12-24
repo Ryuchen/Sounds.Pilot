@@ -1,5 +1,3 @@
-import os
-from unittest import skipUnless
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
@@ -8,6 +6,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from orders.models import Order
 from orders.tests.factories import make_order, make_user, make_wallet
@@ -47,8 +46,7 @@ class TimeoutManagementCommandTests(TestCase):
         self.assertFalse(Transaction.objects.filter(order=self.order, tx_type='REFUND').exists())
         self.assertIn('共 1 笔，已取消 0 笔', output.getvalue())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '资金来源多店结算开放/付款来源快照/抢单窗口/补贴三方结算/VIP折扣重定价/店币消息属正式契约深水区（18-盘点 资金来源/结算/补贴/VIP待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_expired_order_is_refunded_once(self):
         output = StringIO()
         with patch('orders.notifier.notify_order_update'):

@@ -1,8 +1,6 @@
 from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
-import os
-from unittest import skipUnless
 from unittest.mock import patch
 
 from django.db import close_old_connections
@@ -10,6 +8,7 @@ from django.test import TransactionTestCase, override_settings, skipUnlessDBFeat
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.dispatching import channel_config, deliver_dispatch, queue_dispatch
@@ -60,8 +59,7 @@ class DispatchRouteTest(APITestCase):
         self.auth(self.boss_account)
         return self.client.post('/api/orders/create/', {'service_id': self.service.pk, **kwargs}, format='json')
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '派单路由与抢单证据独立事务/STAFF+AUTO_GRAB 有效性/幂等/超时退款属正式契约深水区（18-盘点 派单/抢单池待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_legacy_staff_route_assignment_cannot_be_rejected_by_provider(self):
         response = self.create(dispatch_route='STAFF', client_request_id='staff-route')
         self.assertEqual(response.data['code'], 0)
@@ -105,8 +103,7 @@ class DispatchRouteTest(APITestCase):
         self.enqueue_wecom_dispatch.assert_not_called()
         self.assertEqual(self.client.post(f'/api/orders/orders/{order.pk}/grab/', {}, format='json').data['code'], 400)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '派单路由与抢单证据独立事务/STAFF+AUTO_GRAB 有效性/幂等/超时退款属正式契约深水区（18-盘点 派单/抢单池待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_invalid_route_combinations_do_not_debit(self):
         cases = [
             {'dispatch_route': 'UNKNOWN'},
@@ -119,8 +116,7 @@ class DispatchRouteTest(APITestCase):
         self.assertFalse(Order.objects.exists())
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 100000)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '派单路由与抢单证据独立事务/STAFF+AUTO_GRAB 有效性/幂等/超时退款属正式契约深水区（18-盘点 派单/抢单池待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_default_public_and_idempotency_consider_route(self):
         first = self.create(client_request_id='route-key')
         self.assertEqual(first.data['data']['dispatch_route'], 'PUBLIC')
@@ -154,8 +150,7 @@ class DispatchRouteTest(APITestCase):
         self.assertIn(f'account_{self.boss_account.pk}', groups)
         self.assertNotIn('providers', groups)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '派单路由与抢单证据独立事务/STAFF+AUTO_GRAB 有效性/幂等/超时退款属正式契约深水区（18-盘点 派单/抢单池待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_staff_timeout_refunds_once(self):
         response = self.create(dispatch_route='STAFF', client_request_id='staff-timeout')
         order = Order.objects.get(pk=response.data['data']['id'])

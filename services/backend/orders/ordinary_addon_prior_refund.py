@@ -3,6 +3,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
+from .settlement import ordinary_income_matches
 from .models import OrderAddonFundingReleaseRun, OrderAddonPayment, OrderPointsFundingAllocation
 
 
@@ -132,10 +133,15 @@ def verify_locked(order, *, boundary=None):
         raise ValidationError('加购退款与补资分配时序待核对')
     allocations = [row for row in all_allocations if row.created_at < refund.created_at]
     run = OrderAddonFundingReleaseRun.objects.filter(refund=refund).first()
-    if bool(allocations) != bool(run):
+    if allocations and not run:
         raise ValidationError('加购退款补资释放版本缺失')
     if run:
         from .addon_funding_release import verify_run
+        from .ordinary_multi_prior_addon_facts import empty_prestart_release
+        if not allocations and (not empty_prestart_release(run)
+                or run.ordinary_prestart_snapshot['kind'] != 'ORDINARY_PRESTART_ADDON_V1'
+                or any(row.created_at <= run.created_at for row in all_allocations)):
+            raise ValidationError('加购退款前零补资释放版本异常')
         verify_run(run)
         if ([row[0] for row in run.allocation_snapshot] != [row.pk for row in allocations]
                 or any(len(row) != 4 or row[3] for row in run.allocation_snapshot)):
@@ -161,19 +167,17 @@ def verify_locked(order, *, boundary=None):
                 or len(assignments) != order.required_provider_count
                 or len({row.provider_account_id for row in assignments}) != len(assignments)
                 or payment.intent.provider_id not in {row.provider_account_id for row in assignments}
-                or sum(row.settlement_base for row in assignments) != order.amount
-                or sum(row.provider_income for row in assignments) != order.provider_income
+                or not ordinary_income_matches(order, assignments)
                 or any(row.provider_income != compute_provider_income(row.settlement_base,
                     row.commission_type, row.commission_rate, row.commission_fixed) for row in assignments)):
             raise ValidationError('主单原收益或付款构成待核对')
         sources_by_kind = {kind: sum(row.amount for row in original if row.kind == kind)
                            for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
-        rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
         try:
             main = plan_service_funding(deal_units=order.amount, point_discount_units=0,
                 shares=[ProviderShare(row.settlement_base, row.commission_type, row.commission_rate,
                     row.commission_fixed, row.provider_income) for row in assignments],
-                inviter_rate=rate, principal_units=sources_by_kind['PREPAID'], gift_units=sources_by_kind['GIFT'],
+                order=order, principal_units=sources_by_kind['PREPAID'], gift_units=sources_by_kind['GIFT'],
                 compensation_units=sources_by_kind['COMPENSATION'])
             if main.inviter_income_units != order.inviter_commission:
                 raise ValidationError('主单推荐佣金快照待核对')

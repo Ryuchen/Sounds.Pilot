@@ -4,8 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier, Event
 from types import SimpleNamespace
-import os
-from unittest import skipUnless
 from unittest.mock import patch
 
 from django.db import close_old_connections
@@ -13,6 +11,7 @@ from django.test import TestCase, TransactionTestCase, override_settings, skipUn
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from integrations.wechatpay_v3 import VerifiedNotification
 from orders.direct_payment import DirectPaymentError, prepare_direct_order
@@ -22,11 +21,11 @@ from orders.direct_payment_outbox import process_payment_outbox, scan_payment_ou
 from orders.dispatching import deliver_dispatch, eligibility_error
 from orders.models import Order, WecomDispatchRecord
 from orders.state_machine import IllegalTransitionError, transition
-from orders.tests.factories import make_provider, make_service, make_user, make_wallet
+from orders.tests.factories import configure_isolated_wecom, make_provider, make_service, make_user, make_wallet
 from users.models import EscortProfile
 
 
-@override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True, WECOM_DISPATCH_NEW_ORDERS=False)
+@override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
 class DirectPaymentDeliveryTest(TestCase):
     def setUp(self):
         from engagement.services import config as membership_config
@@ -329,9 +328,8 @@ class DirectPaymentDeliveryTest(TestCase):
         order.refresh_from_db()
         self.assertEqual(original, (order.pool_entered_at, order.auto_cancel_at))
 
-    @override_settings(WECOM_DISPATCH_ENABLED=True, WECOM_DISPATCH_NEW_ORDERS=True,
-                       WECOM_DISPATCH_WEBHOOK='https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=mock-test')
     def test_boss_selection_outbox_completes_without_group_grab_message(self):
+        configure_isolated_wecom()
         request = SimpleNamespace(account=self.account, legacy_user=self.user, data={
             'service_id': self.intent.order.service_id, 'expected_amount': 10000,
             'client_request_id': 'delivery-selection', 'dispatch_mode': 'BOSS_SELECT',
@@ -351,11 +349,9 @@ class DirectPaymentDeliveryTest(TestCase):
         schedule.assert_called_once()
         notify.assert_called_once()
 
-    @override_settings(WECOM_DISPATCH_ENABLED=True, WECOM_DISPATCH_NEW_ORDERS=True,
-                       WECOM_DISPATCH_WEBHOOK='https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=mock-test')
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '直付企微新单派单投递记录与 CAS 重试属正式契约深水区（18-盘点 直付/企微派单待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_retry_keeps_one_group_record_and_delivery_cas(self):
+        configure_isolated_wecom()
         row = self.ingested()
         self.process(row)
         event = DirectPaymentOutbox.objects.get()
@@ -373,7 +369,7 @@ class DirectPaymentDeliveryTest(TestCase):
             send.assert_called_once()
 
 
-@override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True, WECOM_DISPATCH_NEW_ORDERS=False)
+@override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
 @skipUnlessDBFeature('has_select_for_update')
 class DirectPaymentDeliveryConcurrencyTest(TransactionTestCase):
     def setUp(self):

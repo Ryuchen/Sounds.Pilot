@@ -78,6 +78,23 @@ class LowRatingAfterSaleTests(APITestCase):
         self.assertEqual(Evaluation.objects.get(order=self.order).low_rating_aftersale_state, '')
         self.assertFalse(AfterSale.objects.filter(order=self.order).exists())
 
+    @override_settings(EVALUATION_NOTICE_RECOVERY_ENABLED=True, AFTERSALE_OPEN_NOTICE_RECOVERY_ENABLED=True)
+    def test_recover_ratings_once_per_provider(self):
+        from site_messages.evaluation_notice import record
+        from site_messages.tasks import recover_aftersale_open_notices, recover_evaluation_notices
+        from orders.tests.factories import make_evaluation
+        for user, score in ((self.provider, 3), (self.second, 2)):
+            account = self.accounts[user.pk]
+            self.order.providers.filter(provider=user).update(provider_business_cycle=account.business_cycle)
+            evaluation = make_evaluation(self.order, provider=user, provider_account=account, skill_score=score)
+            record(evaluation, self.order)
+        messages = Message.objects.filter(related_order_id=self.order.pk, title='收到新的服务评价')
+        for user, task in ((self.provider, recover_evaluation_notices), (self.second, recover_aftersale_open_notices)):
+            self.assertEqual(task.run(), 1)
+            self.assertEqual(task.run(), 0)
+            self.assertEqual(messages.filter(recipient_account=self.accounts[user.pk]).count(), 1)
+        self.assertEqual(messages.count(), 2)
+
     def test_low_rating_after_deadline_records_alert_without_opening_or_changing_case(self):
         existing = AfterSale.objects.create(order=self.order, account=self.accounts[self.boss.pk],
             reason='旧申请', affected_provider_account_ids=[self.accounts[self.provider.pk].pk])
@@ -138,6 +155,9 @@ class LowRatingAfterSaleTests(APITestCase):
         self.assertEqual((row.low_rating_aftersale_state, row.low_rating_aftersale_id), ('CLOSED', case.pk))
 
     def test_low_rating_blocks_only_affected_share_until_case_is_resolved(self):
+        from engagement.models import PointFundingLot
+        from engagement.services import allocate_order_points
+        from engagement.test_confirmation_realtime import attest_legacy_report
         self.order.provider_income = 8000
         self.order.shop_income = 2000
         self.order.save(update_fields=['provider_income', 'shop_income'])
@@ -146,11 +166,15 @@ class LowRatingAfterSaleTests(APITestCase):
         wallet.save(update_fields=['balance'])
         Transaction.objects.create(wallet=wallet, order=self.order, tx_type='PAY', amount=-10000,
                                    balance_before=10000, balance_after=0)
+        PointFundingLot.objects.create(account=self.order.customer_account, source_key='low-rating-prepaid',
+                                       kind=PointFundingLot.Kind.PREPAID, remaining=10000)
+        allocate_order_points(self.order, wallet, 10000)
         for user in (self.provider, self.second):
             report = ProviderReport.objects.create(order=self.order, provider=user, provider_account=self.accounts[user.pk],
-                amount=5000, payout_amount=4000, status='APPROVED', game_name='双陪测试',
+                amount=5000, payout_amount=4000, status='APPROVED', auditor=self.admin, game_name='双陪测试',
                 submitted_at=timezone.now(), entry_image=flow.screenshot(), completion_image=flow.screenshot())
             ProviderReportImage.objects.create(report=report, image=flow.screenshot())
+            attest_legacy_report(self.order, report)
         self.ok(self.evaluate(self.provider, communication_score=2))
         case = AfterSale.objects.get(order=self.order)
         with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):

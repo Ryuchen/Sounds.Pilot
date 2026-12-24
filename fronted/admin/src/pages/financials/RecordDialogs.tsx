@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { transactionTypeLabel } from "@/lib/dict"
 import { amountToPilotCoin } from "@/lib/format"
 import { hasMoneyAmount } from "@/lib/payroll"
 import { displayCoin } from "./FinancialShared"
@@ -30,7 +31,7 @@ export function DisposeDetailDialog({
         if (!open) onClose()
       }}
     >
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="fin-dialog sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>奖惩记录 #{disposeDetail?.id}</DialogTitle>
           <DialogDescription>已发生记账的只读审计快照。</DialogDescription>
@@ -125,6 +126,9 @@ export function OriginalTransactionDialog({
         : null,
     [original],
   )
+  const typeLabel = source.data
+    ? transactionTypeLabel(source.data.tx_type, source.data.tx_type_display)
+    : ""
   return (
     <Dialog
       open={!!original}
@@ -132,7 +136,7 @@ export function OriginalTransactionDialog({
         if (!value) onClose()
       }}
     >
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="fin-dialog sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>原资金流水 #{original}</DialogTitle>
           <DialogDescription>核对冲正所关联的原始资金变动。</DialogDescription>
@@ -161,10 +165,10 @@ export function OriginalTransactionDialog({
                   {coinUnit()}
                 </strong>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  {source.data.tx_type_display} · {source.data.tx_no}
+                  {typeLabel} · {source.data.tx_no}
                 </p>
               </section>
-              <div className="grid grid-cols-2 gap-3 rounded-xl border p-4 text-sm">
+              <div className="fin-dialog-metrics fin-dialog-metrics-2">
                 <div>
                   <p className="text-xs text-muted-foreground">变动前余额</p>
                   <strong>
@@ -181,7 +185,7 @@ export function OriginalTransactionDialog({
                 </div>
               </div>
               <Details
-                data={source.data}
+                data={{ ...source.data, tx_type_display: typeLabel }}
                 fields={[
                   ["tx_no", "流水号"],
                   ["username", "账号"],

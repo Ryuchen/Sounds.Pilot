@@ -1,6 +1,7 @@
 """Ordinary add-on settlement after one pre-service seat replacement."""
 from .models import OrderPrestartHandoff, OrderProvider, OrderSegmentFinancialSnapshot
-from .settlement import compute_provider_income, split_settlement_bases
+from .settlement import compute_provider_income, ordinary_income_matches, split_settlement_bases
+from .referral import provider_basis
 
 
 def supports(order):
@@ -38,7 +39,7 @@ def supports(order):
             or {row.segment.slot for row in active} != set(range(1, count + 1))
             or {row.segment.provider_account_id for row in active} != {row.provider_account_id for row in current}):
         return False
-    bases = split_settlement_bases(order.amount, count)
+    bases = split_settlement_bases(provider_basis(order, order.amount), count)
     if prior.incoming_basis != bases[prior.segment.slot - 1]:
         return False
     from .delta_personal_commission import verify_segment_evidence
@@ -59,7 +60,7 @@ def supports(order):
                     assignment.commission_rate, assignment.commission_fixed)
                 or not verify_segment_evidence(segment, snapshot)):
             return False
-    if sum(row.provider_income for row in current) != order.provider_income:
+    if not ordinary_income_matches(order, current):
         return False
     fields = ('provider_account_id', 'settlement_base', 'provider_income', 'commission_type',
               'commission_rate', 'commission_fixed', 'game_commission_snapshot')
@@ -76,21 +77,13 @@ def supports(order):
 
 def addon_eligible(order, *, allow_unpaid=False, proposal=None, allow_open=False, payment_intent_id=None):
     """Permit paid add-ons on either current seat, with no main refund."""
-    from .models import NegotiationExecution, OrderAddonHandover, OrderAddonPayment
+    from .models import NegotiationExecution, OrderAddonHandover, OrderAddonIntent
     if (proposal is not None or not supports(order)
             or NegotiationExecution.objects.filter(proposal__case__order=order).exists()
             or (not allow_open and order.aftersales.filter(status='OPEN').exists())):
         return False
     people = set(order.providers.filter(released_at__isnull=True).values_list('provider_account_id', flat=True))
-    intents_query = order.addon_intents.select_related('segment')
-    if allow_unpaid and payment_intent_id is not None:
-        from django.db.models import Q
-        intents_query = intents_query.filter(Q(payment__isnull=False) | Q(pk=payment_intent_id))
-        if not order.addon_intents.filter(pk=payment_intent_id).exists():
-            return False
-    elif not allow_unpaid:
-        intents_query = intents_query.filter(payment__isnull=False)
-    intents = list(intents_query.order_by('pk'))
+    intents = OrderAddonIntent.payment_scope(order, allow_unpaid=allow_unpaid, payment_intent_id=payment_intent_id)
     if not intents:
         return False
     paid_count = 0
@@ -98,13 +91,10 @@ def addon_eligible(order, *, allow_unpaid=False, proposal=None, allow_open=False
         if (intent.provider_id not in people or intent.segment.provider_account_id != intent.provider_id
                 or intent.segment.attribution.order_id != order.pk or intent.segment.released_at):
             return False
-        payments = list(OrderAddonPayment.objects.filter(intent=intent).order_by('pk')[:2])
-        if len(payments) > 1:
-            return False
-        if not payments:
+        payment = getattr(intent, 'payment', None)
+        if payment is None:
             continue
         paid_count += 1
-        payment = payments[0]
         refunds = list(payment.refund_records.select_related('proposal').order_by('pk')[:2])
         if (payment.inviter_rate or payment.inviter_income
                 or OrderAddonHandover.objects.filter(payment=payment).exists()

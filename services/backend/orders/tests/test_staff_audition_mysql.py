@@ -1,5 +1,6 @@
 """SA05 through the real store APIs, MySQL locks and the wallet ledger."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import timedelta
 from threading import Barrier
 from time import monotonic, sleep
@@ -16,13 +17,16 @@ from rest_framework.test import APIClient
 from chat.models import ChatSession
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
-from common.mysql_test_support import mysql_locking_sessions, mysql_settlement_time, require_disposable_mysql
+from common.mysql_test_support import (mysql_locking_sessions, mysql_session_time,
+                                       mysql_settlement_time, require_disposable_mysql)
 from engagement.models import ClubOperationConfig, DefaultPaymentSource
-from orders.models import Order, StaffAudition, StaffAuditionGroup
+from orders.models import Order, StaffAudition, StaffAuditionCandidate, StaffAuditionGroup
+from orders.reservation_clock import sample
 from orders.tasks import expire_staff_auditions
 from orders.tests import test_audition_recording, test_release_flow as release_flow
 from orders.tests.factories import make_console_user, make_provider, make_user
 from site_messages.models import Message
+from site_messages.notifier import notify_messages_after_commit
 from stores.context import current_store, resolve_store, store_context
 from stores.db import transaction
 from stores.models import Store
@@ -51,18 +55,19 @@ class StaffAuditionMySQLTest(TransactionTestCase):
     def test_double_paid_once(self):
         self.exercise(2)
 
-    @override_settings(WALLET_BOOK_WRITE_GATE_ENABLED=True, WALLET_HUNDREDTHS_API_ENABLED=True,
-                       PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
     def test_single_authorization_and_payment_across_wallet_cutover(self):
+        # 让媒体目录先恢复，再还原本次测试的钱包开关。
+        self.enterContext(override_settings(WALLET_BOOK_WRITE_GATE_ENABLED=True, WALLET_HUNDREDTHS_API_ENABLED=True,
+                                            PRESTART_SCOPE_SNAPSHOT_ENABLED=True))
         self.exercise(1, cutover=True)
 
-    @override_settings(WALLET_BOOK_WRITE_GATE_ENABLED=True, WALLET_HUNDREDTHS_API_ENABLED=True,
-                       PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
     def test_double_authorization_and_payment_across_wallet_cutover(self):
+        self.enterContext(override_settings(WALLET_BOOK_WRITE_GATE_ENABLED=True, WALLET_HUNDREDTHS_API_ENABLED=True,
+                                            PRESTART_SCOPE_SNAPSHOT_ENABLED=True))
         self.exercise(2, cutover=True)
 
-    @override_settings(WALLET_BOOK_WRITE_GATE_ENABLED=True, WALLET_HUNDREDTHS_API_ENABLED=True)
     def test_paused_book_defers_confirmed_payment_but_keeps_original_result(self):
+        self.enterContext(override_settings(WALLET_BOOK_WRITE_GATE_ENABLED=True, WALLET_HUNDREDTHS_API_ENABLED=True))
         self.exercise(1, pause_book=True)
 
     def test_timeout_releases_group_without_charging(self):
@@ -74,6 +79,9 @@ class StaffAuditionMySQLTest(TransactionTestCase):
     def test_quote_and_confirmation_recheck_store_clock_before_success(self):
         self.exercise(1, expired=True, delayed_quote=True)
 
+    def test_first_open_rejects_store_clock_behind_created_at(self):
+        self.run_in_stores(self.clock_behind_created_at)
+
     def test_two_receivers_compete_for_one_group_slot(self):
         self.run_in_stores(self.competing_receivers)
 
@@ -84,8 +92,13 @@ class StaffAuditionMySQLTest(TransactionTestCase):
         self.run_in_stores(self.handoff_receipt)
 
     def exercise(self, count, *, expired=False, pause_book=False, cutover=False, delayed_quote=False):
-        self.run_in_stores(lambda slug: self.scenario(
-            slug, count, expired=expired, pause_book=pause_book, cutover=cutover, delayed_quote=delayed_quote))
+        def run(slug):
+            with mysql_session_time(sample().instant) if expired else nullcontext():
+                self.scenario(
+                    slug, count, expired=expired, pause_book=pause_book,
+                    cutover=cutover, delayed_quote=delayed_quote)
+
+        self.run_in_stores(run)
 
     def run_in_stores(self, exercise):
         for alias in self.databases:
@@ -151,6 +164,26 @@ class StaffAuditionMySQLTest(TransactionTestCase):
         return self.ok(self.api(boss).post(USER, {
             'session_id': session.pk, 'service_id': self.service.pk, 'client_request_id': marker,
         }, format='json'))
+
+    def clock_behind_created_at(self, slug):
+        manager, group_id, receivers = self.group_for_receivers(1)
+        receiver = self.api(receivers[0][0])
+        boss = get_or_create_account_for_legacy_user(make_user())
+        entry = self.request_for_receiver(boss, receiver, 'clock-behind-open')
+        created_at = StaffAudition.objects.get(pk=entry['id']).created_at
+        ledger = list(Transaction.objects.order_by('pk').values_list('pk', 'tx_type', 'amount'))
+        with mysql_session_time(created_at - timedelta(milliseconds=1)):
+            refused = receiver.post(f"{STAFF}{entry['id']}/open/", {'group_id': group_id}, format='json')
+        self.assertEqual(refused.status_code, 503, refused.data)
+        untouched = StaffAudition.objects.get(pk=entry['id'])
+        self.assertEqual(untouched.status, StaffAudition.Status.REQUESTED)
+        self.assertIsNone(untouched.opened_at)
+        self.assertIsNone(untouched.opened_by_id)
+        self.assertIsNone(untouched.active_group_id)
+        self.assertEqual([row['id'] for row in self.ok(manager.get(STAFF))
+                          if row['group_id'] == group_id], [])
+        self.assertFalse(Order.objects.exists())
+        self.assertEqual(list(Transaction.objects.order_by('pk').values_list('pk', 'tx_type', 'amount')), ledger)
 
     def while_group_locked(self, group_id, calls, *, while_waiting=None):
         store = current_store()
@@ -297,7 +330,16 @@ class StaffAuditionMySQLTest(TransactionTestCase):
         self.login(self.boss)
         quote = self.ok(self.post(f'{detail}quote/', {'candidate_id': candidate['id'], 'payment_method': 'WALLET'}))
         confirm = {'quote_token': quote['quote_token'], 'client_request_id': 'handoff-confirm'}
-        authorization = self.ok(self.post(f'{detail}confirm/', confirm))['confirmation']
+        applied = StaffAuditionCandidate.objects.get(pk=candidate['id'])
+        expected_recipients = {(applied.lead_id, applied.lead_cycle)}
+        if applied.partner_id:
+            expected_recipients.add((applied.partner_id, applied.partner_cycle))
+        with patch('orders.staff_audition_views.notify_messages_after_commit',
+                   wraps=notify_messages_after_commit) as notices:
+            authorization = self.ok(self.post(f'{detail}confirm/', confirm))['confirmation']
+            self.assertEqual(self.ok(self.post(f'{detail}confirm/', confirm))['confirmation'], authorization)
+        self.assertEqual(sorted((call.args[0], call.kwargs['business_cycle']) for call in notices.call_args_list),
+                         sorted(expected_recipients))
         execution = {'confirmation_id': authorization['id'], 'client_request_id': 'handoff-execute'}
         session_id = self.ok(receiver.get(work))['session_id']
         transfer = f'/api/admin/chat-sessions/{session_id}/transfer/'
@@ -312,7 +354,6 @@ class StaffAuditionMySQLTest(TransactionTestCase):
         self.assertEqual(pending['status'], 'CONFIRMED')
         self.assertEqual(pending['confirmation'], authorization)
         self.assertIsNone(pending['execution_request_id'])
-        self.assertEqual(self.ok(self.post(f'{detail}confirm/', confirm))['confirmation'], authorization)
         self.assertFalse(Transaction.objects.filter(tx_type='PAY').exists())
 
         paid = self.ok(successor.post(f'{work}execute/', execution, format='json'))
@@ -410,6 +451,8 @@ class StaffAuditionMySQLTest(TransactionTestCase):
             return [result.result(timeout=15) for result in results]
 
     def scenario(self, slug, count, *, expired, pause_book, cutover, delayed_quote):
+        # 仅过期用例预固定数据库会话时点，由 exercise.run 在各店上下文内开始和还原。
+
         staff = self.accounts[self.admin.pk]
         boss = self.accounts[self.boss.pk]
         role = self.admin.admin_membership.roles.get()
@@ -460,6 +503,10 @@ class StaffAuditionMySQLTest(TransactionTestCase):
         self.assertEqual(self.post(f'{work}execute/', {'confirmation_id': 1, 'client_request_id': 'early'}).status_code, 409)
 
         lead = self.prepare(self.provider)
+        lead.nickname = ''
+        lead.save()
+        self.provider.escort_profile.display_name = '云帆'
+        self.provider.escort_profile.save()
         recording = self.upload(self.provider, '本人试音')
         data = {'recording_id': recording['id']}
         recordings = {lead.pk: recording['id']}
@@ -485,6 +532,7 @@ class StaffAuditionMySQLTest(TransactionTestCase):
         self.assertTrue(listing['ready'])
         self.assertEqual(len(listing['members']), count)
         self.assertEqual({member['account_id']: member['recording']['id'] for member in listing['members']}, recordings)
+        self.assertEqual(listing['members'][0]['nickname'], '云帆')
         other_host = 'xa.esports.club' if slug == 'shenglang' else 'sl.esports.club'
         self.assertIn(self.client.get(detail, HTTP_HOST=other_host).status_code, (401, 403))
         audio_urls = []
@@ -635,6 +683,15 @@ class StaffAuditionMySQLTest(TransactionTestCase):
             self.assertFalse(Order.objects.exists())
             self.service.price -= 100
             self.service.save(update_fields=['price'])
+            unit, paid, initial_balance = (100, 99900 * count, 210000) if cutover else (10, 10000 * count, 21000)
+            if cutover:
+                from orders.state_machine import IllegalTransitionError
+                with patch('console.views_orders.transition', side_effect=IllegalTransitionError('指派状态已变化')) as assign:
+                    self.assertEqual(self.post(f'{work}execute/', execute).status_code, 400)
+                assign.assert_called_once()
+                self.assertFalse(Order.objects.exists())
+                self.assertFalse(wallet.transactions.filter(tx_type='PAY').exists())
+                self.assertEqual(Wallet.objects.get(pk=wallet.pk).balance, initial_balance)
             outcomes = [self.ok(response) for response in self.post_concurrently([f'{work}execute/'] * 2, execute, staff)]
             outcome = outcomes[0]
             self.assertEqual(outcomes[1]['order_id'], outcome['order_id'])
@@ -648,7 +705,6 @@ class StaffAuditionMySQLTest(TransactionTestCase):
             self.assertEqual((order.responsible_staff_id, order.funding_confirmation['confirmed_by_account_id'],
                               order.funding_confirmation['confirmation_id']), (staff.pk, boss.pk, confirmation['id']))
             self.assertEqual(set(order.providers.values_list('provider_account_id', flat=True)), set(providers))
-            unit, paid, initial_balance = (100, 99900 * count, 210000) if cutover else (10, 10000 * count, 21000)
             self.assertEqual(list(order.transactions.values_list('tx_type', 'amount', 'operator_account_id',
                                                                  'coin_units_per_coin')),
                              [('PAY', -paid, staff.pk, unit)])
@@ -729,12 +785,35 @@ class StaffAuditionMySQLTest(TransactionTestCase):
                 self.login(player)
                 self.ok(self.client.post(f'/api/orders/orders/{order.pk}/{action}/',
                     {image: release_flow.screenshot()}, format='multipart'))
+        # 注册会自动开钱包，审批前让末席缺少钱包，核实整单暂缓入账。
+        last_player = players[-1]
+        auto_wallet = Wallet.objects.get(user=last_player)
+        self.assertEqual(auto_wallet._state.db, current_store().database_alias)
+        self.assertEqual((auto_wallet.user_id, auto_wallet.balance, auto_wallet.coin_units_per_coin),
+                         (last_player.pk, 0, 100))
+        self.assertEqual((auto_wallet.frozen_amount, auto_wallet.total_recharge, auto_wallet.total_gift),
+                         (0, 0, 0))
+        self.assertFalse(auto_wallet.transactions.exists())
+        auto_wallet.delete()
         for player in players:
             profile = player.escort_profile
             profile.deposit_paid = profile.effective_deposit_required
             profile.save(update_fields=['deposit_paid'])
             MaturedSettlementRealTest._approve_precise_report(self, order, player)
             confirm_due_consumption()
+        from wallet.services import get_wallet
+        order.refresh_from_db()
+        self.assertIsNone(order.settled_at)
+        self.assertFalse(order.transactions.exclude(tx_type='PAY').exists())
+        self.assertFalse(Wallet.objects.filter(user=last_player).exists())
+        for seated in players[:-1]:
+            seated_wallet = Wallet.objects.get(user=seated)
+            self.assertEqual((seated_wallet.balance, seated_wallet.coin_units_per_coin), (0, 100))
+            self.assertFalse(seated_wallet.transactions.exists())
+        for player in players:
+            recipient = get_wallet(account=self.accounts[player.pk], user=player)
+            self.assertEqual((recipient.balance, recipient.coin_units_per_coin), (0, 100))
+        confirm_due_consumption()
         self.assertEqual(confirm_due_consumption(), 0)
         order.refresh_from_db()
         self.assertIsNotNone(order.settled_at)

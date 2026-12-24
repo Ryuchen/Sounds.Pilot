@@ -7,35 +7,43 @@ from django.db import close_old_connections, connection, connections, transactio
 from django.test import override_settings
 from rest_framework.test import APIClient, APITransactionTestCase
 
-from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.tests import test_release_flow as flow
-from orders.tests.factories import make_provider
-from orders.tests import test_negotiated_transfer_refund
+from orders.tests.test_negotiated_transfer_refund import SEGMENT_TRANSFER, TransferredService
+from orders.tests import test_segment_settlement_credit as credits
 from wallet.models import Transaction, Wallet
 from common.mysql_test_support import mysql_locking_statements
 
 
 @skipUnless(connection.vendor == 'mysql', 'Requires real MySQL row locks')
-@override_settings(ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
-                   REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False,
-                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-class NegotiatedAfterSaleMySQLRaceTest(APITransactionTestCase):
+@override_settings(**SEGMENT_TRANSFER, REQUIRE_ORDER_EVIDENCE_IMAGES=True, REQUIRE_RECHARGE_PROOF=True,
+                   LEGACY_FORCE_AUTH_COMPAT=False)
+class NegotiatedAfterSaleMySQLRaceTest(TransferredService, APITransactionTestCase):
     setUp = flow.ReleaseFlowTest.setUp
     login = flow.ReleaseFlowTest.login
     ok = flow.ReleaseFlowTest.ok
     recharge = flow.ReleaseFlowTest.recharge
     new_order = flow.ReleaseFlowTest.new_order
-    prepare_transfer = test_negotiated_transfer_refund.NegotiatedTransferRefundTest.prepare_transfer
+    act = credits.SegmentSettlementCreditTest.act
+    review = credits.SegmentSettlementCreditTest.review
+    submit_and_approve = credits.SegmentSettlementCreditTest.submit_and_approve
+    mature = credits.SegmentSettlementCreditTest.mature
+    settle = credits.SegmentSettlementCreditTest.settle
 
-    def aftersale_waiting_for(self, order, operation):
-        token = issue_account_tokens(self.accounts[self.boss.pk])[0]
+    def aftersale_waiting_for(self, order, operation, *, incoming=None):
+        actor = self.admin if incoming else self.boss
+        token = issue_account_tokens(self.accounts[actor.pk])[0]
 
         def submit():
             close_old_connections()
             try:
                 client = APIClient()
                 client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+                if incoming:
+                    return client.post('/api/admin/aftersales/open-negotiation/', {
+                        'order_id': order.pk, 'affected_provider_account_ids': [incoming.pk],
+                        'reason': '老板联系后申请协商', 'client_request_id': 'after-operation-case',
+                    }, format='json').data
                 return client.post(f'/api/orders/orders/{order.pk}/aftersale/', {
                     'reason': '服务安排需要客服处理', 'client_request_id': 'after-operation-case',
                 }, format='json').data
@@ -62,17 +70,12 @@ class NegotiatedAfterSaleMySQLRaceTest(APITransactionTestCase):
         return result['data']
 
     def test_transfer_commits_first_then_aftersale_attaches_to_latest_participant(self):
-        order, incoming = self.prepare_transfer()
-        replacement = make_provider(display_name='并发转单后接手陪玩')
-        account = get_or_create_account_for_legacy_user(replacement)
-        replacement.escort_profile.account = account
-        replacement.escort_profile.save(update_fields=['account'])
-        payload = {'transfers': [{'old_provider_id': self.accounts[incoming.pk].pk,
-                    'new_provider_id': account.pk, 'split_type': 'PERCENT', 'split_value': 40,
-                    'penalty_amount': 0}], 'reason': '并发先转单'}
-        self.login(self.admin)
-        case = self.aftersale_waiting_for(order, lambda: self.client.post(
-            f'/api/admin/orders/{order.pk}/transfer/', payload, format='json'))
+        order, incoming = self.start_transferred_service()
+        replacement = self.replacement('并发转单后接手陪玩')
+        account = self.accounts[replacement.pk]
+        case = self.aftersale_waiting_for(order, lambda: self.transfer(order.pk, incoming, replacement,
+            original_share={'retained': 3000, 'transferred': 3000, 'agreement': '双方确认再次转单份额'}),
+            incoming=account)
         order.refresh_from_db()
         self.assertEqual((order.status, order.provider_account_id), ('IN_SERVICE', account.pk))
         self.assertEqual(order.aftersales.get(pk=case['id']).status, 'OPEN')
@@ -85,34 +88,46 @@ class NegotiatedAfterSaleMySQLRaceTest(APITransactionTestCase):
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='REFUND').count(), 0)
 
     def test_completion_commits_first_then_boss_can_open_completed_order_aftersale(self):
-        order, incoming = self.prepare_transfer()
-        self.login(self.provider)
-        report = order.provider_reports.get(provider=self.provider)
-        self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/images/',
-            {'kind': 'COMPLETION', 'image': flow.screenshot()}, format='multipart'))
-        self.login(incoming)
+        from orders.models import OrderParticipationSegment, OrderSegmentPersonSettlement
+        order, incoming = self.start_transferred_service()
         case = self.aftersale_waiting_for(order, lambda: self.client.post(
             f'/api/orders/orders/{order.pk}/complete/', {'completion_image': flow.screenshot()}, format='multipart'))
         order.refresh_from_db()
         self.assertEqual(order.status, 'COMPLETED')
-        self.assertIsNotNone(order.settled_at)
+        self.assertIsNone(order.settled_at)
         self.assertEqual(order.aftersales.get(pk=case['id']).status, 'OPEN')
+        for user in (self.provider, incoming):
+            segment = OrderParticipationSegment.objects.get(attribution__order=order, provider_account=self.accounts[user.pk])
+            self.submit_and_approve(order, segment, user)
+        self.assertEqual(list(order.transactions.values_list('tx_type', flat=True)), ['PAY'])
+        self.mature(order)
+        self.assertEqual(self.settle(order), [])
+        self.login(self.admin)
+        self.ok(self.client.post(f'/api/admin/aftersales/{case["id"]}/resolve/',
+                                 {'resolution': '服务已核对'}, format='json'))
+        self.assertCountEqual(self.settle(order), [self.provider.pk, incoming.pk])
+        self.assertEqual(self.settle(order), [])
+        order.refresh_from_db()
+        self.assertIsNotNone(order.settled_at)
         self.assertEqual(Wallet.objects.get(user=self.provider).balance, 3200)
-        self.assertEqual(Wallet.objects.get(user=incoming).balance, 4800)
+        credit = OrderSegmentPersonSettlement.objects.get(manifest__order=order, account=self.accounts[incoming.pk])
+        self.assertEqual((credit.income_transaction.amount, credit.deposit_debit.amount,
+                          credit.deposit_credit.amount), (4800, -2880, 2880))
+        self.assertEqual(Wallet.objects.get(user=incoming).balance, 1920)
+        self.assertEqual(order.transactions.filter(tx_type='INCOME').count(), 2)
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='REFUND').exists())
 
     def test_committed_aftersale_blocks_waiting_completion_and_transfer(self):
-        order, incoming = self.prepare_transfer()
-        replacement = make_provider(display_name='并发接手陪玩')
-        replacement_account = get_or_create_account_for_legacy_user(replacement)
-        replacement.escort_profile.account = replacement_account
-        replacement.escort_profile.save(update_fields=['account'])
+        order, incoming = self.start_transferred_service()
+        replacement = self.replacement('并发接手陪玩')
+        replacement_account = self.accounts[replacement.pk]
         admin_token = issue_account_tokens(self.accounts[self.admin.pk])[0]
         incoming_token = issue_account_tokens(self.accounts[incoming.pk])[0]
         before_wallets = list(Wallet.objects.order_by('pk').values_list('pk', 'balance', 'frozen_amount'))
         before_transactions = list(Transaction.objects.order_by('pk').values_list('pk', flat=True))
         transfer = {'transfers': [{'old_provider_id': self.accounts[incoming.pk].pk,
-                    'new_provider_id': replacement_account.pk, 'split_type': 'PERCENT', 'split_value': 40,
+                    'new_provider_id': replacement_account.pk, 'split_type': 'PERCENT', 'split_value': 0,
+                    'original_share': {'retained': 3000, 'transferred': 3000, 'agreement': '双方确认再次转单份额'},
                     'penalty_amount': 0}], 'reason': '并发转单'}
 
         def submit(token, action):
@@ -131,10 +146,7 @@ class NegotiatedAfterSaleMySQLRaceTest(APITransactionTestCase):
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 with transaction.atomic():
-                    self.login(self.boss)
-                    case = self.ok(self.client.post(f'/api/orders/orders/{order.pk}/aftersale/', {
-                        'reason': '服务中提交售后', 'client_request_id': 'negotiated-race-case',
-                    }, format='json'))
+                    case = self.open_transfer_case(order, incoming)
                     futures = [pool.submit(submit, incoming_token, 'complete'),
                                pool.submit(submit, admin_token, 'transfer')]
                     deadline = monotonic() + 15

@@ -4,7 +4,10 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.management.base import BaseCommand, CommandError
 
+from rest_framework.exceptions import ValidationError
+
 from orders.reconciliation import reconcile_order
+from orders.settlement import SettlementError
 from stores.context import resolve_store, store_context
 
 
@@ -31,6 +34,6 @@ class Command(BaseCommand):
                     raise ValueError('试算规则须为对象')
                 result = reconcile_order(slug, draft=draft, order_id=options['order_id'], account_id=options['account_id'],
                                          request_id=options['request_id'])
-        except (ValueError, ObjectDoesNotExist) as exc:
+        except (ValueError, ObjectDoesNotExist, ValidationError, SettlementError) as exc:
             raise CommandError('无法核对，请检查门店、订单、回执或原始凭证') from exc
         return json.dumps(result, cls=DjangoJSONEncoder, ensure_ascii=False)

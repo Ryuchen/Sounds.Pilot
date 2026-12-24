@@ -1,9 +1,10 @@
-import { accountCycle, publicationPath, type Publication } from "./provider-feed"
-import { COIN_UNIT, HUNDREDTH_COIN_UNIT, coinText, coinUnit, useCurrentStore, useSession } from "@pilot/shared"
+import { accountCycle, feedGiftScope, publicationPath, readPendingGift, type Publication } from "./provider-feed"
+import { COIN_UNIT, HUNDREDTH_COIN_UNIT, coinText, coinUnit, useCurrentStore, useSession, type CoinUnitsPerCoin } from "@pilot/shared"
+import { h5OrderGateBlocks } from "./h5-module"
 import { formatProviderName, ProviderName } from "./provider-name"
 import { useState } from "react"
 import { Link } from "react-router"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import {
   Check,
   Crown,
@@ -13,8 +14,8 @@ import {
   Plus,
   UsersRound,
 } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
-import { Input } from "@/components/ui/input"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Input } from "@pilot/shared/ui/input"
 import { Label } from "@pilot/shared/ui"
 import {
   api,
@@ -43,16 +44,185 @@ import {
   type Row,
 } from "./ui"
 
-const feedGiftRoute = /^\/club\/provider-feed\/publications\/(\d+)\/gifts\/$/
+const feedGiftRoute = /^\/club\/provider-feed\/publications\/([1-9]\d*)\/gifts\/$/
+const orderGiftRoute = /^\/orders\/orders\/([1-9]\d*)\/tip\/$/
+const directGiftPath = "/orders/gifts/send/"
+const giftRequestId = /^[a-zA-Z0-9_-]{8,64}$/
 
-function matchesGiftReceipt(intent: Intent, result: Row | undefined) {
-  const match = feedGiftRoute.exec(intent.path)
-  return !match || (
-    String(result?.source_publication?.id) === match[1] &&
-    result?.source_publication?.published_version === intent.payload.published_version &&
-    result?.gift_payment?.amount === intent.payload.expected_amount &&
-    result?.gift_payment?.coin_units_per_coin === intent.payload.coin_units_per_coin
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function positiveId(value: unknown): number | null {
+  if (typeof value === "number")
+    return Number.isSafeInteger(value) && value > 0 ? value : null
+  if (typeof value === "string" && /^[1-9]\d*$/.test(value)) {
+    const id = Number(value)
+    return Number.isSafeInteger(id) && id > 0 ? id : null
+  }
+  return null
+}
+
+function positiveInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : null
+}
+
+function expectedAmount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null
+}
+
+function expectedUnits(intent: Intent): CoinUnitsPerCoin | null {
+  const value = Object.hasOwn(intent.payload, "coin_units_per_coin")
+    ? intent.payload.coin_units_per_coin
+    : intent.display?.coin_units_per_coin
+  if (value === undefined) return COIN_UNIT
+  return value === COIN_UNIT || value === HUNDREDTH_COIN_UNIT ? value : null
+}
+
+function intentAmount(intent: Intent): number | null {
+  return expectedAmount(intent.payload.expected_amount)
+}
+
+function intentRecipient(intent: Intent): number | null {
+  return feedGiftRoute.test(intent.path)
+    ? positiveId(intent.display?.provider_id) ?? positiveId(intent.payload.provider_id)
+    : positiveId(intent.payload.provider_id) ?? positiveId(intent.display?.provider_id)
+}
+
+function validGiftIntent(intent: Intent | null): intent is Intent {
+  if (!intent || intent.blocked) return false
+  if (typeof intent.id !== "string" || !giftRequestId.test(intent.id)) return false
+  if (typeof intent.path !== "string") return false
+  const feed = feedGiftRoute.test(intent.path)
+  const order = orderGiftRoute.test(intent.path)
+  if (!feed && !order && intent.path !== directGiftPath) return false
+  if (!isRecord(intent.payload) || Object.hasOwn(intent.payload, "client_request_id")) return false
+  if (intentAmount(intent) === null || expectedUnits(intent) === null) return false
+  if (intentRecipient(intent) === null) return false
+  if (Object.hasOwn(intent.payload, "naming_title") && typeof intent.payload.naming_title !== "string") return false
+  if (feed) {
+    if (positiveInt(intent.payload.published_version) === null) return false
+    if (positiveId(intent.payload.gift_service_id) === null) return false
+    if (positiveInt(intent.payload.quantity) === null) return false
+  } else {
+    if (positiveId(intent.payload.provider_id) === null) return false
+    if (Object.hasOwn(intent.payload, "items")) {
+      if (!Array.isArray(intent.payload.items) || !intent.payload.items.length || intent.payload.items.length > 30)
+        return false
+      const items: unknown[] = intent.payload.items
+      for (const item of items) {
+        if (
+          !isRecord(item) ||
+          positiveId(item.gift_service_id) === null ||
+          positiveInt(item.quantity) === null
+        )
+          return false
+      }
+    } else {
+      if (positiveId(intent.payload.gift_service_id) === null) return false
+      if (Object.hasOwn(intent.payload, "quantity") && positiveInt(intent.payload.quantity) === null)
+        return false
+    }
+  }
+  return true
+}
+
+function giftIntentScopes(cycle?: number) {
+  return cycle ? [`gift:${cycle}`, "gift"] : ["gift"]
+}
+
+function resolveGiftScope(original: Intent, cycle?: number) {
+  if (feedGiftRoute.test(original.path)) {
+    const feed = feedGiftScope(cycle)
+    if (feed && readIntent(feed)?.id === original.id) return feed
+    if (readIntent("gift")?.id === original.id) return "gift"
+    return feed
+  }
+  const current = cycle ? `gift:${cycle}` : "gift"
+  if (readIntent(current)?.id === original.id) return current
+  if (cycle && readIntent("gift")?.id === original.id) return "gift"
+  return current
+}
+
+function clearGiftIntent(original: Intent, fromPublication: boolean, cycle?: number) {
+  const scopes = fromPublication
+    ? [...(feedGiftScope(cycle) ? [feedGiftScope(cycle)] : []), ...giftIntentScopes(cycle)]
+    : giftIntentScopes(cycle)
+  for (const scope of scopes) {
+    if (readIntent(scope)?.id === original.id) storeIntent(scope, null)
+  }
+}
+
+function receiptMatchesRecipient(intent: Intent, value: Record<string, unknown>) {
+  const recipient = intentRecipient(intent)
+  if (recipient === null) return false
+  if (!isRecord(value.provider) || positiveId(value.provider.account_id) !== recipient) return false
+  if (!Array.isArray(value.participants)) return false
+  const participants: unknown[] = value.participants
+  return participants.every(
+    (participant) => isRecord(participant) && positiveId(participant.id) === recipient,
   )
+}
+
+function receiptPayment(value: Record<string, unknown>) {
+  const payment = isRecord(value.gift_payment) ? value.gift_payment : null
+  return {
+    amount: payment ? payment.amount : value.amount,
+    units: payment ? payment.coin_units_per_coin : value.coin_units_per_coin ?? COIN_UNIT,
+  }
+}
+
+function matchesGiftOrderReceipt(
+  intent: Intent,
+  value: Record<string, unknown>,
+  sourceOrder: number | null,
+) {
+  if (positiveId(value.id) === null) return false
+  if (value.source_publication != null) return false
+  if (sourceOrder === null) {
+    if (value.source_order != null) return false
+  } else if (positiveId(value.source_order) !== sourceOrder) {
+    return false
+  }
+  return receiptMatchesRecipient(intent, value)
+}
+
+function matchesGiftReceipt(intent: Intent, value: Record<string, unknown>): value is Row {
+  if (!validGiftIntent(intent)) return false
+  const amount = intentAmount(intent)
+  const units = expectedUnits(intent)
+  if (amount === null || units === null) return false
+  const feed = feedGiftRoute.exec(intent.path)
+  const order = orderGiftRoute.exec(intent.path)
+  if (feed) {
+    const publication = value.source_publication
+    if (!isRecord(publication)) return false
+    if (positiveId(publication.id) !== Number(feed[1])) return false
+    if (publication.published_version !== intent.payload.published_version) return false
+    if (value.source_order != null) return false
+    const payment = value.gift_payment
+    if (!isRecord(payment)) return false
+    if (payment.amount !== amount || payment.coin_units_per_coin !== units) return false
+    if (positiveId(value.id) === null) return false
+    return receiptMatchesRecipient(intent, value)
+  }
+  if (value.source_publication != null) return false
+  const sourceOrder = order ? Number(order[1]) : null
+  if (Array.isArray(value.orders)) {
+    const orders: unknown[] = value.orders
+    if (!orders.length) return false
+    if (!orders.every(
+      (item) => isRecord(item) && matchesGiftOrderReceipt(intent, item, sourceOrder),
+    ))
+      return false
+  } else if (!matchesGiftOrderReceipt(intent, value, sourceOrder)) {
+    return false
+  }
+  const payment = receiptPayment(value)
+  if (payment.amount !== amount || payment.units !== units) return false
+  return true
 }
 
 export function feedGiftReceiptScope(cycle: number, orderId: string | number) {
@@ -63,17 +233,20 @@ export function GiftsPage() {
   const store = useCurrentStore()
   const session = useSession("boss")
   const cycle = accountCycle(session.token)
-  const receiptOrder = useQuery().get("receipt_order")
-  return <GiftCheckout key={JSON.stringify([store.slug, session.user?.id, cycle, receiptOrder])}
+  const rawReceiptOrder = useQuery().get("receipt_order")
+  const receiptOrder = rawReceiptOrder && /^[1-9]\d*$/.test(rawReceiptOrder) ? rawReceiptOrder : null
+  const blocked = h5OrderGateBlocks(store)
+  return <GiftCheckout key={JSON.stringify([store.slug, session.user?.id, cycle, receiptOrder, blocked])}
     cycle={cycle} receiptOrder={receiptOrder} />
 }
 
 function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: string | null }) {
   const receiptOnly = receiptOrder !== null
   const store = useCurrentStore()
-  const feedScope = cycle ? `feed-gift:${cycle}` : ""
+  const blocked = h5OrderGateBlocks(store)
+  const feedScope = feedGiftScope(cycle)
   function pendingGift() {
-    return readIntent("gift") ?? (feedScope ? readIntent(feedScope) : null)
+    return readPendingGift(cycle)
   }
   const query = useQuery(),
     orderId = query.get("order_id"),
@@ -86,17 +259,21 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
     [naming, setNaming] = useState(""),
     [receipt, setReceipt] = useState<Row | null>(null),
     [intent, setIntent] = useState<Intent | null>(() => receiptOnly ? null : pendingGift()),
+    [lookupError, setLookupError] = useState(""),
     { busy, run } = useAction(),
     { confirm, dialog } = useConfirm()
   const savedReceipt = cycle && receiptOrder ? readIntent(feedGiftReceiptScope(cycle, receiptOrder)) : null
-  const canLookupReceipt = savedReceipt && !savedReceipt.blocked && feedGiftRoute.test(savedReceipt.path)
+  const lookupReceipt = savedReceipt && validGiftIntent(savedReceipt) && feedGiftRoute.test(savedReceipt.path)
+    ? savedReceipt
+    : null
   const publicationId = query.get("publication_id")
   const publishedVersion = query.get("published_version")
-  const sourcePath = publicationId && /^\d+$/.test(publicationId) ? publicationPath(publicationId) : ""
+  const sourcePath = publicationId && /^[1-9]\d*$/.test(publicationId) ? publicationPath(publicationId) : ""
   async function checkPublication() {
     if (!sourcePath) throw new Error("动态编号无效")
     const source = await api.get<Publication>(sourcePath)
-    if (String(source.published_version) !== publishedVersion || String(source.author.id) !== providerId)
+    const version = Number(publishedVersion)
+    if (!Number.isSafeInteger(version) || version <= 0 || source.published_version !== version || String(source.author.id) !== providerId)
       throw new Error("原动态版本或收礼陪玩已变化，请返回动态重新确认")
   }
   const contextPath = queryUrl(
@@ -108,10 +285,10 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
         : { browse: 1, search: keyword }
   )
   const load = useLoad(async () => {
-    if (receiptOnly) return null
+    if (blocked || receiptOnly) return null
     if (publicationId !== null) await checkPublication()
-    return api.get<any>(contextPath)
-  }, [contextPath, publicationId, publishedVersion, receiptOrder]),
+    return api.get<Row>(contextPath)
+  }, [contextPath, publicationId, publishedVersion, receiptOrder, blocked]),
     context = load.data
   const gifts = rows(context?.gifts),
     visibleGifts = gifts.filter(
@@ -141,7 +318,7 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
     setIntent(pendingGift())
   }
   function rememberReceipt(original: Intent, result: Row) {
-    if (cycle && result.id && feedGiftRoute.test(original.path))
+    if (cycle && positiveId(result.id) !== null && feedGiftRoute.test(original.path))
       storeIntent(feedGiftReceiptScope(cycle, result.id), original)
   }
   function change(id: number, amount: number) {
@@ -151,8 +328,12 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
     }))
   }
   async function send(original: Intent) {
+    if (blocked) throw new Error("自主下单暂未开放，仅可核对原赠礼结果")
+    if (!validGiftIntent(original)) throw new Error("原赠送凭证无法核对，请返回订单或联系客服核对")
+    const fromPublication = feedGiftRoute.test(original.path)
+    const scope = resolveGiftScope(original, cycle)
+    if (!scope) throw new Error("请重新登录后从动态赠礼")
     try {
-      const scope = feedGiftRoute.test(original.path) ? feedScope : "gift"
       const result = await submitIntent(scope, original, data => {
         if (!matchesGiftReceipt(original, data)) return false
         rememberReceipt(original, data)
@@ -164,8 +345,7 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
       load.reload()
     } catch (error) {
       if ((error as {errorCode?: string})?.errorCode === "WALLET_UNIT_CHANGED") {
-        const scope = feedGiftRoute.test(original.path) ? feedScope : "gift"
-        if (readIntent(scope)?.id === original.id) storeIntent(scope, null)
+        clearGiftIntent(original, fromPublication, cycle)
         load.reload()
       }
       throw error
@@ -174,30 +354,49 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
     }
   }
   async function lookup(original: Intent) {
+    if (!validGiftIntent(original))
+      throw new Error("原赠送凭证无法核对，请返回订单或联系客服核对")
     const fromPublication = feedGiftRoute.test(original.path)
-    const result = await api.post<any>(fromPublication ? original.path + "receipt/" : "/orders/gifts/receipt/", {
+    if (fromPublication && !feedScope) throw new Error("请重新登录后核对原动态赠礼")
+    if (receiptOnly && !fromPublication) throw new Error("原动态赠礼凭证无法核对，请返回订单核对")
+    const result = await api.post<unknown>(fromPublication ? original.path + "receipt/" : "/orders/gifts/receipt/", {
       ...(!fromPublication ? { path: original.path } : {}),
       payload: original.payload,
       client_request_id: original.id,
     })
-    const data = result.fundResult?.data
-    if (result.status !== "COMMITTED" || result.fundResult?.code !== 0 || !data || !matchesGiftReceipt(original, data))
-      throw new Error(receiptOnly ? "暂未查到本单的确定回执，请返回订单核对" :
-        "暂未查到确定结果，请保留凭证，稍后重试原请求或联系客服核对")
+    const envelope = isRecord(result) ? result : null
+    const fundResult = envelope && isRecord(envelope.fundResult) ? envelope.fundResult : null
+    const data = fundResult && isRecord(fundResult.data) ? fundResult.data : null
+    const errorMessage = receiptOnly ? "暂未查到本单的确定回执，请返回订单核对" :
+      blocked ? "暂未查到确定结果，请保留凭证并联系客服核对" :
+        "暂未查到确定结果，请保留凭证，稍后重试原请求或联系客服核对"
+    if (envelope?.status !== "COMMITTED" || fundResult?.code !== 0 || !data)
+      throw new Error(errorMessage)
+    if (receiptOnly && String(data.id) !== receiptOrder)
+      throw new Error("赠礼回执与本单编号不匹配，请返回订单核对")
+    if (!matchesGiftReceipt(original, data)) throw new Error(errorMessage)
     if (receiptOnly) {
-      if (String(data.id) !== receiptOrder) throw new Error("赠礼回执与本单编号不匹配，请返回订单核对")
       setReceipt(data)
       return
     }
 
     rememberReceipt(original, data)
-    const scope = fromPublication ? feedScope : "gift"
-    if (readIntent(scope)?.id === original.id) storeIntent(scope, null)
+    clearGiftIntent(original, fromPublication, cycle)
     setReceipt(data)
     refreshIntent()
-    load.reload()
+    if (!blocked) load.reload()
+  }
+  async function lookupOnly(original: Intent) {
+    setLookupError("")
+    try {
+      await lookup(original)
+    } catch (error) {
+      setLookupError(error instanceof Error ? error.message : "核对失败，请稍后重试")
+      throw error
+    }
   }
   async function prepare() {
+    if (blocked) throw new Error("自主下单暂未开放，仅可核对原赠礼结果")
     if (!context || !recipient || !selected.length)
       throw new Error("请选择收礼陪玩与礼物")
     if (pendingGift()) {
@@ -213,7 +412,7 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
       if (!feedScope) throw new Error("请重新登录后从动态赠礼")
       await checkPublication()
     }
-    const current = await api.get<any>(contextPath),
+    const current = await api.get<Row>(contextPath),
       currentRecipient = rows(current.recipients).find(
         (item) => item.id === recipient.id
       )
@@ -280,6 +479,7 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
             : "/orders/gifts/send/",
           display: {
             name: `赠送给 ${formatProviderName(recipient.nickname, store.provider_name_prefix)}`,
+            provider_id: recipient.id,
             details: selected
               .map((item) => `${item.name} × ${item.quantity}`)
               .join("、"),
@@ -295,7 +495,9 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
             naming_title: naming.trim(),
           } : regularPayload,
         }
-        storeIntent(sourcePath ? feedScope : "gift", original)
+        const scope = sourcePath ? feedScope : (cycle ? `gift:${cycle}` : "gift")
+        if (!scope) throw new Error("请重新登录后从动态赠礼")
+        storeIntent(scope, original)
         setIntent(original)
         await send(original)
       },
@@ -314,21 +516,25 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
     context?.wallet_active &&
     balanceKnown && debit !== null && debit <= context.prepaid_balance &&
     !(namingDays > 0 && !naming.trim())
+  const recoveryAmount = intent ? intentAmount(intent) : null
+  const recoveryUnits = intent ? expectedUnits(intent) : null
+  const recoveryReady = intent ? validGiftIntent(intent) : false
+  if (blocked && !receiptOnly && !intent && !receipt) return null
   return (
     <div className="boss-gifts-page">
       <BackLink to={receiptOrder || orderId ? "/order-detail?id=" + (receiptOrder || orderId) : "/mine"}>
         {receiptOrder || orderId ? "返回订单" : "个人中心"}
       </BackLink>
       <Title
-        title={receiptOnly ? "动态赠礼回执" : "把心意，送给 TA"}
-        description={receiptOnly ? undefined : "挑选常规好礼、节日限定或专属冠名。"}
+        title={receiptOnly ? "动态赠礼回执" : blocked ? "核对原赠礼" : "把心意，送给 TA"}
+        description={receiptOnly ? "核对原动态赠礼回执。" : blocked ? "仅核对已提交的原赠礼结果。" : "挑选常规好礼、节日限定或专属冠名。"}
         action={
           <Button asChild variant="outline">
             <Link to="/orders?type=gift">查看礼物单</Link>
           </Button>
         }
       />
-      {!receiptOnly && <Pending
+      {!receiptOnly && !blocked && <Pending
         busy={busy}
         intent={intent}
         retry={() => {
@@ -337,10 +543,40 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
         resolve={() => { if (intent) void run(() => lookup(intent), "").catch(() => {}) }}
         usesOrderRecords
       />}
-      {receiptOnly && !receipt && (canLookupReceipt ? (
-        <Button variant="outline" disabled={busy}
-          onClick={() => void run(() => lookup(savedReceipt), "").catch(() => {})}>查询原动态赠礼回执</Button>
+      {receiptOnly && !receipt && (lookupReceipt ? (
+        <>
+          <Button variant="outline" disabled={busy}
+            onClick={() => void run(() => lookupOnly(lookupReceipt), "").catch(() => {})}>{busy ? "正在核对…" : "查询原动态赠礼回执"}</Button>
+          {lookupError && <p className="boss-gift-error" role="alert">{lookupError}</p>}
+        </>
       ) : <p>此设备没有本单的动态赠礼凭证，可返回订单查看付款记录。</p>)}
+      {blocked && !receiptOnly && !receipt && intent && (
+        <Panel className="boss-gift-recovery" title="原赠礼结果待核对">
+          {recoveryReady ? <>
+            {intent.display?.name && <p>原申请：{String(intent.display.name)}</p>}
+            {intent.display?.details && <p>{String(intent.display.details)}</p>}
+            {recoveryAmount !== null && (
+              <p>原应付：{money(recoveryAmount, recoveryUnits ?? COIN_UNIT)} {coinText(" 浪花")}</p>
+            )}
+            <p>仅核对已提交的原请求，不会发起新的赠礼。</p>
+            <div className="boss-actions">
+              <Button variant="outline" disabled={busy}
+                onClick={() => void run(() => lookupOnly(intent), "").catch(() => {})}>
+                {busy ? "正在核对…" : "核对原请求"}
+              </Button>
+              <Button asChild variant="ghost"><Link to="/orders?type=gift">查看礼物单</Link></Button>
+              <Button asChild variant="ghost"><Link to="/support">联系客服</Link></Button>
+            </div>
+            {lookupError && <p className="boss-gift-error" role="alert">{lookupError}</p>}
+          </> : <>
+            <p role="alert">原赠礼凭证不完整或暂不可读取，请先查看订单记录或联系客服核对。</p>
+            <div className="boss-actions">
+              <Button asChild variant="ghost"><Link to="/orders?type=gift">查看礼物单</Link></Button>
+              <Button asChild variant="ghost"><Link to="/support">联系客服</Link></Button>
+            </div>
+          </>}
+        </Panel>
+      )}
       {receipt && (
         <Panel className="boss-gift-receipt">
           <span className="boss-gift-receipt-icon">
@@ -388,13 +624,13 @@ function GiftCheckout({ cycle, receiptOrder }: { cycle?: number; receiptOrder: s
             <Button asChild variant="outline">
               <Link to="/points?tab=claims">查看赠礼权益</Link>
             </Button>
-            {!receiptOnly && <Button variant="ghost" onClick={() => setReceipt(null)}>
+            {!receiptOnly && !blocked && <Button variant="ghost" onClick={() => setReceipt(null)}>
               继续挑选
             </Button>}
           </div>
         </Panel>
       )}
-      {!receipt && !receiptOnly && (
+      {!receipt && !receiptOnly && !blocked && (
         <State {...load}>
           {context && (
             <>

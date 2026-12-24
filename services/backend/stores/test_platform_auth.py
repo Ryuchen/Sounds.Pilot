@@ -10,7 +10,10 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from club_accounts.otp import encrypt_secret, hotp
 from club_accounts.models import ClubAccount
+from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
+from orders.models import DirectPaymentIntent
+from orders.tests.factories import make_order, make_user
 from stores.context import resolve_store, store_context
 from stores.models import PlatformAccount, PlatformAuditEvent, PlatformLoginChallenge, PlatformOtpCredential, PlatformOtpEnrollment, PlatformRoleGrant
 from stores.platform_auth import PlatformAuthError, issue_tokens, start_challenge
@@ -326,7 +329,21 @@ class PlatformAuthenticationTests(TestCase):
 
     def test_aggregate_reads_each_database_and_reports_unavailable_store(self):
         with store_context(self.first):
-            ClubAccount.objects.create_account(username='same-customer', account_type='BOSS')
+            customer_user = make_user(username='same-customer')
+            customer_account = get_or_create_account_for_legacy_user(customer_user)
+            make_order(customer_user, customer_account=customer_account)
+            simulated_order = make_order(customer_user, customer_account=customer_account)
+            DirectPaymentIntent.objects.create(
+                order=simulated_order,
+                account=customer_account,
+                client_request_id='sim-only',
+                request_fingerprint='0' * 64,
+                merchant_order_no='PLATFORM_SIM_ORDER',
+                appid='sim-app',
+                mchid='sim-merchant',
+                openid='sim-openid',
+                amount_fen=10000,
+            )
         with store_context(self.second):
             ClubAccount.objects.create_account(username='same-customer', account_type='BOSS')
             ClubAccount.objects.create_account(username='second-player', account_type='PROVIDER')
@@ -340,6 +357,9 @@ class PlatformAuthenticationTests(TestCase):
         self.assertEqual(rows[self.first.slug]['counts']['bosses'], 1)
         self.assertEqual(rows['xinan']['counts']['bosses'], 1)
         self.assertEqual(rows['xinan']['counts']['providers'], 1)
+        self.assertEqual(rows[self.first.slug]['counts']['orders'], 1)
+        self.assertEqual(rows['xinan']['counts']['orders'], 0)
+        self.assertEqual(data['partial_totals']['orders'], 1)
         self.assertEqual(data['partial_totals']['bosses'], 2)
         for error in (DatabaseError, InterfaceError):
             def unavailable(execute, sql, params, many, context):
@@ -354,6 +374,7 @@ class PlatformAuthenticationTests(TestCase):
                 self.assertIsNone(rows['xinan']['counts'])
                 self.assertIsNone(rows['xinan']['read_at'])
                 self.assertIsNotNone(rows[self.first.slug]['read_at'])
+                self.assertEqual(data['partial_totals']['orders'], 1)
                 self.assertEqual(data['partial_totals']['bosses'], 1)
         recovered = self.client.get('/api/admin/platform/dashboard', **headers).data['data']
         self.assertTrue(recovered['complete'])

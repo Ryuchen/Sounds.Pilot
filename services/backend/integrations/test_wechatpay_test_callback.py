@@ -36,7 +36,7 @@ from django.utils import timezone
 
 
 @override_settings(DEBUG=True, WECHAT_DIRECT_DOMAIN_TESTING=True, WECHAT_DIRECT_CALLBACK_TESTING=True,
-                   ROOT_URLCONF='integrations.wechatpay_test_callback_urls', WECOM_DISPATCH_NEW_ORDERS=False)
+                   ROOT_URLCONF='integrations.wechatpay_test_callback_urls')
 class CallbackFixture(TransactionTestCase):
     @classmethod
     def setUpClass(cls):

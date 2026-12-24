@@ -44,7 +44,7 @@ BASELINE = Path(__file__).resolve().parent / 'canonical-envelope-baseline.json'
 
 
 def is_test_file(path: Path) -> bool:
-    return path.name.startswith('test_') or path.name.endswith('_test.py')
+    return path.name.startswith('test_')
 
 
 def iter_sources():

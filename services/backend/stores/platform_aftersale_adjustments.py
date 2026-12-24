@@ -18,6 +18,7 @@ from .platform_views import admin_origin, fail
 
 
 class PlatformAfterSaleAdjustmentView(APIView):
+    compensation = False
     authentication_classes = [PlatformAuthentication]
     permission_classes = [IsPlatformAuthenticated]
 
@@ -50,8 +51,10 @@ class PlatformAfterSaleAdjustmentView(APIView):
             status = serializers.ChoiceField(choices=AfterSaleIncomeAdjustment.Status.choices).run_validation(
                 request.query_params.get('status', AfterSaleIncomeAdjustment.Status.PENDING))
             with store_context(store):
-                rows = AfterSaleIncomeAdjustment.objects.filter(status=status).select_related('case', 'adjustment',
-                    'original_income').order_by('-pk')
+                rows = AfterSaleIncomeAdjustment.objects.filter(
+                    status=status, compensation_customer__isnull=not self.compensation).select_related(
+                    'case__order', 'adjustment', 'original_income__wallet', 'compensation_credit__wallet',
+                    'compensation_lot').order_by('-pk')
                 total = rows.count()
                 results = [serialize(row) for row in rows[(page - 1) * 30:page * 30]]
             self._reviewer(request, store)
@@ -73,7 +76,8 @@ class PlatformAfterSaleAdjustmentView(APIView):
             reason = serializers.CharField(min_length=2, max_length=255).run_validation(request.data.get('reason'))
             key = serializers.CharField(min_length=1, max_length=64).run_validation(request.data.get('client_request_id'))
             with store_context(store):
-                candidate = get_object_or_404(AfterSaleIncomeAdjustment.objects.select_related('case'), pk=pk)
+                candidate = get_object_or_404(AfterSaleIncomeAdjustment.objects.select_related('case'), pk=pk,
+                                              compensation_customer__isnull=not self.compensation)
                 row = review(candidate, current_reviewer=lambda: self._reviewer(request, store), decision=decision,
                              reason=reason, key=key)
                 return Response({'code': 0, 'data': serialize(row)}, headers={'Cache-Control': 'no-store'})

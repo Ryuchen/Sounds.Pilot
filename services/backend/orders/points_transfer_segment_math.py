@@ -28,7 +28,7 @@ def segment_lines(facts, *, through_transfer_id):
             continue
         ended = left is not None and left['id'] <= through_transfer_id
         basis = left['retained_basis'] if ended else 0 if row['pre_service_released'] else row['incoming_basis']
-        fee = (((row['fixed_rule_total'] * basis // facts['deal_amount']) if ended else
+        fee = (((row['fixed_rule_total'] * basis // facts.get('provider_basis', facts['deal_amount'])) if ended else
                 0 if row['pre_service_released'] else row['commission_fixed'])
                if row['commission_type'] == 'FIXED' else basis * row['commission_rate'] // 100)
         if fee > basis:

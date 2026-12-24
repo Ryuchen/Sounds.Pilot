@@ -12,7 +12,7 @@ from console.points_redemption_config import save_points_terms
 from engagement.services import change_points
 from orders.tests import test_points_checkout_integration as integration
 from orders.tests import test_points_redemption_preview as quote_fixture
-from orders.tests.factories import make_console_user, make_provider
+from orders.tests.factories import fail_receipt_event, configure_delta_grab, make_console_user, make_provider
 from stores.context import store_context
 from stores import test_platform_pass_repayment as platform_tests
 from wallet.models import RechargeRecord, Transaction
@@ -37,10 +37,10 @@ POINTS_RECHARGE_SETTINGS = dict(
 )
 
 
-@override_settings(**POINTS_RECHARGE_SETTINGS)
-@skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
-class PointsRealRechargeClosureTest(TestCase):
+class PointsRechargeFixture(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
+    if settings.ISOLATED_CONTROL_PLANE:
+        databases = databases | {'store_a'}
     admin_host = 'admin.esports.club'
     payload = quote_fixture.PointsServiceQuoteTest.payload
     quoted_payload = integration.PointsCheckoutIntegrationTests.quoted_payload
@@ -116,7 +116,10 @@ class PointsRealRechargeClosureTest(TestCase):
                 }, format='multipart')
                 self.assertEqual(received.data['code'], 0, received.data)
             if auto_grab:
-                self.configure_delta_grab()
+                from console.grab_config import save_grab_window
+                from orders.grab_config import current_rules
+                configure_delta_grab(self.service)
+                save_grab_window(60, current_rules()['version'], lambda *_: None)
                 if team_grab:
                     self.service.fulfillment_provider_count = 2
                     self.service.save(update_fields=['fulfillment_provider_count'])
@@ -188,8 +191,18 @@ class PointsRealRechargeClosureTest(TestCase):
                 self.assertEqual(self.order.status, Order.Status.GRABBED)
                 self.assertTrue(self.order.providers.filter(provider_account=provider_account).exists())
 
+
+@override_settings(**POINTS_RECHARGE_SETTINGS)
+@skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+class PointsRealRechargeClosureTest(PointsRechargeFixture):
     test_report_waits_for_full_funding_then_posts_real_income_once = (
         integration.PointsSettlementTwoStoreTests.test_report_waits_for_full_funding_then_posts_real_income_once)
+
+    def setUp(self, **kwargs):
+        # 共用折扣试算默认抽成已为 20%，本类复用的结单入账测试断言 52% 抽成，
+        # 夹具建单必须显式传 52%，避免公用默认值变化改变既有断言。
+        kwargs.setdefault('commission_rate', 52)
+        super().setUp(**kwargs)
 
     @override_settings(SERVICE_POINTS_ASSIGNED_CANCEL_ENABLED=True)
     def test_staff_refund_of_unstarted_assigned_order_is_atomic_and_idempotent(self):
@@ -233,7 +246,7 @@ class PointsRealRechargeClosureTest(TestCase):
         from orders.models import OrderPointsFundingAllocation, PointsPrestartCancelFundingEvidence
         from stores.db import transaction
         from stores.models import PlatformPointsFundingOperation
-        from users.models import PassReceiptUsageEvent, PassRefundRepaymentReceipt
+        from users.models import PassRefundRepaymentReceipt
         from users.receipt_usage_ledger import initialize_empty_locked
         from users.receipt_usage_sources import verify_allocations_locked
 
@@ -310,20 +323,8 @@ class PointsRealRechargeClosureTest(TestCase):
             self.assertEqual(preview.data['data']['released_funding_units'], 500)
             self.assertEqual(usage(), [(100, 300, 0), (0, 200, 0)])
 
-            create_event = PassReceiptUsageEvent.objects.create
-            release_attempts = []
-
-            def fail_second_release(**fields):
-                if fields['kind'] == 'RELEASE':
-                    receipt_id = fields['state'].receipt_id
-                    release_attempts.append(receipt_id)
-                    if receipt_id == other_receipt:
-                        raise RuntimeError('隔离测试中断第二笔释放写入')
-                return create_event(**fields)
-
-            with patch('users.receipt_usage_ledger.PassReceiptUsageEvent.objects.create', side_effect=fail_second_release):
-                with self.assertRaisesMessage(RuntimeError, '隔离测试中断第二笔释放写入'):
-                    admin.post(order_url + 'refund/', request, format='json')
+            with fail_receipt_event(self, receipt_id=other_receipt) as release_attempts:
+                admin.post(order_url + 'refund/', request, format='json')
             self.assertEqual(release_attempts, list(receipts))
             self.assertEqual(usage(), [(100, 300, 0), (0, 200, 0)])
             self.assertFalse(self.order.refund_records.exists())
@@ -393,8 +394,8 @@ class PointsRealRechargeClosureTest(TestCase):
 class PointsAssignedWalletCutoverTest(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'} & settings.DATABASES.keys()
     admin_host = 'xa.esports.club'
-    payload = PointsRealRechargeClosureTest.payload
-    create_paid_order = PointsRealRechargeClosureTest.create_paid_order
+    payload = PointsRechargeFixture.payload
+    create_paid_order = PointsRechargeFixture.create_paid_order
 
     def setUp(self):
         from tempfile import TemporaryDirectory
@@ -414,20 +415,6 @@ class PointsAssignedWalletCutoverTest(TransactionTestCase):
         with store_context(self.second):
             WalletBookWriteGate.objects.get_or_create(pk=1)
             get_platform_wallet()
-
-    def configure_delta_grab(self):
-        from console.grab_config import save_grab_window
-        from orders.grab_config import current_rules
-        from orders.models import GameCategory, GameCommissionProfile
-
-        game = GameCategory.objects.create(name='隔离三角洲积分抢单')
-        self.service.game_category, self.service.provider_kind, self.service.platform = game, 'GUARD', 'PC'
-        self.service.security_level, self.service.provider_grade = 'TOP_SECRET', 'MASTER'
-        self.service.save(update_fields=['game_category', 'provider_kind', 'platform', 'security_level', 'provider_grade'])
-        GameCommissionProfile.objects.create(game_category=game, game='DELTA', version=1,
-            rules={'scopes': [{'provider_kind': 'GUARD', 'platform': 'PC', 'security_level': 'TOP_SECRET',
-                              'grade': 'MASTER', 'gameplay_id': None, 'rate': 22}]})
-        save_grab_window(60, current_rules()['version'], lambda *_: None)
 
     def test_new_selected_points_order_debits_principal_in_hundredths(self):
         from datetime import timedelta
@@ -615,8 +602,18 @@ class PointsAssignedWalletCutoverTest(TransactionTestCase):
                 'completion_image': screenshot()}, format='multipart'))
             ok(new.post(order_path + 'participation-start/', {'segment_id': event.next_segment_id,
                 'entry_image': screenshot()}, format='multipart'))
-            opened = ok(self.open_native_points_case(order, staff, event)) if open_during_service else None
+            if open_during_service:
+                with transaction.atomic():
+                    blocked = ok(self.open_native_points_case(order, staff, event))
+                    blocked_complete = new.post(order_path + 'complete/', {'completion_image': screenshot()}, format='multipart')
+                    self.assertEqual(blocked_complete.status_code, 400, blocked_complete.data)
+                    self.assertEqual(blocked_complete.data['msg'], '售后处理中，暂不能结单，请等待客服处理')
+                    self.assertTrue(order.aftersales.filter(pk=blocked['id'], status='OPEN').exists())
+                    self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
+                    self.assertFalse(order.refund_records.exists())
+                    transaction.set_rollback(True)
             ok(new.post(order_path + 'complete/', {'completion_image': screenshot()}, format='multipart'))
+            opened = ok(self.open_native_points_case(order, staff, event)) if open_during_service else None
             for player, segment in ((old, event.previous_segment_id), (new, event.next_segment_id)):
                 for action, fields, request_format in (
                     ('open', {}, 'json'), ('upload', {'image': screenshot()}, 'multipart'), ('submit', {'version': 0}, 'json')
@@ -1368,7 +1365,7 @@ class PointsAssignedWalletCutoverTest(TransactionTestCase):
                 try:
                     refused = admin.post(execution, {}, format='json')
                     self.assertEqual(refused.status_code, 400, refused.data)
-                    self.assertIn('押金承担确认凭证', refused.data['msg'])
+                    self.assertEqual(refused.data['msg'], '百分位加购原退款承担确认凭证待核对')
                     self.assertFalse(payment.refund_records.exists())
                 finally:
                     proposal.decisions.filter(pk=provider_consent.pk).update(cash_terms_digest=token)
@@ -1395,7 +1392,7 @@ class PointsAssignedWalletCutoverTest(TransactionTestCase):
                 try:
                     refused = admin.post(execution, {}, format='json')
                     self.assertEqual(refused.status_code, 400, refused.data)
-                    self.assertIn('押金承担确认凭证', refused.data['msg'])
+                    self.assertEqual(refused.data['msg'], '百分位加购原退款承担确认凭证待核对')
                     self.assertFalse(payment.refund_records.exists())
                 finally:
                     payment.refund_proposals.filter(pk=proposal_id).update(precise_pending_plan=proposal.precise_pending_plan)
@@ -1755,7 +1752,7 @@ class PointsAssignedWalletCutoverTest(TransactionTestCase):
 
         self.store = self.second
         PlatformServiceFeeTests.authorize_store(self)
-        self.create_paid_order(commission_rate=40)
+        self.create_paid_order(commission_rate=64)
         with store_context(self.second), TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
             order = self.order
             assignment = order.providers.get()
@@ -1809,6 +1806,11 @@ class PointsAssignedWalletCutoverTest(TransactionTestCase):
                               fee.fee_coin_hundredths, fee.payment_id),
                              (100000, 70000, 700, refund.redemption.payment_id))
             self.assertFalse(fee.reversals.exists())
+            # 按原付款单位核对实际收益。
+            income_rows = order.transactions.filter(tx_type='INCOME')
+            self.assertTrue(income_rows.exists())
+            for tx in income_rows:
+                self.assertEqual(tx.coin_units_per_coin, 10)
             path = f'/api/admin/orders/{order.pk}/platform-service-fee/'
             with patch('django.utils.timezone.now', return_value=fee.settled_at + timedelta(seconds=1)):
                 detail = admin.get(path).data['data']
@@ -1889,7 +1891,7 @@ class PointsAssignedWalletCutoverTest(TransactionTestCase):
         from engagement.confirmation import process_order
         from orders.models import OrderPointsSettlement
         from orders.points_business_access import service_order
-        from orders.points_report_test import verified_report_snapshot
+        from orders.points_report import verified_report_snapshot
         from orders.points_service_payment import NATIVE_SPLIT_MARKER
         from orders.points_transfer_refund_access import transfer_capture
         from orders.tests.test_release_flow import screenshot

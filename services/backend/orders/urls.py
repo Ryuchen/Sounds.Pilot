@@ -141,6 +141,7 @@ urlpatterns = [
     path('create/', CreateOrderView.as_view()),
     path('create/resolve/', ResolveOrderRequestView.as_view()),
     path('store-card/create/', StoreCardOrderCreateView.as_view(), name='store-card-order-create'),
+    path('store-card/create/resolve/', ResolveOrderRequestView.as_view(store_card=True)),
     path('quote/', OrderQuoteView.as_view()),
     path('discount-options-preview/', OrderDiscountOptionsPreviewView.as_view()),
     path('gifts/context/', GiftContextView.as_view()),

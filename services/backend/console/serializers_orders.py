@@ -92,6 +92,7 @@ class AdminOrderSerializer(EntityNumberModelSerializer):
     prestart_legacy_minimum = serializers.SerializerMethodField()
     original_attribution = serializers.SerializerMethodField()
     service_item = serializers.PrimaryKeyRelatedField(source='service', read_only=True)
+    order_source = serializers.CharField(read_only=True, allow_null=True)
     source_order_no = serializers.CharField(source='source_order.order_no', read_only=True, default='')
     refund_day_amount = serializers.IntegerField(source='_refund_day_amount', read_only=True, default=None, allow_null=True)
     refund_day_count = serializers.IntegerField(source='_refund_day_count', read_only=True, default=None, allow_null=True)
@@ -148,12 +149,9 @@ class AdminOrderSerializer(EntityNumberModelSerializer):
         return data
 
     def get_prestart_handoff_available(self, obj):
-        from django.conf import settings
-        if (not getattr(settings, 'PRESTART_HANDOFF_ENABLED', False) or obj.status != Order.Status.GRABBED
-                or obj.payment_status != Order.PaymentStatus.PAID or obj.in_service_at or obj.is_gift_snapshot):
-            return False
-        from orders.points_service_payment import uses_native_payment
-        if uses_native_payment(obj):
+        from orders.prestart_handoff import prestart_handoff_error
+        if (not getattr(settings, 'PRESTART_HANDOFF_ENABLED', False)
+                or obj.transfer_block_reason() or prestart_handoff_error(obj)):
             return False
         if obj.amount == 0 and getattr(obj, 'platform_subsidy', None):
             from orders.subsidy_wallet import requires_native_subsidy
@@ -161,7 +159,7 @@ class AdminOrderSerializer(EntityNumberModelSerializer):
         return True
 
     def get_native_wallet_transfer(self, obj):
-        if obj.status != Order.Status.IN_SERVICE or getattr(self.context.get('view'), 'action', None) != 'retrieve':
+        if getattr(self.context.get('view'), 'action', None) != 'retrieve' or obj.service_transfer_error():
             return False
         from orders.points_native_transfer import eligible
         from orders.segment_native_wallet import requires_transfer_proof
@@ -173,8 +171,8 @@ class AdminOrderSerializer(EntityNumberModelSerializer):
         return OrderPreciseSettlement.objects.filter(order=obj, coin_units_per_coin=COIN_HUNDREDTHS).exists()
 
     def get_prestart_legacy_minimum(self, obj):
-        if (not self.get_prestart_handoff_available(obj) or
-                getattr(self.context.get('view'), 'action', None) != 'retrieve'):
+        if (getattr(self.context.get('view'), 'action', None) != 'retrieve'
+                or not self.get_prestart_handoff_available(obj)):
             return None
         from orders.prestart_handoff import legacy_minimum_status
         status = legacy_minimum_status(obj)
@@ -296,9 +294,8 @@ class AdminOrderSerializer(EntityNumberModelSerializer):
     service_action_block_reason = serializers.SerializerMethodField()
     refund_summary = serializers.SerializerMethodField()
     def get_service_action_block_reason(self, obj):
-        from orders.refunds import negotiated_aftersale_blocks_completion
         return ('售后处理中，请先处理售后再结单或转单' if obj.status == Order.Status.IN_SERVICE
-                and negotiated_aftersale_blocks_completion(obj) else '')
+                and obj.completion_block_reason() else '')
     def get_can_aftersale(self,obj):
         from orders.refunds import can_request_aftersale
         return can_request_aftersale(obj)
@@ -388,27 +385,20 @@ class AdminOrderSerializer(EntityNumberModelSerializer):
         return self._dispatch_message_error(obj)
 
     def get_dispatch_assignment_allowed(self, obj):
-        from orders.staff_dispatch_readiness import dispatch_assignment_allowed
-        # Without an authenticated console request this is only an unscoped
-        # serialization, not a grant to show or offer an assignment action.
-        request = self.context.get('request')
-        if not request or not getattr(request, 'account', None):
-            return False
-        cache = self.context.setdefault('_dispatch_assignment_readiness', {})
-        if obj.pk not in cache:
-            cache[obj.pk] = dispatch_assignment_allowed(obj)
-        return cache[obj.pk]
+        from orders.staff_dispatch_readiness import DIRECT_ASSIGNMENT_BLOCK
+        return not DIRECT_ASSIGNMENT_BLOCK
 
     def get_staff_dispatch_actionable(self, obj):
-        return (obj.dispatch_route == Order.DispatchRoute.STAFF
-                and self.get_dispatch_assignment_allowed(obj))
+        from orders.staff_dispatch_readiness import staff_queue_ready
+        request = self.context.get('request')
+        return bool(getattr(request, 'account', None) and staff_queue_ready(obj))
 
     class Meta:
         model = Order
         list_serializer_class = OrderSettlementListSerializer
         fields = [
             'provider_requirement',
-            'id', 'order_no', 'service_item', 'status', 'status_display', 'payment_status', 'settled_at', 'settlement_status', 'settlement_review_reason', 'settlement_mode', 'dispatch_route', 'requires_boss_selection',
+            'id', 'order_no', 'service_item', 'status', 'status_display', 'payment_status', 'settled_at', 'settlement_status', 'settlement_review_reason', 'settlement_mode', 'dispatch_route', 'order_source', 'requires_boss_selection',
             'payment_status_display', 'escort_mode', 'escort_mode_display', 'provider_gender',
             'required_provider_count', 'required_team_size',
             'amount', 'refund_day_amount', 'refund_day_count', 'refund_day_latest', 'game_rounds', 'service_name_snapshot', 'gameplay_snapshot', 'roulette_result', 'is_gift_snapshot', 'source_order', 'source_order_no',

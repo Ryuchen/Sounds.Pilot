@@ -3,7 +3,7 @@ import { CalendarClock, ChevronRight } from "lucide-react"
 import { useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router"
 import { VoicePicker } from "@/components/VoicePicker"
-import { Button } from "@/components/ui/button"
+import { Button } from "@pilot/shared/ui/button"
 import {
   Confirm,
   DetailGrid,
@@ -75,10 +75,11 @@ function ApplicationDetailPageView() {
     }
     setBusy(true)
     setConfirm(false)
+    const current = guardView()
     try {
       const outcome = await mutateAndReload({
         role: "provider",
-        isCurrent: guardView(),
+        isCurrent: current,
         mutate: () =>
           api(`/orders/orders/${orderId}/applications/${id}/action/`, {
             method: "POST",
@@ -92,16 +93,30 @@ function ApplicationDetailPageView() {
           }),
         reload: data.reload,
       })
-      if (outcome.stale) return
-      if (outcome.error) throw outcome.error
-      setNotice(
+      if (outcome.stale || !current()) return
+      if (outcome.error) {
+        setNotice(
+          uncertain(outcome.error)
+            ? outcome.reloadError
+              ? "操作结果未确认，报名状态刷新失败，请重新读取核对后再操作。"
+              : "操作结果未确认，请核对最新报名状态后再继续。"
+            : message(outcome.error),
+        )
+        return
+      }
+      const success =
         action === "CONFIRM_TEAM"
           ? "组队已确认"
           : action === "SUBMIT_VOICE"
             ? "试音录音已提交"
-            : "报名已撤回",
+            : "报名已撤回"
+      setNotice(
+        outcome.reloadError
+          ? `${success}，但报名状态刷新失败，请重新读取核对，勿重复提交。`
+          : success,
       )
     } catch (cause) {
+      if (!current()) return
       setNotice(
         uncertain(cause)
           ? "操作结果未确认，请核对最新报名状态。"

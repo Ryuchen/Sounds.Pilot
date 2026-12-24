@@ -1,6 +1,4 @@
 """Dispatch candidate availability mirrors the real manual order path."""
-import os
-from unittest import skipUnless
 from uuid import uuid4
 
 from django.db import connection
@@ -8,6 +6,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient, APITestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.tests.factories import make_console_user, make_provider, make_service, make_user, make_wallet
@@ -71,8 +70,7 @@ class DispatchProviderOptionsWorkflowTest(APITestCase):
         response = self.client_for(account).post('/api/users/escorts/status/', {'status': 'AVAILABLE'}, format='json')
         self.assertEqual(response.data['code'], 0, response.data)
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '夹具靠客服指定陪玩派单制造忙碌/满员状态，该旅程已被抢单池取代（18-盘点客服安排抢单）；最终联调启用')
+    @integration_gates.staff_team_assign
     def test_candidates_exclude_busy_and_full_but_keep_available(self):
         busy = self.providers[0][1]
         capped = self.providers[1][1]
@@ -91,8 +89,7 @@ class DispatchProviderOptionsWorkflowTest(APITestCase):
         self.assertNotIn(busy.pk, ids)
         self.assertNotIn(capped.pk, ids)
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '夹具靠客服指定陪玩派单制造忙碌/满员状态，该旅程已被抢单池取代（18-盘点客服安排抢单）；最终联调启用')
+    @integration_gates.staff_team_assign
     def test_candidates_match_selected_gender_for_companion_service(self):
         self.service.service_type = 'COMPANION'
         self.service.save(update_fields=['service_type'])
@@ -137,8 +134,7 @@ class DispatchProviderOptionsWorkflowTest(APITestCase):
         self.assertLessEqual(len(expanded), len(first) + 1, (len(first), len(expanded)))
 
 
-    @skipUnless(os.environ.get('PILOT_STAFF_TEAM_ASSIGN_FORMAL') == '1',
-                '夹具靠客服指定陪玩派单制造忙碌/满员状态，该旅程已被抢单池取代（18-盘点客服安排抢单）；最终联调启用')
+    @integration_gates.staff_team_assign
     def test_order_detail_exposes_service_for_candidate_filter(self):
         created = self.assign(self.providers[0][1])
         detail = self.admin.get(f'/api/admin/orders/{created["id"]}/')

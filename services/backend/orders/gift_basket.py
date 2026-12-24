@@ -9,6 +9,7 @@ from wallet.book_write_gate import admit_wallet_write
 from wallet.receipts import fund_success
 from wallet.money import LEGACY_COIN_UNITS, coin_amount_limit, convert_coin_units
 from wallet.services import claim_fund_write, get_wallet
+from .financial_lock import lock_payroll_if_enabled
 from .models import ServiceItem
 from .gifts import MAX_GIFT_QUANTITY, gift_available, gift_context
 from common.api_envelope import error_from_status, error_response
@@ -63,9 +64,7 @@ def send_basket(view, request, *, order_id=None):
                     return error_from_status(503, '陪玩账号状态暂不可核验，请联系客服')
                 if not active:
                     return error_from_status(409, '收礼陪玩状态已变化，请重新选择')
-            if getattr(settings, 'PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED', False):
-                from console.payroll_event_barrier import lock_payment_refund_events
-                lock_payment_refund_events()
+            lock_payroll_if_enabled()
             if order_id is not None:
                 # Match single gifts and source-order refunds before wallets.
                 try:

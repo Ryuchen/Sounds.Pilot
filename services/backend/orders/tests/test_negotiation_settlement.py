@@ -1,5 +1,4 @@
 from datetime import timedelta
-import os
 from unittest.mock import patch
 from unittest import skipUnless
 
@@ -64,7 +63,7 @@ class NegotiationSettlementTest(APITestCase):
         self.assertEqual(get_wallet(user=self.b, account=self.b_account).balance, 4000)
         return case, proposal, report, paid_at
 
-    def test_unpaid_referral_uses_net_paid_after_negotiated_refund(self):
+    def test_legacy_unpaid_referral_uses_net_paid_after_negotiated_refund(self):
         from engagement.models import PointFundingLot
         from orders.tests.factories import make_user
         inviter_user = make_user()
@@ -208,9 +207,17 @@ class NegotiationSettlementTest(APITestCase):
         completed = timezone.now()
         self.order.status = 'COMPLETED'; self.order.completed_at = completed
         self.order.save(update_fields=['status', 'completed_at'])
-        self.report(self.a_account, completed)
+        first = self.report(self.a_account, completed)
         self.report(self.b_account, completed + timedelta(hours=3))
-        self.assertEqual(self.settle(receipt, completed + timedelta(hours=74)), [self.a.pk])
+        due = completed + timedelta(hours=74)
+        for changes in ({'amount': first.amount + 1}, {'commission_rate': first.commission_rate + 1},
+                        {'audited_at': None}, {'completion_image': ''}):
+            with self.subTest(changes=changes), transaction.atomic():
+                ProviderReport.objects.filter(pk=first.pk).update(**changes)
+                with self.assertRaises(SettlementError):
+                    self.settle(receipt, due)
+                transaction.set_rollback(True)
+        self.assertEqual(self.settle(receipt, due), [self.a.pk])
         wallet_a = get_wallet(user=self.a, account=self.a_account)
         wallet_b = get_wallet(user=self.b, account=self.b_account)
         self.assertEqual((wallet_a.balance, wallet_b.balance), (3000, 0))
@@ -349,20 +356,35 @@ class NegotiationSettlementTest(APITestCase):
             self.settle(receipt, completed + timedelta(hours=76))
         self.assertEqual(get_wallet(user=self.b, account=self.b_account).balance, 0)
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '协商结算双取整差额归店与陪玩履约席位核验属正式资金口径深水区（18-盘点 协商退款补资/取整差额待联调）；最终联调启用')
+    def test_dual_referral_counts_confirmed_rounding_surplus_once(self):
+        from orders.referral import freeze
+        from orders.tests.factories import make_user
+        self.order.inviter = make_user()
+        self.order.inviter_account = self.account(self.order.inviter)
+        self.order.inviter_commission_rate_snapshot = 10
+        self.order.save(update_fields=['inviter', 'inviter_account', 'inviter_commission_rate_snapshot'])
+        freeze(self.order, payment=self.order.transactions.get(tx_type='PAY'))
+        self.assertEqual(self.order.inviter_commission, 200)
+        self.check_rounding(commission=201)
+
     def test_dual_rounding_surplus_is_credited_to_store_once(self):
+        self.check_rounding(commission=0)
+
+    def check_rounding(self, *, commission):
         scope = sorted([self.a_account.pk, self.b_account.pk])
         case, proposal = self.accepted(scope=scope, amount=510)
         receipt = self.execute(case, proposal)
-        completed = self.order.completed_at
         self.order.refresh_from_db(); completed = self.order.completed_at
         self.report(self.a_account, completed); self.report(self.b_account, completed)
         platform = get_platform_wallet(); before = platform.balance
         self.assertEqual(set(self.settle(receipt, completed + timedelta(hours=73))), {self.a.pk, self.b.pk})
         receipt.refresh_from_db(); platform.refresh_from_db()
-        self.assertEqual((receipt.rounding_to_store_units, receipt.shop_transaction.amount, platform.balance - before),
-                         (10, 2010, 2010))
+        self.assertEqual((receipt.rounding_to_store_units, receipt.rounding_transaction.amount,
+                          receipt.shop_transaction.amount, platform.balance - before), (10, 10, 2000 - commission, 2010 - commission))
+        self.assertEqual(receipt.inviter_transaction.amount if receipt.inviter_transaction_id else 0, commission)
+        self.assertEqual(self.settle(receipt, completed + timedelta(hours=74)), [])
+        self.assertCountEqual(self.order.transactions.filter(tx_type='SHOP_INCOME').values_list('pk', flat=True),
+                              [receipt.shop_transaction_id, receipt.rounding_transaction_id])
 
     @override_settings(REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
     def test_zero_negotiated_income_closes_only_its_recovery_permit(self):
@@ -397,11 +419,16 @@ class NegotiationSettlementTest(APITestCase):
         report = ProviderReport.objects.get(order=self.order, provider_account=self.a_account)
         self.assertEqual(report_settlement_snapshot(report), ('SETTLED', share.settled_at))
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '协商结算双取整差额归店与陪玩履约席位核验属正式资金口径深水区（18-盘点 协商退款补资/取整差额待联调）；最终联调启用')
     def test_confirmation_worker_releases_affected_earlier_than_later_team_completion_clock(self):
         from engagement.confirmation import process_order
         from engagement.models import ConsumptionConfirmation, PointLedger
+        from orders.segment_financial_capture import _capture
+
+        self.order.required_provider_count = 2
+        self.order.save(update_fields=['required_provider_count'])
+        for segment in self.order.original_attribution.segments.all():
+            seat = self.order.providers.get(provider_account_id=segment.provider_account_id)
+            _capture(segment, seat, fixed_rule_total=None, commission_source=self.order.commission_source)
         case, proposal = self.accepted()
         receipt = self.execute(case, proposal)
         consent = proposal.accepted_at

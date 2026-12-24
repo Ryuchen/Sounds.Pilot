@@ -12,7 +12,6 @@ from stores.db import transaction
 from club_accounts.models import ClubAccount
 from .permissions import get_account_permissions
 from orders.models import Order, OrderRefund, OrderAddonRefund
-from orders.refunds import PAID_STATES
 from .payroll_calculation import (
     PAYROLL_SNAPSHOT_REVIEW, is_night, month_bounds, raw_to_fen, round_ratio, verified_payroll_run_lines,
 )
@@ -509,7 +508,7 @@ def record_offline_separation_settlement(*, run_id, account_id, actor, settled_f
     # outstanding adjustments, including later add-on refunds.
     order_ids = SalaryActivity.objects.filter(account=account, is_void=False, order__isnull=False).values('order_id')
     list(Order.objects.select_for_update().filter(
-        Q(pk__in=order_ids) | Q(payment_status__in=(*PAID_STATES, 'REFUNDED'),
+        Q(pk__in=order_ids) | Q(payment_status__in=Order.PAYMENT_HISTORY_STATES,
                                   direct_payment__isnull=True, is_gift_snapshot=False)
     ).order_by('pk').values_list('pk', flat=True))
     from .payroll_late_dispatch import activity_payroll_month

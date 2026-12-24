@@ -143,6 +143,34 @@ class ReconciliationTests(APITransactionTestCase):
         self.assertEqual(result['ledger']['differences'], [])
         self.assertEqual(result['rules']['differences'][0]['delta'], -8000)
 
+        from console.payroll_refund_performance import verify_refund_wallet_event
+        from rest_framework.exceptions import ValidationError
+        from wallet.models import Transaction
+
+        with store_context(self.store):
+            refund = fee.order.refund_records.get()
+            self.assertEqual(verify_refund_wallet_event(refund).pk, refund.customer_transaction_id)
+            from orders.models import OrderFundEntry
+            from orders.order_funds import OrderFunds
+            entry = OrderFundEntry.objects.get(wallet_tx_id=refund.customer_transaction_id)
+            self.assertEqual((entry.kind, entry.event_id, entry.amount), ('tx/REFUND', refund.customer_transaction_id, 4000))
+            with transaction.atomic():
+                entry.delete()
+                with self.assertRaisesMessage(SettlementError, '分类账与退款流水不一致'):
+                    _ = OrderFunds(fee.order).transactions
+                self.assertTrue(read(self.store, order_id=fee.order_id)['ledger']['differences'])
+                transaction.set_rollback(True)
+            for tx_id in (fee.payment_id, refund.customer_transaction_id):
+                with self.subTest(tx_id=tx_id), transaction.atomic():
+                    self.assertEqual(Transaction.objects.filter(pk=tx_id, coin_units_per_coin=10).update(
+                        coin_units_per_coin=100), 1)
+                    with self.assertRaises(ValidationError):
+                        verify_refund_wallet_event(fee.order.refund_records.get())
+                    damaged = read(self.store, order_id=fee.order_id)
+                    self.assertIsNone(damaged['fees'][0]['retained'])
+                    self.assertTrue(damaged['ledger']['differences'])
+                    transaction.set_rollback(True)
+
     def test_full(self):
         fee, _, _ = self.exercise_late_legacy_refund()
         after = fee.reversals.latest('refunded_at').refunded_at + timedelta(minutes=1)
@@ -163,6 +191,18 @@ class ReconciliationTests(APITransactionTestCase):
         self.assertEqual(len(result['postings']), 9)
         self.assertEqual(result['net_paid'], 0)
         self.assertEqual(result['settlement']['people'][0]['recorded_base'], 90900)
+        # 两轮之间原凭证变化，不能把前一轮的缓存当作复核结果。
+        from orders import reconciliation
+        original_read = reconciliation._read
+
+        def change_between_reads(*args):
+            report = original_read(*args)
+            fee.order.default_points_snapshot.sources.update(refunded_amount=0)
+            return report
+
+        with store_context(self.store), patch.object(reconciliation, '_read', side_effect=change_between_reads):
+            with self.assertRaisesRegex(ValueError, '核对期间凭证发生变化'):
+                reconcile_order(self.store.slug, order_id=fee.order_id)
         fee.order.default_points_snapshot.sources.update(refunded_amount=0)
         with patch('django.utils.timezone.now', return_value=after):
             result = read(self.store, order_id=fee.order_id)
@@ -183,6 +223,12 @@ class ReconciliationTests(APITransactionTestCase):
                 pk, _ = self.prepare(client_request_id='same')
                 self.settle(pk)
                 self.assertEqual(pk, 1)
+                if alias == 'store_a':
+                    first = Order.objects.get(pk=pk)
+                else:
+                    from orders.order_funds import OrderFunds
+                    with self.assertRaisesMessage(ValueError, '禁止跨门店'):
+                        _ = OrderFunds(first).transactions
                 with self.assertRaises(ValueError):
                     reconcile_order('xinan' if slug == 'shenglang' else 'shenglang', order_id=pk)
         for slug, paid in [('shenglang', 25600), ('xinan', 51200)]:

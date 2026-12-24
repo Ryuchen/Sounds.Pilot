@@ -4,6 +4,8 @@ from django.db import models
 
 from wallet.money import COIN_HUNDREDTHS
 
+from .fund_ledger import FundingReleaseSource
+
 
 class OrderPreciseSettlement(models.Model):
     order = models.OneToOneField('orders.Order', on_delete=models.PROTECT, related_name='precise_settlement')
@@ -51,7 +53,7 @@ class OrderPreciseSettlement(models.Model):
         ]
 
 
-class OrderPreciseFundingRelease(models.Model):
+class OrderPreciseFundingRelease(FundingReleaseSource):
     allocation = models.ForeignKey('orders.OrderPointsFundingAllocation', on_delete=models.PROTECT,
                                    related_name='precise_releases')
     refund = models.ForeignKey('orders.OrderRefund', on_delete=models.PROTECT, related_name='precise_funding_releases')

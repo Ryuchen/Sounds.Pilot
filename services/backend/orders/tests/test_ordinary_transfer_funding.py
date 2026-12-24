@@ -31,7 +31,7 @@ from stores import test_platform_pass_repayment as platform_fixture
                    REQUIRE_RECHARGE_PROOF=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False,
                    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
-class OrdinaryTransferFundingTest(APITransactionTestCase):
+class TransferFundingFixture(APITransactionTestCase):
     def setUp(self):
         segment_fixture.SegmentSettlementCreditTest.setUp(self)
         account = self.accounts[self.provider.pk]
@@ -67,6 +67,8 @@ class OrdinaryTransferFundingTest(APITransactionTestCase):
         }, format='json'))
         return Order.objects.get(pk=data['id'])
 
+
+class OrdinaryTransferFundingTest(TransferFundingFixture):
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION', ORDINARY_COMPLETION_TRANSFER_INTERNAL_TESTING=True,
         SERVICE_POINTS_ASSIGN_TESTING=True, SERVICE_POINTS_REPORT_TESTING=True,
         SERVICE_POINTS_SETTLEMENT_TESTING=True, SERVICE_ORDINARY_FUNDING_TESTING=True,

@@ -1,7 +1,6 @@
 import { useState } from "react"
 import { toast } from "sonner"
 import { request } from "@/api/request"
-import { AdminFilters } from "@/components/AdminFilters"
 import {
   DataPageState,
   Feedback,
@@ -85,48 +84,6 @@ export function VisibilityRecords({ kind }: { kind: string }) {
           retry={list.reload}
           title={kind === "feed" ? "播报记录" : "冠名记录"}
           minWidth={1040}
-          filters={
-            kind === "feed" ? (
-              <AdminFilters
-                primary={
-                  <>
-                    <Field
-                      field={{
-                        key: "broadcast-keyword",
-                        label: "正文或编号（待开放）",
-                        disabled: true,
-                      }}
-                      value=""
-                      onChange={() => {}}
-                    />
-                    <Field
-                      field={{
-                        key: "broadcast-kind",
-                        label: "事件（待开放）",
-                        type: "select",
-                        disabled: true,
-                        options: [["", "全部事件"]],
-                      }}
-                      value=""
-                      onChange={() => {}}
-                    />
-                    <Field
-                      field={{
-                        key: "broadcast-status",
-                        label: "公开状态（待开放）",
-                        type: "select",
-                        disabled: true,
-                        options: [["", "全部状态"]],
-                      }}
-                      value=""
-                      onChange={() => {}}
-                    />
-                  </>
-                }
-                actions={<Button disabled>查询</Button>}
-              />
-            ) : undefined
-          }
           rows={list.rows}
           error={list.error}
           loading={list.loading}

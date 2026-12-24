@@ -198,14 +198,6 @@ def validate_decision_key(value):
     return value
 
 
-def deadline_for(reservation):
-    if reservation.status == reservation.Status.PENDING:
-        return reservation.confirmation_deadline or reservation.end_time
-    if reservation.status == reservation.Status.CONFIRMED:
-        return reservation.payment_deadline or reservation.end_time
-    return None
-
-
 def _snapshot_value(value):
     # JSONField has no implicit datetime encoder.  Store an ISO string and
     # restore through the actual model field so compensation never writes a

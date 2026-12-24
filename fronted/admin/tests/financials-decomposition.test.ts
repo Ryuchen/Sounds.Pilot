@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { dirname, resolve } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { renderToStaticMarkup } from "react-dom/server"
 import { createServer } from "vite"
 import { assertPageDecompositionBoundary } from "../../shared/tests/page-boundary-helper.ts"
 
@@ -154,5 +155,111 @@ test("Withdrawal claim helpers and Wallet/Record column builders preserve keys",
       onGiftDecision: noop,
     }).map((col: { key: string }) => col.key),
     ["identity", "amount", "reason", "operator", "actions"],
+  )
+})
+
+test("transaction type labels use TX_TYPE overrides and keep other backend displays", async () => {
+  const { TX_TYPE, transactionTypeLabel } = await server.ssrLoadModule(
+    "/src/lib/dict.ts",
+  )
+  assert.equal(TX_TYPE.SHOP_INCOME.label, "门店收入")
+  assert.equal(TX_TYPE.DEPOSIT_INCOME.label, "押金收退")
+  assert.equal(transactionTypeLabel("SHOP_INCOME", "平台收入"), "门店收入")
+  assert.equal(transactionTypeLabel("DEPOSIT_INCOME", "押金收入"), "押金收退")
+  assert.equal(
+    transactionTypeLabel("EARNINGS_FREEZE", "订单收益冻结"),
+    "订单收益冻结",
+  )
+  assert.equal(transactionTypeLabel("EARNINGS_FREEZE"), "EARNINGS_FREEZE")
+  assert.equal(transactionTypeLabel("NEW_TYPE", "新类型"), "新类型")
+  assert.equal(transactionTypeLabel("NEW_TYPE"), "NEW_TYPE")
+  assert.equal(transactionTypeLabel(undefined, undefined), "—")
+})
+
+test("transaction list shows corrected labels and hides only exact system SHOP_INCOME remarks", async () => {
+  const { buildRecordColumns } = await server.ssrLoadModule(
+    "/src/pages/financials/RecordColumns.tsx",
+  )
+  const noop = () => {}
+  const cols = buildRecordColumns({
+    kind: "transactions",
+    hasPerm: () => false,
+    onViewOriginal: noop,
+    onViewDisposeDetail: noop,
+    onGiftDecision: noop,
+  })
+  const identityCol = cols.find((col: { key: string }) => col.key === "identity")
+  const referenceCol = cols.find((col: { key: string }) => col.key === "reference")
+  const renderIdentity = (row: Record<string, unknown>) =>
+    renderToStaticMarkup(identityCol.render(row))
+  const renderReference = (row: Record<string, unknown>) =>
+    renderToStaticMarkup(referenceCol.render(row))
+
+  const shopIdentity = renderIdentity({
+    tx_type: "SHOP_INCOME",
+    tx_type_display: "平台收入",
+    status: "SUCCESS",
+    tx_no: "TX-1",
+    username: "shop",
+    wallet: 1,
+  })
+  assert.match(shopIdentity, /门店收入/)
+  assert.doesNotMatch(shopIdentity, /平台收入/)
+  const depositIdentity = renderIdentity({
+    tx_type: "DEPOSIT_INCOME",
+    tx_type_display: "押金收入",
+    status: "SUCCESS",
+    tx_no: "TX-2",
+    username: "platform",
+    wallet: 2,
+  })
+  assert.match(depositIdentity, /押金收退/)
+  assert.doesNotMatch(depositIdentity, /押金收入/)
+
+  const base = {
+    tx_type: "SHOP_INCOME",
+    tx_type_display: "平台收入",
+    order_no: "SO-1",
+    is_reversal: false,
+  }
+  assert.doesNotMatch(
+    renderReference({ ...base, remark: "平台收入：SO-1" }),
+    /平台收入：SO-1/,
+  )
+  assert.doesNotMatch(
+    renderReference({ ...base, remark: "礼物平台收入：SO-1" }),
+    /礼物平台收入：SO-1/,
+  )
+  assert.match(
+    renderReference({ ...base, remark: "平台收入：SO-1 已核对" }),
+    /平台收入：SO-1 已核对/,
+  )
+  assert.match(
+    renderReference({ ...base, remark: "平台收入：SO-10" }),
+    /平台收入：SO-10/,
+  )
+  assert.match(
+    renderReference({ ...base, remark: "手工备注" }),
+    /手工备注/,
+  )
+  assert.match(
+    renderReference({ ...base, remark: "平台收入：SO-1", is_reversal: true }),
+    /平台收入：SO-1/,
+  )
+  assert.match(
+    renderReference({
+      ...base,
+      order_no: "",
+      remark: "平台收入：SO-1",
+    }),
+    /平台收入：SO-1/,
+  )
+  assert.match(
+    renderReference({
+      ...base,
+      tx_type: "INCOME",
+      remark: "平台收入：SO-1",
+    }),
+    /平台收入：SO-1/,
   )
 })

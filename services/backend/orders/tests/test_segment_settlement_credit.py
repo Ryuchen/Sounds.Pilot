@@ -1,12 +1,11 @@
 from contextlib import ExitStack
-import os
-from unittest import skipUnless
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.test import override_settings, skipUnlessDBFeature
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
+from common import integration_gates
 from stores.db import connection, transaction
 
 from orders.models import AfterSale, OrderSegmentPersonSettlement, OrderSegmentReportSubmission, OrderSegmentSettlementManifest
@@ -39,6 +38,22 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
     finished_order = fixture.SegmentSettlementPlanTest.finished_order
     submit_and_approve = fixture.SegmentSettlementPlanTest.submit_and_approve
 
+    def test_settlement_identifiers_survive_inner_rollback_without_orphans(self):
+        from identifiers.models import EntityNumber
+        from identifiers.services import batch_entity_numbers, entity_key, get_entity_number
+        from orders.models import GameCategory
+
+        with transaction.atomic(), batch_entity_numbers(transaction.get_connection()):
+            kept = GameCategory.objects.create(name='保留')
+            with transaction.atomic():
+                lost = GameCategory.objects.create(name='撤销')
+                self.assertTrue(get_entity_number(kept))
+                transaction.set_rollback(True)
+        label, pk = entity_key(kept)
+        number = EntityNumber.objects.get(entity_type=label, entity_id=pk)
+        self.assertEqual(get_entity_number(kept), number.code)
+        self.assertFalse(EntityNumber.objects.filter(entity_type=label, entity_id=str(lost.pk)).exists())
+
     def mature(self, order):
         """Advance the trusted observation without rewriting attested reports."""
         order.refresh_from_db()
@@ -55,7 +70,8 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
     def settle(self, order):
         from orders.models import Order
         observed = getattr(self, 'settlement_time', None) or timezone.now()
-        with patch('django.utils.timezone.now', return_value=observed), transaction.atomic():
+        from orders.tests.test_release_flow import settlement_time
+        with settlement_time(observed), transaction.atomic():
             locked = Order.objects.select_for_update().get(pk=order.pk)
             return settle_due_segment_people(locked)
 
@@ -597,8 +613,6 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
                 self.assertIsNone(costs(order.pk, *period))
                 transaction.set_rollback(True)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_each_person_releases_once_then_order_finalizes(self):
         order, replacement, old, current = self.finished_order()
         self.submit_and_approve(order, old, self.provider)
@@ -626,8 +640,6 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
         self.assertEqual((own['expected_income'], own['settlement_status']), (3200, 'SETTLED'))
         self.assertEqual(own['my_participation_segments'][0]['segment_report']['status'], 'APPROVED')
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_open_case_only_blocks_affected_person(self):
         order, replacement, old, current = self.finished_order()
         self.submit_and_approve(order, old, self.provider)
@@ -641,8 +653,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
         self.assertEqual(self.settle(order), [self.provider.pk])
         self.assertTrue(OrderSegmentSettlementManifest.objects.get(order=order).finalized_at)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_unverifiable_payment_and_tampered_record_block_credit(self):
         order, replacement, old, current = self.finished_order()
         self.submit_and_approve(order, old, self.provider)
@@ -981,8 +992,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
             self.settle(order)
         self.assertEqual(OrderSegmentPersonSettlement.objects.filter(manifest__order=order).count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_consumption_confirmation_rechecks_finalized_ledger(self):
         from engagement.confirmation import process_order
         from engagement.models import ConsumptionConfirmation
@@ -995,52 +1005,69 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
         manifest = OrderSegmentSettlementManifest.objects.get(order=order)
         store = manifest.store_transaction
         store.amount -= 1; store.save(update_fields=['amount'])
-        with self.assertRaisesMessage(SettlementError, '门店收入流水异常'):
+        from orders.tests.test_release_flow import settlement_time
+        with settlement_time(self.settlement_time), self.assertRaisesMessage(SettlementError, '门店收入流水异常'):
             process_order(order.pk)
         self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
     def test_referral_is_posted_once_and_reconciled_when_inviter_is_provider(self):
         from engagement.confirmation import process_order
+        from orders.tests.test_release_flow import settlement_time
+        buyer = self.accounts[self.boss.pk]
+        buyer.inviter = self.accounts[self.provider.pk]
+        buyer.inviter_commission_rate = 10
+        buyer.save(update_fields=['inviter', 'inviter_commission_rate'])
         order, replacement, old, current = self.finished_order()
-        order.inviter = self.provider; order.inviter_account = self.accounts[self.provider.pk]
-        order.inviter_commission_rate_snapshot = 10
-        order.save(update_fields=['inviter', 'inviter_account', 'inviter_commission_rate_snapshot'])
         self.submit_and_approve(order, old, self.provider)
         self.submit_and_approve(order, current, replacement)
         self.mature(order)
-        self.assertTrue(process_order(order.pk))
-        self.assertFalse(process_order(order.pk))
+        with settlement_time(self.settlement_time):
+            self.assertTrue(process_order(order.pk))
+            self.assertFalse(process_order(order.pk))
         order.refresh_from_db()
-        self.assertEqual((order.provider_income, order.inviter_commission, order.shop_income), (8000, 1000, 1000))
+        self.assertEqual((order.provider_income, order.inviter_commission, order.shop_income), (8000, 200, 1800))
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME',
-            remark=f'推荐分佣：{order.order_no}', amount=1000).count(), 1)
+            remark=f'推荐分佣：{order.order_no}', amount=200).count(), 1)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
     def test_credit_failure_rolls_back_manifest_and_all_wallet_changes(self):
         order, replacement, old, current = self.finished_order()
         self.submit_and_approve(order, old, self.provider)
         self.submit_and_approve(order, current, replacement)
         self.mature(order)
-        before = get_wallet(account=self.accounts[self.provider.pk], user=self.provider).balance
-        from orders.services import _credit_wallet
-        calls = []
-        def fail_second(**kwargs):
-            calls.append(kwargs)
-            if len(calls) == 2:
-                raise SettlementError('模拟第二笔失败')
-            return _credit_wallet(**kwargs)
-        with patch('orders.services._credit_wallet', side_effect=fail_second):
-            with self.assertRaisesMessage(SettlementError, '模拟第二笔失败'):
+        from wallet.models import Wallet
+        for provider in (self.provider, replacement):
+            get_wallet(account=self.accounts[provider.pk], user=provider)
+        before = dict(Wallet.objects.values_list('pk', 'balance'))
+
+        def fail_after_insert(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if sql.startswith('INSERT INTO ' + connection.ops.quote_name(OrderSegmentPersonSettlement._meta.db_table)):
+                self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME').count(), 2)
+                self.assertEqual(OrderSegmentPersonSettlement.objects.filter(manifest__order=order).count(), 2)
+                raise SettlementError('模拟批量入账后失败')
+            return result
+
+        with connection.execute_wrapper(fail_after_insert):
+            with self.assertRaisesMessage(SettlementError, '模拟批量入账后失败'):
                 self.settle(order)
         self.assertFalse(OrderSegmentSettlementManifest.objects.filter(order=order).exists())
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())
-        self.assertEqual(get_wallet(account=self.accounts[self.provider.pk], user=self.provider).balance, before)
+        self.assertEqual(dict(Wallet.objects.values_list('pk', 'balance')), before)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+        # 重试时欠款已补清但许可未关，仍须用实际入账回执关闭许可。
+        from wallet.models import RefundDepositRecoveryPermit
+        account = self.accounts[self.provider.pk]
+        permit = RefundDepositRecoveryPermit.objects.create(profile=self.provider.escort_profile,
+                                                             account=account, order=order)
+        self.assertEqual(len(self.settle(order)), 2)
+        permit.refresh_from_db()
+        self.assertEqual(permit.close_reason, 'GAP_PAID')
+        person = OrderSegmentPersonSettlement.objects.get(manifest__order=order, account=account)
+        self.assertEqual(permit.income_application.source_transaction_id, person.income_transaction_id)
+        self.assertEqual(self.settle(order), [])
+
+    @integration_gates.segment_transfer
     def test_scheduler_releases_individual_shares_and_confirms_consumption(self):
         from engagement.tasks import confirm_due_consumption
         from engagement.models import ConsumptionConfirmation
@@ -1059,8 +1086,7 @@ class SegmentSettlementCreditTest(APITransactionTestCase):
         self.assertTrue(ConsumptionConfirmation.objects.filter(order=order).exists())
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='INCOME').count(), 2)
 
-    @skipUnless(os.environ.get('PILOT_SEGMENT_TRANSFER_FORMAL') == '1',
-                '逐段结算押金账号周期核验/转入陪玩抽成快照能力尚未接通属正式契约深水区（18-盘点 逐段结算/转单待联调）；最终联调启用')
+    @integration_gates.segment_transfer
     def test_protection_blocks_old_refund_even_after_payout_switch_is_disabled(self):
         from orders.refunds import RefundError, build_refund_plan
         from orders.services import refund_to_customer

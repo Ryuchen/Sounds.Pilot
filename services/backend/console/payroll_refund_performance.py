@@ -104,118 +104,19 @@ def addon_payment_time(payment):
     return payment.paid_at
 
 
+def _check_inferred_period(refund, tx):
+    # The fallback candidate is located by the refund record's time. A
+    # month or confirmation boundary between the two needs a direct link.
+    month = timezone.localdate(refund.created_at).replace(day=1)
+    run = PayrollRun.objects.filter(month=month).first()
+    if (timezone.localdate(tx.created_at).replace(day=1) != month
+            or (run and ((refund.created_at <= run.confirmed_at) != (tx.created_at <= run.confirmed_at)))):
+        raise ValidationError('退款缺少直接流水关联，跨月或工资确认时点待核对')
+
+
 def verify_refund_wallet_event(refund):
-    """Match the recorded refund to an actual customer-wallet credit."""
-    from django.utils import timezone
-    from orders.models import NegotiationExecution, OrderPointsRefund
-    from orders.main_order_waiver import is_waiver_refund, read_waiver_credit
-    from orders.legacy_funding_refunds import requires_proof, verify_posted
-    from orders.legacy_negotiation_wallet import requires_proof as requires_cutover_proof, verified_wallet_credit
-    from orders.refunds import RefundError
-    from orders.early_completion_returns import is_completion_refund, verify_refund
-    from orders.precise_negotiation import (
-        requires_discount_refund_proof, requires_fixed_refund_proof, requires_selected_principal_refund_proof,
-        requires_vip_renewal_refund_proof, verified_precise_refund_credit,
-    )
-    from orders.precise_discount import verify_prestart_return
-    from orders.precise_team_negotiation import requires_both_seats_refund_proof
-    from engagement.default_funding_refunds import requires_staff_prestart_proof, verify_staff_prestart_refund
-    from orders.settlement import SettlementError
-
-    if is_waiver_refund(refund):
-        credit = read_waiver_credit(refund)
-        if credit is None:
-            raise ValidationError('主单免单原返款凭证待核对，不能核算工资')
-        return credit
-    if is_completion_refund(refund):
-        try:
-            return verify_refund(refund.order, refund)
-        except SettlementError as exc:
-            raise ValidationError('提前完成退款流水待核对，不能核算工资') from exc
-    if requires_discount_refund_proof(refund):
-        return verified_precise_refund_credit(refund, basis_key='ordinary_discount')
-    if requires_selected_principal_refund_proof(refund):
-        return verified_precise_refund_credit(refund, basis_key='selected_principal')
-    if requires_fixed_refund_proof(refund):
-        return verified_precise_refund_credit(refund, basis_key='fixed_commission')
-    if requires_vip_renewal_refund_proof(refund):
-        return verified_precise_refund_credit(refund, basis_key='vip_renewal')
-    if requires_both_seats_refund_proof(refund):
-        return verified_precise_refund_credit(refund, basis_key='team')
-    if not refund.order.in_service_at:
-        try:
-            verify_prestart_return(refund.order, refund)
-        except SettlementError as exc:
-            raise ValidationError('原优惠订单返款或退券待核对，不能核算工资') from exc
-    if requires_staff_prestart_proof(refund):
-        return verify_staff_prestart_refund(refund)
-    if requires_cutover_proof(refund):
-        return verified_wallet_credit(refund)
-
-    if requires_proof(refund):
-        try:
-            return verify_posted(refund)
-        except RefundError as exc:
-            raise ValidationError('主单退款原混合资金或入账流水待核对，不能核算工资') from exc
-
-    points = OrderPointsRefund.objects.filter(refund_id=refund.pk).select_related('coin_transaction__wallet').first()
-    if points:
-        from orders.points_service_refund import points_cutover_refund_ids, verify_refund_history_locked
-        if refund.pk in points_cutover_refund_ids([refund]):
-            with transaction.atomic():
-                verified = verify_refund_history_locked(refund.pk)
-                if not verified.coin_transaction_id:
-                    raise ValidationError('积分退款缺少实际返款流水，不能核算工资')
-                return verified.coin_transaction
-    negotiation = NegotiationExecution.objects.filter(refund_id=refund.pk).select_related('customer_transaction__wallet').first()
-    linked = [row for row in (refund.customer_transaction,
-                              points.coin_transaction if points else None,
-                              negotiation.customer_transaction if negotiation else None) if row is not None]
-    if (points and not points.coin_transaction_id) or (negotiation and not negotiation.customer_transaction_id):
-        raise ValidationError('主单退款缺少关联的钱包流水，不能核算工资')
-    if len({row.pk for row in linked}) > 1:
-        raise ValidationError('主单退款与实际钱包流水关联不一致，不能核算工资')
-    if linked:
-        tx = linked[0]
-    else:
-        if OrderRefund.objects.filter(order_id=refund.order_id, amount=refund.amount,
-                operator_id=refund.operator_id, operator_account_id=refund.operator_account_id).count() != 1:
-            raise ValidationError('相同主单退款无法唯一关联钱包流水，不能核算工资')
-        matches = list(Transaction.objects.filter(order_id=refund.order_id, wallet__account_id=refund.order.customer_account_id,
-            tx_type='REFUND', status='SUCCESS', amount=refund.amount, operator_id=refund.operator_id,
-            operator_account_id=refund.operator_account_id).select_related('wallet')[:2])
-        if len(matches) != 1:
-            raise ValidationError('主单退款缺少唯一可核实的钱包流水，不能核算工资')
-        tx = matches[0]
-    payments = list(Transaction.objects.filter(order_id=refund.order_id, tx_type='PAY', status='SUCCESS',
-                                               amount__lte=0).select_related('wallet')[:2])
-    from wallet.money import COIN_HUNDREDTHS
-    precise = negotiation and negotiation.proposal.precise_basis is not None
-    if precise and (refund.customer_transaction_id != tx.pk or tx.coin_units_per_coin != COIN_HUNDREDTHS
-            or len(payments) != 1 or payments[0].coin_units_per_coin != COIN_HUNDREDTHS):
-        raise ValidationError('百分位协商退款缺少原付款及返款凭证，不能核算工资')
-    units = COIN_HUNDREDTHS if precise else LEGACY_COIN_UNITS
-    expected_credit = convert_coin_units(refund.amount, LEGACY_COIN_UNITS, units)
-    expected_debit = convert_coin_units(refund.order.amount, LEGACY_COIN_UNITS, units)
-    if (tx.order_id != refund.order_id or tx.wallet.account_id != refund.order.customer_account_id
-            or tx.wallet.user_id != refund.order.customer_id or tx.tx_type != 'REFUND' or tx.status != 'SUCCESS'
-            or tx.amount != expected_credit or tx.operator_id != refund.operator_id
-            or tx.operator_account_id != refund.operator_account_id or tx.reversal_of_id or tx.reversals.exists()
-            or tx.balance_after != tx.balance_before + tx.amount
-            or len(payments) != 1 or payments[0].wallet_id != tx.wallet_id
-            or payments[0].amount != -expected_debit or payments[0].created_at > tx.created_at
-            or payments[0].balance_after != payments[0].balance_before + payments[0].amount
-            or payments[0].reversal_of_id or payments[0].reversals.exists()):
-        raise ValidationError('主单退款钱包流水或发生月份待核对，不能核算工资')
-    if not linked:
-        # The fallback candidate is located by the refund record's time. A
-        # month or confirmation boundary between the two needs a direct link.
-        month = timezone.localdate(refund.created_at).replace(day=1)
-        run = PayrollRun.objects.filter(month=month).first()
-        if (timezone.localdate(tx.created_at).replace(day=1) != month
-                or (run and ((refund.created_at <= run.confirmed_at) != (tx.created_at <= run.confirmed_at)))):
-            raise ValidationError('退款缺少直接流水关联，跨月或工资确认时点待核对')
-    return tx
+    from orders.refund_wallet_evidence import verified_refund_credit
+    return verified_refund_credit(refund, check_period=_check_inferred_period)
 
 
 def verify_addon_refund_wallet_event(refund, *, mixed_refund_cutoff=None):

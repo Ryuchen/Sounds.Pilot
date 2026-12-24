@@ -11,6 +11,7 @@ import {
   Medal,
   ReceiptText,
   WalletCards,
+  type LucideIcon,
 } from "@/components/ui/icons"
 import { rmb as financialRmb } from "@/lib/payroll"
 import { coinHundredthsTotal, displayCoin, readAmountTotal } from "./FinancialShared"
@@ -31,10 +32,10 @@ export const RECORD_PAGE_META: Record<
   transactions: {
     title: "资金流水",
     tag: "只读审计",
-    description: "按流水类型和关联账户核对余额变动。收益冻结/解冻须同时核对可用与冻结余额。",
+    description: "按账户、流水类型或关联订单核对余额变动。",
     policyTitle: "冻结与解冻不是普通收支",
     policyBody:
-      "收益冻结与解冻须结合可用和冻结余额核对，冲正记录应追溯原流水。失败记录不计入成功收支汇总。",
+      "本页净变动不等于门店经营收入。冻结或解冻需核对可用与冻结余额，冲正需追溯原流水。失败记录不计入收支。",
     tableTitle: "资金变动明细",
     skeleton: "transactions",
   },
@@ -60,6 +61,15 @@ export const RECORD_PAGE_META: Record<
   },
 }
 
+type RecordStat = {
+  label: string
+  value: ReactNode
+  unit?: string
+  note: string
+  icon: LucideIcon
+  tone?: string
+}
+
 export function buildRecordStats({
   kind,
   hasData,
@@ -70,7 +80,7 @@ export function buildRecordStats({
   hasData: boolean
   rows: Row[]
   total: number
-}) {
+}): RecordStat[] {
   const successful = rows.filter((row) => row.status === "SUCCESS")
   const income =
     coinHundredthsTotal(

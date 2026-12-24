@@ -58,11 +58,7 @@ const uiWrapperStubPlugin: Plugin = {
     ) {
       return dialogStubId
     }
-    if (
-      source === "@/components/ui/select" ||
-      source.endsWith("/components/ui/select") ||
-      source.endsWith("/components/ui/select.tsx")
-    ) {
+    if (source === "@pilot/shared/ui/select") {
       return selectStubId
     }
     return null
@@ -157,6 +153,21 @@ function findButtonOptional(container: DomNode, fragment: string): DomElement | 
   return allElements(container).find(
     (node) => node.tagName === "BUTTON" && node.textContent.includes(fragment),
   )
+}
+
+function findByClass(container: DomNode, className: string): DomElement | undefined {
+  return allElements(container).find((node) =>
+    (node.getAttribute("class") || "").split(/\s+/).includes(className),
+  )
+}
+
+function findCalendarDay(container: DomNode, month: number, day: number): DomElement {
+  const label = `${month} 月 ${day} 日，`
+  const found = allElements(container).find(
+    (node) => node.tagName === "BUTTON" && (node.getAttribute("aria-label") || "").startsWith(label),
+  )
+  assert.ok(found, `missing calendar day ${month}/${day}\n${container.textContent}`)
+  return found
 }
 
 async function click(node: DomElement) {
@@ -742,6 +753,192 @@ test("CheckinPage mounted hydration isolates store/account/business-cycle seeds"
   assert.equal(postedCheckins.length, 0)
 })
 
+test("CheckinPage shows missed days as plain unsigned days when no makeup card is available", async () => {
+  loginBoss(101)
+  const postedCheckins: Array<Record<string, unknown>> = []
+  const missedDays = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
+
+  globalThis.fetch = async (input, init) => {
+    const url = String(input)
+    const method = (init?.method || "GET").toUpperCase()
+    if (url.includes("/stores/current/")) return storeResponse()
+    if (method === "GET" && url.includes("/users/checkin/")) {
+      return new Response(JSON.stringify({ code: 0, msg: "ok", data: {
+        account_business_cycle: 1,
+        year: 2026,
+        month: 12,
+        today: 21,
+        days_in_month: 31,
+        checked_days: [1, 3, 5, 7, 9, 11, 13, 15, 17, 19],
+        makeup_available_days: missedDays,
+        checked_count: 10,
+        continuous_days: 1,
+        makeup_cards: 0,
+        max_makeup_cards: 3,
+        daily_spend_required: 1000,
+        makeup_card_spend_required: 2000,
+        today_spend: 0,
+        today_eligible: false,
+        today_checked: false,
+        coin_units_per_coin: 10,
+        rewards: [],
+        full_attendance_reward: null,
+        full_attendance: false,
+      } }), { status: 200, headers: { "content-type": "application/json" } })
+    }
+    if (method === "POST" && url.includes("/users/checkin/")) {
+      postedCheckins.push(JSON.parse(String(init?.body || "{}")) as Record<string, unknown>)
+      throw new Error("missed days without makeup cards must not submit")
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`)
+  }
+
+  const { container } = await fixture.mount(
+    createElement(
+      MemoryRouter,
+      { initialEntries: ["/checkin"] },
+      createElement(StoreGate, { role: "boss" }, createElement(communityMod.CheckinPage)),
+    ),
+    6,
+  )
+
+  const heading = findByClass(container, "boss-checkin-calendar-heading")
+  assert.ok(heading, "calendar heading must render")
+  assert.match(heading.textContent, /暂无可用补签卡/)
+  assert.doesNotMatch(heading.textContent, /标有「补签」的日期可点击/)
+  assert.match(container.textContent, /当日消费满 200 浪花可获得补签卡，最多持有 3 张。/)
+  assert.match(container.textContent, /未达标/)
+  assert.match(container.textContent, /再消费 .* 浪花可签到/)
+  assert.match(container.textContent, /每日签到/)
+  assert.doesNotMatch(container.textContent, /每一天，都有回响/)
+  assert.doesNotMatch(container.textContent, /每日回响/)
+
+  for (const day of missedDays) {
+    const button = findCalendarDay(container, 12, day)
+    assert.equal(button.hasAttribute("disabled"), true, `missed day ${day} must be disabled without makeup cards`)
+    assert.equal((button.getAttribute("class") || "").split(/\s+/).includes("makeup"), false, `missed day ${day} must not use makeup styling`)
+    assert.doesNotMatch(button.textContent, /补签/)
+    assert.equal(button.getAttribute("aria-label"), `12 月 ${day} 日，未签到`)
+  }
+
+  const checkedDay = findCalendarDay(container, 12, 19)
+  assert.equal(checkedDay.getAttribute("aria-label"), "12 月 19 日，已签到")
+  assert.match(checkedDay.textContent, /已签/)
+  const today = findCalendarDay(container, 12, 21)
+  assert.equal(today.getAttribute("aria-label"), "12 月 21 日，今天")
+  assert.match(today.textContent, /今天/)
+  const future = findCalendarDay(container, 12, 22)
+  assert.equal(future.hasAttribute("disabled"), true)
+  assert.equal(future.getAttribute("aria-label"), "12 月 22 日，未到日期")
+
+  await click(findCalendarDay(container, 12, 2))
+  assert.equal(
+    allElements(container).find((node) => node.getAttribute("data-slot") === "dialog"),
+    undefined,
+    "missing makeup card must not open the makeup dialog",
+  )
+  assert.equal(postedCheckins.length, 0)
+})
+
+test("CheckinPage offers makeup only with positive cards and keeps server available days after use", async () => {
+  loginBoss(101)
+  const postedCheckins: Array<Record<string, unknown>> = []
+  let makeupCards = 1
+  let availableDays = [2, 4]
+  let checkedDays = [1, 3]
+
+  globalThis.fetch = async (input, init) => {
+    const url = String(input)
+    const method = (init?.method || "GET").toUpperCase()
+    if (url.includes("/stores/current/")) return storeResponse()
+    if (method === "GET" && url.includes("/users/checkin/")) {
+      return new Response(JSON.stringify({ code: 0, msg: "ok", data: {
+        account_business_cycle: 1,
+        year: 2026,
+        month: 12,
+        today: 21,
+        days_in_month: 31,
+        checked_days: checkedDays,
+        makeup_available_days: availableDays,
+        checked_count: checkedDays.length,
+        continuous_days: 1,
+        makeup_cards: makeupCards,
+        max_makeup_cards: 3,
+        daily_spend_required: 1000,
+        makeup_card_spend_required: 2000,
+        today_spend: 1200,
+        today_eligible: true,
+        today_checked: false,
+        coin_units_per_coin: 10,
+        rewards: [],
+        full_attendance_reward: null,
+        full_attendance: false,
+      } }), { status: 200, headers: { "content-type": "application/json" } })
+    }
+    if (method === "POST" && url.includes("/users/checkin/")) {
+      const body = JSON.parse(String(init?.body || "{}")) as Record<string, unknown>
+      postedCheckins.push(body)
+      makeupCards -= 1
+      const day = Number(body.day)
+      availableDays = availableDays.filter((item) => item !== day)
+      checkedDays = [...checkedDays, day]
+      return new Response(JSON.stringify({ code: 0, msg: "ok", data: {
+        checkin_date: body.expected_date,
+        account_business_cycle: 1,
+        is_makeup: true,
+        record_id: 711,
+        reward_amount: 50,
+        coin_units_per_coin: 10,
+        full_attendance_awarded: false,
+      } }), { status: 200, headers: { "content-type": "application/json" } })
+    }
+    throw new Error(`unexpected fetch: ${method} ${url}`)
+  }
+
+  const { container } = await fixture.mount(
+    createElement(
+      MemoryRouter,
+      { initialEntries: ["/checkin"] },
+      createElement(StoreGate, { role: "boss" }, createElement(communityMod.CheckinPage)),
+    ),
+    6,
+  )
+
+  const heading = findByClass(container, "boss-checkin-calendar-heading")
+  assert.ok(heading, "calendar heading must render")
+  assert.match(heading.textContent, /标有「补签」的日期可点击/)
+  const day2 = findCalendarDay(container, 12, 2)
+  assert.equal(day2.hasAttribute("disabled"), false)
+  assert.equal((day2.getAttribute("class") || "").split(/\s+/).includes("makeup"), true)
+  assert.match(day2.textContent, /补签/)
+  assert.equal(day2.getAttribute("aria-label"), "12 月 2 日，可补签")
+  const day5 = findCalendarDay(container, 12, 5)
+  assert.equal(day5.hasAttribute("disabled"), true, "server-unavailable missed day stays disabled")
+  assert.equal(day5.getAttribute("aria-label"), "12 月 5 日，不可补签")
+
+  await click(day2)
+  const dialogTitle = allElements(container).find((node) => node.getAttribute("data-slot") === "dialog-title")
+  assert.match(dialogTitle?.textContent || "", /补签 12 月 2 日/)
+  await click(findButton(container, "确认补签"))
+
+  assert.equal(postedCheckins.length, 1)
+  assert.equal(postedCheckins[0]!.expected_date, "2026-12-02")
+  assert.equal(postedCheckins[0]!.account_business_cycle, 1)
+  assert.equal(postedCheckins[0]!.day, 2)
+  assert.equal(typeof postedCheckins[0]!.client_request_id, "string")
+  assert.match(container.textContent, /2026-12-02 补签已登记，获得 5 浪花。/)
+
+  const headingAfter = findByClass(container, "boss-checkin-calendar-heading")
+  assert.ok(headingAfter, "calendar heading must remain rendered after reload")
+  assert.match(headingAfter.textContent, /暂无可用补签卡/)
+  const day4 = findCalendarDay(container, 12, 4)
+  assert.equal(day4.hasAttribute("disabled"), true)
+  assert.equal((day4.getAttribute("class") || "").split(/\s+/).includes("makeup"), false)
+  assert.doesNotMatch(day4.textContent, /补签/)
+  assert.equal(day4.getAttribute("aria-label"), "12 月 4 日，未签到")
+  assert.equal(findCalendarDay(container, 12, 2).getAttribute("aria-label"), "12 月 2 日，已签到")
+})
+
 test("CheckinPage accepts an original receipt when the calendar crosses midnight in flight", async () => {
   loginBoss(101)
   const postedCheckins: Array<Record<string, unknown>> = []
@@ -1057,4 +1254,224 @@ test("Remaining community pages render cleanly through community.tsx exports", a
     )
     assert.match(container.textContent, expected)
   }
+})
+
+test("AchievementsPage uses the factual business description without a marketing tagline", async () => {
+  loginBoss(101)
+  globalThis.fetch = async (input) => {
+    const url = String(input)
+    if (url.includes("/stores/current/")) return storeResponse()
+    if (url.includes("/users/achievements/")) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          msg: "ok",
+          data: [{ id: 1, code: "FIRST_ORDER", title: "初来乍到", description: "完成首单", current: 1, target: 1, unlocked: true, metric: "count" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+
+  const { container } = await fixture.mount(
+    createElement(
+      MemoryRouter,
+      { initialEntries: ["/achievements"] },
+      createElement(StoreGate, { role: "boss" }, createElement(communityMod.AchievementsPage)),
+    ),
+    6,
+  )
+
+  assert.match(container.textContent, /我的成就/)
+  assert.doesNotMatch(container.textContent, /每一次并肩，都值得被记住/)
+  assert.match(container.textContent, /查看成就目标、当前进度和已经取得的俱乐部印记。/)
+})
+
+test("MembershipPage shows an unranked customer without invented materials or discount", async () => {
+  loginBoss(101)
+  globalThis.fetch = async (input) => {
+    const url = String(input)
+    if (url.includes("/stores/current/")) return storeResponse()
+    if (url.includes("/club/me/")) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          msg: "ok",
+          data: {
+            vip: null,
+            boss_type: { id: 1, name: "散客", discount_rate: 100 },
+            next_vip: null,
+            tiers: [],
+            tags: [{ key: "tag:1", title: "初来乍到", expires_at: null }],
+            selected_tags: [],
+            consumption_amount: 0,
+            pending_consumption_amount: 0,
+            birthday: null,
+            birthday_public: true,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+
+  const { container } = await fixture.mount(
+    createElement(
+      MemoryRouter,
+      { initialEntries: ["/membership"] },
+      createElement(StoreGate, { role: "boss" }, createElement(communityMod.MembershipPage)),
+    ),
+    6,
+  )
+  const text = container.textContent
+  assert.match(text, /散客/)
+  assert.match(text, /暂无会员等级/)
+  assert.match(text, /暂无会员折扣/)
+  assert.match(text, /累计确认实销¥0\.00/)
+  assert.match(text, /待确认实销¥0\.00/)
+  assert.doesNotMatch(text, /亚克力/)
+  assert.doesNotMatch(text, /10\s*折/)
+  assert.doesNotMatch(text, /等级待配置|会员等级暂未配置|暂无可升级等级/)
+
+  const summary = findByClass(container, "boss-member-summary")
+  assert.ok(summary, "membership summary card must render")
+  const summaryClass = summary.getAttribute("class") || ""
+  assert.match(summaryClass, /boss-member-plain/)
+  assert.doesNotMatch(summaryClass, /vip-level-/)
+  assert.equal(findByClass(container, "boss-member-growth"), undefined)
+  assert.equal(findByClass(container, "boss-member-tier"), undefined)
+
+  const links = allElements(container)
+    .filter((node) => node.tagName === "A")
+    .map((node) => ({
+      href: node.getAttribute("href") || "",
+      text: node.textContent.trim(),
+    }))
+  for (const [label, href] of [
+    ["预存福利", "/club-content?kind=RIGHTS&from=membership"],
+    ["我的优惠券", "/coupons?tab=mine"],
+    ["会员权益记录", "/points?tab=claims"],
+    ["查看成就", "/achievements"],
+  ] as const) {
+    assert.ok(
+      links.some((link) => link.text === label && link.href === href),
+      `expected preserved link ${label} -> ${href}`,
+    )
+  }
+  assert.match(text, /展示标签/)
+  assert.match(text, /初来乍到/)
+  assert.match(text, /生日设置/)
+})
+
+test("MembershipPage keeps configured VIP identity and shows actual benefits", async () => {
+  loginBoss(101)
+  globalThis.fetch = async (input) => {
+    const url = String(input)
+    if (url.includes("/stores/current/")) return storeResponse()
+    if (url.includes("/club/me/")) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          msg: "ok",
+          data: {
+            vip: {
+              id: 3,
+              name: "黄金会员",
+              level: 3,
+              discount_rate: 94,
+              consumption_threshold: 10000,
+              benefits: {},
+            },
+            boss_type: { id: 3, name: "黄金会员", discount_rate: 94 },
+            next_vip: {
+              id: 4,
+              name: "铂金会员",
+              level: 4,
+              discount_rate: 92,
+              consumption_threshold: 20000,
+              benefits: {},
+            },
+            tiers: [
+              {
+                id: 3,
+                name: "黄金会员",
+                level: 3,
+                discount_rate: 94,
+                consumption_threshold: 10000,
+                benefits: {
+                  优先派单: "享有",
+                  陪玩赠送: ["技术小时陪 ×2", "王者小时陪 ×2"],
+                  _issuance_template_level: 3,
+                  issuance: {
+                    companion_quantity: 2,
+                    companion_variant: "王者",
+                    safety_box: true,
+                    birthday: true,
+                    birthday_discount: 90,
+                    birthday_reward_quantity: 1,
+                    highlighted: true,
+                  },
+                },
+              },
+              {
+                id: 4,
+                name: "铂金会员",
+                level: 4,
+                discount_rate: 92,
+                consumption_threshold: 20000,
+                benefits: {},
+              },
+            ],
+            tags: [],
+            selected_tags: [],
+            consumption_amount: 15000,
+            pending_consumption_amount: 5000,
+            birthday: null,
+            birthday_public: false,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }
+    throw new Error(`unexpected fetch: ${url}`)
+  }
+
+  const { container } = await fixture.mount(
+    createElement(
+      MemoryRouter,
+      { initialEntries: ["/membership"] },
+      createElement(StoreGate, { role: "boss" }, createElement(communityMod.MembershipPage)),
+    ),
+    6,
+  )
+  const text = container.textContent
+  assert.match(text, /黄金会员/)
+  assert.match(text, /下单 9\.4 折/)
+  assert.match(text, /成长中/)
+  assert.match(text, /下一等级/)
+  assert.match(text, /铂金会员/)
+  assert.match(text, /升级还差¥50\.00/)
+  assert.match(text, /累计确认实销¥150\.00/)
+  assert.match(text, /待确认实销¥50\.00/)
+  assert.match(text, /当前等级已生效/)
+  assert.match(text, /当前等级折扣/)
+  assert.match(text, /优先派单/)
+  assert.match(text, /享有/)
+  assert.match(text, /技术小时陪 ×2、王者小时陪 ×2/)
+  assert.match(text, /陪玩赠券 2 张（王者）/)
+  assert.match(text, /赛季安全箱/)
+  assert.match(text, /生日折扣 9 折/)
+  assert.match(text, /生日礼物 1 份/)
+  assert.match(text, /高亮标签/)
+  assert.doesNotMatch(text, /亚克力/)
+  assert.doesNotMatch(text, /\[object Object\]/)
+  assert.doesNotMatch(text, /_issuance_template_level/)
+
+  const summary = findByClass(container, "boss-member-summary")
+  assert.ok(summary, "membership summary card must render")
+  const summaryClass = summary.getAttribute("class") || ""
+  assert.match(summaryClass, /vip-level-3/)
+  assert.doesNotMatch(summaryClass, /boss-member-plain/)
 })

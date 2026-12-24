@@ -61,7 +61,7 @@ def verify_locked(order, decision):
     if (not order.pk or order.is_gift_snapshot or order.funding_terms is not None or order.source_order_id
             or Order.objects.filter(source_order=order, is_gift_snapshot=False).exists()
             or not order.completed_at or not order.settled_at or order.amount <= 0
-            or order.payment_status not in ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')
+            or order.payment_status not in order.PAYMENT_HISTORY_STATES
             or order.aftersales.filter(status='OPEN').exists()
             or not OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
             or hasattr(order, 'points_redemption')):

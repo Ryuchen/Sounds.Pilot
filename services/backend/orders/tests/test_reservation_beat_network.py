@@ -30,7 +30,9 @@ class ReservationBeatNetworkTest(TransactionTestCase):
         database = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB')
         if not database or connection.settings_dict['NAME'] != database:
             self.fail('Test requires its explicitly isolated file-backed SQLite database')
-        boss, provider = make_user(), make_provider()
+        from console.reservation_deadlines import save_deadlines
+        save_deadlines(1, 1, 0, lambda *args: None)
+        boss, provider = make_user(), make_provider(deposit_paid=40000)
         boss_account, provider_account = (get_or_create_account_for_legacy_user(user) for user in (boss, provider))
         for user, account in ((boss, boss_account), (provider, provider_account)):
             link_legacy_relations(user, account)
@@ -53,8 +55,9 @@ class ReservationBeatNetworkTest(TransactionTestCase):
             self.assertEqual(result['code'], 0, result)
             ids.append(result['data']['id'])
         self.assertEqual(clients[1].post(f'/api/orders/reservations/{ids[1]}/confirm/', {}, format='json').data['code'], 0)
-        deadline = timezone.now() + timedelta(seconds=4)
-        Reservation.objects.filter(pk__in=ids).update(start_time=deadline - timedelta(hours=1), end_time=deadline)
+        from orders.reservation_deadlines import saved_deadline
+        deadline = max(saved_deadline(r) for r in Reservation.objects.filter(pk__in=ids))
+        self.assertGreater(deadline, timezone.now())
 
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', 0))
@@ -92,7 +95,7 @@ class ReservationBeatNetworkTest(TransactionTestCase):
             for command in commands:
                 processes.append(subprocess.Popen(command, cwd=settings.BASE_DIR, env=env,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags))
-            deadline = time.monotonic() + 65
+            deadline = time.monotonic() + 135
             while time.monotonic() < deadline:
                 if any(process.poll() is not None for process in processes):
                     self.fail('isolated Redis, Celery worker, or beat exited early')

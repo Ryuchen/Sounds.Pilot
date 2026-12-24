@@ -144,6 +144,14 @@ export default function OrdersPage() {
     closeOperation()
   }
   const filterCount = countActiveOrderFilters(draft)
+  const hasActiveFilters = Object.entries(filters).some(
+    ([key, value]) =>
+      key !== "page" &&
+      key !== "page_size" &&
+      (typeof value === "string"
+        ? value.trim() !== ""
+        : value != null && value !== false),
+  )
 
   return (
     <DataPageState
@@ -157,7 +165,7 @@ export default function OrdersPage() {
         <div className="admin-orders-page space-y-4">
           <PageHeader
             title="订单与派单"
-            description="客服代下单与老板 H5 下单统一追踪，按本店权限处理派单、履约和售后。"
+            description="查看老板自助下单和客服代下单。报名后需等待系统分配。"
           >
             <RefreshButton loading={result.loading} reload={result.reload} />
             {canExportOrders(auth.user) && (
@@ -216,10 +224,6 @@ export default function OrdersPage() {
               </Button>
             )}
           </PageHeader>
-          <div className="pilot-role-scope">
-            <strong>本店订单统一工作区</strong>
-            <span>客服代下单与老板 H5 下单共用订单状态 · 报名不等于接单</span>
-          </div>
           {auth.hasPerm("order:view") && auth.hasPerm("support:edit") && (
             <RoomCompletionRequests
               key={auth.revision}
@@ -250,19 +254,23 @@ export default function OrdersPage() {
             }
             title="订单列表"
             description={`本页 ${result.rows.length} 笔 · 金额已计优惠，未扣退款`}
-            empty="没有匹配的订单"
-            emptyDescription="调整关键词或清除筛选后再查看。"
-            emptyAction={
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setDraft({})
-                  setQuery({})
-                }}
-              >
-                清除全部条件
-              </Button>
+            empty={hasActiveFilters ? "没有匹配的订单" : "暂无订单"}
+            emptyDescription={
+              hasActiveFilters ? "调整关键词或筛选条件后再查看。" : ""
             }
+            tableClassName="admin-orders-table"
+            columnWidths={{
+              order_no: 162,
+              customer_name: 104,
+              service_name_snapshot: 142,
+              amount: 124,
+              status: 76,
+              payment_status: 76,
+              dispatch_route: 106,
+              support_contact_name_snapshot: 74,
+              settlement_status: 96,
+              actions: 120,
+            }}
             minWidth={1080}
             rows={result.rows}
             error={result.error}

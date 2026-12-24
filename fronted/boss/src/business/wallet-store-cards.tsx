@@ -1,32 +1,21 @@
-import { coinUnit, formatRmbFen, HUNDREDTH_COIN_UNIT } from "@pilot/shared"
+import { coinUnit } from "@pilot/shared"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import { useId, useState } from "react"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { api, Info, money, Panel, State, useLoad } from "./ui"
+import { Badge } from "@pilot/shared/ui/badge"
+import { Button } from "@pilot/shared/ui/button"
+import { api, Info, Panel, State, useLoad } from "./ui"
+import {
+  storeCardAmountRows,
+  storeCardCashAmount,
+  storeCardPaymentKind,
+  storeCardStatus,
+  storeCardTotalCash,
+  type StoreCard,
+  type StoreCardDetail,
+} from "./wallet-store-card-rules"
 import "./wallet-store-cards.css"
 
 const cardsPath = "/wallet/store-cards/"
-const statuses = { ACTIVE: "已激活", FROZEN: "已冻结", CLOSED: "已退卡" }
-const paymentKinds = { OPENING: "开卡购买", RENEWAL: "续充" }
-
-type StoreCard = {
-  card_id: number
-  status: keyof typeof statuses
-  balance: number
-  coin_units_per_coin: typeof HUNDREDTH_COIN_UNIT
-}
-
-type StoreCardDetail = StoreCard & {
-  opening_terms: { tier_id: number; tier_version: number; price_rate: number; eligible_service_ids: number[] }
-  received_fen: number | null
-  payment_verification_status: string
-  payments: { kind: keyof typeof paymentKinds; received_fen: number | null }[]
-}
-
-function cashAmount(fen: number | null) {
-  return typeof fen === "number" && Number.isSafeInteger(fen) && fen >= 0 ? `¥${formatRmbFen(fen)}` : "待核"
-}
 
 function StoreCardDetails({ cardId }: { cardId: number }) {
   const load = useLoad(async () => {
@@ -47,11 +36,11 @@ function StoreCardDetails({ cardId }: { cardId: number }) {
         ["计费比例", `按原价的 ${terms.price_rate}% 计费`],
         ["适用服务编号", terms.eligible_service_ids.join("、") || "无"],
       ]} />
-      <h4>购买与续充记录</h4>
-      <Info entries={[["实收合计", cashAmount(detail.payment_verification_status === "UNVERIFIED" ? null : detail.received_fen)]]} />
+      <h4>开卡与续充实收（人民币）</h4>
+      <Info entries={[["实收合计", storeCardTotalCash(detail.received_fen, detail.payment_verification_status)]]} />
       {detail.payments.length ? <ul className="boss-store-card-payments">
         {detail.payments.map((payment, index) => <li key={index}>
-          <span>{paymentKinds[payment.kind] || "付款"}</span><strong>{cashAmount(payment.received_fen)}</strong>
+          <span>{storeCardPaymentKind(payment.kind)}</span><strong>{storeCardCashAmount(payment.received_fen)}</strong>
         </li>)}
       </ul> : <p>暂无可查证的购买或续充记录。</p>}
     </>}
@@ -60,14 +49,20 @@ function StoreCardDetails({ cardId }: { cardId: number }) {
 
 function StoreCardRow({ card, open, onToggle }: { card: StoreCard; open: boolean; onToggle: () => void }) {
   const detailId = useId()
-  const canDisplayBalance = card.coin_units_per_coin === HUNDREDTH_COIN_UNIT && Number.isSafeInteger(card.balance) && card.balance >= 0
+  const unit = coinUnit()
+  const amounts = storeCardAmountRows(card, unit)
   return <li className="boss-store-card">
     <div className="boss-store-card-heading">
       <h3>卡号 {card.card_id}</h3>
-      <Badge variant="outline">{statuses[card.status] || "状态待核"}</Badge>
+      <Badge variant="outline">{storeCardStatus(card.status)}</Badge>
     </div>
+    <dl className="boss-store-card-amounts">
+      {amounts.map(amount => <div key={amount.label}>
+        <dt>{amount.label}</dt>
+        <dd>{amount.value}</dd>
+      </div>)}
+    </dl>
     <div className="boss-store-card-actions">
-      <div><span>受限本金</span><strong>{canDisplayBalance ? `${money(card.balance, card.coin_units_per_coin)} ${coinUnit()}` : "待核"}</strong></div>
       <Button type="button" variant="outline" className="boss-store-card-toggle" aria-expanded={open} aria-controls={detailId}
         aria-label={`${open ? "收起详情" : "展开详情"} · 卡号 ${card.card_id}`} onClick={onToggle}>
         {open ? <>收起详情 <ChevronUp aria-hidden="true" /></> : <>展开详情 <ChevronDown aria-hidden="true" /></>}

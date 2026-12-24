@@ -173,7 +173,9 @@ class ProviderStatsView(APIView):
 
         profile = EscortProfile.objects.filter(account=account).first()
 
-        completed_orders = orders.filter(status=Order.Status.COMPLETED)
+        completed_orders = orders.filter(status=Order.Status.COMPLETED).exclude(
+            payment_status=Order.PaymentStatus.REFUNDED, points_redemption__isnull=True
+        )
         waived = verified_waiver_order_ids(completed_orders.values("pk"))
         total_completed = completed_orders.exclude(pk__in=waived).count()
         total_cancelled = orders.filter(status=Order.Status.CANCELLED).count()

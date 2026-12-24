@@ -4,7 +4,7 @@ from stores.db import connection
 
 
 def enabled():
-    from .points_checkout_test import ordinary_production_enabled
+    from .points_checkout import ordinary_production_enabled
     return bool(connection.vendor == 'mysql'
                 and getattr(settings, 'ORDINARY_TRANSFER_REFUND_MYSQL_ENABLED', False)
                 and getattr(settings, 'NEGOTIATION_PROPOSAL_ENABLED', False)

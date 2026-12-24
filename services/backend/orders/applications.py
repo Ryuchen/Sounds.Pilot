@@ -104,7 +104,7 @@ def _enter_assignment_scope(stack, order):
 def public_order(order):
     from .points_service_payment import needs_integrated_processing
     if needs_integrated_processing(order):
-        from .points_checkout_test import assignment_enabled
+        from .points_checkout import assignment_enabled
         from .points_business_access import configured, permits
         if configured() and assignment_enabled() and not (permits(order, phase='assignment', kind='service')
                 or permits(order, phase='checkout', kind='service')):
@@ -133,14 +133,15 @@ def check_application_intake(order):
         raise ApplicationError('订单已结束报名，请刷新订单')
 
 def eligible(order, account, *, visibility=True, profile=None, active_count=None, club_rules_enabled=None, visibility_delay=None, capacity_limit=None,
-             deposit_required_override=None, refund_deficits=None):
+             deposit_required_override=None, refund_deficits=None, roster_recruitment_error=None):
     if profile is None:
         profile = EscortProfile.objects.select_related('account','user','level').prefetch_related('qualifications__game_category','service_items__game_category').filter(account=account).first()
     if account.account_type != ClubAccount.AccountType.PROVIDER or not profile:
         raise ApplicationError('陪玩资料不存在')
     from .paid_service_scope import acceptance_error
     reason = acceptance_error(profile, order, club_rules_enabled=club_rules_enabled,
-                              deposit_required_override=deposit_required_override, refund_deficits=refund_deficits)
+                              deposit_required_override=deposit_required_override, refund_deficits=refund_deficits,
+                              roster_recruitment_error=roster_recruitment_error)
     if reason:
         raise ApplicationError(reason)
     if (order.game_commission_snapshot or {}).get('personal_rules'):
@@ -173,7 +174,7 @@ def member_data(account,order=None, *, profiles=None):
             'pass_tier': profile.active_pass_tier if profile else '',
             'avatar_url': account.avatar_url or ''}
 
-def application_data(row,order=None, *, profiles=None, request=None):
+def application_data(row,order=None, *, profiles=None, request=None, recordings_required=None, voice_urls=None):
     members = [member_data(row.applicant,order,profiles=profiles)] + ([member_data(row.partner,order,profiles=profiles)] if row.partner_id else [])
     voices = None
     unavailable = set()
@@ -185,11 +186,16 @@ def application_data(row,order=None, *, profiles=None, request=None):
             voice = voices.get(member['id'])
             if voice and not recording_available(voice.recording):
                 unavailable.add(member['id'])
-            url = (private_media_url(request, voice.recording.audio, application_voice=voice)
-                   if voice and member['id'] not in unavailable else '')
+            if voice and member['id'] not in unavailable:
+                url = (voice_urls.get(voice.pk, '') if voice_urls is not None
+                       else private_media_url(request, voice.recording.audio, application_voice=voice))
+            else:
+                url = ''
             member['recording'] = ({'id': voice.recording_id, 'title': voice.recording.title,
                 'duration_ms': voice.recording.duration_ms, 'audio_url': url} if url else None)
-    if audition_recordings_required(order or row.order):
+    if recordings_required is None:
+        recordings_required = audition_recordings_required(order or row.order)
+    if recordings_required:
         if voices is None:
             from users.voice_availability import recording_available
             voices = {voice.owner_id: voice for voice in row.voices.select_related('recording')}
@@ -314,6 +320,8 @@ def applications_data(order, request, *, validate_readiness=False):
         profiles = {profile.account_id: profile for profile in EscortProfile.objects.filter(account_id__in=accounts)
                     .select_related('account', 'user', 'level')
                     .prefetch_related('qualifications__game_category', 'service_items__game_category', 'user__schedules')}
+        from users.recruitment_eligibility import roster_recruitment_errors
+        recruitment_errors = roster_recruitment_errors([profile.account for profile in profiles.values()])
         active = {account_id: set() for account_id in accounts}
         for account_id, order_id in Order.objects.filter(provider_account_id__in=accounts, status__in=ACTIVE_ORDER_STATUSES).exclude(
                 status='GRABBED', reservation__status='CONVERTED').values_list('provider_account_id', 'pk'):
@@ -338,13 +346,22 @@ def applications_data(order, request, *, validate_readiness=False):
             try:
                 eligible(order, member, profile=profile, active_count=len(active[account_id]),
                          club_rules_enabled=rules_enabled, visibility_delay=delays[tiers[account_id]],
-                         capacity_limit=capacity_limit, deposit_required_override=cash_target)
+                         capacity_limit=capacity_limit, deposit_required_override=cash_target,
+                         roster_recruitment_error=recruitment_errors.get(account_id))
                 readiness[account_id] = ''
             except ApplicationError as exc:
                 readiness[account_id] = str(exc)
+    recordings_required = audition_recordings_required(order) if applications else None
+    voice_urls = {}
+    if applications:
+        all_voices = [voice for application in applications for voice in application.voices.all()]
+        if all_voices:
+            from common.private_media import pending_application_voice_urls
+            voice_urls = pending_application_voice_urls(request, all_voices)
     rows = []
     for application in applications:
-        data = application_data(application, order, profiles=profiles, request=request)
+        data = application_data(application, order, profiles=profiles, request=request,
+                                voice_urls=voice_urls, recordings_required=recordings_required)
         if validate_readiness and data['ready']:
             members = [application.applicant] + ([application.partner] if application.partner_id else [])
             for member, member_details in zip(members, data['members']):
@@ -911,7 +928,7 @@ class SelectApplicationView(APIView):
                             if specs is None:
                                 specs = [{'commission_rate': current.commission_rate} for _ in profiles]
                             shares = build_provider_shares(current.amount,specs)
-                            split = aggregate_order_split(current.amount,shares,current.inviter_commission_rate_snapshot if current.inviter_id or current.inviter_account_id else 0)
+                            split = aggregate_order_split(current.amount, shares, order=current)
                         current.commission_rate = split.commission_rate
                         current.provider_income = split.provider_income
                         current.inviter_commission = split.inviter_commission
@@ -1027,13 +1044,17 @@ class TeammateListView(APIView):
         capacity_limit = current_capacity_limit()
         tiers = {profile.account_id: profile.active_pass_tier for profile in profiles}
         delays = {tier: get_pass_delay_seconds(tier) for tier in set(tiers.values())}
+        # 候选人招聘资格按 account_id 批量预取一次；未命中时保持逐人独立核验。
+        from users.recruitment_eligibility import roster_recruitment_errors
+        recruitment_errors = roster_recruitment_errors([profile.account for profile in profiles])
         members = []
         for profile in profiles:
             try:
                 eligible(order, profile.account, profile=profile, active_count=profile.picker_active_count,
                          club_rules_enabled=rules_enabled, visibility_delay=delays[tiers[profile.account_id]],
                          capacity_limit=capacity_limit, deposit_required_override=cash_target,
-                         refund_deficits=deficits[profile.account_id] if deficits is not None else None)
+                         refund_deficits=deficits[profile.account_id] if deficits is not None else None,
+                         roster_recruitment_error=recruitment_errors.get(profile.account_id))
             except ApplicationError:
                 continue
             members.append(member_data(profile.account, order, profiles={profile.account_id: profile}))

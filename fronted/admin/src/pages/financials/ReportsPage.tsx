@@ -1,5 +1,5 @@
 import { coinUnit } from "@pilot/shared"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Label } from "@pilot/shared/ui"
 import { AdminFilters } from "@/components/AdminFilters"
@@ -24,6 +24,7 @@ import { formatDateTime } from "@/lib/format"
 import { reportPayoutDisplay } from "@/lib/reports"
 import { displayCoin, FilterFields, FinancialHeader as PageHeader } from "./FinancialShared"
 import { ReportActionDialog, ReportDetailDialog, ReportSettlement } from "./ReportDialogs"
+import { resolveReportQueryAction } from "./reports-query"
 
 export function ReportsPage() {
   const [searchParams] = useSearchParams()
@@ -40,6 +41,28 @@ export function ReportsPage() {
   } | null>(null)
   const auth = useAdminAuth()
   useLiveReload(result.reload)
+  const reloadPending = useRef(false)
+  // 相同筛选也主动重读；条件或页码变化交给 useList，已有请求不重复发起。
+  const applyQuery = (next: Row) => {
+    const action = resolveReportQueryAction({
+      next,
+      current: query,
+      page: result.page,
+      loading: result.loading,
+      reloadPending: reloadPending.current,
+    })
+    if (action === "change") {
+      result.setPage(1)
+      setQuery(next)
+    } else if (action === "reset-page") {
+      result.setPage(1)
+    } else if (action === "reload") {
+      reloadPending.current = true
+      void result.reload().finally(() => {
+        reloadPending.current = false
+      })
+    }
+  }
   return (
     <DataPageState
       loading={result.loading}
@@ -95,7 +118,7 @@ export function ReportsPage() {
                   className="w-full"
                   onSubmit={(event) => {
                     event.preventDefault()
-                    setQuery({ ...draft })
+                    applyQuery({ ...draft })
                   }}
                 >
                   <AdminFilters
@@ -128,7 +151,7 @@ export function ReportsPage() {
                       </>
                     }
                     actions={
-                      <Button size="sm" variant="outline" type="submit">
+                      <Button type="submit">
                         查询
                       </Button>
                     }
@@ -160,7 +183,18 @@ export function ReportsPage() {
               title="报单审核队列"
               titleIcon={FileCheck2}
               description={`本页 ${result.data ? result.rows.length : "—"} 条 · 收益以分账快照为准`}
-              minWidth={1240}
+              tableClassName="fin-reports-table"
+              columnWidths={{
+                id: 94,
+                provider_name: 143,
+                order_no: 129,
+                game_name: 148,
+                amount: 109,
+                payout_amount: 160,
+                created_at: 102,
+                actions: 193,
+              }}
+              minWidth={1080}
               rows={result.rows}
               error={result.error}
               retry={result.reload}
@@ -170,16 +204,16 @@ export function ReportsPage() {
                   key: "id",
                   label: "报单 / 状态",
                   render: (row) => (
-                    <div>
-                      <Button variant="link" size="sm" onClick={() => setDetail(row.id)}>
+                    <div className="fin-reports-id-stack">
+                      <Button
+                        className="fin-reports-id-link"
+                        variant="link"
+                        size="sm"
+                        onClick={() => setDetail(row.id)}
+                      >
                         #{row.id}
                       </Button>
                       <Status value={row.status} label={row.status_display} />
-                      {row.status === "APPROVED" && (
-                        <div className="mt-1">
-                          <ReportSettlement row={row} />
-                        </div>
-                      )}
                     </div>
                   ),
                 },
@@ -190,9 +224,19 @@ export function ReportsPage() {
                     <div className="fin-identity">
                       <span className="fin-avatar">{(row.provider_name || "?").slice(0, 1)}</span>
                       <div>
-                        <p className="font-medium">{row.provider_name}</p>
-                        <small>{row.provider_no}</small>
-                        <small>{row.provider_username}</small>
+                        <p
+                          className="fin-reports-ellipsis font-medium"
+                          title={row.provider_name || undefined}
+                        >
+                          {row.provider_name}
+                        </p>
+                        <small className="fin-reports-wrap">{row.provider_no}</small>
+                        <small
+                          className="fin-reports-ellipsis"
+                          title={row.provider_username || undefined}
+                        >
+                          {row.provider_username}
+                        </small>
                       </div>
                     </div>
                   ),
@@ -205,7 +249,7 @@ export function ReportsPage() {
                     const orderNo = row.order_entity_no || row.order_no
                     return orderNo && auth.hasPerm("order:view") ? (
                       <Link
-                        className="inline-flex min-h-6 items-center text-primary hover:underline"
+                        className="fin-reports-wrap inline-flex min-h-6 max-w-full items-center text-primary hover:underline"
                         to={"/orders?keyword=" + encodeURIComponent(orderNo)}
                       >
                         {orderNo}
@@ -218,41 +262,55 @@ export function ReportsPage() {
                 { key: "game_name", label: "服务 / 玩法", className: "text-xs leading-4" },
                 {
                   key: "amount",
-                  label: "报单金额",
+                  label: "报单金额 / 抽成",
                   className: "text-xs leading-4",
                   render: (row) => (
-                    <span className="fin-inline-amount">
-                      {displayCoin(row.amount, row.coin_units_per_coin)} {coinUnit()}
-                    </span>
+                    <div className="fin-reports-amount-stack">
+                      <span className="fin-inline-amount">
+                        {displayCoin(row.amount, row.coin_units_per_coin)} {coinUnit()}
+                      </span>
+                      <small className="fin-reports-subtext">
+                        <span className="sr-only">抽成来源：</span>
+                        {row.commission_source_label || "以分账快照为准"}
+                      </small>
+                    </div>
                   ),
                 },
                 {
                   key: "payout_amount",
                   label: "预计 / 核定收益",
-                  className: "text-xs leading-4 [&_span]:whitespace-nowrap",
-                  render: reportPayoutDisplay,
-                },
-                {
-                  key: "commission_source_label",
-                  label: "抽成来源",
-                  className: "text-xs leading-4",
+                  className: "fin-reports-payout text-xs leading-4 [&_span]:whitespace-nowrap",
                   render: (row) => (
-                    <span className="text-xs text-muted-foreground">
-                      {row.commission_source_label || "以分账快照为准"}
-                    </span>
+                    <div className="fin-reports-payout-stack">
+                      {reportPayoutDisplay(row)}
+                      {row.status === "APPROVED" && (
+                        <ReportSettlement row={row} inline />
+                      )}
+                    </div>
                   ),
                 },
                 {
                   key: "created_at",
                   label: "提交时间",
-                  className: "text-xs leading-4 whitespace-nowrap text-muted-foreground",
-                  render: (row) => formatDateTime(row.submitted_at || row.created_at),
+                  className: "text-xs leading-4 text-muted-foreground",
+                  render: (row) => {
+                    const text = formatDateTime(row.submitted_at || row.created_at)
+                    const split = text.indexOf(" ")
+                    return split === -1 ? (
+                      text
+                    ) : (
+                      <>
+                        <span className="whitespace-nowrap">{text.slice(0, split)}</span>{" "}
+                        <span className="whitespace-nowrap">{text.slice(split + 1)}</span>
+                      </>
+                    )
+                  },
                 },
                 {
                   key: "actions",
                   label: "操作",
                   render: (row) => (
-                    <div className="flex flex-wrap gap-1">
+                    <div className="fin-reports-actions flex justify-end gap-1">
                       <Button
                         actionTone="read"
                         size="sm"

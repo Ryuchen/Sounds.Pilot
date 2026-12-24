@@ -65,10 +65,11 @@ def _verified_platform_completion(item, action, *, read_only=False, as_of=None):
 
 
 def required_for_refund(order, refund_amount):
-    if order.wallet_split_snapshot is not None:
+    if order.has_wallet_split:
         raise ValidationError('该订单退款由原陪玩承担，不能申请推荐佣金补资')
     from .referral_evidence import paid_referral_credits, ReferralEvidenceError
-    from .refunds import RefundError, posted_settlement, proportional_targets
+    from .refund_math import proportional_targets
+    from .refunds import RefundError, posted_settlement
     from .points_service_payment import needs_integrated_processing
     from .direct_payment_models import DirectPaymentIntent
     from .models import OrderOriginalShareTransfer, OrderPrestartHandoff
@@ -202,7 +203,7 @@ def checked_allocation(order, *, refund_amount, referral_amount, lock=False, exc
 
 def verify_referral_history(order, credits, referral, refunds, *, read_only=False):
     """Rebuild each past store-funded portion from immutable order refunds."""
-    from .refunds import proportional_targets
+    from .refund_math import proportional_targets
     weights = {row.pk: row.amount for row in credits}
     previous, allocations = 0, {}
     for refund in refunds:

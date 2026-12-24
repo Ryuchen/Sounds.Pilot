@@ -11,7 +11,7 @@ def verify_locked(order):
         raise RuntimeError('加购会员实销凭证须在订单事务内核对')
     from orders.models import OrderAddonPayment, OrderOriginalShareTransfer
     from orders.points_service_payment import needs_integrated_processing
-    from orders.points_settlement_test import verified_order_settlement_display
+    from orders.points_settlement import verified_order_settlement_display
     if (order.funding_terms is None or order.is_gift_snapshot or order.source_order_id
             or not order.settled_at or needs_integrated_processing(order)
             or order.status_logs.filter(action='TRANSFER').exists()
@@ -70,9 +70,8 @@ def verify_locked(order):
     from django.db.models import Sum
     totals = OrderFundingAllocation.objects.filter(order=order).aggregate(
         paid=Sum('amount'), returned=Sum('refunded_amount'))
-    from orders.refunds import refunded_amount
     units = COIN_HUNDREDTHS if precise else LEGACY_COIN_UNITS
     if (totals['paid'] != convert_coin_units(order.amount, LEGACY_COIN_UNITS, units)
-            or (totals['returned'] or 0) != convert_coin_units(refunded_amount(order), LEGACY_COIN_UNITS, units)):
+            or (totals['returned'] or 0) != convert_coin_units(order.refunded_amount(), LEGACY_COIN_UNITS, units)):
         raise ValidationError('普通加购主单付款来源待核对')
     return payments

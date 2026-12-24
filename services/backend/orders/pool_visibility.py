@@ -90,14 +90,21 @@ def pending_deadline_expired(order, *, now=None):
     return bool(order.auto_cancel_at and order.auto_cancel_at <= (now or timezone.now()))
 
 def visible_provider_pool(account, *, order_id=None):
-    profile = EscortProfile.objects.filter(account=account).select_related('account', 'user', 'level').prefetch_related(
-        'user__schedules', 'qualifications__game_category', 'service_items').first()
+    from users.recruitment_eligibility import annotate_roster_recruitment, annotated_roster_recruitment_errors, MISSING_CURRENT_ADMISSION
+    profiles = EscortProfile.objects.filter(account=account).select_related('account', 'user', 'level').prefetch_related(
+        'user__schedules', 'qualifications__game_category', 'service_items')
+    # 招聘录取事实折入本次档案查询；入口按账号实时核验，不再逐单重复读取。
+    profile = annotate_roster_recruitment(profiles).first()
     from wallet.refund_deposit import protection_enabled
     refund_deficits = profile.open_refund_deficits() if profile and protection_enabled() else None
+    roster_recruitment_error = MISSING_CURRENT_ADMISSION
+    if profile is not None:
+        roster_recruitment_error = annotated_roster_recruitment_errors([profile]).get(
+            profile.account_id, MISSING_CURRENT_ADMISSION)
     # A refund-created deposit deficit may permit exactly one recovery
     # order. The assignment transaction still reserves that permit under lock.
     available = bool(profile and not profile.order_acceptance_error(
-        allow_refund_recovery=True, refund_deficits=refund_deficits))
+        allow_refund_recovery=True, refund_deficits=refund_deficits, roster_recruitment_error=roster_recruitment_error))
     active_count = count_capacity_orders(account)
     capacity_limit = current_capacity_limit()
     if not available or active_count >= capacity_limit:
@@ -184,8 +191,10 @@ def visible_provider_pool(account, *, order_id=None):
         from .paid_service_scope import acceptance_error
         saved = orders.filter(paid_service_scope__isnull=False).select_related(
             'paid_service_scope', 'service', 'service__required_level', 'service__game_category', 'service__service_category')
+        # 入口 available 已用同一 profile 实时核验招聘资格，逐单复核时跳过该重复读取。
         eligible_ids = [order.pk for order in saved
-                        if not acceptance_error(profile, order, allow_refund_recovery=True, refund_deficits=refund_deficits)]
+                        if not acceptance_error(profile, order, allow_refund_recovery=True, refund_deficits=refund_deficits,
+                                                roster_recruitment_error='')]
         orders = orders.filter((Q(paid_service_scope__isnull=True) & qualified_order_q(profile) & authorized_skill_q(profile)) |
                                Q(pk__in=eligible_ids))
     else:

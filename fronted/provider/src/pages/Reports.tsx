@@ -1,4 +1,4 @@
-import { coinText, coinUnit } from "@pilot/shared"
+import { coinUnit } from "@pilot/shared"
 import {
   providerReportPresentation,
   providerReportFocus,
@@ -8,9 +8,9 @@ import {
 } from "@pilot/shared"
 import { useState } from "react"
 import { Link, useSearchParams } from "react-router"
-import { Check, CheckCircle2, ChevronDown, FileCheck2, ImagePlus, Plus, Undo2 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Check, CheckCircle2, ChevronDown, FileCheck2, ImagePlus, Plus, RefreshCw, Undo2 } from "lucide-react"
+import { Button } from "@pilot/shared/ui/button"
+import { Input } from "@pilot/shared/ui/input"
 import {
   Panel,
   PageHeader,
@@ -35,6 +35,10 @@ import {
   uncertain,
   useViewGuard,
 } from "@/lib/provider"
+import {
+  getFocusedOrderReportEntryNotice,
+  getFocusedOrderReportPanel,
+} from "@/lib/report-panel"
 import { RefundSummary } from "./Orders"
 
 type Report = {
@@ -114,6 +118,7 @@ export function ReportsPage() {
   const rows = (data.data?.list || []).map(row => ({
     ...row,
     order_no: row.order_entity_no || row.order_no,
+    presentation: providerReportPresentation(row),
   }))
   const choices = useLoad(
     () =>
@@ -137,6 +142,22 @@ export function ReportsPage() {
         : Promise.resolve(null),
     [focus]
   )
+  const focusedPanel = focus
+    ? getFocusedOrderReportPanel({
+        loading: eligibility.loading,
+        error: eligibility.error,
+        reportEntry: eligibility.data?.report_entry,
+      })
+    : null
+  const reportEntryNotice =
+    focus && rows.length > 0
+      ? getFocusedOrderReportEntryNotice({
+          reportEntry: eligibility.data?.report_entry,
+          hasExistingReport: rows.some(
+            (row) => String(row.order_id) === focus,
+          ),
+        })
+      : ""
   useRefresh(async () => {
     if (!busy) await data.reload()
   }, ["report_status_update", "order_status_update"])
@@ -279,12 +300,30 @@ export function ReportsPage() {
             </Button>
           </div>
         )}
+        {focus && rows.length > 0 && reportEntryNotice && (
+          <p className="text-xs leading-5 text-muted-foreground">
+            报单：{reportEntryNotice}
+          </p>
+        )}
+        {focus && rows.length > 0 && eligibility.error && (
+          <Notice error>
+            报单资格读取失败：{eligibility.error}{" "}
+            <Button
+              variant="link"
+              className="h-auto p-0"
+              onClick={() => void eligibility.reload().catch(() => {})}
+            >
+              <RefreshCw className="size-3" />
+              重试
+            </Button>
+          </Notice>
+        )}
         <LoadState
           hasData={data.data != null}
           loading={data.loading}
           error={data.error}
           reload={() => data.reload().catch(() => {})}
-          empty={!rows.length}
+          empty={!focus && !rows.length}
           emptyTitle="暂无报单"
           emptyDescription="接单后创建报单，服务截图会自动关联。"
           emptyAction={<Button className="h-11" disabled={busy} onClick={() => { setChooser(true); setSelected(null); setSearch(""); setQuery(""); setChoicePage(1) }}><Plus className="size-4" />从订单创建</Button>}
@@ -310,15 +349,15 @@ export function ReportsPage() {
                 <dl className="grid grid-cols-2 divide-x divide-border border-y py-3 text-xs">
                   {[
                     {
-                      label: providerReportPresentation(row).incomeLabel,
+                      label: row.presentation.incomeLabel,
                       value:
-                        providerReportPresentation(row).displayIncome == null
+                        row.presentation.displayIncome == null
                           ? "待核对"
-                          : `${money(providerReportPresentation(row).displayIncome, providerReportPresentation(row).incomeCoinUnits)} ${coinUnit()}`,
+                          : `${money(row.presentation.displayIncome, row.presentation.incomeCoinUnits)} ${coinUnit()}`,
                     },
                     {
                       label: "凭证准备",
-                      value: `${3 - missing(row).length} / 3 类`,
+                      value: `${3 - row.presentation.missing.length} / 3 类`,
                     },
                   ].map((item, index) => (
                     <div
@@ -362,7 +401,7 @@ export function ReportsPage() {
                     提交时间：{date(row.submitted_at)}
                   </p>
                 )}
-                {providerReportPresentation(row).aftersaleOpen && (
+                {row.presentation.aftersaleOpen && (
                   <Notice>
                     售后处理中，个人收益结算以本单和钱包信息为准。
                   </Notice>
@@ -378,19 +417,14 @@ export function ReportsPage() {
                 )}
                 {row.status === "APPROVED" && (
                   <Notice>
-                    {providerReportPresentation(row).settlementNotice}
+                    {row.presentation.settlementNotice}
                   </Notice>
                 )}
-                {providerReportPresentation(row).netIncome != null && (
-                  <p className="text-sm">
-                    本人服务收益净额{" "}
-                    {money(providerReportPresentation(row).netIncome, providerReportPresentation(row).refundIncomeCoinUnits ?? undefined)} {coinText(" 浪花 · 本单剩余冻结")}{" "}
-                    {providerReportPresentation(row).remainingFrozen == null
-                      ? "待核对"
-                      : money(providerReportPresentation(row).remainingFrozen, providerReportPresentation(row).refundIncomeCoinUnits ?? undefined) +
-                        coinText(" 浪花")}
-                  </p>
-                )}
+                {row.refund_summary &&
+                  row.presentation.netIncome != null &&
+                  row.presentation.remainingFrozen == null && (
+                    <p className="text-sm">本单剩余冻结待核对</p>
+                  )}
                 {row.refund_summary && (
                   <RefundSummary refund={row.refund_summary} />
                 )}
@@ -514,13 +548,13 @@ export function ReportsPage() {
                 </section>
                 </div>
                 </details>
-                {(row.can_edit || providerReportPresentation(row).canWithdraw) && (
+                {(row.can_edit || row.presentation.canWithdraw) && (
                   <div className="provider-report-actions flex flex-nowrap items-center justify-between gap-3 border-t pt-3">
                     <p className="min-w-0 text-xs leading-5 text-muted-foreground">
-                      {providerReportPresentation(row).canWithdraw
+                      {row.presentation.canWithdraw
                         ? "审核完成前可撤回，全部凭证都会保留。"
-                        : missing(row).length
-                          ? `待补齐：${missing(row).join("、")}`
+                        : row.presentation.missing.length
+                          ? `待补齐：${row.presentation.missing.join("、")}`
                           : "三类凭证已齐全"}
                     </p>
                     {row.can_edit && (
@@ -528,7 +562,7 @@ export function ReportsPage() {
                         size="sm"
                         className="shrink-0 rounded-[6px]"
                         disabled={
-                          busy || !providerReportPresentation(row).canSubmit
+                          busy || !row.presentation.canSubmit
                         }
                         onClick={() => setSubmitTarget(row)}
                       >
@@ -536,7 +570,7 @@ export function ReportsPage() {
                         {row.can_submit ? "提交审核" : "服务完成后提交"}
                       </Button>
                     )}
-                    {providerReportPresentation(row).canWithdraw && (
+                    {row.presentation.canWithdraw && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -554,21 +588,47 @@ export function ReportsPage() {
             ))}
           </div>
         </LoadState>
-        {focus && !data.loading && !rows.length && (
+        {focus && !data.loading && !rows.length && focusedPanel && (
           <Panel>
-            <p className="text-sm">
-              {eligibility.data?.report_entry?.reason ||
-                "核对订单后可创建报单。"}
-            </p>
-            {eligibility.data?.report_entry?.available && (
-              <Button
-                disabled={busy}
-                onClick={() => void create(Number(focus))}
+            <p className="text-sm">本订单暂无报单记录。</p>
+            {focusedPanel.kind === "loading" && (
+              <p
+                role="status"
+                className="mt-2 text-xs leading-5 text-muted-foreground"
               >
-                为此订单创建报单
-              </Button>
+                {focusedPanel.message}
+              </p>
             )}
-            <Notice error>{eligibility.error}</Notice>
+            {focusedPanel.kind === "error" && (
+              <div className="mt-2 space-y-2">
+                <Notice error>{focusedPanel.message}</Notice>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-10 rounded-[8px]"
+                  onClick={() => void eligibility.reload().catch(() => {})}
+                >
+                  <RefreshCw className="size-4" />
+                  重新核对
+                </Button>
+              </div>
+            )}
+            {focusedPanel.kind === "ready" && (
+              <>
+                <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                  {focusedPanel.message}
+                </p>
+                {focusedPanel.canCreate && (
+                  <Button
+                    className="mt-3"
+                    disabled={busy}
+                    onClick={() => void create(Number(focus))}
+                  >
+                    为此订单创建报单
+                  </Button>
+                )}
+              </>
+            )}
           </Panel>
         )}
         <Pager

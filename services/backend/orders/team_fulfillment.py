@@ -10,7 +10,7 @@ from common.api_envelope import error_from_status
 
 def require_staff_team_evidence(order, evidence_name):
     """Use the active team's evidence while the state transition holds the order lock."""
-    if order.escort_mode != 'DOUBLE' or not order.requires_boss_selection:
+    if not order.requires_team_evidence:
         return
     from .team_progress import team_progress
     progress = team_progress(order)
@@ -19,7 +19,7 @@ def require_staff_team_evidence(order, evidence_name):
 
 def team_report_evidence_error(report, kind):
     """First-time team evidence belongs to the order's fulfilment action."""
-    if not report.order_id or report.order.escort_mode != 'DOUBLE' or not report.order.requires_boss_selection:
+    if not report.order_id or not report.order.requires_team_evidence:
         return ''
     if report.order.status == 'GRABBED' and kind == 'COMPLETION':
         return '请先完成入队，服务结束后在订单页提交结单截图'
@@ -75,6 +75,13 @@ def dual_hourly_other_completion_matches(order, account_id):
             and order.provider_reports.filter(provider_account_id=account_id, completion_image=image).exists())
 
 
+def provider_completion_error(order, account_id):
+    from .participation_entry import pending_transfer_segments
+    if pending_transfer_segments(order, account_id=account_id).exists():
+        return '请先确认本次转入并提交入队凭证'
+    return order.completion_block_reason()
+
+
 def submit_team_evidence(request, order_id, field, image):
     if not image:
         return error_from_status(400, '双人服务请分别上传自己的入队或结单截图')
@@ -98,6 +105,8 @@ def submit_team_evidence(request, order_id, field, image):
             points_transferred = (field == 'completion_image' and points_transfer_enabled() and OrderOriginalShareTransfer.objects.filter(
                 previous_segment__attribution__order=order,
                 previous_segment__attribution__financial_coverage__source='WALLET_POINTS').exists())
+            from .points_transfer_refund_access import permits, verification_scope
+            round_report = False
             if points_transferred:
                 from .points_funding_plan import PointsFundingPlanError
                 from .points_transfer_funding import plan_points_transfer
@@ -111,10 +120,15 @@ def submit_team_evidence(request, order_id, field, image):
                         # allocation/release must already be independently valid.
                         verify_order_funding(order.pk, allow_unstarted=True)
                     else:
-                        if order.refund_records.count() == 2:
+                        refunds = order.refund_records.count()
+                        if refunds >= 3:
+                            # enter_points_report_scope 已锁定并验证本单各轮资金与终止凭证。
+                            if not permits(order, phase='report') or order.payment_status != Order.PaymentStatus.PARTIALLY_REFUNDED:
+                                raise ValidationError('积分转单多轮退款凭证待核对')
+                            round_report = True
+                        elif refunds == 2:
                             from .models import PointsNegotiationPosting
                             from .points_transfer_followup_termination import verify_closed_or_settled_locked
-                            from .points_transfer_refund_access import verification_scope
                             posting = PointsNegotiationPosting.objects.filter(
                                 points_refund__redemption__order=order).order_by('points_refund__refund_id').last()
                             if not posting:
@@ -131,13 +145,14 @@ def submit_team_evidence(request, order_id, field, image):
                     return error_from_status(403, '陪玩账号归属待核对')
             elif points_order:
                 from .points_funding_plan import PointsFundingPlanError
-                from .points_report_test import verified_report_snapshot
+                from .points_report import verified_report_snapshot
                 try:
                     snapshot = verified_report_snapshot(order, request.account.pk, getattr(request.legacy_user, 'pk', None))
                 except PointsFundingPlanError:
                     return error_from_status(400, '积分订单报单或收益快照待核对')
             expected = Order.Status.GRABBED if field == 'entry_image' else Order.Status.IN_SERVICE
-            continuation = None
+            continuation = False
+            required_count = 2
             dual_hourly = None
             sa08_remaining = False
             from .early_completion_hours import HOURLY_UNITS, verify_dual_hourly_refund, waits_for_dual_hourly_refund
@@ -180,14 +195,20 @@ def submit_team_evidence(request, order_id, field, image):
                     if applies(order):
                         from .ordinary_transfer_continuation import verify_locked
                         verify_locked(order)
-                        continuation = 'ordinary_transfer'
+                        continuation = True
+                        required_count = order.providers.filter(released_at__isnull=True).count()
                     elif points_transferred:
                         from .models import OrderParticipationSegment
-                        continuation = OrderParticipationSegment.objects.filter(
-                            attribution__order=order, provider_account=request.account,
-                            started_at__isnull=False, released_at__isnull=True).exists()
+                        # 退款涉及已转出的陪玩时，当前履约人数不变。
+                        active = list(OrderParticipationSegment.objects.filter(
+                            attribution__order=order, started_at__isnull=False, released_at__isnull=True,
+                        ).values_list('provider_account_id', flat=True))
+                        continuation = request.account.pk in active
+                        required_count = len(active)
                     else:
                         continuation = continuing_team(order, verify=True)
+                        if continuation:
+                            required_count = 1
                 except (ValidationError, ValueError) as exc:
                     raise IllegalTransitionError('协商退款凭证待核对，暂不能完成订单') from exc
             if order.status != expected or (order.payment_status != 'PAID'
@@ -208,12 +229,8 @@ def submit_team_evidence(request, order_id, field, image):
                 if (order.room_required_snapshot is True and order.room.completion_requests.filter(status='VERIFIED',
                         confirmation__status__in=['RUNNING', 'PAUSED']).exists()):
                     return error_from_status(409, '结单申请已核实，凭证不能再修改')
-                from .participation_entry import pending_transfer_segments
-                if pending_transfer_segments(order, account_id=request.account.pk).exists():
-                    return error_from_status(400, '请先确认本次转入并提交入队凭证')
-                from .refunds import negotiated_aftersale_blocks_completion
-                if negotiated_aftersale_blocks_completion(order):
-                    return error_from_status(400, '售后处理中，暂不能结单，请等待客服处理')
+                if block := provider_completion_error(order, request.account.pk):
+                    return error_from_status(400, block)
             if points_transferred:
                 from .original_attribution import completion_evidence
                 completion_evidence(order, request.account.pk, image)
@@ -267,16 +284,13 @@ def submit_team_evidence(request, order_id, field, image):
                 assignment.team_completion_pending = False
                 assignment.save(update_fields=['team_completion_pending'])
             from .team_progress import team_progress
-            from .points_transfer_refund_access import permits, verification_scope
-            if continuation and permits(order, phase='report'):
+            if continuation and not round_report and permits(order, phase='report'):
                 # Resolve the remaining seat from the verified refund while
                 # the existing report scope holds the order and receipt locks.
                 with verification_scope(order):
                     progress = team_progress(order)
             else:
                 progress = team_progress(order)
-            required_count = (order.providers.filter(released_at__isnull=True).count()
-                              if continuation == 'ordinary_transfer' else 1 if continuation else 2)
             ready = bool(progress and progress['total_count'] == required_count and progress['submitted_count'] == required_count)
             room_completion = field == 'completion_image' and order.room_required_snapshot is True
             if ready and not room_completion and not waits_for_refund:

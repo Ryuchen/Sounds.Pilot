@@ -32,7 +32,8 @@ class AssignedOrderReservationGuardTest(APITransactionTestCase):
         save_deadlines(30, 60, 0, lambda *_: None)
         ClubOperationConfig.objects.get_or_create(pk=1)
         self.provider.escort_profile.deposit_mode = 'EARNINGS'
-        self.provider.escort_profile.save(update_fields=['deposit_mode'])
+        self.provider.escort_profile.deposit_business_cycle = self.accounts[self.provider.pk].business_cycle
+        self.provider.escort_profile.save(update_fields=['deposit_mode', 'deposit_business_cycle'])
 
     def book(self, provider, start, key):
         self.login(self.boss)

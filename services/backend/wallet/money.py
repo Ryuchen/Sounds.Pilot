@@ -44,8 +44,3 @@ def split_coin_hundredths_at_fen(hundredths):
     if type(hundredths) is not int or hundredths < 0:
         raise ValueError('待兑换店币须为非负整数百分位')
     return divmod(hundredths, COIN_HUNDREDTHS_PER_FEN)
-
-
-def legacy_coin_units_to_fen(units):
-    fen, _remainder = split_coin_hundredths_at_fen(legacy_coin_units_to_hundredths(units))
-    return fen

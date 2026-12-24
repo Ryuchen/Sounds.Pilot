@@ -94,7 +94,7 @@ def record_points_at_settlement(order, redemption):
         return
     receipts = {}
     if addons:
-        from .points_settlement_test import verified_order_settlement_display
+        from .points_settlement import verified_order_settlement_display
 
         if verified_order_settlement_display(order) != 'SETTLED':
             return
@@ -115,7 +115,7 @@ def record_points_at_settlement(order, redemption):
 def fee_for_settled_points(fee):
     from .platform_service_fee_evidence import accrued_license_matches
     from .points_business_access import configured, service_order
-    from .points_settlement_test import verified_order_settlement_display
+    from .points_settlement import verified_order_settlement_display
 
     try:
         with transaction.atomic():

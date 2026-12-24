@@ -16,9 +16,28 @@ def marked(order):
                 and 'client_request_id' in order.funding_confirmation))
 
 
+def capture_dispatch_payment(order, payment, pool, *, audition):
+    """百分位代下单必须有开池凭证，已确认试音则按选定席位冻结分账。"""
+    from .grab_opening_intent import capture_isolated_payment
+    from .precise_settlement import capture_selected_service
+    from .settlement import SettlementError
+
+    opening = capture_isolated_payment(order, payment, pool)
+    if payment.coin_units_per_coin != COIN_HUNDREDTHS:
+        return
+    if audition:
+        try:
+            if not capture_selected_service(order, payment):
+                raise SettlementError('百分位试音缺少原陪玩分账凭证')
+        except SettlementError as exc:
+            raise ValidationError(str(exc)) from exc
+    elif not (pool or opening):
+        raise ValidationError('百分位代下单缺少原付款开池凭证')
+
+
 def required_principal(service, plan, amount):
     from .grab_clock_contract import production_enabled
-    from .points_checkout_test import ordinary_settlement_enabled
+    from .points_checkout import ordinary_settlement_enabled
     from .settlement import compute_provider_income
 
     seats = service.fulfillment_provider_count

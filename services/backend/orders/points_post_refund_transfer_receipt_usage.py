@@ -187,13 +187,13 @@ def facts(row):
             and not (historical_witness and not rebuilt and allocation.created_at > revision.transfer.created_at))):
         raise ValidationError('退款后转单到账分配与历史不一致')
     proof = posting.points_refund
-    funding = funding_after_refund(principal_units=original_plan.principal_units, gift_units=original_plan.gift_units,
+    funding = funding_after_refund(through=proof, principal_units=original_plan.principal_units, gift_units=original_plan.gift_units,
         compensation_units=original_plan.compensation_units, returned_prepaid_units=proof.prepaid_units,
         returned_gift_units=proof.gift_units, returned_compensation_units=proof.compensation_units,
         provider_income_units=original_plan.provider_income_units,
         pending_deduction_units=sum(item.pending_deduction for item in shares),
         provider_external_units=sum(item.wallet_deduction + item.deposit_deduction for item in shares),
-        inviter_rate=frozen['inviter_commission_rate'] if frozen['inviter_id'] or frozen['inviter_account_id'] else 0,
+        order=order, inviter_rate=frozen['inviter_commission_rate'] if frozen['inviter_id'] or frozen['inviter_account_id'] else 0,
         allocated_units=sum(item[2] - item[3] for item in rebuilt),
         rounding_reserved_units=posting.rounding_to_store_units)
     if addons:

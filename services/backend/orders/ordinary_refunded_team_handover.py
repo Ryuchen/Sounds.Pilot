@@ -3,6 +3,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from django.core.exceptions import ValidationError
 
+from . import addon_handover_evidence as handover_facts
+
 _accepting = ContextVar('ordinary_team_handover_accepting', default=None)
 _posting_refund = ContextVar('ordinary_team_posting_refund', default=None)
 
@@ -170,31 +172,15 @@ def _verify_legacy_release(handover, allocations, *, refund_at=None):
         verify_run(run)
 
 
-def creation_audit_body(handover):
-    from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
-
-    body = {'order_id': handover.payment.intent.order_id, 'payment_id': handover.payment_id,
-            'source_provider': handover.source_segment.provider_account_id,
-            'target_provider': handover.target_segment.provider_account_id, 'retained_basis': handover.retained_basis,
-            'completed_work': handover.completed_work, 'remaining_work': handover.remaining_work}
-    if handover.request_coin_units_per_coin == COIN_HUNDREDTHS:
-        body.update(coin_units_per_coin=COIN_HUNDREDTHS,
-                    retained_basis_raw=convert_coin_units(handover.retained_basis, LEGACY_COIN_UNITS, COIN_HUNDREDTHS))
-    return body
-
-
 def verify_creation_audit(handover, *, hundredths_only=False):
-    from console.models import AdminAuditLog
     from wallet.money import COIN_HUNDREDTHS
 
-    order_id = handover.payment.intent.order_id
-    audits = list(AdminAuditLog.objects.filter(resource='addon-handover', object_id=str(handover.pk),
-        path=f'/api/admin/orders/{order_id}/addons/payments/{handover.payment_id}/handovers/', method='POST', status_code=200)[:2])
+    audits = handover_facts.audits(handover.payment, handover)
     if (hundredths_only and handover.request_coin_units_per_coin != COIN_HUNDREDTHS
             and not any(isinstance(row.request_body, dict) and 'coin_units_per_coin' in row.request_body for row in audits)):
         return
     if (len(audits) != 1 or audits[0].operator_account_id != handover.created_by_id
-            or audits[0].request_body != creation_audit_body(handover)):
+            or audits[0].request_body != handover_facts.creation_audit_body(handover)):
         raise ValidationError('加购接替审计异常')
 
 
@@ -202,7 +188,6 @@ def verify(handover):
     if handover.previous_id:
         from .ordinary_team_later_handover import verify as verify_later
         return verify_later(handover)
-    from .addon_handover import _income
     from .addon_payment import verify_receipt
     from .addon_intents import _commission
     from .addon_offers import AddonSelectionError
@@ -279,39 +264,64 @@ def verify(handover):
             or not handover.transferred_basis or not handover.remaining_work
             or (handover.retained_basis and not handover.completed_work)):
         raise ValidationError('加购接替履约或收益份额异常')
-    decisions = list(handover.decisions.values_list('account_id', 'role', 'accepted', 'decided_at'))
-    expected = {(payment.intent.buyer_id, 'BOSS', True), (source.provider_account_id, 'PROVIDER', True),
-                (target.provider_account_id, 'PROVIDER', True)}
-    if (len(decisions) != 3 or {(a, role, accepted) for a, role, accepted, _ in decisions} != expected
-            or any(not at or at < handover.created_at for _, _, _, at in decisions)
-            or max(at for _, _, _, at in decisions) != handover.accepted_at):
+    if not handover_facts.approvals(payment, handover):
         raise ValidationError('加购接替三方确认异常')
     try:
         target_commission = _commission(target, allow_refund_review=True, lock=False)
     except AddonSelectionError as exc:
         raise ValidationError('加购接替抽成快照异常') from exc
-    expected_rows = []
-    if handover.retained_basis:
-        full_income = _income(basis_before, payment.intent.commission_snapshot)
-        retained_income = (_income(handover.retained_basis, payment.intent.commission_snapshot)
-            if income_before == full_income else income_before * handover.retained_basis // basis_before)
-        expected_rows.append((source.pk, handover.retained_basis,
-            retained_income, payment.intent.commission_snapshot, False))
-    expected_rows.append((target.pk, handover.transferred_basis,
-        _income(handover.transferred_basis, target_commission), target_commission, True))
+    initial = handover_facts.initial_share(payment, basis_before, income_before)
+    expected = handover_facts.split(handover, initial, target_commission)
     rows = list(handover.shares.order_by('position'))
-    if ([(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in rows] != expected_rows
-            or [row.position for row in rows] != list(range(len(rows)))):
+    if not handover_facts.matches(rows, expected):
         raise ValidationError('加购接替逐段收益异常')
     verify_creation_audit(handover)
     return handover
+
+
+def verified_handovers(order, *, main_at=None):
+    from django.db.models import Exists, OuterRef
+    from rest_framework.exceptions import ValidationError as RestValidationError
+    from .models import OrderAddonHandover, OrderPointsFundingAllocation
+    from .ordinary_team_pre_main_handover import verify as verify_pre_main
+
+    funding = OrderPointsFundingAllocation.objects.filter(service_order=order, created_at__lte=OuterRef('accepted_at'))
+    handovers = OrderAddonHandover.objects.filter(payment__intent__order=order, status='ACCEPTED').annotate(
+        was_funded=Exists(funding)).select_related(
+        'payment__intent__order', 'source_segment__attribution', 'target_segment__attribution', 'funding_release_run')
+    try:
+        for handover in handovers:
+            if not handover.accepted_at:
+                return False
+            pre_main = main_at is None or handover.accepted_at < main_at
+            if pre_main:
+                verify_pre_main(handover)
+            else:
+                verify(handover)
+            if not handover.was_funded or _accepting.get() == handover.pk:
+                continue
+            run = getattr(handover, 'funding_release_run', None)
+            if pre_main:
+                from .addon_funding_release import verify_run
+                if not run or not run.ordinary_prestart_snapshot or not run.ordinary_prestart_hash:
+                    return False
+                verify_run(run)
+            else:
+                from .ordinary_refund_addon_payment_release import HANDOVER_KIND, verify as verify_refund_run
+                if (not run or not isinstance(run.ordinary_refund_snapshot, dict)
+                        or run.ordinary_refund_snapshot.get('kind') != HANDOVER_KIND):
+                    return False
+                verify_refund_run(run)
+    except (ValidationError, RestValidationError, ValueError):
+        return False
+    return True
 
 
 def permits(order):
     from rest_framework.exceptions import ValidationError as RestValidationError
     from .points_funding_plan import PointsFundingPlanError
     from .ordinary_followup_capability import production_enabled
-    from .models import NegotiationExecution, OrderOriginalShareTransfer, OrderPointsFundingAllocation
+    from .models import NegotiationExecution, OrderOriginalShareTransfer, OrderAddonHandover
     from .points_service_payment import needs_integrated_processing
     if (not production_enabled() or not order or needs_integrated_processing(order)
             or order.is_gift_snapshot or order.source_order_id or order.required_provider_count != 2
@@ -327,32 +337,8 @@ def permits(order):
             verify_prior(order, executions[0].created_at)
         except (ValidationError, RestValidationError, PointsFundingPlanError, ValueError):
             return False
-    from .models import OrderAddonHandover, OrderAddonFundingReleaseRun
-    for handover in OrderAddonHandover.objects.filter(payment__intent__order=order, status='ACCEPTED').select_related(
-            'payment__intent__order', 'source_segment__attribution', 'target_segment__attribution'):
-        try:
-            pre_main = handover.accepted_at < executions[0].refund.created_at
-            if pre_main:
-                from .ordinary_team_pre_main_handover import verify as verify_pre_main
-                verify_pre_main(handover)
-            else:
-                verify(handover)
-            funded = OrderPointsFundingAllocation.objects.filter(service_order=order,
-                created_at__lte=handover.accepted_at).exists()
-            if funded and _accepting.get() != handover.pk:
-                run = OrderAddonFundingReleaseRun.objects.filter(handover=handover).first()
-                if pre_main:
-                    if not run or not run.ordinary_prestart_snapshot or not run.ordinary_prestart_hash:
-                        return False
-                    from .addon_funding_release import verify_run
-                    verify_run(run)
-                else:
-                    from .ordinary_refund_addon_payment_release import HANDOVER_KIND, verify as verify_run
-                    if not run or not isinstance(run.ordinary_refund_snapshot, dict) or run.ordinary_refund_snapshot.get('kind') != HANDOVER_KIND:
-                        return False
-                    verify_run(run)
-        except (ValidationError, RestValidationError, PointsFundingPlanError, ValueError):
-            return False
+    if not verified_handovers(order, main_at=executions[0].refund.created_at):
+        return False
     for refund in order.addon_refunds.select_related('payment', 'proposal'):
         if refund.created_at < executions[0].refund.created_at:
             continue

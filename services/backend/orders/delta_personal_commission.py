@@ -16,14 +16,14 @@ def mixed_funding_unavailable(gift_balance_amount, compensation_balance_amount):
     if not (gift_balance_amount or compensation_balance_amount):
         return False
     from django.conf import settings
-    from .points_checkout_test import ordinary_settlement_enabled
+    from .points_checkout import ordinary_settlement_enabled
     return not (getattr(settings, 'BOSS_FUNDING_SELECTION_ENABLED', False)
                 and ordinary_settlement_enabled())
 
 
 def points_funding_available():
     """Use the existing points settlement capability, without another product switch."""
-    from .points_checkout_test import settlement_enabled
+    from .points_checkout import settlement_enabled
     return settlement_enabled()
 
 
@@ -337,6 +337,4 @@ def pending_assignment_terms(order, providers, *, allow_reassignment=False):
     shares = build_provider_shares(order.amount, [
         {'commission_type': 'PERCENT', 'commission_rate': item['rate']} for item in evidence
     ])
-    inviter_rate = (order.inviter_commission_rate_snapshot
-                    if order.inviter_id or order.inviter_account_id else 0)
-    return shares, aggregate_order_split(order.amount, shares, inviter_rate), evidence
+    return shares, aggregate_order_split(order.amount, shares, order=order), evidence

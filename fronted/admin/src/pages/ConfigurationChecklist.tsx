@@ -4,7 +4,6 @@ import { toast } from "sonner"
 import { useCurrentStore } from "@pilot/shared"
 import { request } from "@/api/request"
 import { Button } from "@/components/ui/button"
-import { Settings2 } from "@/components/ui/icons"
 import { DataPageState, Feedback, MutationDialog, Status, useLoad, type Row } from "@/components/business"
 import { SourceDirectoryCard, SourcePageHeader } from "@/pages/Catalog"
 import { useAdminAuth } from "@/lib/auth"
@@ -32,7 +31,6 @@ export default function ConfigurationChecklist({ catalog, openEditor }: {
       </SourcePageHeader>
         <SourceDirectoryCard
           title="核心配置核对记录"
-          icon={Settings2}
           description={catalog.data ? setupStatusSummary(evidence) : "核对记录尚未读取"}
           actions={setup && setupAction && <Button size="sm" disabled={catalog.loading || !!catalog.error} onClick={() => {
             const { item, kind } = setupAction
@@ -41,7 +39,7 @@ export default function ConfigurationChecklist({ catalog, openEditor }: {
             else if (editor) openEditor(editor)
             else if (item.path === "deposit-rules") void navigate("/deposit-rules")
           }}>
-            {setupAction.kind === "confirm" ? "下一步：核对" : "下一步：配置"}{setupAction.item.name}
+            {setupAction.kind === "confirm" ? "核对并确认" : "去配置"}{setupAction.item.name}
           </Button>}
           rows={evidence}
           snapshotAvailable={!!catalog.data}
@@ -51,12 +49,12 @@ export default function ConfigurationChecklist({ catalog, openEditor }: {
           columns={[
             { key: "name", label: "配置" },
             { key: "status", label: "状态", render: row => <Status value={row.status} label={setupStatusLabels[row.status]}
-              tone={row.status === "INVALID" ? "destructive" : row.status === "NEEDS_CONFIRMATION" ? "warning" : row.status === "CONFIRMED" ? "success" : row.status === "SAVED" ? "primary" : "muted"} /> },
+              tone={row.status === "INVALID" ? "destructive" : row.status === "MISSING" || row.status === "NEEDS_CONFIRMATION" ? "warning" : row.status === "CONFIRMED" ? "success" : row.status === "SAVED" ? "primary" : "muted"} /> },
             { key: "message", label: "说明", className: "max-w-3xl whitespace-normal" },
             { key: "actions", label: "管理", render: row => <div className="flex justify-end gap-2">
               {row.status !== "RESTRICTED" && editorFor(row.key) ? <Button actionTone="edit" size="sm" variant="outline" onClick={() => openEditor(editorFor(row.key)!)}>打开配置</Button>
                 : row.status !== "RESTRICTED" && row.path === "deposit-rules" && auth.hasPerm("deposit_rule:view") ? <Button actionTone="edit" size="sm" variant="outline" asChild><Link to={`/${row.path}`}>打开配置</Link></Button>
-                : <span className="text-xs text-muted-foreground">{row.status === "RESTRICTED" ? "无查看权限" : ["reservation_deadlines", "room_confirmation"].includes(row.key) ? "编辑入口待对接" : "当前无可用编辑入口"}</span>}
+                : <span className="text-xs text-muted-foreground">{row.status === "RESTRICTED" ? "无查看权限" : ["reservation_deadlines", "room_confirmation"].includes(row.key) ? "本店后台暂不支持修改" : "暂不支持在此修改"}</span>}
               {canCheckSetupItem(row as SetupItem) && <Button actionTone="approve" size="sm" variant="outline" disabled={catalog.loading || !!catalog.error} onClick={() => setConfirmingSetup(row)}>核对并确认</Button>}
             </div> },
           ]}
@@ -91,4 +89,3 @@ function SetupConfirmation({ row, onClose, onSaved }: { row: Row; onClose: () =>
     {uncertain && <p className="text-sm text-muted-foreground">请关闭窗口并刷新后重新核对。</p>}
   </MutationDialog>
 }
-

@@ -1,6 +1,5 @@
 """Real order and wallet responses use the authenticated store's currency."""
 from datetime import timedelta
-import os
 from unittest import skipUnless
 from uuid import uuid4
 
@@ -9,6 +8,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITransactionTestCase
 
+from common import integration_gates
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.models import Order
@@ -27,8 +27,7 @@ from wallet.services import get_wallet
 class StoreCurrencyFlowsTest(APITransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '资金来源多店结算开放/付款来源快照/抢单窗口/补贴三方结算/VIP折扣重定价/店币消息属正式契约深水区（18-盘点 资金来源/结算/补贴/VIP待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_order_cancel_timeout_and_wallet_messages_use_own_currency(self):
         fixtures = []
         for store, host, currency in ((resolve_store(), 'sl.esports.club', '浪花'),

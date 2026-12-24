@@ -12,7 +12,7 @@ def evidence(order, addons, sources, start, end):
     from orders.models import OrderPointsSettlement, OrderProvider, OrderSegmentFinancialSnapshot
     from orders.points_funding_evidence import verified_order_allocations_locked
     from orders.points_funding_plan import plan_service_funding
-    from orders.points_settlement_test import _ordinary_snapshots_verified, _verify_person
+    from orders.points_settlement import _ordinary_snapshots_verified, _verify_person
     from orders.settlement import ProviderShare
 
     if len(addons) < 2 or order.required_provider_count != 2 or order.settled_at:
@@ -40,9 +40,8 @@ def evidence(order, addons, sources, start, end):
                             row.commission_fixed, row.provider_income) for row in assignments.values()]
     amounts = {kind: sum(row.amount for row in sources if row.kind == kind)
                for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     plan = plan_service_funding(deal_units=order.amount, point_discount_units=0, shares=shares,
-        inviter_rate=rate, principal_units=amounts['PREPAID'], gift_units=amounts['GIFT'],
+        order=order, principal_units=amounts['PREPAID'], gift_units=amounts['GIFT'],
         compensation_units=amounts['COMPENSATION'])
     combined = include_paid_addons(order, plan)
     expected = settlement_facts(plan, combined)

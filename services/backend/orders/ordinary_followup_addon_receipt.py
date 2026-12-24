@@ -423,7 +423,7 @@ def verify(run, witness_receipt_id):
             returned_gift_units=returned['GIFT'], returned_compensation_units=returned['COMPENSATION'],
             provider_income_units=sum(retained.values()) + sum(current.values()), pending_deduction_units=0,
             provider_external_units=external,
-            inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+            order=order,
             allocated_units=run.allocated_before)
         lines = row.facts['segment_lines']
         history = combined_at(order, main, run.created_at, segment_shares=[

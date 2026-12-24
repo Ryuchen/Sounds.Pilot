@@ -4,7 +4,8 @@ This is not an authorization, agreement, release of allocated funds or refund.
 The caller must hold the tenant transaction until any eventual posting, and
 must revalidate this preview after the parties have accepted the proposal.
 """
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
 
 from django.conf import settings
 from django.db import DatabaseError
@@ -20,8 +21,9 @@ from wallet.models import Transaction
 from common.canonical_json import digest
 from .models import (AfterSale, Order, OrderPointsFundingAllocation, OrderPointsSettlement, OrderProvider,
                      PointsNegotiationTerms)
-from .payment_calculation import distribute, historical_referral
-from .points_checkout_test import require_isolated_checkout, settlement_enabled
+from .payment_calculation import distribute
+from .referral import load_commission_basis
+from .points_checkout import require_isolated_checkout, settlement_enabled
 from .points_funding_allocation import PointsFundingAllocationError, plan_release
 from .points_funding_evidence import verify_order_funding
 from .points_funding_plan import PointsFundingPlanError, plan_verified_order
@@ -49,9 +51,30 @@ class RefundedFunding:
     remaining_units: int
     rounding_reserved_units: int = 0
 
+    collected_units = 0
+
+    @classmethod
+    def from_snapshot(cls, data):
+        if 'collected_units' in data:
+            return CollectedRefundFunding(**data)
+        return cls(**data)
+
+    def with_collected(self, amount):
+        return CollectedRefundFunding(**{**asdict(self), 'collected_units': amount}) if amount else self
+
     @property
     def additional_store_funding_units(self):
         return self.required_units
+
+
+@dataclass(frozen=True)
+class CollectedRefundFunding(RefundedFunding):
+    # Only orders with actual collections get a new field in signed snapshots.
+    collected_units: int = 0
+
+    def __post_init__(self):
+        if type(self.collected_units) is not int or not 0 < self.collected_units <= self.net_compensation_units:
+            raise ValueError('赔付扣收不能超过实际使用额')
 
 
 def agreement_enabled():
@@ -137,42 +160,20 @@ def verified_asset_terms(proposal):
         if (prior.redemption_id != row.redemption_id or prior.refund.order_id != proposal.case.order_id
                 or prior.created_at > row.created_at or not 0 < prior.equivalent_units < row.redemption.deal_units):
             raise ValidationError('积分后续协商历史退款凭证不一致')
-        from .models import OrderPointsRefund
-        from .points_service_refund import verify_refund_history_locked
-        from .refund_math import payment_refund, wallet_source_refund
-        from engagement.models import OrderFundingAllocation
-        with transaction.atomic():
-            verified = verify_refund_history_locked(prior.refund_id)
-            history = list(OrderPointsRefund.objects.filter(redemption_id=row.redemption_id,
-                created_at__lt=row.created_at).order_by('refund_id'))
-            if (verified.pk != prior.pk or not history or history[-1].pk != prior.pk
-                    or any(item.is_final for item in history)
-                    or OrderPointsRefund.objects.filter(redemption_id=row.redemption_id,
-                        created_at=row.created_at).exists()):
-                raise ValidationError('积分后续协商历史退款顺序不一致')
-            totals = {field: sum(getattr(item, field) for item in history) for field in (
-                'equivalent_units', 'coin_units', 'points_hundredths', 'prepaid_units',
-                'gift_units', 'compensation_units')}
-            paid = {kind: sum(item.amount for item in OrderFundingAllocation.objects.filter(
-                order_id=proposal.case.order_id, kind=kind)) for kind in ('PREPAID', 'GIFT', 'COMPENSATION')}
-            try:
-                expected = payment_refund(paid_coin_units=row.redemption.paid_units,
-                    paid_point_hundredths=row.redemption.points_hundredths,
-                    point_value_units=row.redemption.discount_units, refund_equivalent_units=proposal.refund_units,
-                    previously_refunded_equivalent_units=totals['equivalent_units'],
-                    previously_refunded_coin_units=totals['coin_units'],
-                    previously_refunded_point_hundredths=totals['points_hundredths'])
-                sources = wallet_source_refund(coin_units=expected.coin_units,
-                    paid_prepaid_units=paid['PREPAID'], paid_gift_units=paid['GIFT'],
-                    paid_compensation_units=paid['COMPENSATION'], refunded_prepaid_units=totals['prepaid_units'],
-                    refunded_gift_units=totals['gift_units'], refunded_compensation_units=totals['compensation_units'])
-            except RefundCalculationError as exc:
-                raise ValidationError('积分后续协商退款构成待核对') from exc
-            if (row.coin_units, row.points_hundredths, row.is_final, row.prepaid_units, row.gift_units,
-                    row.compensation_units) != (expected.coin_units, expected.point_hundredths, expected.is_final,
-                                                sources.prepaid_units, sources.gift_units, sources.compensation_units):
-                raise ValidationError('积分后续协商退款构成不一致')
-        prior_equivalent = totals['equivalent_units']
+        from .points_service_refund import verified_history_locked
+        with nullcontext() if transaction.get_connection().in_atomic_block else transaction.atomic():
+            assets = verified_history_locked(proposal.case.order_id)
+        history = [item for item in assets.rows if item.created_at < row.created_at]
+        if (assets.receipt.pk != row.redemption_id or not history or history[-1].pk != prior.pk
+                or any(item.is_final for item in history)
+                or any(item.created_at == row.created_at for item in assets.rows)):
+            raise ValidationError('积分后续协商历史退款顺序不一致')
+        expected, sources = assets.plan(proposal.refund_units, before=row.created_at)
+        if (row.coin_units, row.points_hundredths, row.is_final, row.prepaid_units, row.gift_units,
+                row.compensation_units) != (expected.coin_units, expected.point_hundredths, expected.is_final,
+                                            sources.prepaid_units, sources.gift_units, sources.compensation_units):
+            raise ValidationError('积分后续协商退款构成不一致')
+        prior_equivalent = sum(item.equivalent_units for item in history)
         values['prior_refund_id'] = prior.pk
     if (row.redemption.order_id != proposal.case.order_id or row.coin_units > row.redemption.paid_units
             or row.points_hundredths > row.redemption.points_hundredths
@@ -185,10 +186,27 @@ def verified_asset_terms(proposal):
     return values
 
 
+def posted_funding(order, original, postings, shares, *, allocated, transfer=None):
+    """按已核实的记账顺序累计实退、承担和舍入。转单沿用当时冻结的推荐费率。"""
+    refunds = [posting.points_refund for posting in postings]
+    rate = None
+    if transfer is not None:
+        rate = transfer['inviter_commission_rate'] if transfer['inviter_id'] or transfer['inviter_account_id'] else 0
+    return funding_after_refund(order=order, through=refunds[-1], inviter_rate=rate, allocated_units=allocated,
+        principal_units=original.principal_units, gift_units=original.gift_units,
+        compensation_units=original.compensation_units, provider_income_units=original.provider_income_units,
+        returned_prepaid_units=sum(row.prepaid_units for row in refunds),
+        returned_gift_units=sum(row.gift_units for row in refunds),
+        returned_compensation_units=sum(row.compensation_units for row in refunds),
+        pending_deduction_units=sum(row.pending_deduction for row in shares),
+        provider_external_units=sum(row.wallet_deduction + row.deposit_deduction for row in shares),
+        rounding_reserved_units=sum(posting.rounding_to_store_units for posting in postings))
+
+
 def funding_after_refund(*, principal_units, gift_units, compensation_units,
                          returned_prepaid_units, returned_gift_units, returned_compensation_units,
                          provider_income_units, pending_deduction_units, provider_external_units,
-                         inviter_rate, allocated_units, rounding_reserved_units=0):
+                         inviter_rate=None, order=None, proposed=None, through=None, allocated_units, rounding_reserved_units=0, prior_collected=None):
     """Compute cash needs assuming the separately planned recovery succeeds.
 
     The external provider amount is not evidence of a balance, recovery or
@@ -196,6 +214,8 @@ def funding_after_refund(*, principal_units, gift_units, compensation_units,
     Confirmed rounding reserved for the store is an obligation before any
     excess is released; it is included in store income only once.
     """
+    if order is not None and inviter_rate is None:
+        inviter_rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     values = (principal_units, gift_units, compensation_units, returned_prepaid_units,
               returned_gift_units, returned_compensation_units, provider_income_units,
               pending_deduction_units, provider_external_units, inviter_rate, allocated_units,
@@ -214,16 +234,30 @@ def funding_after_refund(*, principal_units, gift_units, compensation_units,
     compensation = compensation_units - returned_compensation_units
     net_coin = principal + gift + compensation
     income = provider_income_units - pending_deduction_units
-    inviter_base = net_coin
-    inviter = historical_referral(inviter_base, inviter_rate)
-    cash = distribute(principal=principal, income=income, referral=inviter, recovered=provider_external_units,
+    from .compensation import after_main_return, collected
+    covered = (collected(order, compensation) if prior_collected is None else
+               after_main_return(order, prior_collected, returned_compensation_units, through))
+    if not 0 <= covered <= compensation:
+        raise ValidationError('退款后赔付实扣与原批次不一致')
+    available = principal + covered
+    referral = load_commission_basis(order, paid=net_coin, principal=available, rate=inviter_rate,
+                                     proposed=proposed, through=through)
+    return calculate_refunded_funding(referral, principal, gift, compensation, income, provider_external_units,
+                                      allocated_units, rounding_reserved_units)
+
+
+def calculate_refunded_funding(referral, principal, gift, compensation, income, provider_external_units,
+                                allocated_units, rounding_reserved_units):
+    available, net_coin = referral.principal, referral.paid
+    inviter_base, inviter = referral.split(income - provider_external_units)
+    cash = distribute(principal=available, income=income, referral=inviter, recovered=provider_external_units,
                       allocated=allocated_units, reserved=rounding_reserved_units)
     required, store, release, remaining = cash.required, cash.shop, cash.release, cash.remaining
-    if principal + provider_external_units + required != income + inviter + store:
+    if available + provider_external_units + required != income + inviter + store:
         raise ValidationError('退款后资金不守恒')
     return RefundedFunding(net_coin, principal, gift, compensation, income, provider_external_units,
                            inviter_base, inviter, store, required, allocated_units, release, remaining,
-                           rounding_reserved_units)
+                           rounding_reserved_units).with_collected(available - principal)
 
 
 def combined_funding_sufficient(calculation):
@@ -342,7 +376,7 @@ def preview_locked(case_id, *, refund_equivalent_units):
             or not set(scope).issubset(by_account) or any(not by_account[pk].segment.started_at for pk in scope)):
         raise ValidationError('受影响陪玩或实际履约份额待核对')
     if paid_people:
-        from .points_settlement_test import _verify_person
+        from .points_settlement import _verify_person
         from .settlement import SettlementError
         paid = paid_people[0]
         account_id = paid.segment.provider_account_id
@@ -391,12 +425,11 @@ def preview_locked(case_id, *, refund_equivalent_units):
                       'retained_units': max(income - amount, 0), 'additional_units': max(amount - income, 0)})
     pending = sum(min(row['original_income_units'], row['burden_units']) for row in terms)
     external = sum(row['additional_units'] for row in terms)
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     post = funding_after_refund(principal_units=original.principal_units, gift_units=original.gift_units,
         compensation_units=original.compensation_units, returned_prepaid_units=sources.prepaid_units,
         returned_gift_units=sources.gift_units, returned_compensation_units=sources.compensation_units,
         provider_income_units=original.provider_income_units, pending_deduction_units=pending,
-        provider_external_units=external, inviter_rate=rate, allocated_units=funding.allocated,
+        provider_external_units=external, order=order, proposed=assets, allocated_units=funding.allocated,
         rounding_reserved_units=burden.rounding_to_store_units)
     combined_post = None
     if includes_paid_addons:

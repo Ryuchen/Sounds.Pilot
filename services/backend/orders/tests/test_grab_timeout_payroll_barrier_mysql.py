@@ -795,7 +795,7 @@ class GrabTimeoutPayrollBarrierMySQLTest(TransactionTestCase):
         from orders.grab_cutoff_watermark import seal
         from orders.grab_receipt_probe import _db_clock, record_intent
         from orders.grab_round_opening import _observe_activation, cutoff_bounds
-        from orders.grab_team_flow import _reopen
+        from orders.grab_round_resolution import reopen_locked
         from orders.tasks import finalize_team_grab, recover_grab_opening_waiters
         from site_messages.models import GrabInviteNoticeDelivery
         from site_messages.tasks import recover_grab_invites
@@ -817,7 +817,7 @@ class GrabTimeoutPayrollBarrierMySQLTest(TransactionTestCase):
                     sleep(.025)
                 with transaction.atomic():
                     order = Order.objects.select_for_update().get(pk=order.pk)
-                    _reopen(order, round_.team_state, _db_clock()[0])
+                    reopen_locked(order, round_.team_state, _db_clock()[0])
             # Reproduce an old state left open by an interrupted historical write.
             type(round_.team_state).objects.filter(pk=round_.team_state.pk).update(status='OPEN')
             enqueue.reset_mock()

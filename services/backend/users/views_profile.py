@@ -51,7 +51,7 @@ from .qualifications import (
     service_requirement,
     service_skill,
 )
-from .recruitment_eligibility import roster_recruitment_errors
+from .recruitment_eligibility import annotate_roster_recruitment, annotated_roster_recruitment_errors
 from rest_framework import serializers
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
@@ -565,8 +565,9 @@ class EscortProfileListView(APIView):
             else:
                 eligible_variants = [service]
 
+        profiles = annotate_roster_recruitment(profiles)
         profiles = list(profiles)
-        recruitment_errors = roster_recruitment_errors([p.account for p in profiles])
+        recruitment_errors = annotated_roster_recruitment_errors(profiles)
         store = current_store()
         store_prefix = getattr(store, "provider_name_prefix", "") if store else ""
         data = []

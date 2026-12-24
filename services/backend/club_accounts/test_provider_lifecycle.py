@@ -1,5 +1,4 @@
 """Lifecycle barrier and unavailable closure diagnostics in isolated stores."""
-import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest import skipUnless
@@ -9,6 +8,7 @@ from django.conf import settings
 from django.db import IntegrityError, close_old_connections, connection
 from django.test import TransactionTestCase, override_settings
 
+from common import integration_gates
 from club_accounts.models import ClubAccount, ProviderLifecycleLock
 from club_accounts.provider_lifecycle import (ProviderLifecycleError, closure_facts,
     ensure_provider_lifecycle, lock_provider_closure, lock_provider_operation)
@@ -46,8 +46,7 @@ class ProviderLifecycleGuardTest(TransactionTestCase):
                     ClubAccount.objects.create_account(username='life-rollback', account_type='PROVIDER')
             self.assertFalse(ClubAccount.objects.filter(username='life-rollback').exists())
 
-    @skipUnless(os.environ.get('PILOT_ORDINARY_SETTLEMENT_FORMAL') == '1',
-                '陪玩生命周期批量屏障失败回滚属正式契约深水区（18-盘点 陪玩生命周期待联调）；最终联调启用')
+    @integration_gates.ordinary_settlement
     def test_bulk_barrier_failure_rolls_back_accounts(self):
         with store_context(self.store):
             with patch('club_accounts.models.ProviderLifecycleLock.objects.using') as using:

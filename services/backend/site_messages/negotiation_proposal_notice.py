@@ -1,7 +1,7 @@
 """Durable notices for committed negotiation proposals and decisions."""
 from django.conf import settings
 
-from .delivery import DeliveryDecision, account_matches_cycle, deliver_intent, record_intent, require_atomic
+from .delivery import DeliveryDecision, account_matches_cycle, deliver_order_event, record_intent, require_atomic
 
 
 def enabled():
@@ -30,20 +30,10 @@ def record_all(proposal, order, scope, outcome):
 
 
 def deliver(intent_id):
-    from club_accounts.models import ClubAccount, LegacyAccountMap
-    from orders.models import Order, NegotiationProposal, NegotiationDecision
+    from club_accounts.models import LegacyAccountMap
+    from orders.models import NegotiationProposal, NegotiationDecision
     from .models import NegotiationProposalNotice
     from .order_cycle import recipient_cycle
-
-    def lock_targets(initial):
-        account = ClubAccount.objects.select_for_update().filter(pk=initial['account_id']).first()
-        order_id = NegotiationProposal.objects.filter(pk=initial['proposal_id']).values_list('case__order_id', flat=True).first()
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        proposal = NegotiationProposal.objects.select_for_update().filter(
-            pk=initial['proposal_id'], case__order=order).first() if order else None
-        intent = NegotiationProposalNotice.objects.select_for_update().filter(
-            pk=intent_id, account_id=initial['account_id'], proposal_id=initial['proposal_id']).first()
-        return intent, (account, order, proposal)
 
     def evaluate(intent, ctx):
         account, order, proposal = ctx
@@ -89,11 +79,4 @@ def deliver(intent_id):
             action_url=f'/pages/orderList/index?orderId={order.pk}',
         )
 
-    deliver_intent(
-        intent_id,
-        model=NegotiationProposalNotice,
-        initial_fields=('account_id', 'proposal_id'),
-        lock_targets=lock_targets,
-        evaluate=evaluate,
-        status_tracked=True,
-    )
+    deliver_order_event(intent_id, NegotiationProposalNotice, 'proposal', evaluate, order_path='case__order', status_tracked=True)

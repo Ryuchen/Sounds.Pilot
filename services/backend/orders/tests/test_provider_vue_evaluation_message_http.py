@@ -35,12 +35,14 @@ class ProviderVueEvaluationMessageHTTPTest(LiveServerTestCase):
         self.login(self.boss)
         self.ok(self.client.post('/api/orders/evaluate/', {
             'order_id': other_id, 'provider_account_id': self.accounts[self.provider.pk].pk,
-            'score': 4, 'content': '另一笔订单评价',
+            'score': 4, 'skill_score': 4, 'attitude_score': 4, 'communication_score': 4,
+            'content': '另一笔订单评价',
         }, format='json'))
-        foreign_provider = make_provider()
+        foreign_provider = make_provider(deposit_paid=40000)
         foreign_account = get_or_create_account_for_legacy_user(foreign_provider)
         foreign_provider.escort_profile.account = foreign_account
-        foreign_provider.escort_profile.save(update_fields=['account'])
+        foreign_provider.escort_profile.deposit_business_cycle = foreign_account.business_cycle
+        foreign_provider.escort_profile.save(update_fields=['account', 'deposit_business_cycle'])
         self.accounts[foreign_provider.pk] = foreign_account
         self.tokens[foreign_provider.pk] = issue_account_tokens(foreign_account)[0]
         self.login(self.boss)
@@ -51,12 +53,15 @@ class ProviderVueEvaluationMessageHTTPTest(LiveServerTestCase):
         self.ok(self.client.post(f'/api/orders/orders/{foreign_id}/complete/', {'completion_image':flow.image()}, format='multipart'))
         self.login(self.boss)
         self.ok(self.client.post('/api/orders/evaluate/', {'order_id':foreign_id,
-            'provider_account_id':foreign_account.pk, 'score':5, 'content':'仅另一位陪玩可见'}, format='json'))
+            'provider_account_id':foreign_account.pk, 'score':5,
+            'skill_score':5, 'attitude_score':5, 'communication_score':5,
+            'content':'仅另一位陪玩可见'}, format='json'))
         order_id, _ = self.prepare()
         self.login(self.boss)
         review = self.ok(self.client.post('/api/orders/evaluate/', {
             'order_id': order_id, 'provider_account_id': self.accounts[self.provider.pk].pk,
-            'score': 5, 'content': '真实订单评价验证',
+            'score': 5, 'skill_score': 5, 'attitude_score': 5, 'communication_score': 5,
+            'content': '真实订单评价验证',
         }, format='json'))
         order = self.ok(self.client.get(f'/api/orders/orders/{order_id}/'))
         self.login(self.provider)
@@ -85,7 +90,7 @@ class ProviderVueEvaluationMessageHTTPTest(LiveServerTestCase):
             self.login(self.staff)
             item = self.ok(self.client.get(f"/api/admin/evaluations/{review['id']}/"))
             self.assertEqual(item['reply_content'], '感谢老板，已收到评价')
-            self.assertEqual(self.client.delete(f"/api/admin/evaluations/{review['id']}/", {'reply_version':item['reply_version']}, format='json').data['code'], 0)
+            self.assertEqual(self.client.delete(f"/api/admin/evaluations/{review['id']}/", {'reply_version':item['reply_version'],'void_reason':'该评价内容与订单实际服务不符，经后台核对确认后作废'}, format='json').data['code'], 0)
             missing = subprocess.run(['node', str(repo / 'scripts/scenarios/provider-vue-evaluation-message-375.cjs')],
                 input=json.dumps({'root':root, 'base':self.live_server_url, 'orderId':order_id,
                     'orderNo':order['order_no'], 'messageId':notice['id'], 'id':self.accounts[self.provider.pk].pk,

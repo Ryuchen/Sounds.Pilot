@@ -11,34 +11,19 @@ from django.core.exceptions import ValidationError
 def _allocation_source(allocation, order, boundary):
     """Read immutable platform and tenant facts; never lock another receipt."""
     import json
-    from uuid import UUID
     from stores.context import current_store
-    from stores.models import PlatformPassRepaymentOperation, PlatformPointsFundingOperation
+    from stores.models import PlatformPassRepaymentOperation
     from stores.platform_pass_repayment import RepaymentError, _claimed_receipt, _sha
+    from .points_funding_evidence import InvalidAllocationKey, legacy_allocation_records
     from users.models import PassRefundRepaymentAction
-    from .models import OrderPointsFundingAction
     store = current_store()
     try:
-        key = allocation.request_key
-        if not key.startswith('points:') or len(key) != 39:
-            raise ValueError('invalid request key')
-        operation_id = UUID(hex=key[7:])
-    except (TypeError, AttributeError, ValueError) as exc:
+        operation, action = legacy_allocation_records(allocation, order.pk)
+    except InvalidAllocationKey as exc:
         raise ValidationError('订单补资请求编号异常') from exc
-    operation = PlatformPointsFundingOperation.objects.using('default').select_related('claim').filter(
-        pk=operation_id, claim__store__slug=store.slug if store else '').first()
-    action = OrderPointsFundingAction.objects.filter(request_key=key).first()
     receipt = allocation.receipt
-    expected = {'receipt_id': allocation.receipt_id, 'allocation_id': allocation.pk,
-                'order_id': order.pk, 'amount': allocation.amount}
-    if (not store or not operation or not operation.completed_at or operation.completed_at >= boundary
-            or operation.rejected_at or operation.voided_at or not action
-            or action.created_at >= boundary or operation.tenant_action_id != action.pk
-            or action.allocation_id != allocation.pk or action.actor != str(operation.actor_id)
-            or allocation.allocated_by != str(operation.actor_id) or action.result != expected
+    if (not store or not operation or operation.completed_at >= boundary or action.created_at >= boundary
             or operation.claim.tenant_receipt_id != receipt.pk
-            or operation.payload_digest != _sha(json.dumps(
-                [str(operation.claim_id), order.pk, allocation.amount], separators=(',', ':')))
             or not receipt.verified_at or not receipt.verified_by or receipt.verified_at >= boundary
             or receipt.usage_version is None):
         raise ValidationError('订单补资到账或平台操作凭证异常')
@@ -331,7 +316,7 @@ def facts(row, *, witness_receipt_id=None):
     second_facts = verified_funding(SimpleNamespace(
         negotiation_id=first.pk, negotiation=first, created_at=second_boundary,
         allocated_before=before), verify_snapshot=False)
-    original = RefundedFunding(**second_facts['combined'])
+    original = RefundedFunding.from_snapshot(second_facts['combined'])
     if (data.get('combined') != asdict(original)
             or data.get('addon_history') != second_facts['addon_history']
             or data.get('funding_uses') != [[pk, amount - used] for pk, amount, used in normalized if amount > used]
@@ -393,19 +378,19 @@ def facts(row, *, witness_receipt_id=None):
         if estimate.get(key) != sum(returned[item.pk] - first_return[item.pk] for item in sources if item.kind == kind):
             raise ValidationError('追加退款原付款来源不一致')
     provider = original.provider_income_units - share.pending_deduction
-    inviter = (order.amount - first.refund.amount - second.refund.amount) * (
-        order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0) // 100
-    margin = (original.net_principal_units - estimate['returned_principal']
-              + original.planned_provider_external_units + second.refund.recovered_amount - provider - inviter)
+    from .ordinary_addon_followup_preview import followup_cash
     rounding = first.rounding_to_store_units + sum(order.addon_refunds.filter(
         created_at__lt=second.refund.created_at).values_list('rounding_surplus', flat=True))
-    required = max(0, rounding - margin)
+    inviter, cash = followup_cash(order, sources, returned, second_facts['addon_history'],
+        retained=sum(row.provider_income for row in assignments) - first_rows[0].burden - share.burden,
+        provider=provider, recovered=original.planned_provider_external_units + second.refund.recovered_amount, rounding=rounding, allocated=before)
+    required = cash.required
     if (estimate.get('provider_income') != provider or estimate.get('inviter_income') != inviter
-            or estimate.get('required_funding') != required or estimate.get('store_income') != margin + required
-            or estimate.get('funding_to_release') != max(before - required, 0)
-            or estimate.get('funding_still_needed') != max(required - before, 0)
+            or estimate.get('required_funding') != required or estimate.get('store_income') != cash.shop
+            or estimate.get('funding_to_release') != cash.release
+            or estimate.get('funding_still_needed') != cash.remaining
             or run.required_amount != required or run.allocated_before != before
-            or run.released_amount != max(before - required, 0)
+            or run.released_amount != cash.release
             or run.ordinary_refund_hash != release_digest(run, run.ordinary_refund_snapshot)):
         raise ValidationError('追加退款补资计算异常')
     expected_snapshot = {'followup_link_id': link.pk, 'execution_id': second.pk,

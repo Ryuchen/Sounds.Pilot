@@ -23,6 +23,28 @@ class FundingRevision:
     releases: tuple
 
 
+def _verified_revision(projected, net):
+    from .payment_calculation import distribute
+
+    values = (projected.net_coin_units, projected.net_principal_units, projected.net_gift_units,
+              projected.net_compensation_units, projected.provider_income_units,
+              projected.planned_provider_external_units, projected.inviter_income_units,
+              projected.store_income_units, projected.required_units, projected.allocated_units,
+              projected.release_units, projected.remaining_units, projected.rounding_reserved_units, projected.collected_units)
+    if any(type(value) is not int or value < 0 for value in values):
+        raise PointsFundingAllocationError('退款后资金版本金额无效')
+    cash = distribute(principal=projected.net_principal_units + projected.collected_units,
+                      recovered=projected.planned_provider_external_units, income=projected.provider_income_units,
+                      referral=projected.inviter_income_units, allocated=net, reserved=projected.rounding_reserved_units)
+    if (projected.net_coin_units != projected.net_principal_units + projected.net_gift_units + projected.net_compensation_units
+            or projected.collected_units > projected.net_compensation_units
+            or projected.allocated_units != net or projected.required_units != cash.required
+            or projected.store_income_units != cash.shop or projected.release_units != cash.release
+            or projected.remaining_units != cash.remaining):
+        raise PointsFundingAllocationError('退款后资金版本不守恒')
+    return cash.required
+
+
 def plan_unpaid_funding_revision(*, allocations, previous_required, original_reservation, projected):
     """Plan a second refund before either provider has been paid.
 
@@ -54,25 +76,7 @@ def plan_unpaid_funding_revision(*, allocations, previous_required, original_res
     if net > previous_required or (original_reservation is not None and
             (list(original_reservation) != reservation or net != previous_required)):
         raise PointsFundingAllocationError('未结算退款原补资或预留不一致')
-    values = (projected.net_coin_units, projected.net_principal_units, projected.net_gift_units,
-              projected.net_compensation_units, projected.provider_income_units,
-              projected.planned_provider_external_units, projected.inviter_income_units,
-              projected.store_income_units, projected.required_units, projected.allocated_units,
-              projected.release_units, projected.remaining_units)
-    if any(type(value) is not int or value < 0 for value in values):
-        raise PointsFundingAllocationError('未结算退款资金版本金额无效')
-    required = max(projected.provider_income_units + projected.inviter_income_units
-                   - projected.net_principal_units - projected.planned_provider_external_units, 0)
-    store = max(projected.net_principal_units + projected.planned_provider_external_units
-                - projected.provider_income_units - projected.inviter_income_units, 0)
-    if (projected.net_coin_units != projected.net_principal_units + projected.net_gift_units + projected.net_compensation_units
-            or projected.allocated_units != net or projected.required_units != required
-            or projected.store_income_units != store or projected.release_units != max(net - required, 0)
-            or projected.remaining_units != max(required - net, 0)
-            or projected.net_principal_units + projected.planned_provider_external_units + net + projected.remaining_units
-               != projected.provider_income_units + projected.inviter_income_units + projected.store_income_units
-                  + projected.release_units):
-        raise PointsFundingAllocationError('未结算退款资金版本不守恒')
+    required = _verified_revision(projected, net)
     parts = plan_release(allocations=[(pk, amount, released) for pk, _, amount, released in rows],
                          amount=projected.release_units)
     receipt_by_allocation = {pk: receipt for pk, receipt, _, _ in rows}
@@ -107,27 +111,9 @@ def plan_funding_revision(*, allocations, original_reservation, previous_require
     reservation = [(pk, amount - released) for pk, _, amount, released in ordered if amount > released]
     if list(original_reservation) != reservation or net != previous_required:
         raise PointsFundingAllocationError('原整单补资预留与已核验分配不一致')
-    values = (projected.net_coin_units, projected.net_principal_units, projected.net_gift_units,
-              projected.net_compensation_units, projected.provider_income_units,
-              projected.planned_provider_external_units, projected.inviter_income_units,
-              projected.store_income_units, projected.required_units, projected.allocated_units,
-              projected.release_units, projected.remaining_units)
-    if any(type(value) is not int or value < 0 for value in values):
-        raise PointsFundingAllocationError('退款后资金版本金额无效')
-    expected_required = max(projected.provider_income_units + projected.inviter_income_units
-                            - projected.net_principal_units - projected.planned_provider_external_units, 0)
-    expected_store = max(projected.net_principal_units + projected.planned_provider_external_units
-                         - projected.provider_income_units - projected.inviter_income_units, 0)
-    if (projected.net_coin_units != projected.net_principal_units + projected.net_gift_units + projected.net_compensation_units
-            or projected.allocated_units != net or projected.required_units != expected_required
-            or projected.store_income_units != expected_store or paid_provider_units > projected.provider_income_units
-            or projected.release_units != max(net - expected_required, 0)
-            or projected.remaining_units != max(expected_required - net, 0)):
-        raise PointsFundingAllocationError('退款后资金版本不守恒')
-    if (projected.net_principal_units + projected.planned_provider_external_units + net + projected.remaining_units
-            != projected.provider_income_units + projected.inviter_income_units + projected.store_income_units
-               + projected.release_units):
-        raise PointsFundingAllocationError('退款后资金版本来源和去向不一致')
+    expected_required = _verified_revision(projected, net)
+    if paid_provider_units > projected.provider_income_units:
+        raise PointsFundingAllocationError('已付收益超过退款后的应付金额')
     parts = plan_release(allocations=[(pk, amount, released) for pk, _, amount, released in ordered],
                          amount=projected.release_units)
     receipt_by_allocation = {pk: receipt for pk, receipt, _, _ in ordered}

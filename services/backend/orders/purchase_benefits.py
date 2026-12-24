@@ -74,12 +74,6 @@ def vip_safe_box_subsidy_basis(account, service, units, user_coupon, pricing):
     return pricing.original_amount
 
 
-def vip_safe_box_subsidy_income(basis, *, commission_type, commission_rate, commission_fixed):
-    """Use the same rounding and fixed/percentage rules as ordinary shares."""
-    from .settlement import compute_provider_income
-    return compute_provider_income(basis, commission_type, commission_rate, commission_fixed)
-
-
 def prepare_purchase(account, service, units=1, coupon_id=None, reservation_minutes=None, *, locked=False):
     check_activity(account, service, units)
     if reservation_minutes is not None and is_experience(service) and reservation_minutes != 60:

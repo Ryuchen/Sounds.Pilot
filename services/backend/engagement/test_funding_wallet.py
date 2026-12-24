@@ -42,6 +42,28 @@ class FundingWalletTest(TestCase):
             self.wallet.balance += amount; self.wallet.save(update_fields=['balance'])
             return result
 
+    def test_default_refund_shares_one_mixed_lot_after_wallet_upgrade(self):
+        from engagement.default_funding_refunds import refund_default_sources
+        from engagement.models import DefaultPaymentPointsSnapshot, DefaultPaymentSource, OrderPointAllocation
+        from orders.models import OrderRefund
+
+        self.mixed.remaining, self.mixed.gift_remaining = 300, 100
+        self.mixed.save(update_fields=['remaining', 'gift_remaining'])
+        snapshot = DefaultPaymentPointsSnapshot.objects.create(order=self.order, points_rate=0,
+            birthday_multiplier=1, points_enabled=False)
+        allocation = OrderPointAllocation.objects.create(order=self.order, lot=self.mixed, amount=1000,
+            source_gift_amount=200, points_amount=0)
+        for kind, amount in [('GIFT', 200), ('PREPAID', 800)]:
+            DefaultPaymentSource.objects.create(snapshot=snapshot, allocation=allocation, kind=kind, amount=amount)
+        for amount, balance, gift, released in [(801, 11010, 1010, False), (199, 13000, 3000, True)]:
+            OrderRefund.objects.create(order=self.order, amount=amount, reason='分次退回混合充值')
+            refund_default_sources(self.order, amount, wallet_units=100)
+            self.mixed.refresh_from_db()
+            allocation.refresh_from_db()
+            self.assertEqual((self.mixed.remaining, self.mixed.gift_remaining, self.mixed.coin_units_per_coin),
+                             (balance, gift, 100))
+            self.assertEqual((allocation.refunded_amount, allocation.released), (1000 if released else 801, released))
+
     def test_mixed_recharge_and_partial_refund_restore_exact_sources(self):
         self.pay()
         self.mixed.refresh_from_db(); self.comp.refresh_from_db()

@@ -34,13 +34,14 @@ class EvaluateOrderTest(APITestCase):
         res = self.client.post('/api/orders/evaluate/', {
             'order_id': self.order.id,
             'score': 4,
-            'skill_score': 4,
-            'attitude_score': 4,
-            'communication_score': 4,
-            'content': '服务很好',
+            'skill_score': 5, 'attitude_score': 4, 'communication_score': 3,
+            'content': '技术好',
         })
         self.assertEqual(res.data['code'], 0)
-        self.assertTrue(Evaluation.objects.filter(order=self.order).exists())
+        ev = Evaluation.objects.get(order=self.order)
+        self.assertEqual((ev.skill_score, ev.attitude_score, ev.communication_score), (5, 4, 3))
+        self.assertEqual(ev.avg_score, 4.0)
+        self.assertEqual(res.data['data']['avg_score'], 4.0)
         self.provider.escort_profile.refresh_from_db()
         self.assertEqual(self.provider.escort_profile.rating_count, 1)
         self.assertEqual(self.provider.escort_profile.rating_avg, Decimal('4.00'))
@@ -70,62 +71,16 @@ class EvaluateOrderTest(APITestCase):
 
     def test_evaluate_rejects_invalid_score(self):
         self.client.force_authenticate(self.customer)
-        res = self.client.post('/api/orders/evaluate/', {'order_id': self.order.id, 'score': 6,
-            'skill_score': 5, 'attitude_score': 5, 'communication_score': 5})
-        self.assertEqual(res.data['code'], 400)
+        for scores in ({'score': 3}, {'score': 6, 'skill_score': 5, 'attitude_score': 5, 'communication_score': 5},
+                       {'score': 4, 'skill_score': 6, 'attitude_score': 4, 'communication_score': 4}):
+            with self.subTest(scores=scores):
+                res = self.client.post('/api/orders/evaluate/', {'order_id': self.order.id, **scores})
+                self.assertEqual(res.data['code'], 400)
+                self.assertFalse(Evaluation.objects.filter(order=self.order).exists())
 
     def test_evaluate_requires_auth(self):
         res = self.client.post('/api/orders/evaluate/', {'order_id': self.order.id, 'score': 5})
         self.assertEqual(res.status_code, 401)
-
-
-class DimensionEvaluationTest(APITestCase):
-    """三维评价（技术/服务/沟通）提交与展示。"""
-
-    def setUp(self):
-        self.customer = make_user()
-        self.provider = make_provider()
-        self.service = make_service(price=10000)
-        self.order = make_completed_order(self.customer, self.provider, service=self.service)
-
-    def test_submit_three_dimensions(self):
-        self.client.force_authenticate(self.customer)
-        res = self.client.post('/api/orders/evaluate/', {
-            'order_id': self.order.id,
-            'score': 4,
-            'skill_score': 5,
-            'attitude_score': 4,
-            'communication_score': 3,
-            'content': '技术好',
-        })
-        self.assertEqual(res.data['code'], 0)
-        ev = Evaluation.objects.get(order=self.order)
-        self.assertEqual(ev.skill_score, 5)
-        self.assertEqual(ev.attitude_score, 4)
-        self.assertEqual(ev.communication_score, 3)
-        self.assertEqual(ev.avg_score, 4.0)
-        self.assertEqual(res.data['data']['avg_score'], 4.0)
-
-    def test_missing_dimensions_do_not_default_to_overall_score(self):
-        self.client.force_authenticate(self.customer)
-        res = self.client.post('/api/orders/evaluate/', {
-            'order_id': self.order.id,
-            'score': 3,
-        })
-        self.assertEqual(res.data['code'], 400)
-        self.assertFalse(Evaluation.objects.filter(order=self.order).exists())
-
-    def test_rejects_invalid_dimension_score(self):
-        self.client.force_authenticate(self.customer)
-        res = self.client.post('/api/orders/evaluate/', {
-            'order_id': self.order.id,
-            'score': 4,
-            'skill_score': 6,
-            'attitude_score': 4,
-            'communication_score': 4,
-        })
-        self.assertEqual(res.data['code'], 400)
-        self.assertFalse(Evaluation.objects.filter(order=self.order).exists())
 
 
 class ServiceEvaluationListTest(APITestCase):
@@ -206,14 +161,6 @@ class ReplyEvaluationTest(APITestCase):
         self.evaluation.refresh_from_db()
         self.assertEqual(self.evaluation.reply_content, '')
 
-    def test_reply_rejects_empty_content(self):
-        self.client.force_authenticate(self.provider)
-        res = self.client.post(
-            f'/api/orders/evaluations/{self.evaluation.id}/reply/',
-            {'reply_content': '   '},
-        )
-        self.assertEqual(res.data['code'], 400)
-
     def test_reply_missing_evaluation_returns_404(self):
         self.client.force_authenticate(self.provider)
         res = self.client.post(
@@ -224,7 +171,7 @@ class ReplyEvaluationTest(APITestCase):
 
     def test_reply_rejects_invalid_or_overlong_content_without_mutation(self):
         self.client.force_authenticate(self.provider)
-        for content in ([], {}, 123, None, '字' * 1001):
+        for content in ('   ', [], {}, 123, None, '字' * 1001):
             with self.subTest(content=type(content).__name__):
                 res = self.client.post(f'/api/orders/evaluations/{self.evaluation.pk}/reply/',
                                        {'reply_content': content}, format='json')

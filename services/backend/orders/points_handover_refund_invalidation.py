@@ -4,6 +4,8 @@ from django.core.exceptions import ValidationError
 from rest_framework.exceptions import ValidationError as RestValidationError
 from common.canonical_json import digest as compute_digest
 
+from . import addon_handover_evidence as handover_facts
+
 
 def permits_other_payment_locked(order, refund_payment_id, *, allow_same_payment=False):
     """Recognize a pending same-team split without granting an allocation."""
@@ -62,7 +64,7 @@ def permits_other_payment_locked(order, refund_payment_id, *, allow_same_payment
 
 
 def capture(handover, refund):
-    from .addon_handover import current_responsibilities, _income
+    from .addon_handover import current_responsibilities
     from .models import PointsNegotiationPosting
     payment, order = handover.payment, handover.payment.intent.order
     same_payment = refund.payment_id == payment.pk
@@ -117,23 +119,13 @@ def capture(handover, refund):
             or handover.source_basis_before != source['basis']):
         raise ValidationError('退款未真实改变待确认接替的收益')
     shares = list(handover.shares.order_by('position'))
-    source_income = _income(source['basis'], source['commission_snapshot'])
-    retained = (_income(handover.retained_basis, source['commission_snapshot'])
-                if source['income'] == source_income else
-                source['income'] * handover.retained_basis // source['basis'])
-    expected = [(row['segment_id'], row['basis'], row['income'], row['commission_snapshot'], False)
-                for row in parts if not row['is_current']]
-    if handover.retained_basis:
-        expected.append((handover.source_segment_id, handover.retained_basis, retained,
-                         source['commission_snapshot'], False))
+    if not handover.retained_basis:
+        handover_facts.income(source['basis'], source['commission_snapshot'])
     target = next((row for row in shares if row.is_current), None)
     if not target:
         raise ValidationError('接替失效的目标份额缺失')
-    expected.append((handover.target_segment_id, handover.transferred_basis,
-                     _income(handover.transferred_basis, target.commission_snapshot),
-                     target.commission_snapshot, True))
-    if ([(row.segment_id, row.basis, row.income, row.commission_snapshot, row.is_current) for row in shares]
-            != expected or [row.position for row in shares] != list(range(len(shares)))):
+    expected = handover_facts.split(handover, source, target.commission_snapshot, parts)
+    if not handover_facts.matches(shares, expected):
         raise ValidationError('接替失效前的份额快照异常')
     decisions = list(handover.decisions.order_by('account_id').values_list('account_id', 'role', 'accepted', 'decided_at'))
     expected_parties = {(payment.intent.buyer_id, 'BOSS'),

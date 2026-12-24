@@ -36,7 +36,7 @@ def _has_unsettled_orders(orders):
     """Identify paid or negotiated orders whose earnings still need settlement."""
     from orders.precise_round_completion import RECEIPT
 
-    outstanding = Q(status='COMPLETED', payment_status__in=['PAID', 'PARTIALLY_REFUNDED'])
+    outstanding = Q(status='COMPLETED', payment_status__in=Order.PAID_STATES)
     outstanding |= Q(status='COMPLETED', payment_status='REFUNDED',
                      points_redemption__refunds__negotiation_posting__termination_processed_at__isnull=False)
     outstanding |= Q(status='COMPLETED', payment_status='REFUNDED',

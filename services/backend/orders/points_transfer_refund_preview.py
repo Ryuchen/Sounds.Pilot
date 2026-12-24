@@ -16,15 +16,13 @@ from stores.db import transaction
 from users.models import EscortProfile
 from wallet.models import Transaction, Wallet, new_wallet_coin_units
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
-from .models import (AfterSale, Order, OrderParticipationSegment, OrderSegmentSettlementManifest,
-                     OrderPointsTransferFundingRevision)
-from .points_checkout_test import require_isolated_checkout, settlement_enabled
+from .models import AfterSale, Order, OrderParticipationSegment, OrderSegmentSettlementManifest
+from .points_checkout import require_isolated_checkout, settlement_enabled
 from .points_funding_allocation import PointsFundingAllocationError, plan_release
-from .points_funding_evidence import verified_order_allocations_locked, verify_order_funding
+from .points_funding_evidence import VerifiedTransferFunding, verify_order_funding
 from .points_funding_plan import PointsFundingPlanError
 from .points_negotiation_preview import funding_after_refund
 from .points_service_refund import _plan as payment_refund_plan
-from .points_transfer_funding import plan_points_transfer
 from .refund_math import RefundCalculationError, provider_refund_burden
 from .settlement import SettlementError
 
@@ -63,13 +61,24 @@ def agreement_available_for_order(order):
     return available_for_order(order)
 
 
+def require_preview_scope_locked(order=None):
+    from .points_transfer_refund_access import permits
+    if not transaction.get_connection().in_atomic_block:
+        raise ValidationError('积分转单售后范围须在已核验的订单资金事务中确定')
+    if permits(order, phase='refund'):
+        return
+    if not getattr(settings, 'SERVICE_POINTS_TRANSFER_REFUND_PREVIEW_TESTING', False):
+        raise ValidationError('积分转单售后范围须在已核验的订单资金事务中确定')
+    require_isolated_checkout()
+    if not settlement_enabled():
+        raise ValidationError('积分转单售后核对尚未开放')
+
+
 def preview_locked(case_id, *, refund_equivalent_units):
-    from .points_transfer_refund_access import permits, require_refund_or_isolated
-    require_refund_or_isolated()
+    from .points_transfer_refund_access import permits
+    require_preview_scope_locked()
     formal = permits(phase='refund')
-    if ((not formal and (not getattr(settings, 'SERVICE_POINTS_TRANSFER_REFUND_PREVIEW_TESTING', False)
-                         or not settlement_enabled())) or not transaction.get_connection().in_atomic_block
-            or type(case_id) is not int or case_id <= 0):
+    if type(case_id) is not int or case_id <= 0:
         raise ValidationError('积分转单售后核对尚未开放')
     order_id = AfterSale.objects.filter(pk=case_id).values_list('order_id', flat=True).first()
     if not order_id:
@@ -123,29 +132,19 @@ def preview_locked(case_id, *, refund_equivalent_units):
                 raise ValidationError('请为另一席选择仍在履约的主服务段')
             other_room_seat = addon is not None
     try:
-        original = plan_points_transfer(order.pk, allow_recorded=True, preview_unstarted=True)
-        funding = verify_order_funding(order.pk, allow_finalized=True, allow_unstarted=True,
+        funding = verify_order_funding(order.pk, allow_finalized=True, allow_unstarted=True, include_net_allocations=True,
                                        _transfer_refund_usage=transfer_refund_eligible(order))
         receipt, assets, sources = payment_refund_plan(order, None, refund_equivalent_units)
-        allocations = verified_order_allocations_locked(order, _transfer_refund_usage=transfer_refund_eligible(order))
+        if not isinstance(funding, VerifiedTransferFunding):
+            raise PointsFundingPlanError('缺少逐笔补资分配')
+        original = funding.transfer
+        release_rows = funding.release_rows()
     except (PointsFundingPlanError, RefundCalculationError) as exc:
         raise ValidationError('付款、转单或补资凭证待核对') from exc
     if other_room_seat and assets.is_final:
         raise ValidationError('另一席仍在履约，本次须为主单部分退款')
-    from .points_transfer_revision import revision_tables_exist, verify_revisions_locked
-    try:
-        released = (verify_revisions_locked(order)[0] if revision_tables_exist()
-                    and OrderPointsTransferFundingRevision.objects.filter(order=order).exists() else {})
-    except PointsFundingPlanError as exc:
-        raise ValidationError('转单补资释放凭证待核对') from exc
     from .models import OrderAddonPayment
     has_paid_addons = OrderAddonPayment.objects.filter(intent__order=order).exists()
-    if has_paid_addons:
-        from .addon_funding_release import addon_release_totals
-        addon_released = addon_release_totals(allocations)
-        released = {row.pk: released.get(row.pk, 0) + addon_released.get(row.pk, 0) for row in allocations}
-    if sum(row.amount - released.get(row.pk, 0) for row in allocations) != funding.allocated:
-        raise ValidationError('转单补资分配已变化，请重新核对')
     segments = list(OrderParticipationSegment.objects.select_for_update().filter(
         attribution__order=order).select_related('attribution').order_by('pk'))
     if (not segments or segments[0].attribution.original_amount != order.original_amount
@@ -248,7 +247,7 @@ def preview_locked(case_id, *, refund_equivalent_units):
         provider_income_units=original_funding.provider_income_units,
         pending_deduction_units=sum(row['burden_units'] - row['additional_units'] for row in terms),
         provider_external_units=sum(row['additional_units'] for row in terms),
-        inviter_rate=order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0,
+        order=order, proposed=assets,
         allocated_units=funding.allocated, rounding_reserved_units=burden.rounding_to_store_units)
     if has_paid_addons:
         from .addon_funding_history import combined_at
@@ -277,7 +276,7 @@ def preview_locked(case_id, *, refund_equivalent_units):
         except PointsFundingPlanError as exc:
             raise ValidationError('主单退款与加购历史补资待核对') from exc
     try:
-        releases = plan_release(allocations=[(row.pk, row.amount, released.get(row.pk, 0)) for row in allocations],
+        releases = plan_release(allocations=[(pk, amount, used) for pk, _, amount, used in release_rows],
                                 amount=post.release_units)
     except PointsFundingAllocationError as exc:
         raise ValidationError('退款后补资释放测算待核对') from exc

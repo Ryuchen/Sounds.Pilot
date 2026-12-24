@@ -7,6 +7,7 @@ from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
+from orders.compensation import collected, promotion_sources
 from orders.models import (
     Order, OrderAddonPayment, OrderAddonRefund, OrderPointsRedemption, OrderPointsRefund, OrderRefund, OrderStatusLog,
 )
@@ -58,9 +59,19 @@ def gift_refund_event_time(refund):
 
 
 def _valid_assignments(order, assignments):
-    from orders.settlement import compute_provider_income
-    return (bool(assignments) and sum(row.settlement_base for row in assignments) == order.amount
-            and sum(row.provider_income for row in assignments) == order.provider_income
+    from rest_framework.exceptions import ValidationError
+    from orders.settlement import compute_provider_income, ordinary_income_matches
+    from orders.referral import terms
+    try:
+        frozen = terms(order)
+        if frozen and frozen['points']:
+            valid = (sum(row.settlement_base for row in assignments) == order.amount
+                     and sum(row.provider_income for row in assignments) == order.provider_income)
+        else:
+            valid = ordinary_income_matches(order, assignments)
+    except ValidationError:
+        return False
+    return (bool(assignments) and valid
             and all(row.provider_account_id and row.commission_type in ('PERCENT', 'FIXED')
                     and row.provider_income == compute_provider_income(row.settlement_base, row.commission_type,
                                                                         row.commission_rate, row.commission_fixed)
@@ -81,7 +92,8 @@ def _verified_addon_costs(addons, start, end, *, provider_units=LEGACY_COIN_UNIT
                 verify_receipt(addon, mixed_refund_cutoff=end - timedelta(microseconds=1))
             precise = original_principal_split(addon)
             funding = verify_own_funding(addon)
-            allocations = list(addon.allocations.order_by('pk'))
+            allocations = list(addon.allocations.select_related('lot').order_by('pk'))
+            promo = promotion_sources(allocations, addon.buyer_transaction.wallet_id)
             returned = {row.pk: 0 for row in allocations}
             paid_at = addon.buyer_transaction.created_at
             if addon.paid_at > paid_at:
@@ -89,7 +101,7 @@ def _verified_addon_costs(addons, start, end, *, provider_units=LEGACY_COIN_UNIT
             if start <= paid_at < end:
                 result['provider'] += (funding['income'] if funding else precise['provider_income'] if precise else
                                        convert_coin_units(addon.provider_income, LEGACY_COIN_UNITS, COIN_HUNDREDTHS))
-                result['gift_compensation'] += addon.intent.gift + addon.intent.compensation
+                result['gift_compensation'] += addon.business_amount(sum(row.amount for row in allocations if row.pk in promo))
             refunds = addon.refund_records.select_related('proposal', 'buyer_transaction').order_by('created_at', 'pk')
             if verified_as_of:
                 refunds = refunds.filter(buyer_transaction__created_at__lt=end)
@@ -123,7 +135,7 @@ def _verified_addon_costs(addons, start, end, *, provider_units=LEGACY_COIN_UNIT
                     result['provider'] -= (pending['amount'] if pending and (precise or funding) else
                                            convert_coin_units(burden, LEGACY_COIN_UNITS, COIN_HUNDREDTHS))
                     result['gift_compensation'] -= addon.business_amount(sum(
-                        item['amount_raw'] for item in expected_plan if item['kind'] in ('GIFT', 'COMPENSATION')))
+                        item['amount_raw'] for item in expected_plan if item['allocation_id'] in promo))
             if not verified_as_of and any(row.refunded_amount != returned[row.pk] for row in allocations):
                 return None
     except (ValidationError, FundingPlanError):
@@ -171,7 +183,7 @@ def _card_revenue(start, end):
     approval_in_period = Exists(OrderStatusLog.objects.filter(order_id=OuterRef('pk'),
         action=OrderStatusLog.Action.REFUND, created_at__gte=start, created_at__lt=end))
     checkout_in_period = Exists(card_buyer_checkout_log().filter(created_at__gte=start, created_at__lt=end))
-    missing_debit = Q(store_card_payment__isnull=True, payment_status__in=('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')) & (
+    missing_debit = Q(store_card_payment__isnull=True, payment_status__in=Order.PAYMENT_HISTORY_STATES) & (
         Q(created_at__gte=start, created_at__lt=end) | Q(checkout_in_period))
     orders = Order.objects.filter(direct_payment__isnull=True, is_gift_snapshot=False).filter(
         CARD_PRINCIPAL_ORDER
@@ -544,9 +556,10 @@ def period_revenue(start, end):
 
 def unverified_points_waiver_arrivals(start, end):
     """Find suspect waiver credits even when payment and refund are outside this period."""
+    from django.db import connections
     from django.db.models import CharField
     from django.db.models.fields.json import KT
-    from django.db.models.functions import Cast
+    from django.db.models.functions import Cast, Collate
     from rest_framework.exceptions import ValidationError
     from orders.main_order_waiver import AUDIT_RESOURCE, SOURCE, verify_posted_waiver
     from orders.points_main_order_waiver import PARTIAL_EQUIVALENT, POINTS_PROOF
@@ -554,8 +567,12 @@ def unverified_points_waiver_arrivals(start, end):
 
     movements = Transaction.objects.filter(order_id=OuterRef('order_id'), created_at__gte=start, created_at__lt=end,
         tx_type__in=(Transaction.TxType.INCOME, Transaction.TxType.SHOP_INCOME))
+    object_id_cast = Cast(OuterRef('order_id'), CharField())
+    if connections[AdminAuditLog.objects.all().db].vendor == 'mysql':
+        # MySQL 连接默认排序规则与列不一致会报 1267，显式按 utf8mb4_bin 比较。
+        object_id_cast = Collate(object_id_cast, 'utf8mb4_bin')
     approval = AdminAuditLog.objects.filter(resource=AUDIT_RESOURCE,
-        object_id=Cast(OuterRef('order_id'), CharField()), operator_account_id=OuterRef('operator_account_id'),
+        object_id=object_id_cast, operator_account_id=OuterRef('operator_account_id'),
         operator_id=OuterRef('operator_id'), request_body__has_key=PARTIAL_EQUIVALENT,
     ).alias(approved_request=KT('request_body__request_id')).filter(approved_request=OuterRef('client_request_id'))
     # Look up the original source or approval independently of the refund's proof key.
@@ -706,12 +723,15 @@ def ordinary_negotiation_cost(order, start, end):
                 refunded_in_period = start <= refund_at < end
                 selected = basis.get('selected_principal')
                 gift_compensation = 0
-                if selected and selected['version'] in (2, 3, 4) and paid_in_period:
-                    gift_compensation = convert_coin_units(selected['gift_hundredths'] + selected['compensation_hundredths'],
-                                                           COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
-                if selected and selected['version'] in (3, 4) and refunded_in_period:
-                    nonprincipal_return = execution.customer_transaction.amount - selected['principal_hundredths']
-                    gift_compensation -= convert_coin_units(nonprincipal_return, COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
+                if selected and selected['version'] in (2, 3, 4):
+                    sources = list(order.funding_allocations.select_related('lot'))
+                    promo = promotion_sources(sources, payment.wallet_id)
+                    if paid_in_period:
+                        gift_compensation = convert_coin_units(sum(r.amount for r in sources if r.pk in promo),
+                                                               COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
+                    if selected['version'] in (3, 4) and refunded_in_period:
+                        gift_compensation -= convert_coin_units(sum(r.refunded_amount for r in sources if r.pk in promo),
+                                                                COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
                 return {'provider': (original_income if paid_in_period else 0)
                                     - (sum(share.burden for share in shares) if refunded_in_period else 0),
                         'referral': 0, 'gift_compensation': gift_compensation,
@@ -731,9 +751,6 @@ def ordinary_negotiation_cost(order, start, end):
             or payment.wallet.user_id != order.customer_id or payment.reversal_of_id
             or payment.reversals.exists() or payment.balance_after != payment.balance_before + payment.amount):
         return None
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    if order.inviter_commission != order.amount * rate // 100:
-        return None
     try:
         with transaction.atomic():
             from django.conf import settings
@@ -752,8 +769,7 @@ def ordinary_negotiation_cost(order, start, end):
             if not execution:
                 return None
             sources = list(OrderFundingAllocation.objects.filter(order=order).select_related('lot'))
-            rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-            if not sources or sum(row.amount for row in sources) != order.amount or order.inviter_commission != order.amount * rate // 100:
+            if not sources or sum(row.amount for row in sources) != order.amount:
                 return None
             shares = verify_execution(execution)
             addon_costs = _verified_addon_costs(addons, start, end)
@@ -764,6 +780,7 @@ def ordinary_negotiation_cost(order, start, end):
             returned = wallet_source_refund(coin_units=refund.amount,
                 paid_prepaid_units=amounts['PREPAID'], paid_gift_units=amounts['GIFT'],
                 paid_compensation_units=amounts['COMPENSATION'])
+            promo = promotion_sources(sources, payments[0].wallet_id)
             expected_returned = {'PREPAID': returned.prepaid_units, 'GIFT': returned.gift_units,
                                  'COMPENSATION': returned.compensation_units}
             if any(sum(row.refunded_amount for row in sources if row.kind == kind) != value
@@ -777,7 +794,12 @@ def ordinary_negotiation_cost(order, start, end):
             refund_at = ordinary_refund_event_time(refund)
             before = [tx for tx in credits if tx.created_at <= refund_at]
             after = [tx for tx in credits if tx.created_at > refund_at]
-            net_referral = (order.amount - refund.amount) * rate // 100
+            from orders.referral import history as referral_history
+            original_referral, net_referral = referral_history(order, sources, sum(row.provider_income for row in assignments),
+                [(refund.amount, returned.prepaid_units, sum(row.burden for row in shares))])
+            if (order.inviter_commission != original_referral or len(credits) > 1
+                    or any(tx.created_at == refund_at for tx in credits)):
+                return None
             if ((before and (after or sum(tx.amount for tx in before) != order.inviter_commission))
                     or (after and sum(tx.amount for tx in after) != net_referral)
                     or (order.settled_at and not credits and net_referral > 0)):
@@ -787,13 +809,13 @@ def ordinary_negotiation_cost(order, start, end):
     paid_in_period = start <= payments[0].created_at < end
     refund_in_period = start <= ordinary_refund_event_time(refund) < end
     return {
-        'provider': (order.provider_income if paid_in_period else 0)
+        'provider': (sum(row.provider_income for row in assignments) if paid_in_period else 0)
                     - (sum(row.burden for row in shares) if refund_in_period else 0)
                     + addon_costs['provider'],
         'referral': (order.inviter_commission if paid_in_period else 0)
                     - ((order.inviter_commission - net_referral) if refund_in_period and not before else 0),
-        'gift_compensation': ((amounts['GIFT'] + amounts['COMPENSATION']) if paid_in_period else 0)
-                    - ((returned.gift_units + returned.compensation_units) if refund_in_period else 0)
+        'gift_compensation': (sum(r.amount for r in sources if r.pk in promo) if paid_in_period else 0)
+                    - (sum(r.refunded_amount for r in sources if r.pk in promo) if refund_in_period else 0)
                     + addon_costs['gift_compensation'],
     }
 
@@ -832,10 +854,6 @@ def points_negotiation_cost(order, start, end):
     payment = proof.redemption.payment
     if payment.created_at > refund.created_at or any(addon.buyer_transaction.created_at < payment.created_at for addon in addons):
         return None
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-    original_referral = order.amount * rate // 100
-    if order.inviter_commission != original_referral:
-        return None
     try:
         with transaction.atomic():
             from contextlib import ExitStack
@@ -849,10 +867,6 @@ def points_negotiation_cost(order, start, end):
             from orders.points_business_access import case_refund_scope
             if order.refund_records.count() != 1:
                 return None
-            rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
-            original_referral = order.amount * rate // 100
-            if order.inviter_commission != original_referral:
-                return None
             with ExitStack() as stack:
                 stack.enter_context(case_refund_scope(posting.proposal.case_id))
                 verified = verify_posting_locked(posting)
@@ -861,6 +875,10 @@ def points_negotiation_cost(order, start, end):
             addon_costs = _verified_addon_costs(addons, start, end)
             if addon_costs is None:
                 return None
+            sources = list(order.funding_allocations.all())
+            if not sources or sum(row.amount for row in sources) != order.amount:
+                return None
+            promo = promotion_sources(sources, payment.wallet_id)
             original_income = sum(row['income_at_entry'] for row in verified.participants)
             burden = sum(verified.shares.values_list('burden', flat=True))
             credits = paid_referral_credits(order, list(order.transactions.filter(
@@ -871,7 +889,12 @@ def points_negotiation_cost(order, start, end):
             refund_at = points_refund_event_time(proof)
             before = [tx for tx in credits if tx.created_at <= refund_at]
             after = [tx for tx in credits if tx.created_at > refund_at]
-            net_referral = (order.amount - refund.amount) * rate // 100
+            from orders.referral import history as referral_history
+            original_referral, net_referral = referral_history(order, sources, original_income,
+                [(refund.amount, proof.prepaid_units, burden)])
+            if (order.inviter_commission != original_referral or len(credits) > 1
+                    or any(tx.created_at == refund_at for tx in credits)):
+                return None
             if ((before and (after or sum(tx.amount for tx in before) != original_referral))
                     or (after and sum(tx.amount for tx in after) != net_referral)
                     or (order.settled_at and not credits and net_referral > 0)):
@@ -880,15 +903,14 @@ def points_negotiation_cost(order, start, end):
         return None
     paid_in_period = start <= payment.created_at < end
     refund_in_period = start <= points_refund_event_time(proof) < end
-    original_gift = sum(order.funding_allocations.filter(kind__in=('GIFT', 'COMPENSATION'))
-                        .values_list('amount', flat=True))
+    original_gift = sum(row.amount for row in sources if row.pk in promo)
     return {
         'provider': ((original_income if paid_in_period else 0) - (burden if refund_in_period else 0)
                      + addon_costs['provider']),
         'referral': (original_referral if paid_in_period else 0)
                     - ((original_referral - net_referral) if refund_in_period and not before else 0),
         'gift_compensation': ((original_gift if paid_in_period else 0)
-                    - ((proof.gift_units + proof.compensation_units) if refund_in_period else 0)
+                    - (sum(r.refunded_amount for r in sources if r.pk in promo) if refund_in_period else 0)
                     + addon_costs['gift_compensation']),
     }
 
@@ -935,7 +957,8 @@ def _funded_addon_payment_cost(order, plan, start, end):
         main = share.provider_income
         if discount_funded:
             sources = verify_selected_sources(order, plan.payment)
-            costs['gift_compensation'] += convert_coin_units(sources['GIFT'] + sources['COMPENSATION'],
+            costs['gift_compensation'] += convert_coin_units(sources['GIFT'] + sources['COMPENSATION'] - collected(
+                order, sources['COMPENSATION'], units=COIN_HUNDREDTHS),
                                                            COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
     return {**costs, 'provider': main + costs['provider'], 'coin_units_per_coin': COIN_HUNDREDTHS, 'referral': 0}
 
@@ -950,12 +973,13 @@ def _precise_service_payment_cost(order_id, start, end):
     from orders.points_funding_plan import PointsFundingPlanError, plan_verified_order
     from orders.points_native_addon import verified_purchases
     from orders.points_service_payment import uses_native_payment
-    from orders.points_settlement_test import verified_order_settlement_display
+    from orders.points_settlement import verified_order_settlement_display
     from orders.precise_addon import team_addons_supported
     from orders.precise_addon_store_funding import recorded_payments
+    from orders.precise_round_completion import posted_return, verify_legacy_round_credits
     from orders.precise_settlement import verify_plan
     from orders.precise_settlement_models import OrderPreciseSettlement
-    from orders.settlement import SettlementError
+    from orders.settlement import SettlementError, compute_provider_income
     from stores.db import transaction
 
     try:
@@ -983,7 +1007,27 @@ def _precise_service_payment_cost(order_id, start, end):
                         'referral': 0, 'gift_compensation': 0}
             plan = OrderPreciseSettlement.objects.select_related('payment__wallet').filter(order=order).first()
             if not plan:
-                return None
+                posted = posted_return(order)
+                if posted is None:
+                    return None
+                original, state = posted
+                if (original.plan_id is not None
+                        or original.payment.coin_units_per_coin != LEGACY_COIN_UNITS
+                        or original.payment.amount != -order.amount
+                        or order.price_unit_snapshot != '局'
+                        or OrderAddonPayment.objects.filter(intent__order=order).exists()):
+                    return None
+                if order.settled_at:
+                    verify_legacy_round_credits(order)
+                provider_income = order.provider_income
+                main = provider_income if start <= original.payment.created_at < end else 0
+                refund_created_at = order.refund_records.get().customer_transaction.created_at
+                if start <= refund_created_at < end:
+                    main -= provider_income - compute_provider_income(
+                        -original.payment.amount - state['refund_amount'],
+                        commission_rate=order.commission_rate)
+                return {'provider': main, 'coin_units_per_coin': LEGACY_COIN_UNITS,
+                        'referral': 0, 'gift_compensation': 0}
             team = team_addons_supported(order, plan)
             if (not team and (not order.settled_at or order.settled_at >= end)
                     and (recorded_payments(order).exists() or has_later_unlinked_precise_addon_debit(order, end))):
@@ -996,7 +1040,8 @@ def _precise_service_payment_cost(order_id, start, end):
             if uses_precise_funding(order):
                 original = verify_selected_sources(order, plan.payment)
                 if start <= plan.payment.created_at < end:
-                    gift_compensation = convert_coin_units(original['GIFT'] + original['COMPENSATION'],
+                    gift_compensation = convert_coin_units(original['GIFT'] + original['COMPENSATION'] - collected(
+                order, original['COMPENSATION'], units=COIN_HUNDREDTHS),
                                                           plan.coin_units_per_coin, LEGACY_COIN_UNITS)
             else:
                 original = verify_default_principal_posting(order, plan.payment.wallet)
@@ -1062,11 +1107,9 @@ def service_payment_cost(order, start, end):
             or sum(row.amount for row in sources) != order.amount or any(row.refunded_amount for row in sources)):
         return None
     payment = payments[0]
-    rate = order.inviter_commission_rate_snapshot if order.inviter_id or order.inviter_account_id else 0
     if (payment.amount != -order.amount or payment.wallet.account_id != order.customer_account_id
             or payment.wallet.user_id != order.customer_id or payment.reversal_of_id or payment.reversals.exists()
             or payment.balance_after != payment.balance_before + payment.amount
-            or order.inviter_commission != order.amount * rate // 100
             or any(addon.buyer_transaction.created_at < payment.created_at for addon in addons)):
         return None
     partial_evidence = None
@@ -1088,8 +1131,11 @@ def service_payment_cost(order, start, end):
             validate_order_funding_sources(order, sources)
             points = OrderPointsRedemption.objects.filter(order=order).exists()
             plan = plan_verified_order(order.pk, allow_finalized=True) if points else None
-            main_provider = plan.provider_income_units if plan else order.provider_income
-            main_referral = plan.inviter_income_units if plan else order.inviter_commission
+            main_provider = plan.provider_income_units if plan else sum(row.provider_income for row in assignments)
+            from orders.referral import original as original_commission
+            main_referral = plan.inviter_income_units if plan else original_commission(order, income=main_provider)
+            if order.inviter_commission != main_referral:
+                return None
             credits = paid_referral_credits(order, list(order.transactions.filter(
                 status='SUCCESS', tx_type__in=['INCOME', 'GIFT'], amount__gt=0,
                 reversal_of__isnull=True).select_related('wallet')))
@@ -1101,6 +1147,7 @@ def service_payment_cost(order, start, end):
             addon_costs = _verified_addon_costs(addons, start, end)
             if addon_costs is None:
                 return None
+            promo = promotion_sources(sources, payment.wallet_id)
             if not points and not order.settled_at and len(addons) >= 2:
                 from orders.models import OrderPointsSettlement
                 has_cross = any(refund.earning_deductions.exclude(payment_id=addon.pk).exists()
@@ -1114,7 +1161,7 @@ def service_payment_cost(order, start, end):
     paid_in_period = start <= payment.created_at < end
     result = {'provider': main_provider if paid_in_period else 0,
               'referral': main_referral if paid_in_period else 0,
-              'gift_compensation': sum(row.amount for row in sources if row.kind in ('GIFT', 'COMPENSATION'))
+              'gift_compensation': sum(row.amount for row in sources if row.pk in promo)
                                    if paid_in_period else 0}
     result['provider'] += addon_costs['provider']
     result['gift_compensation'] += addon_costs['gift_compensation']

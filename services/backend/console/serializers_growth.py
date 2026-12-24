@@ -3,7 +3,7 @@
 从 console/serializers.py 按领域切出（第 13 轮）；import 路径由 console/serializers.py 保持不变。
 """
 
-from announcements.models import Announcement
+from announcements.models import Announcement, announcement_compliance_fields, check_announcement_field
 from banners.models import BANNER_IMAGE_HEIGHT, BANNER_IMAGE_WIDTH, Banner
 from collections.abc import Mapping
 from common.media import build_media_url
@@ -124,9 +124,27 @@ class AdminUserCouponSerializer(EntityNumberModelSerializer):
 
 
 class AdminAnnouncementSerializer(EntityNumberModelSerializer):
+    def validate_title(self, value):
+        return self._check_announcement_content('title', value)
+
     def validate_content(self, value):
         from engagement.serializers import rich_text
-        return rich_text(value)
+        return self._check_announcement_content('content', rich_text(value))
+
+    def _check_announcement_content(self, name, value):
+        if self.instance is not None and value == getattr(self.instance, name):
+            return value
+        from common.compliance import ComplianceViolation
+        try:
+            result = check_announcement_field(name, value)
+        except ComplianceViolation as exc:
+            raise serializers.ValidationError({name: exc.message}) from exc
+        if result is not None:
+            if not hasattr(self, '_compliance_results'):
+                self._compliance_results = {}
+            self._compliance_results[announcement_compliance_fields()[name]] = result
+        return value
+
     class Meta:
         model = Announcement
         fields = ['id', 'title', 'content', 'is_pinned', 'is_active', 'sort_order',

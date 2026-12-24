@@ -34,6 +34,9 @@ PROVIDER_DISPLAY_NAME = 'PROVIDER_DISPLAY_NAME'
 PROVIDER_REGISTRATION_DISPLAY_NAME = 'PROVIDER_REGISTRATION_DISPLAY_NAME'
 PROVIDER_FEED_TEXT = 'PROVIDER_FEED_TEXT'
 PROVIDER_FEED_EVALUATION_TEXT = 'PROVIDER_FEED_EVALUATION_TEXT'
+USER_NICKNAME = 'USER_NICKNAME'
+ANNOUNCEMENT_TITLE = 'ANNOUNCEMENT_TITLE'
+ANNOUNCEMENT_CONTENT = 'ANNOUNCEMENT_CONTENT'
 _PROVIDER_FEED_FIELDS = frozenset({PROVIDER_FEED_TEXT, PROVIDER_FEED_EVALUATION_TEXT})
 
 REQUIRED_CONTENT_FIELDS = frozenset({
@@ -42,9 +45,18 @@ REQUIRED_CONTENT_FIELDS = frozenset({
     GAMEPLAY_RULES, GAMEPLAY_DETAILS,
     PROVIDER_DISPLAY_NAME, PROVIDER_REGISTRATION_DISPLAY_NAME,
 })
-CONTENT_FIELDS = REQUIRED_CONTENT_FIELDS | _PROVIDER_FEED_FIELDS
+OPTIONAL_CONTENT_FIELDS = frozenset({USER_NICKNAME, ANNOUNCEMENT_TITLE, ANNOUNCEMENT_CONTENT})
+CONTENT_FIELDS = REQUIRED_CONTENT_FIELDS | _PROVIDER_FEED_FIELDS | OPTIONAL_CONTENT_FIELDS
 CATEGORIES = frozenset({'EXTREME_WORD', 'INTERPRETATION_CLAUSE', 'NICKNAME_RESERVED'})
 SERVICE_TEXT_FIELDS = frozenset({SERVICE_RULES, SERVICE_DETAILS, GAMEPLAY_RULES, GAMEPLAY_DETAILS})
+# Optional fields reuse the published rules of their closest existing field
+# group, so the immutable v1 snapshot keeps its digest while nicknames get
+# reserved-name and extreme-word rules and announcements get store-text rules.
+_RULE_FIELD_ALIASES = {
+    USER_NICKNAME: frozenset({PROVIDER_DISPLAY_NAME, PROVIDER_REGISTRATION_DISPLAY_NAME}),
+    ANNOUNCEMENT_TITLE: SERVICE_TEXT_FIELDS,
+    ANNOUNCEMENT_CONTENT: SERVICE_TEXT_FIELDS,
+}
 RULE_KEYS = frozenset({'code', 'category', 'applies_to', 'terms', 'message', 'enabled'})
 MAX_RULES = 500
 MAX_TERMS = 30
@@ -245,11 +257,12 @@ def _evaluate(field, value, rules, *, version, digest, allow_reserved):
         raise ComplianceFieldNotCovered(f'当前合规规则尚未启用{label}校验')
     content = normalize_text(value, plain_text=field in _PROVIDER_FEED_FIELDS)
     content_sha256 = hashlib.sha256(value.encode('utf-8')).hexdigest()
+    applicable_fields = {field, *_RULE_FIELD_ALIASES.get(field, ())}
     matched = []
     exempted = []
     blocking = []
     for rule in rules:
-        if not rule['enabled'] or field not in rule['applies_to']:
+        if not rule['enabled'] or not applicable_fields.intersection(rule['applies_to']):
             continue
         if not any(term in content for term in rule['terms']):
             continue

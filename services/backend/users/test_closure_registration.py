@@ -104,7 +104,7 @@ class ClosurePublicAccountTests(APITestCase):
     def boss_register(self, challenge, code, *, username='closure-boss-new', client=None):
         return (client or self.first_client).post('/api/users/boss-registration/', {
             'smsChallenge': challenge, 'smsCode': code, 'username': username,
-            'password': 'Example-Password-2026', 'nickname': '闭店测试老板',
+            'password': 'Example-Password-2026', 'nickname': '闭店测试用户',
         }, format='json')
 
     def picture(self, name):

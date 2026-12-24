@@ -35,7 +35,7 @@ class BossRegistrationFixture(TestCase):
     def register(self, challenge, code, *, client=None, username='boss-new'):
         return (client or self.client).post('/api/users/boss-registration/', {
             'smsChallenge': challenge, 'smsCode': code, 'username': username,
-            'password': 'Example-Password-2026', 'nickname': '测试老板'}, format='json')
+            'password': 'Example-Password-2026', 'nickname': '测试用户'}, format='json')
 
 
 class BossRegistrationTests(BossRegistrationFixture):

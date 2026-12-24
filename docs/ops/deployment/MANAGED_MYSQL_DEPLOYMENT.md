@@ -14,7 +14,7 @@
 | `MYSQL_HOST` / `MYSQL_PORT` | 可从应用所在私网连接的数据库地址、端口；不是 `db` 或应用服务器的回环地址 |
 | `MYSQL_DATABASE` | 已创建的应用数据库 |
 | `MYSQL_USER` / `MYSQL_PASSWORD` | 仅用于该业务库的非 root 账号与密码 |
-| `MYSQL_SSL_CA_FILE` | 应用服务器上的 CA 公钥证书文件绝对路径；不填私钥 |
+| `MYSQL_SSL_CA_FILE` | 应用服务器上的 CA 公钥证书文件绝对路径；不填私钥。Compose 将 `MYSQL_SSL_CA_FILE` 挂载为容器内 `/run/secrets/mysql_ca` 并写入 `MYSQL_SSL_CA`；直接运行 Django 时须设置 `MYSQL_SSL_CA` |
 | `MYSQL_CONNECT_TIMEOUT` | 建立数据库连接的期限，默认 10 秒，可配置 1–300 秒；不改变业务 SQL 或事务超时 |
 
 手工部署时，先确定不可变镜像版本（`sha-完整提交SHA`）和 Docker Hub 命名空间，使用与镜像对应的源码，再执行：
@@ -39,6 +39,8 @@ docker compose --env-file .env.release -f deploy/compose/docker-compose.managed.
 实现依据：[PyMySQL 连接参数](https://pymysql.readthedocs.io/en/latest/modules/connections.html)、[Django MySQL 配置](https://docs.djangoproject.com/en/6.0/ref/databases/#mysql-notes)。
 
 ## 从已有数据库切换
+
+本节仅适用已上线实例的存储切换；首版初始化仍按空库执行（见 [AGENTS.md](../../../AGENTS.md)）。
 
 新增配置不会复制旧库。已有运营数据迁移时，先建立停写窗口，备份并恢复目标库、核对余额/冻结额/订单/流水及媒体，验证新连接后再切换。保留旧库与备份；不要直接把部署模式改为 managed，让应用连接一个空库后继续运营。
 

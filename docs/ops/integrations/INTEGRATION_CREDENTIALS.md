@@ -1,6 +1,6 @@
 # 上线对接凭证与配置清单
 
-首版按[产品范围](../../development/29-首版功能盘点与交付排期.md#首版范围外)准备公众号微信 H5、短信和站内服务。第 2–5 节供后续付费集成查阅，不能据此启用渠道。生产值只存部署环境或 Secrets，前端只用公开标识和地址。
+首版按[产品范围](../../development/29-首版范围和验收依赖.md#首版范围外)准备公众号微信 H5、短信和站内服务；KOOK、企业微信等付费集成渠道保持关闭（见第 2 节），不配置外发凭据；第 3 节部署凭据与第 4 节按部署方案选配的凭证（含公众号 H5 微信充值商户配置）属首版按需配置；第 5 节为交接顺序。生产值只存部署环境或 Secrets，前端只用公开标识和地址。
 
 ## 1. 当前发布方案必须准备
 
@@ -12,7 +12,7 @@
 | 正式访问地址 | API、后台、声浪和兴安的访问域名 | `PILOT_API_DOMAIN`、`PILOT_ADMIN_DOMAIN`、`PILOT_SL_DOMAIN`、`PILOT_XINAN_DOMAIN` | 准备域名、DNS 和服务器；使用 HTTPS/WSS |
 | 老板和陪玩 H5 | 同源网关 | [共享请求](../../../fronted/shared/src/client.ts)和[实时连接](../../../fronted/shared/src/realtime.ts) | 核对本店域名下的 `/api/` 和 `/ws/orders/`。 |
 
-正式模板为 [`deploy/release.env.example`](../../../deploy/release.env.example)。微信访问、上传、下载与 socket 合法域名、隐私保护指引和真机授权也要在平台配置，不能用 Token 代替这些步骤。生产必须关闭 `WECHAT_MOCK_LOGIN`。
+正式模板为 [`deploy/release.env.example`](../../../deploy/release.env.example)，已列 `WECHAT_H5_APPID`、`WECHAT_H5_SECRET`、`WECHAT_H5_ALLOWED_ORIGINS`、`SMS_*` 和 `WECHAT_RECHARGE_CREDENTIALS_FILE`；旧 `WECHAT_APPID`/`WECHAT_SECRET` 已废弃（旧名称），代码读取 `WECHAT_H5_*`。微信访问、上传、下载与 socket 合法域名、隐私保护指引和真机授权也要在平台配置，不能用 Token 代替这些步骤。生产必须关闭 `WECHAT_MOCK_LOGIN`。
 
 托管 MySQL 使用 [`deploy/managed.env.example`](../../../deploy/managed.env.example)，需要数据库平台签发的 CA 公钥证书，应用不需要数据库 root 密码或服务器证书私钥；启用方式见 [托管部署说明](../deployment/MANAGED_MYSQL_DEPLOYMENT.md)。
 
@@ -20,7 +20,7 @@
 
 ## 2. 渠道边界
 
-首版只启用获准的公众号 H5、短信及站内通知。KOOK 和企业微信保持关闭，不配置外发凭据。
+首版只启用获准的公众号 H5、短信及站内通知。KOOK 和企业微信保持关闭，不配置外发凭据。首版要求服务端硬禁用外发；当前后端仍允许有权限角色在后台/API 启用 KOOK/企微并发送（`kook_dispatch.py:136-144`、`wecom_dispatch.py:50-74`、`integrations/kook_config.py:72-80`、`orders/dispatching.py:326-340`），需代码加固并补测试。规则本身保持关闭。
 
 - 查看配置与编辑测试分权。已保存令牌不回显，留空保留原值，清除前关闭总开关。密钥轮换需核对旧密文读取和备份恢复。
 - 区分服务器和文字频道编号，按顺序匹配第一条适用规则，未命中不发送。校验频道不能证明发送权限。
@@ -57,7 +57,9 @@
 
 ### 微信充值商户配置
 
-由服务端环境变量 `WECHAT_RECHARGE_CREDENTIALS_FILE` 指向容器内只读的 JSON 文件。每个门店 slug 对应一组 `appid`、`mchid`、`serial`、`private_key_file`、`api_v3_key`、`platform_key_files`。`platform_key_files` 按微信支付公钥 ID 或证书序列号映射到容器内 PEM 文件路径。配置 `enabled` 为 `true` 且 `appid` 与当前公众号 H5 登录配置一致时允许预下单。未配置的店沿用线下充值。
+由服务端环境变量 `WECHAT_RECHARGE_CREDENTIALS_FILE` 指向容器内只读的 JSON 文件（已在 `deploy/release.env.example` 与 `deploy/managed.env.example` 列出；Compose 内该变量的转发/挂载属代码侧，待跟进）。每个门店 slug 对应一组 `appid`、`mchid`、`serial`、`private_key_file`、`api_v3_key`、`platform_key_files`。`platform_key_files` 按微信支付公钥 ID 或证书序列号映射到容器内 PEM 文件路径。配置 `enabled` 为 `true` 且 `appid` 与当前公众号 H5 登录配置一致时允许预下单。未配置的店沿用线下充值。
+
+校验约束：`mchid` 为 6–32 位数字，`appid` 形如 `wx…`，同一 `mchid` 不得跨店复用，`notify_host` 须为域名格式且与门店匹配；不符合时统一返回「本店微信收款配置待核对」。
 
 回调使用本店注册域名上的 HTTPS 路径 `/api/wallet/wechat-recharges/notify/`，可用同店的 `notify_host` 指定回调域名。代理须把原始请求体和签名头传给 ASGI。上线验收须验证重复签名头经过代理后仍能被识别并拒绝。停开新支付可将 `enabled` 设为 `false`。保留原商户身份、验签与解密凭据及原回调域名，直到原预下单全部核对完毕。密钥文件及挂载参数按 M7 真实渠道验证要求登记。
 

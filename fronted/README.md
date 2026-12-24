@@ -8,7 +8,7 @@
 - 三端通用控件从 `@pilot/shared/ui` 导入。老板端和陪玩端共用的控件按名称导入，如 `@pilot/shared/ui/button`。后台保留独立样式。用 `./deploy/dev.sh TestFrontend shared/tests/ui-dedup.test.ts` 验证共享入口。
 - 按影响验证真实页面及接口。需要时运行 `npm --prefix fronted run typecheck`、`npm --prefix fronted run lint`、`./deploy/dev.sh TestFrontend` 或 `npm --prefix fronted run build`。
 
-[功能 50–52](../docs/development/18-后端剩余任务盘点.md)记录缺口，[逐页矩阵](verification-matrix.md)记录证据，[主流程](../docs/development/32-业务开发与验收清单.md)用于签认。
+[功能 50–52](../docs/development/18-功能状态与验收要求.md)记录缺口，[逐页矩阵](verification-matrix.md)记录证据，[主流程](../docs/development/32-业务开发与验收清单.md)用于签认。
 
 <a id="product"></a>
 

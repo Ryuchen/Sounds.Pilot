@@ -2,6 +2,18 @@ from django.core.exceptions import ValidationError
 from django.db import models
 
 
+def announcement_compliance_fields():
+    from common.compliance import ANNOUNCEMENT_CONTENT, ANNOUNCEMENT_TITLE
+    return {'title': ANNOUNCEMENT_TITLE, 'content': ANNOUNCEMENT_CONTENT}
+
+
+def check_announcement_field(name, value):
+    from common.compliance import check_content
+    if not value:
+        return None
+    return check_content(announcement_compliance_fields()[name], value)
+
+
 class Announcement(models.Model):
     title = models.CharField(max_length=100, verbose_name='标题')
     content = models.TextField(blank=True, default='', verbose_name='内容')
@@ -18,19 +30,11 @@ class Announcement(models.Model):
 
     def clean(self):
         super().clean()
-        from common.compliance import (
-            ANNOUNCEMENT_CONTENT, ANNOUNCEMENT_TITLE, ComplianceUnavailable,
-            ComplianceViolation, check_content,
-        )
+        from common.compliance import ComplianceUnavailable, ComplianceViolation
         errors = {}
-        for name, field_name, value in (
-            ('title', ANNOUNCEMENT_TITLE, self.title),
-            ('content', ANNOUNCEMENT_CONTENT, self.content),
-        ):
-            if not value:
-                continue
+        for name in announcement_compliance_fields():
             try:
-                check_content(field_name, value)
+                check_announcement_field(name, getattr(self, name))
             except (ComplianceViolation, ComplianceUnavailable) as exc:
                 errors[name] = str(exc.detail)
         if errors:

@@ -4,10 +4,9 @@ from django.core.exceptions import ValidationError
 from unfold.admin import ModelAdmin
 
 from common.compliance import (
-    ANNOUNCEMENT_CONTENT, ANNOUNCEMENT_TITLE, ComplianceUnavailable, ComplianceViolation,
-    check_content, record_content_receipt, store_actor_from_request,
+    ComplianceUnavailable, ComplianceViolation, record_content_receipt, store_actor_from_request,
 )
-from .models import Announcement
+from .models import Announcement, announcement_compliance_fields, check_announcement_field
 
 
 class AnnouncementChangelistForm(forms.ModelForm):
@@ -43,14 +42,9 @@ class AnnouncementAdmin(ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         results = []
-        for name, field_name, value in (
-            ('title', ANNOUNCEMENT_TITLE, obj.title),
-            ('content', ANNOUNCEMENT_CONTENT, obj.content),
-        ):
-            if not value:
-                continue
+        for name, field_name in announcement_compliance_fields().items():
             try:
-                result = check_content(field_name, value)
+                result = check_announcement_field(name, getattr(obj, name))
             except (ComplianceViolation, ComplianceUnavailable) as exc:
                 raise ValidationError({name: str(exc.detail)}) from exc
             if result is not None:

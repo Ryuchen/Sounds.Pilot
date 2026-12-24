@@ -3,7 +3,7 @@
 从 console/views.py 按领域切出（第 12 轮）；import 路径由 console/views.py 保持不变。
 """
 
-from announcements.models import Announcement
+from announcements.models import Announcement, announcement_compliance_fields
 from banners.models import Banner
 from club_accounts.models import ClubAccount
 from common.params import parse_flag, truthy
@@ -13,6 +13,7 @@ from django.conf import settings
 from django.db.models import Case, CharField, F, Q, Value, When
 from django.utils import timezone
 from .mixins import EnvelopeViewSetMixin, WalletBookReadViewSetMixin
+from .serializer_content import _record_content_field
 from orders.amount_contract import order_amount_units
 from orders.catalog import visible_service_q
 from orders.models import ServiceItem
@@ -241,6 +242,26 @@ class AnnouncementViewSet(EnvelopeViewSetMixin, ModelViewSet):
 
     def get_queryset(self):
         return Announcement.objects.all()
+
+    def create(self, request, *args, **kwargs):
+        with transaction.atomic():
+            return super().create(request, *args, **kwargs)
+
+    def update(self, request, *args, **kwargs):
+        with transaction.atomic():
+            return super().update(request, *args, **kwargs)
+
+    def perform_create(self, serializer):
+        self._save_with_receipts(serializer)
+
+    def perform_update(self, serializer):
+        self._save_with_receipts(serializer)
+
+    @staticmethod
+    def _save_with_receipts(serializer):
+        instance = serializer.save()
+        for compliance_field in announcement_compliance_fields().values():
+            _record_content_field(serializer, 'announcement', instance, compliance_field)
 
 
 class BannerViewSet(EnvelopeViewSetMixin, ModelViewSet):

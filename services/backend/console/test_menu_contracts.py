@@ -125,12 +125,12 @@ class MenuContractTest(APITestCase):
     def test_boss_profile_edits_are_visible_in_wallet_search(self):
         account = self.accounts[self.boss.pk]
         response = self.client.patch(f'/api/admin/users/{account.pk}/', {
-            'nickname': '更新后的老板', 'phone': '13900001234',
+            'nickname': '更新后的用户', 'phone': '13900001234',
         }, format='json')
         self.assertEqual(response.data['code'], 0)
-        response = self.client.get('/api/admin/wallets/', {'nickname': '更新后的老板', 'phone': '13900001234'})
+        response = self.client.get('/api/admin/wallets/', {'nickname': '更新后的用户', 'phone': '13900001234'})
         self.assertEqual(response.data['data']['total'], 1)
-        self.assertEqual(response.data['data']['list'][0]['nickname'], '更新后的老板')
+        self.assertEqual(response.data['data']['list'][0]['nickname'], '更新后的用户')
 
     def test_player_overview_attributes_double_and_transfer_shares(self):
         other = make_provider(gender='FEMALE', display_name='次席')

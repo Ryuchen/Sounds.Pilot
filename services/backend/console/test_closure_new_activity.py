@@ -347,11 +347,11 @@ class ClosureConsoleNewActivityTests(APITestCase):
         self.close(self.first)
         self.assertEqual(fixture.client.post('/api/admin/users/', payload, format='json').status_code, 405)
         edited = fixture.client.patch(f'/api/admin/users/{fixture.boss_account.pk}/', {
-            'nickname': '闭店后老板资料可编辑',
+            'nickname': '闭店后资料可编辑',
         }, format='json')
         self.assertEqual(edited.data['code'], 0, edited.data)
         self.assertEqual(fixture.client.get(f'/api/admin/users/{fixture.boss_account.pk}/').data['code'], 0)
         with store_context(self.first):
             fixture.boss_account.refresh_from_db()
-            self.assertEqual(fixture.boss_account.nickname, '闭店后老板资料可编辑')
+            self.assertEqual(fixture.boss_account.nickname, '闭店后资料可编辑')
             self.assertFalse(ClubAccount.objects.filter(username='closure-boss-not-supported').exists())

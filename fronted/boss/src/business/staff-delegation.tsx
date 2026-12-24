@@ -77,6 +77,10 @@ type Detail = Delegation & {
   confirmation: { id: number; candidate_id: number; quote: Quote | null } | null
 }
 
+function currentTime() {
+  return Date.now()
+}
+
 function amountText(quote: Quote) {
   return `${money(quote.amount, quote.coin_units_per_coin)} ${coinUnit()}`
 }
@@ -342,7 +346,7 @@ function DelegationDetails({ id, sessionId }: { id: number; sessionId: number })
       load.reload()
       throw new Error("当前委托信息未读取成功，请刷新后重试")
     }
-    const currentPhase = delegationPhase(current.item.status, current.item.expires_at, Date.now())
+    const currentPhase = delegationPhase(current.item.status, current.item.expires_at, currentTime())
     if (!currentPhase.active) {
       load.reload()
       throw new Error(currentPhase.expired ? "委托已超时" : "当前委托不可确认，请刷新后核对")
@@ -357,7 +361,7 @@ function DelegationDetails({ id, sessionId }: { id: number; sessionId: number })
     setOffer(null)
     try {
       const quote = await api.post<WalletQuote>(path + "quote/", { candidate_id: candidateId, payment_method: "WALLET" })
-      const now = Date.now()
+      const now = currentTime()
       if (seq !== quoteSeq.current || requestKey !== offerKeyRef.current || !currentIdentityMatches()) return
       if (!hasQuoteAmount(quote) || quote.payment_method !== "WALLET" ||
           typeof quote.quote_token !== "string" || !quote.quote_token || parseDelegationTime(quote.expires_at) === null) {
@@ -384,12 +388,12 @@ function DelegationDetails({ id, sessionId }: { id: number; sessionId: number })
     const current = latest.current
     if (!current.item || current.loading || current.error) return "委托信息未读取成功，请刷新后再确认"
     if (current.item.id !== id) return "当前委托已变化，请刷新后核对"
-    const currentPhase = delegationPhase(current.item.status, current.item.expires_at, Date.now())
+    const currentPhase = delegationPhase(current.item.status, current.item.expires_at, currentTime())
     if (currentPhase.expired) return "委托已超时，请刷新后重新发起委托"
     if (!currentPhase.active) return "当前委托不可确认"
     const quote = current.offer
     if (!quote || quote.candidateId !== candidateId || quote.quote_token !== token) return "报价已失效，请重新询价"
-    if (quoteExpired(quote, Date.now())) return "报价已过期，请重新询价"
+    if (quoteExpired(quote, currentTime())) return "报价已过期，请重新询价"
     const candidate = current.item.candidates.find(item => item.id === candidateId)
     if (!candidate || !candidate.ready || candidate.withdrawn) return "候选状态已变化，请刷新后核对"
     return ""
@@ -424,7 +428,7 @@ function DelegationDetails({ id, sessionId }: { id: number; sessionId: number })
     if (!current.item || current.loading || current.error) return "委托信息未读取成功，请刷新后再撤回"
     if (current.item.id !== id) return "当前委托已变化，请刷新后核对"
     if (current.pending) return "请先核对原确认请求"
-    const currentPhase = delegationPhase(current.item.status, current.item.expires_at, Date.now())
+    const currentPhase = delegationPhase(current.item.status, current.item.expires_at, currentTime())
     if (currentPhase.expired) return "委托已超时，无法撤回"
     if (!currentPhase.waiting) return "当前委托不可撤回"
     return ""

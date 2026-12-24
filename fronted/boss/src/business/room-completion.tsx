@@ -4,7 +4,7 @@ import {
   retryPendingFundRequest,
   type PendingFundRequest,
 } from "@pilot/shared"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@pilot/shared/ui/button"
 import { api, date, Panel, useConfirm, useLoad } from "./ui"
 
@@ -52,7 +52,9 @@ export function RoomCompletionPanel({ orderId, status, onSaved }: {
     return { room, requests, pending }
   }, [orderId, page])
   const current = useRef({ load, status })
-  current.current = { load, status }
+  useEffect(() => {
+    current.current = { load, status }
+  }, [load, status])
   const snapshot = load.data
   const pending = snapshot?.pending[0]
 

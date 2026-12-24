@@ -179,20 +179,22 @@ function RechargePanel({ store, revision }: { store: string; revision: number })
   }
 
   const returned = useRef<(fromBridge: boolean) => void>(() => {})
-  returned.current = fromBridge => {
-    if (fromBridge) returnObserved.current = false
-    if (!active() || !invoked.current) return
-    if (working.current) {
-      if (fromBridge) returnObserved.current = true
-      return
+  useEffect(() => {
+    returned.current = fromBridge => {
+      if (fromBridge) returnObserved.current = false
+      if (!active() || !invoked.current) return
+      if (working.current) {
+        if (fromBridge) returnObserved.current = true
+        return
+      }
+      const { original, key, nonce } = invoked.current
+      if (fromBridge) invoked.current = null
+      run(async () => {
+        if (fromBridge) await updateFundMarker(key, marker => returnCashier(marker, nonce)).catch(() => null)
+        await queryOriginal(original)
+      })
     }
-    const { original, key, nonce } = invoked.current
-    if (fromBridge) invoked.current = null
-    run(async () => {
-      if (fromBridge) await updateFundMarker(key, marker => returnCashier(marker, nonce)).catch(() => null)
-      await queryOriginal(original)
-    })
-  }
+  })
   useEffect(() => {
     mounted.current = true
     const ready = () => setBridgeReady(!!wechatBridge())

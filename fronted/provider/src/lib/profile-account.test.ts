@@ -14,7 +14,7 @@ const providerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const loginSource = readFileSync(resolve(providerRoot, "src/pages/Login.tsx"), "utf8")
 const accountSource = readFileSync(resolve(providerRoot, "src/pages/Account.tsx"), "utf8")
 
-test("provider schedule formatting keeps fixed blocks and cross-midnight slots", () => {
+void test("provider schedule formatting keeps fixed blocks and cross-midnight slots", () => {
   assert.equal(isFixedScheduleSlot({ weekday: 0, start_minute: 0, end_minute: 360 }), true)
   assert.equal(isFixedScheduleSlot({ weekday: 3, start_minute: 720, end_minute: 1080 }), true)
   assert.equal(isFixedScheduleSlot({ weekday: 0, start_minute: 1110, end_minute: 120 }), false)
@@ -39,7 +39,7 @@ test("provider schedule formatting keeps fixed blocks and cross-midnight slots",
   )
 })
 
-test("provider login hides the unauthorized QR placeholder and keeps real login paths", () => {
+void test("provider login hides the unauthorized QR placeholder and keeps real login paths", () => {
   assert.doesNotMatch(loginSource, /微信扫码登录|待开发|QrCode/)
   assert.match(loginSource, /\/users\/password-login\//)
   assert.match(loginSource, /audience: "provider"/)
@@ -51,7 +51,7 @@ test("provider login hides the unauthorized QR placeholder and keeps real login 
   assert.match(loginSource, /重新发送/)
 })
 
-test("provider profile exposes real rank, skills and schedule without pending shells", () => {
+void test("provider profile exposes real rank, skills and schedule without pending shells", () => {
   assert.doesNotMatch(
     accountSource,
     /PendingFeature|待开放|待开发|尚未生效|自由服务时段|常规服务日/

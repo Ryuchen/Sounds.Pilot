@@ -33,7 +33,9 @@ export function useH5Auth<T = H5LoginStatusResult>(role: Role, onSuccess: (resul
   const popup = useRef<Window | null>(null);
   const generation = useRef(0);
   const success = useRef(onSuccess);
-  success.current = onSuccess;
+  useEffect(() => {
+    success.current = onSuccess;
+  });
 
   const stop = () => {
     generation.current += 1;

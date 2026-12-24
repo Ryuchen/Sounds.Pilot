@@ -391,7 +391,7 @@ function ScopedSingleEarlyCompletion({
   role, order, Button, onChanged, mode, accountId, scope,
 }: Props & { mode: "rounds" | "hours"; accountId: number; scope: string }) {
   const api = useMemo(() => createApiClient(role), [role])
-  const guard = useRef(createViewScopeGuard(role, scope)).current
+  const [guard] = useState(() => createViewScopeGuard(role, scope))
   const sending = useRef(false)
   const [roundsDraft, setRoundsDraft] = useState("")
   const [hoursDraft, setHoursDraft] = useState("")

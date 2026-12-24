@@ -135,7 +135,7 @@ function ScopedDualHourlyCompletion({
   role, order, Button, onChanged, onComplete, accountId, reservationId, scope,
 }: Props & { accountId: number; reservationId: number; scope: string }) {
   const api = createApiClient(role)
-  const guard = useRef(createViewScopeGuard(role, scope)).current
+  const [guard] = useState(() => createViewScopeGuard(role, scope))
   const [selected, setSelected] = useState("")
   const [minutes, setMinutes] = useState("")
   const [seconds, setSeconds] = useState("")

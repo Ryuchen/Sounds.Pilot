@@ -11,6 +11,7 @@ from common.api_envelope import error_from_status
 
 def _no_store(response):
     response['Cache-Control'] = 'no-store'
+    response['Pragma'] = 'no-cache'
     return response
 
 
@@ -29,7 +30,7 @@ class OtpSetupView(APIView):
         if not isinstance(request.data, Mapping):
             return _no_store(error_from_status(400, '验证请求格式不正确'))
         if request.data.get('action') == 'replace':
-            return _no_store(replace_otp(request.account, request.data))
+            return _no_store(replace_otp(request.account, request.data, request.path))
         result = otp_login_gate(request.account, request.data, 'setup', setup_only=True)
         if isinstance(result, Response):
             return _no_store(result)

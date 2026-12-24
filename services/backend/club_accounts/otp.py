@@ -80,7 +80,10 @@ def _generate_recovery_codes():
     return [code[:8] + '-' + code[8:] for code in codes]
 
 
-def _totp_enrollment_payload(account, scope, secret, challenge):
+def _totp_enrollment_payload(account, scope, secret, challenge, *, requires_setup):
+    # `requires_setup` mirrors the original enrollment branch (`credential is None`).
+    # Replacement passes True because the new secret still has to be scanned and
+    # confirmed before it takes effect; the old factor stays active until then.
     issuer = 'Pilot Esports'
     label = f'{issuer}:{scope}:{account.username}'
     uri = 'otpauth://totp/' + quote(label, safe='') + '?' + urlencode({
@@ -92,7 +95,7 @@ def _totp_enrollment_payload(account, scope, secret, challenge):
     image.save(output, format='PNG')
     return {
         'requiresOTP': True,
-        'requiresOTPSetup': True,
+        'requiresOTPSetup': requires_setup,
         'otpChallenge': str(challenge.pk),
         'expiresIn': 600,
         'otpSecret': secret,
@@ -145,7 +148,7 @@ def otp_login_gate(account,data,scope,*,existing_only=False,setup_only=False):
                 expires_at=timezone.now()+timedelta(minutes=10))
             payload={'requiresOTP':True,'requiresOTPSetup':credential is None,'otpChallenge':str(challenge.pk),'expiresIn':600}
             if secret:
-                payload=_totp_enrollment_payload(account,scope,secret,challenge)
+                payload=_totp_enrollment_payload(account,scope,secret,challenge,requires_setup=credential is None)
             return Response({'code':0,'msg':'请绑定验证器并输入动态验证码' if secret else '请输入验证器动态验证码','data':payload})
         if not isinstance(raw,str) or len(raw)!=36:return _failure('验证请求无效，请重新输入账号密码')
         try:challenge=OtpLoginChallenge.objects.select_for_update().get(pk=raw,account=account,scope=scope)
@@ -193,7 +196,22 @@ def _replace_fingerprint(account, credential):
     return hashlib.sha256(f'{base}|otp-version:{credential.version}'.encode()).hexdigest()
 
 
-def replace_otp(account, data):
+def _audit_otp_replace(account, event, status, path):
+    # Audit rows never carry secrets, dynamic codes or recovery codes.
+    from console.models import AdminAuditLog
+    AdminAuditLog.objects.create(
+        operator_account=account,
+        operator_name=account.username[:150],
+        method='POST',
+        path=(path or 'otp-setup')[:255],
+        resource='otp_replace',
+        object_id=str(account.pk),
+        request_body={'event': event},
+        status_code=status,
+    )
+
+
+def replace_otp(account, data, path=''):
     """Two-step authenticator replacement for the signed-in account's own factor."""
     if getattr(settings, 'PROVIDER_LIFECYCLE_INTEGRATION_ENABLED', False):
         from stores.context import current_database
@@ -203,7 +221,7 @@ def replace_otp(account, data):
     if step == 'start':
         return _start_otp_replace(account, data)
     if step == 'confirm':
-        return _confirm_otp_replace(account, data)
+        return _confirm_otp_replace(account, data, path)
     return _failure('换绑请求无效，请重新发起换绑')
 
 
@@ -242,13 +260,15 @@ def _start_otp_replace(account, data):
                 consume_bound_otp(credential, code)
             except ValueError as exc:
                 raise _ReplaceAbort(_failure(str(exc)))
-            payload = _totp_enrollment_payload(account, OTP_REPLACE_SCOPE, secret, challenge)
+            payload = _totp_enrollment_payload(
+                account, OTP_REPLACE_SCOPE, secret, challenge, requires_setup=True,
+            )
             return Response({'code': 0, 'msg': '请绑定新验证器并输入动态验证码', 'data': payload})
     except _ReplaceAbort as abort:
         return abort.response
 
 
-def _confirm_otp_replace(account, data):
+def _confirm_otp_replace(account, data, path=''):
     raw = data.get('otpChallenge')
     if not isinstance(raw, str) or len(raw) != 36:
         return _failure('换绑请求无效，请重新发起换绑')
@@ -271,11 +291,19 @@ def _confirm_otp_replace(account, data):
         if challenge.password_fingerprint != _replace_fingerprint(account, credential):
             challenge.consumed = True
             challenge.save(update_fields=['consumed'])
+            _audit_otp_replace(account, 'fingerprint_mismatch', 400, path)
             return _failure('换绑状态已变化，请重新发起')
         if challenge.attempts >= OTP_REPLACE_MAX_ATTEMPTS:
+            challenge.consumed = True
+            challenge.save(update_fields=['consumed'])
             return _failure('换绑验证码尝试过多，请重新发起换绑')
         challenge.attempts += 1
-        challenge.save(update_fields=['attempts'])
+        update_fields = ['attempts']
+        if challenge.attempts >= OTP_REPLACE_MAX_ATTEMPTS:
+            # Release the pending quota as soon as the attempt budget is spent.
+            challenge.consumed = True
+            update_fields.append('consumed')
+        challenge.save(update_fields=update_fields)
         if not isinstance(code, str) or len(code) > 32:
             return _failure('请输入动态验证码')
         if not challenge.secret_ciphertext:
@@ -301,6 +329,7 @@ def _confirm_otp_replace(account, data):
         OtpLoginChallenge.objects.filter(
             account=account, consumed=False, scope__in=('setup', OTP_REPLACE_SCOPE),
         ).update(consumed=True)
+        _audit_otp_replace(account, 'replaced', 200, path)
         return Response({'code': 0, 'data': {
             'isOtpBound': True, 'recoveryCodes': recovery_codes,
         }})

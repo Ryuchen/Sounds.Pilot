@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from club_accounts.models import OtpCredential, OtpLoginChallenge
+from console.models import AdminAuditLog
 from club_accounts.otp import (
     consume_bound_otp, decrypt_secret, encrypt_secret, hotp, matching_counter, otp_login_gate,
     recovery_hash,
@@ -117,6 +118,16 @@ class OtpReplaceTest(APITestCase):
             )
         self.assertIsInstance(result, dict)
         self.assertTrue(result['otp_verified'])
+        audit = AdminAuditLog.objects.get(
+            resource='otp_replace', object_id=str(self.account.pk), status_code=200,
+        )
+        self.assertEqual(audit.request_body, {'event': 'replaced'})
+        self.assertEqual(audit.path, SETUP_URL)
+        self.assertEqual(audit.operator_account_id, self.account.pk)
+        self.assertEqual(audit.operator_name, self.account.username)
+        audit_text = str(audit.request_body)
+        for sensitive in (new_secret, old_code, *new_recovery_codes):
+            self.assertNotIn(sensitive, audit_text)
 
     def test_wrong_current_factor_rejected_without_changing_credential(self):
         before_cipher = self.credential.secret_ciphertext
@@ -203,6 +214,12 @@ class OtpReplaceTest(APITestCase):
         credential = OtpCredential.objects.get(pk=self.credential.pk)
         self.assertEqual(credential.secret_ciphertext, before_cipher)
         self.assertEqual(credential.version, self.credential.version)
+        audit = AdminAuditLog.objects.get(
+            resource='otp_replace', object_id=str(self.account.pk), status_code=400,
+        )
+        self.assertEqual(audit.request_body, {'event': 'fingerprint_mismatch'})
+        self.assertEqual(audit.path, SETUP_URL)
+        self.assertNotIn(new_secret, str(audit.request_body))
 
     def test_pending_replace_challenge_limit(self):
         for _ in range(5):
@@ -231,7 +248,7 @@ class OtpReplaceTest(APITestCase):
         credential = OtpCredential.objects.get(pk=self.credential.pk)
         self.assertEqual(decrypt_secret(credential.secret_ciphertext), self.secret)
 
-    def test_confirm_attempt_limit_preserves_credential(self):
+    def test_confirm_attempt_limit_consumes_challenge_and_preserves_credential(self):
         started = self.start_replace().data
         self.assertEqual(started['code'], 0, started)
         new_secret = started['data']['otpSecret']
@@ -242,16 +259,89 @@ class OtpReplaceTest(APITestCase):
                 'otpCode': wrong,
             }).data
             self.assertEqual(response['code'], 400)
-        self.assertEqual(OtpLoginChallenge.objects.get(pk=started['data']['otpChallenge']).attempts, 5)
+        challenge = OtpLoginChallenge.objects.get(pk=started['data']['otpChallenge'])
+        self.assertEqual(challenge.attempts, 5)
+        self.assertTrue(challenge.consumed)
+        self.assertEqual(
+            OtpLoginChallenge.objects.filter(account=self.account, scope='otp_replace', consumed=False).count(),
+            0,
+        )
         blocked = self.replace_post({
             'otpChallenge': started['data']['otpChallenge'],
             'otpCode': self.code(new_secret),
         }).data
         self.assertEqual(blocked['code'], 400)
-        self.assertEqual(blocked['msg'], '换绑验证码尝试过多，请重新发起换绑')
+        self.assertEqual(blocked['msg'], '换绑请求已失效，请重新发起换绑')
         credential = OtpCredential.objects.get(pk=self.credential.pk)
         self.assertEqual(decrypt_secret(credential.secret_ciphertext), self.secret)
         self.assertEqual(credential.version, self.credential.version)
+
+    def test_replace_responses_disable_caching(self):
+        start_response = self.start_replace()
+        self.assertEqual(start_response.status_code, 200)
+        self.assertEqual(start_response['Cache-Control'], 'no-store')
+        self.assertEqual(start_response['Pragma'], 'no-cache')
+        new_secret = start_response.data['data']['otpSecret']
+        confirm_response = self.replace_post({
+            'otpChallenge': start_response.data['data']['otpChallenge'],
+            'otpCode': self.code(new_secret),
+        })
+        self.assertEqual(confirm_response.status_code, 200)
+        self.assertEqual(confirm_response['Cache-Control'], 'no-store')
+        self.assertEqual(confirm_response['Pragma'], 'no-cache')
+
+    def test_other_account_challenge_is_rejected(self):
+        other_user = make_provider()
+        other = get_or_create_account_for_legacy_user(other_user)
+        other.phone = '13800002222'
+        other.is_phone_verified = True
+        other.save(update_fields=['phone', 'is_phone_verified'])
+        other_secret = 'KRSXG5CTMVRXEZLU'
+        other_credential = OtpCredential.objects.create(
+            account=other, secret_ciphertext=encrypt_secret(other_secret), recovery_hashes=[],
+        )
+        OtpCredential.objects.filter(pk=other_credential.pk).update(enabled_at=self.now - timedelta(minutes=11))
+        started = self.post({'action': 'replace', 'otpCode': self.code(other_secret)}, account=other).data
+        self.assertEqual(started['code'], 0, started)
+        response = self.replace_post({
+            'otpChallenge': started['data']['otpChallenge'],
+            'otpCode': self.code(started['data']['otpSecret']),
+        }).data
+        self.assertEqual(response['code'], 400)
+        self.assertEqual(response['msg'], '换绑请求无效，请重新发起换绑')
+        other_challenge = OtpLoginChallenge.objects.get(pk=started['data']['otpChallenge'])
+        self.assertFalse(other_challenge.consumed)
+        self.assertEqual(other_challenge.attempts, 0)
+        other_credential.refresh_from_db()
+        self.assertEqual(decrypt_secret(other_credential.secret_ciphertext), other_secret)
+        credential = OtpCredential.objects.get(pk=self.credential.pk)
+        self.assertEqual(decrypt_secret(credential.secret_ciphertext), self.secret)
+        self.assertEqual(credential.version, self.credential.version)
+
+    def test_setup_and_login_challenges_cannot_be_used_for_replace(self):
+        setup_secret = 'MFRGGZDFMZTWQ2LL'
+        setup_challenge = OtpLoginChallenge.objects.create(
+            account=self.account, scope='setup', password_fingerprint='x' * 64,
+            secret_ciphertext=encrypt_secret(setup_secret),
+            expires_at=self.now + timedelta(minutes=10),
+        )
+        login_challenge = OtpLoginChallenge.objects.create(
+            account=self.account, scope='provider', password_fingerprint='x' * 64,
+            expires_at=self.now + timedelta(minutes=10),
+        )
+        for challenge, secret in ((setup_challenge, setup_secret), (login_challenge, self.secret)):
+            response = self.replace_post({
+                'otpChallenge': str(challenge.pk),
+                'otpCode': self.code(secret),
+            }).data
+            self.assertEqual(response['code'], 400)
+            self.assertEqual(response['msg'], '换绑请求无效，请重新发起换绑')
+            challenge.refresh_from_db()
+            self.assertFalse(challenge.consumed)
+            self.assertEqual(challenge.attempts, 0)
+        credential = OtpCredential.objects.get(pk=self.credential.pk)
+        self.assertEqual(credential.version, self.credential.version)
+        self.assertEqual(decrypt_secret(credential.secret_ciphertext), self.secret)
 
     def test_recovery_code_can_authorize_replace(self):
         started = self.replace_post({'otpCode': self.old_recovery_codes[0]}).data

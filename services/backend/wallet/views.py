@@ -100,9 +100,8 @@ class TopupView(APIView):
     permission_classes = [IsClubAccountAuthenticated]
 
     def post(self, request):
-        # 客户端不再允许直接修改余额。企微客服确认收款后，
-        # 再由管理端按 1:10 兑换规则确认浪花入账。
-        return error_from_status(403, f'请联系企业微信客服充值，确认收款后按 1:10 兑换规则入账{current_currency_name()}')
+        # 客户端不再允许直接修改余额，充值统一由本店客服核对渠道后入账。
+        return error_from_status(403, '请联系本店客服核对充值渠道与入账')
 
 
 class IncomeRecordsView(APIView):

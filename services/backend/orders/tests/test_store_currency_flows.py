@@ -37,7 +37,9 @@ class StoreCurrencyFlowsTest(APITransactionTestCase):
                 wallet = get_wallet(user=boss, account=account)
                 service = make_service(price=10000)
                 client = APIClient(HTTP_HOST=host, HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
-                self.assertIn(currency, client.post('/api/wallet/topup/', {}, format='json').data['msg'])
+                topup = client.post('/api/wallet/topup/', {}, format='json')
+                self.assertEqual(topup.status_code, 403)
+                self.assertEqual(topup.data['msg'], '请联系本店客服核对充值渠道与入账')
                 missing = client.post('/api/orders/create/', {'service_id':service.pk,
                     'client_request_id':str(uuid4())}, format='json')
                 self.assertIn(f'{currency}不足', missing.data['msg'])

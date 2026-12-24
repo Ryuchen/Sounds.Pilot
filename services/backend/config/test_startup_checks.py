@@ -134,7 +134,10 @@ class DatabaseCheckTest(SimpleTestCase):
 
 class WechatCheckTest(SimpleTestCase):
     def test_mock_login_rejected_in_production(self):
-        self.assertTrue(check_wechat(False, True))
+        errors = check_wechat(False, True)
+        self.assertTrue(errors)
+        self.assertIn('WECHAT_H5_APPID / WECHAT_H5_SECRET', errors[0])
+        self.assertNotIn('WECHAT_APPID / WECHAT_SECRET', errors[0])
 
     def test_real_credentials_accepted(self):
         self.assertEqual(check_wechat(False, False), [])

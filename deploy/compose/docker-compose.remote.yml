@@ -30,6 +30,7 @@ x-backend: &backend
     REDIS_PORT: 6379
     WECHAT_MOCK_LOGIN: ${WECHAT_MOCK_LOGIN:-true}
     WECHAT_WEB_LOGIN_ENV: ${WECHAT_WEB_LOGIN_ENV:-release}
+    WECHAT_RECHARGE_CREDENTIALS_FILE: ${WECHAT_RECHARGE_CREDENTIALS_FILE:-}
     SMS_SECRET_ID: ${SMS_SECRET_ID:-}
     SMS_SECRET_KEY: ${SMS_SECRET_KEY:-}
     SMS_APP_ID: ${SMS_APP_ID:-}
@@ -50,6 +51,8 @@ x-backend: &backend
   volumes:
     - backend_media:/app/media
     - backend_static:/app/staticfiles
+    # 微信充值商户 JSON 与同目录 PEM 只读挂入；未配置 host 目录时指向空占位目录，后端按未配置处理。
+    - ${WECHAT_RECHARGE_CREDENTIALS_HOST_DIR:-./wechat-recharge}:/run/secrets/wechat-recharge:ro
   depends_on:
     db:
       condition: service_healthy

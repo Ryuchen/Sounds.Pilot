@@ -27,6 +27,7 @@ x-backend: &backend
     WECHAT_APPID: ${WECHAT_APPID:-}
     WECHAT_SECRET: ${WECHAT_SECRET:-}
     WECHAT_WEB_LOGIN_ENV: ${WECHAT_WEB_LOGIN_ENV:-release}
+    WECHAT_RECHARGE_CREDENTIALS_FILE: ${WECHAT_RECHARGE_CREDENTIALS_FILE:-}
     SMS_SECRET_ID: ${SMS_SECRET_ID:-}
     SMS_SECRET_KEY: ${SMS_SECRET_KEY:-}
     SMS_APP_ID: ${SMS_APP_ID:-}
@@ -50,6 +51,7 @@ x-backend: &backend
     - ../../services/backend:/app
     - backend_media:/app/media
     - backend_static:/app/staticfiles
+    - ${WECHAT_RECHARGE_CREDENTIALS_HOST_DIR:-./wechat-recharge}:/run/secrets/wechat-recharge:ro
   depends_on:
     db:
       condition: service_healthy

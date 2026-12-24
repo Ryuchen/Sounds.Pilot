@@ -5,6 +5,7 @@
 
 from club_accounts.models import ClubAccount
 from collections.abc import Mapping
+from common.compliance import USER_NICKNAME
 from common.media import build_media_url
 from identifiers.serializers import EntityNumberModelSerializer
 from .models import AccountBan, AdminAuditLog, AdminMembership, AdminRole
@@ -63,6 +64,11 @@ class AdminUserSerializer(EntityNumberModelSerializer):
         'can_view': '该开关不开放在用户编辑中修改，如需调整请提工单',
     }
 
+    def validate_nickname(self, value):
+        if self.instance is not None and value == self.instance.nickname:
+            return value
+        return _check_content_field(self, USER_NICKNAME, value)
+
     def validate(self, attrs):
         """拦截绕过封禁流程的裸 PATCH。
 
@@ -118,6 +124,7 @@ class AdminUserSerializer(EntityNumberModelSerializer):
                     'inviter', 'inviter_commission_rate', 'boss_type',
                     'boss_no', 'can_login', 'can_view',
                 ])
+        _record_content_field(self, 'club_account', instance, USER_NICKNAME)
         return instance
 
 

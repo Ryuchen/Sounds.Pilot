@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: fronted/package-lock.json
       - name: Parse tracked JS, TS and JSX without installing the application
         shell: bash
         run: |

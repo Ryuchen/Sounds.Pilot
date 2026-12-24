@@ -1,14 +1,12 @@
 name: Docker Hub images and remote deployment
 
+# PR 阶段由 ci.yml 做原生构建与测试；镜像构建只在合入 main、打 tag 或手动触发时执行（避免 PR 双架构 QEMU 重复构建耗光 CI 分钟）。
 on:
   push:
     branches:
       - main
     tags:
       - 'v*'
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 concurrency:

@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       full_mysql:
-        description: 仅运行全量 MySQL 诊断（包含需要其他专用环境的历史用例）
+        description: 勾选后仅运行全量 MySQL 诊断（默认不勾选，执行标准 CI 检查）
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -40,23 +40,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      # pnpm 版本统一读取根 package.json 的 packageManager，避免双重声明冲突。
-      - uses: pnpm/action-setup@v4.4.0
+      # 三端统一使用 fronted/package-lock.json 的 npm workspace；根脚本只转发 npm --prefix fronted，不装根 pnpm 依赖。
       - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: fronted/package-lock.json
-      - run: pnpm install --frozen-lockfile
       - run: npm --prefix fronted ci
-      - run: pnpm run typecheck
+      - run: npm run typecheck
       # 冻结存量、拦住新增：每条 lint 规则的命中数不得超过 fronted/eslint-baseline.json。
       - name: Lint baseline (no new violations)
-        run: pnpm run lint:frontend
+        run: npm run lint:frontend
       - name: Client regression tests
-        run: pnpm run test:frontend
+        run: npm run test:frontend
       - run: python3 scripts/test-managed-compose.py
-      - run: pnpm run build:all
+      - run: npm run build:all
 
   backend:
     needs: source
@@ -101,9 +99,8 @@ jobs:
       # 只许收敛不许回退（services/backend/config/test_architecture_baseline.py）。
       - name: Architecture baseline guard
         run: python manage.py test config.test_architecture_baseline --settings=config.test_settings --noinput
-      - name: Migration chain and release flows
-        run: python manage.py test support orders.tests.test_release_flow orders.tests.test_release_websocket console.test_bootstrap --settings=config.migration_test_settings --noinput
-      - run: python manage.py makemigrations --check --dry-run --settings=config.migration_test_settings
+      # 仅核对模型与迁移文件一致（约 1.4 秒）；不在此跑 4 库全迁移发布流（实测单步约 530 秒且与套件/MySQL 迁移重复）。
+      - run: python manage.py makemigrations --check --dry-run --settings=config.test_settings
 
   # ADR 0012 允许已登记的 SQLite 失败。中断、日志不完整和新增失败都阻断。
   backend-suite:
@@ -162,9 +159,9 @@ jobs:
           - 13306:3306
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1"
-          --health-interval=10s
+          --health-interval=5s
           --health-timeout=5s
-          --health-retries=12
+          --health-retries=30
     env:
       PILOT_TEST_MYSQL_DATABASE: pilot_test_release
       PILOT_TEST_MYSQL_USER: pilot_test_ci
@@ -189,6 +186,9 @@ jobs:
           GRANT ALL ON `test\_pilot\_test\_release\_store\_a`.* TO 'pilot_test_ci'@'%';
           GRANT ALL ON `test\_pilot\_test\_release\_store\_b`.* TO 'pilot_test_ci'@'%';
           GRANT ALL ON `test\_pilot\_test\_release\_store\_new`.* TO 'pilot_test_ci'@'%';
+          -- 一次性临时 CI 测试库提速：关闭 binlog 同步与每次提交刷盘（不可用于生产持久库）。
+          SET GLOBAL sync_binlog = 0;
+          SET GLOBAL innodb_flush_log_at_trx_commit = 2;
           SQL
       - run: python manage.py check_mysql_readiness --settings=config.mysql_test_settings
       - name: Empty database migrations, row locks and concurrent requests

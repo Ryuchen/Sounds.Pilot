@@ -66,7 +66,9 @@ export function LotteryPage() {
     reduceMotion = simpleMotion || systemMotion,
     presenting = phase === "summon" || phase === "reveal",
     locked = busy || phase === "request" || presenting
-  reduced.current = reduceMotion
+  useEffect(() => {
+    reduced.current = reduceMotion
+  }, [reduceMotion])
   const finishReveal = useCallback(() => {
     const received = responseRef.current
     if (!received || !active.current) return

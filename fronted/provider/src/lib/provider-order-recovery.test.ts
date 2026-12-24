@@ -94,7 +94,7 @@ function makeAction(
   return { kind, order, application, requestId: "req-1" }
 }
 
-test("order action eligibility follows allowed_actions and application state", () => {
+void test("order action eligibility follows allowed_actions and application state", () => {
   const teamOrder = makeOrder({
     requires_boss_selection: true,
     required_team_size: 2,
@@ -178,7 +178,7 @@ test("order action eligibility follows allowed_actions and application state", (
   assert.equal(isReplayableOrderAction("confirm_team"), false)
 })
 
-test("transfer entry target uses segment or pending work stint and keeps request id", async () => {
+void test("transfer entry target uses segment or pending work stint and keeps request id", async () => {
   const withSegment = makeOrder({
     id: 88,
     status: "IN_SERVICE",
@@ -275,7 +275,7 @@ test("transfer entry target uses segment or pending work stint and keeps request
   )
 })
 
-test("unknown order action recovery preserves original request and follows fresh state", () => {
+void test("unknown order action recovery preserves original request and follows fresh state", () => {
   const grabbed = makeOrder({ status: "GRABBED", allowed_actions: ["START"] })
   const startAction = makeAction("start", grabbed)
   assert.equal(
@@ -590,7 +590,7 @@ test("unknown order action recovery preserves original request and follows fresh
   )
 })
 
-test("segment evidence recovery distinguishes applied, retry, and blocked states", () => {
+void test("segment evidence recovery distinguishes applied, retry, and blocked states", () => {
   assert.equal(
     decideSegmentCompletionRecovery(
       "",
@@ -792,7 +792,7 @@ test("segment evidence recovery distinguishes applied, retry, and blocked states
   )
 })
 
-test("complete action labels original purchase and shows only verified agreed rounds", () => {
+void test("complete action labels original purchase and shows only verified agreed rounds", () => {
   const order = makeOrder({
     id: 229,
     status: "IN_SERVICE",
@@ -926,7 +926,7 @@ test("complete action labels original purchase and shows only verified agreed ro
   )
 })
 
-test("unreturned or forbidden rounds confirmation never shows an agreed count", async () => {
+void test("unreturned or forbidden rounds confirmation never shows an agreed count", async () => {
   const order = makeOrder({
     id: 229,
     status: "IN_SERVICE",
@@ -970,7 +970,7 @@ test("unreturned or forbidden rounds confirmation never shows an agreed count", 
   )
 })
 
-test("completed refunded own orders expose a read-only report record destination", () => {
+void test("completed refunded own orders expose a read-only report record destination", () => {
   const refunded = makeOrder({
     id: 7,
     status: "COMPLETED",
@@ -1048,7 +1048,7 @@ test("completed refunded own orders expose a read-only report record destination
   )
 })
 
-test("focused report panel states loading, refusal without records, and create eligibility", () => {
+void test("focused report panel states loading, refusal without records, and create eligibility", () => {
   const refusal = "订单已退款或未支付，无法创建报单；已有报单可在报单记录中查看"
   assert.deepEqual(
     getFocusedOrderReportPanel({
@@ -1100,7 +1100,7 @@ test("focused report panel states loading, refusal without records, and create e
   )
 })
 
-test("focused report entry notice removes redundant record guidance only for an existing record", () => {
+void test("focused report entry notice removes redundant record guidance only for an existing record", () => {
   const refusal = "订单已退款或未支付，无法创建报单；已有报单可在报单记录中查看"
   const partialRefundNotice = "订单已部分退款，请在报单记录中查看已有报单"
   assert.equal(

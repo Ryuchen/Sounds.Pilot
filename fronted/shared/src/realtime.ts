@@ -158,7 +158,9 @@ export function subscribeRealtime(role: Role, callback: Listener) {
 }
 export function useRealtime(role: Role, callback: Listener, enabled = true) {
   const callbackRef = useRef(callback);
-  callbackRef.current = callback;
+  useEffect(() => {
+    callbackRef.current = callback;
+  });
   useEffect(() => {
     if (!enabled) return;
     return subscribeRealtime(role, (message) => callbackRef.current(message));

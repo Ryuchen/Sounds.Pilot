@@ -85,7 +85,7 @@ function token(payload: unknown): string {
   return `header.${encoded}.signature`
 }
 
-test("draft text trims input and counts unicode characters within the server limit", () => {
+void test("draft text trims input and counts unicode characters within the server limit", () => {
   assert.deepEqual(normalizeDraftText("  今晚八点开黑  "), {
     ok: true,
     text: "今晚八点开黑",
@@ -101,7 +101,7 @@ test("draft text trims input and counts unicode characters within the server lim
   })
 })
 
-test("numeric ids accept only positive safe integers because they become API paths", () => {
+void test("numeric ids accept only positive safe integers because they become API paths", () => {
   assert.equal(parseFeedId("1"), 1)
   assert.equal(parseFeedId("7410"), 7410)
   assert.equal(parseFeedId(String(Number.MAX_SAFE_INTEGER)), Number.MAX_SAFE_INTEGER)
@@ -119,7 +119,7 @@ test("numeric ids accept only positive safe integers because they become API pat
     assert.equal(parseFeedId(invalid), null, invalid)
 })
 
-test("account cycle and recovery key stay scoped to store, account and cycle", () => {
+void test("account cycle and recovery key stay scoped to store, account and cycle", () => {
   const tokenValue = token({ account_id: 1001, business_cycle: 3 })
   assert.equal(feedAccountCycle(tokenValue), 3)
   assert.equal(feedAccountCycle("not-a-token"), undefined)
@@ -139,7 +139,7 @@ test("account cycle and recovery key stay scoped to store, account and cycle", (
   assert.equal(feedRecoveryKey("shenglang", "bad:id", 3), null)
 })
 
-test("recovery storage persists only ids and tolerates malformed or failing storage", () => {
+void test("recovery storage persists only ids and tolerates malformed or failing storage", () => {
   const storage = new MemoryStorage()
   const key = feedRecoveryKey("shenglang", "1001", 3)
   assert.ok(key)
@@ -191,7 +191,7 @@ test("recovery storage persists only ids and tolerates malformed or failing stor
   assert.equal(clearFeedRecovery(broken, null), true)
 })
 
-test("API parsers reject malformed receipts and keep unknown fields out of typed data", () => {
+void test("API parsers reject malformed receipts and keep unknown fields out of typed data", () => {
   assert.equal(parseDraftReceipt({ id: 12 }), 12)
   assert.equal(parseDraftReceipt({ id: 0 }), null)
   assert.equal(parseDraftReceipt(null), null)
@@ -234,7 +234,7 @@ test("API parsers reject malformed receipts and keep unknown fields out of typed
   )
 })
 
-test("failure classification separates unknown results from conflicts, missing drafts and permission errors", () => {
+void test("failure classification separates unknown results from conflicts, missing drafts and permission errors", () => {
   assert.equal(classifyFeedFailure(new Error("网络中断")), "uncertain")
   assert.equal(classifyFeedFailure({ status: 0 }), "uncertain")
   assert.equal(classifyFeedFailure({ status: 408 }), "uncertain")
@@ -253,7 +253,7 @@ test("failure classification separates unknown results from conflicts, missing d
   assert.equal(feedFailureMessage(null, "请重试"), "请重试")
 })
 
-test("review outcome trusts moderation and distinguishes approved from published", () => {
+void test("review outcome trusts moderation and distinguishes approved from published", () => {
   const unloaded = reviewOutcome(null)
   assert.equal(unloaded.status, "PENDING_REVIEW")
   assert.equal(unloaded.label, "待核对")
@@ -300,7 +300,7 @@ test("review outcome trusts moderation and distinguishes approved from published
   )
 })
 
-test("review submit availability blocks duplicate review and allows resubmit only after rejection", () => {
+void test("review submit availability blocks duplicate review and allows resubmit only after rejection", () => {
   assert.equal(reviewSubmitState(null, null, false).allowed, false)
   const fresh = draft()
   assert.equal(reviewSubmitState(fresh, null, false).label, "送审核")
@@ -334,7 +334,7 @@ test("review submit availability blocks duplicate review and allows resubmit onl
   assert.doesNotMatch(approved.helper, /尚未发布|等待门店发布/)
 })
 
-test("request matching requires the same draft, version and complete text", () => {
+void test("request matching requires the same draft, version and complete text", () => {
   const current = draft()
   assert.equal(matchesDraftContent(current, 12, "今晚八点开黑"), true)
   assert.equal(matchesDraftContent(current, 12, "今晚八点开黑 "), false)
@@ -358,7 +358,7 @@ test("request matching requires the same draft, version and complete text", () =
   assert.equal(matchesReviewDraft(review(), current), true)
 })
 
-test("本机最近草稿只保存租户、本人、周期内已验证的一小组编号，不覆盖旧版单编号读取", () => {
+void test("本机最近草稿只保存租户、本人、周期内已验证的一小组编号，不覆盖旧版单编号读取", () => {
   const storage = new MemoryStorage()
   const key = feedRecoveryKey("shenglang", "1001", 3)
   assert.ok(key)
@@ -420,7 +420,7 @@ test("本机最近草稿只保存租户、本人、周期内已验证的一小�
   assert.equal(writeFeedRecent(storage, null, [{ draftId: 1 }]), false)
 })
 
-test("统一读取核验区分草稿缺失、权限、版本不一致、审核记录缺失与未知结果", async () => {
+void test("统一读取核验区分草稿缺失、权限、版本不一致、审核记录缺失与未知结果", async () => {
   const calls: string[] = []
   let draftResult: () => Promise<unknown> = async () => draft()
   let reviewResult: () => Promise<unknown> = async () => review()
@@ -516,7 +516,7 @@ test("统一读取核验区分草稿缺失、权限、版本不一致、审核�
   if (mismatch.status === "ok") assert.equal(mismatch.reviewIssue?.kind, "mismatch")
 })
 
-test("提交审核按钮按状态使用明确文案", () => {
+void test("提交审核按钮按状态使用明确文案", () => {
   const fresh = draft()
   assert.equal(
     reviewSubmitButtonLabel(reviewSubmitState(fresh, null, false)),
@@ -530,7 +530,7 @@ test("提交审核按钮按状态使用明确文案", () => {
   )
 })
 
-test("我的动态页保留独立写新动态、本机最近草稿、底部编号查回与准确撤回说明", () => {
+void test("我的动态页保留独立写新动态、本机最近草稿、底部编号查回与准确撤回说明", () => {
   const providerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
   const source = readFileSync(resolve(providerRoot, "src/pages/FeedDrafts.tsx"), "utf8")
   assert.match(source, /readFeedRecord\(/)

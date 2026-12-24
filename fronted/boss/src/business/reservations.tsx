@@ -299,11 +299,11 @@ export function ReservationPage() {
       paidIntent?.attempted === true && paidIntent.path === paymentPath && paidIntent.id &&
       !samePaymentRequest(paidIntent, submittedPayment) ? paidIntent : null,
     operationPending = !!submittedPayment || !!intent?.blocked || !!cancelSnapshot.intent || !!cancelSnapshot.error
-  quoteScope.current = id
   useLayoutEffect(() => {
+    quoteScope.current = id
     mounted.current = true
     return () => { mounted.current = false }
-  }, [])
+  }, [id])
 
   function paymentSessionIsCurrent() {
     const current = getSession("boss")

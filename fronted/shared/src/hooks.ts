@@ -11,7 +11,6 @@ export function useResource<T>(
   dependencies: DependencyList = [],
 ) {
   const loaderRef = useRef(loader);
-  loaderRef.current = loader;
   const sequence = useRef(0);
   const mounted = useRef(true);
   const [data, setData] = useState<T>();
@@ -38,6 +37,9 @@ export function useResource<T>(
       return undefined;
     }
   }, []);
+  useEffect(() => {
+    loaderRef.current = loader;
+  });
   useEffect(() => {
     mounted.current = true;
     void reload();

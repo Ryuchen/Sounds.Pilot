@@ -26,7 +26,7 @@ function between(source: string, start: string, end: string) {
   return source.slice(from, to)
 }
 
-test("首次入驻读取开放岗位，普通入驻与空岗位不增加强制选择", () => {
+void test("首次入驻读取开放岗位，普通入驻与空岗位不增加强制选择", () => {
   assert.match(
     authSource,
     /type RecruitmentPosition = \{[\s\S]*?code: string[\s\S]*?title: string[\s\S]*?version: number/
@@ -41,7 +41,7 @@ test("首次入驻读取开放岗位，普通入驻与空岗位不增加强制�
   )
 })
 
-test("首次选择招聘才提交三字段，普通入驻与材料补交都不带", () => {
+void test("首次选择招聘才提交三字段，普通入驻与材料补交都不带", () => {
   const payloadSource = between(
     registrationSource,
     "const data = new FormData()",
@@ -67,7 +67,7 @@ test("首次选择招聘才提交三字段，普通入驻与材料补交都不�
   assert.doesNotMatch(formType, /position_code/)
 })
 
-test("提交前重读规则，停招、版本变化或读取失败均阻止提交", () => {
+void test("提交前重读规则，停招、版本变化或读取失败均阻止提交", () => {
   const guard = between(
     registrationSource,
     "if (!resubmit && positionCode) {",
@@ -99,7 +99,7 @@ test("提交前重读规则，停招、版本变化或读取失败均阻止提�
   )
 })
 
-test("未知结果保留输入与同一请求号，内容变化换号且敏感输入不持久化", () => {
+void test("未知结果保留输入与同一请求号，内容变化换号且敏感输入不持久化", () => {
   const requestBlock = between(
     registrationSource,
     "if (!resubmit && position) {",
@@ -179,7 +179,7 @@ test("未知结果保留输入与同一请求号，内容变化换号且敏感�
   assert.doesNotMatch(catchBlock, /setPhotos\(\{\}\)|setForm\(/)
 })
 
-test("查询申请进度展示招聘岗位、培训考核与考核有效期", () => {
+void test("查询申请进度展示招聘岗位、培训考核与考核有效期", () => {
   assert.match(authSource, /recruitment\?: RecruitmentSummary/)
   assert.match(authSource, /recruitment_progress\?: RecruitmentProgress/)
   assert.match(authSource, /training: \{ passed: boolean \} \| null/)
@@ -217,7 +217,7 @@ test("查询申请进度展示招聘岗位、培训考核与考核有效期", ()
   assert.match(registrationSource, /mode === "apply" && resubmit && resultRecruitment/)
 })
 
-test("招聘岗位标题按岗位代码和规则版本匹配，过期考核明确标注", () => {
+void test("招聘岗位标题按岗位代码和规则版本匹配，过期考核明确标注", () => {
   const positions = [
     { code: "coach", title: "教练", version: 2 },
     { code: "host", title: "主持", version: 3 },

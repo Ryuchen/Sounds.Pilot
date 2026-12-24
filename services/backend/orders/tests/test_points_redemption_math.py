@@ -39,6 +39,7 @@ class PointsRedemptionMathTests(SimpleTestCase):
     def test_invalid_values_are_rejected_without_float_or_bool_coercion(self):
         for changes in ({'max_ratio_basis_points': 10000}, {'max_ratio_basis_points': -1},
                         {'group_coin_units': 11}, {'group_point_hundredths': 0},
+                        {'group_point_hundredths': 5000}, {'group_point_hundredths': 20000},
                         {'selected_point_hundredths': -1}, {'payable_before_points_units': 1},
                         {'available_point_hundredths': True}, {'max_ratio_basis_points': 0.5}):
             with self.subTest(changes=changes), self.assertRaises(PointsRedemptionError):

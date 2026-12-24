@@ -25,12 +25,12 @@ class PointsConfigBrowserTest(LiveServerTestCase):
             client = APIClient()
             client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
             clients.append(client)
-        terms = {'group_point_hundredths': 1234, 'group_coin_units': 30,
+        terms = {'group_point_hundredths': 10000, 'group_coin_units': 30,
                  'max_ratio_basis_points': 4555, 'version': 0}
         denied = clients[0].put('/api/admin/config/points-redemption/', terms, format='json')
         self.assertEqual(denied.status_code, 403, denied.data)
         saved = clients[1].put('/api/admin/config/points-redemption/', terms, format='json')
         self.assertEqual(saved.data['code'], 0, saved.data)
-        self.assertEqual(current_rules(), {'group_point_hundredths': 1234, 'group_coin_units': 30,
+        self.assertEqual(current_rules(), {'group_point_hundredths': 10000, 'group_coin_units': 30,
                                            'max_ratio_basis_points': 4555, 'version': 1})
         self.assertEqual(AdminAuditLog.objects.filter(resource='points-redemption-terms').count(), 1)

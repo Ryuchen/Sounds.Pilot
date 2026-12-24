@@ -72,7 +72,7 @@ class PointsMainOrderWaiverTest(waiver.WaiverFixture, APITransactionTestCase):
         member, _ = MemberProfile.objects.get_or_create(account=self.buyer)
         change_points(member, points_paid, 't236-award', 'TEST_AWARD', '隔离测试积分')
         config()
-        save_points_terms(group_point_hundredths=points_paid, group_coin_units=200, max_ratio_basis_points=5000,
+        save_points_terms(group_point_hundredths=10000, group_coin_units=2_000_000 // points_paid, max_ratio_basis_points=5000,
                           version=0, audit=lambda *_: None)
         self.login(self.boss)
         options = self.ok(self.client.post('/api/orders/discount-options-preview/',
@@ -352,10 +352,10 @@ class PointsMainOrderWaiverTest(waiver.WaiverFixture, APITransactionTestCase):
 
         for slug, host, alias, equivalent, returned_coins, points_paid, returned_points in (
                 ('shenglang', 'sl.esports.club', waiver.STORE_ALIAS, 11, 8, 20000, 2178),
-                ('xinan', 'xa.esports.club', 'store_b', 17, 13, 1, 0)):
+                ('xinan', 'xa.esports.club', 'store_b', 17, 13, 10000, 1683)):
             with self.subTest(store=slug), store_context(waiver.waiver_store(slug, alias)):
                 order, units = self.paid_order(host, price=101, commission=31, points_paid=points_paid)
-                save_points_terms(group_point_hundredths=40000, group_coin_units=200, max_ratio_basis_points=5000,
+                save_points_terms(group_point_hundredths=10000, group_coin_units=300, max_ratio_basis_points=5000,
                                   version=order.points_redemption.config_version, audit=lambda *_: None)
                 body = self.payload(order, refund_amount=returned_coins * units, coin_units_per_coin=units,
                                     partial_waiver_equivalent_amount=equivalent * units,

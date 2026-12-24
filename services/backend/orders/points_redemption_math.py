@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from wallet.money import LEGACY_COIN_UNITS as COIN_UNIT
 
 RATIO_SCALE = 10_000
+POINT_GROUP_HUNDREDTHS = 10_000  # 全平台固定每 100 积分一组
 
 
 class PointsRedemptionError(ValueError):
@@ -49,6 +50,8 @@ def quote_points_redemption(*, payable_before_points_units, available_point_hund
         raise PointsRedemptionError('积分余额无效')
     selected = _integer(selected_point_hundredths, '选择积分')
     group_points = _integer(group_point_hundredths, '每组积分', minimum=1)
+    if group_points != POINT_GROUP_HUNDREDTHS:
+        raise PointsRedemptionError('每组积分固定为100')
     group_coins = _integer(group_coin_units, '每组抵扣店币', minimum=COIN_UNIT)
     if group_coins % COIN_UNIT:
         raise PointsRedemptionError('每组抵扣必须是整数店币')

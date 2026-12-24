@@ -59,6 +59,8 @@ class PointsConfigApiTests(APITestCase):
     def test_invalid_inputs_and_corrupt_stored_data_fail_closed(self):
         client = self.client_for(['dictionary:edit'])
         for changes in ({'group_point_hundredths': 0}, {'group_point_hundredths': True},
+                        {'group_point_hundredths': 5000}, {'group_point_hundredths': 9999},
+                        {'group_point_hundredths': 20000},
                         {'group_coin_units': 31}, {'max_ratio_basis_points': 10000},
                         {'max_ratio_basis_points': -1}, {'version': -1}, {'group_coin_units': '30'},
                         {'redemption_available': True}):

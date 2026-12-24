@@ -32,7 +32,7 @@ import {
   type RecruitmentAssessmentContext,
 } from "./people-helpers"
 
-const noopAssessmentChange = (_id: number | null) => {}
+const noopAssessmentChange = () => {}
 
 export function RegistrationDetailDialog({
   id,

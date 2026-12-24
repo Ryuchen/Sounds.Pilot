@@ -151,6 +151,8 @@ function buildActionIntent(
       }
       return createAcceptIntent(context, detail, input, id, now)
     }
+    case "publish":
+      return createPublishIntent(context, detail, id)
   }
   return createPublishIntent(context, detail, id)
 }

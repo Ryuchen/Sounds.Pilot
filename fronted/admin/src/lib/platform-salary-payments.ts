@@ -1,7 +1,7 @@
+import { hasControlCharacter } from "./control-characters.ts"
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
-const CONTROL = /[\u0000-\u001f\u007f]/
 const FORMAT = "平台薪资响应格式异常"
 export const SALARY_AMOUNT_LIMIT_FEN = 1_000_000_000_000
 
@@ -219,12 +219,12 @@ function expectFen(value: unknown, allowZero: boolean, message: string): number 
 function expectText(value: unknown, max: number, message: string, trimmed: boolean, singleLine: boolean): string {
   if (typeof value !== "string" || !value.trim() || value.length > max) throw new Error(message)
   if (trimmed && value !== value.trim()) throw new Error(message)
-  if (singleLine && CONTROL.test(value)) throw new Error(message)
+  if (singleLine && hasControlCharacter(value)) throw new Error(message)
   return value
 }
 
 function expectOptionalText(value: unknown, max: number, message: string): string {
-  if (typeof value !== "string" || value.length > max || value !== value.trim() || CONTROL.test(value)) {
+  if (typeof value !== "string" || value.length > max || value !== value.trim() || hasControlCharacter(value)) {
     throw new Error(message)
   }
   return value
@@ -367,7 +367,7 @@ export function parseSalaryAccountNames(value: unknown): Record<string, string> 
       throw new Error(`${FORMAT}：人员姓名`)
     }
     const nickname = typeof item.nickname === "string" ? item.nickname : ""
-    if (nickname.length > 80 || CONTROL.test(nickname)) throw new Error(`${FORMAT}：人员姓名`)
+    if (nickname.length > 80 || hasControlCharacter(nickname)) throw new Error(`${FORMAT}：人员姓名`)
     names[id] = nickname.trim() || username
   }
   return names
@@ -614,7 +614,7 @@ function requireUuid(value: string, message: string): string {
 
 function evidenceText(value: string, max: number, message: string): string {
   const text = value.trim()
-  if (!text || text.length > max || CONTROL.test(text)) throw new Error(message)
+  if (!text || text.length > max || hasControlCharacter(text)) throw new Error(message)
   return text
 }
 

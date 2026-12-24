@@ -1,4 +1,5 @@
 import type { PlatformProfile } from "./platform-session.ts"
+import { hasControlOrLineSeparator } from "./control-characters.ts"
 
 export type CustomizationOperation = "quote" | "approve" | "receipts" | "deliver" | "accept" | "publish"
 export type CustomizationAction = Exclude<CustomizationOperation, "quote">
@@ -252,7 +253,6 @@ const SHA256 = /^[0-9a-f]{64}$/
 const EVIDENCE_REF = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/
 const PROOF_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}:[A-Za-z0-9][A-Za-z0-9._:/-]*$/
 const BANK_ACCOUNT = /(?<![A-Za-z0-9])(?:\d[ -]?){12,19}(?![A-Za-z0-9])/
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
 const MAX_VERSION = 2_147_483_647
 const MAX_SAFE_FEN = Number.MAX_SAFE_INTEGER
 const ISO_INSTANT = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/
@@ -341,7 +341,7 @@ function requireRequestId(value: unknown): string {
 function requireContext(context: CustomizationContext, requestId: string): void {
   if (typeof context.storeSlug !== "string" || !STORE_SLUG.test(context.storeSlug)) invalid("门店标识无效")
   if (typeof context.actorId !== "string" || !UUID.test(context.actorId)) invalid("平台操作账号无效")
-  if (typeof context.sessionId !== "string" || !context.sessionId || context.sessionId.length > 128 || CONTROL.test(context.sessionId)) {
+  if (typeof context.sessionId !== "string" || !context.sessionId || context.sessionId.length > 128 || hasControlOrLineSeparator(context.sessionId)) {
     invalid("平台登录会话无效")
   }
   requireRequestId(requestId)
@@ -1140,7 +1140,7 @@ export async function recoverCustomizationWrite(
 ): Promise<{ status: "NOT_FOUND" } | { status: "FOUND"; result: CustomizationResult; cleared: boolean }> {
   const reply = parseReceiptResponse(await io.read(marker), marker)
   if (reply.status === "NOT_FOUND") return { status: "NOT_FOUND" }
-  let cleared = true
+  let cleared: boolean
   try {
     cleared = io.clear(marker)
   } catch {

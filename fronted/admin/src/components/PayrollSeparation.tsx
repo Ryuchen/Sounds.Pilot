@@ -840,12 +840,12 @@ function CloseoutDialog({
             const kind = separationFailureKind(cause)
             if (kind === "denied") {
               setPermissionLost(true)
-              throw new Error("当前账号没有薪资结清操作权限，已保留原填写内容。")
+              throw new Error("当前账号没有薪资结清操作权限，已保留原填写内容。", { cause })
             }
             if (kind === "unknown") {
               const message = "结清登记结果待核对。请先核对原结清记录，不要重复提交；原填写内容已保留。"
               onPendingChange({ payload, message })
-              throw new Error(message)
+              throw new Error(message, { cause })
             }
             throw cause
           }
@@ -870,7 +870,7 @@ function CloseoutDialog({
             const message = "结清已提交，但原结清记录回读待核对；请先核对原结清记录，不要重复提交。"
             if (receipt) onPendingChange({ payload, settlementId: receipt.id, message })
             else onPendingChange({ payload, message })
-            throw new Error(message)
+            throw new Error(message, { cause })
           }
         } finally {
           lock.current = false
@@ -1522,12 +1522,12 @@ function ReemployDialog({
             const kind = separationFailureKind(cause)
             if (kind === "denied") {
               setPermissionLost(true)
-              throw new Error("当前账号没有薪资操作权限，已保留原填写内容。")
+              throw new Error("当前账号没有薪资操作权限，已保留原填写内容。", { cause })
             }
             if (kind === "unknown") {
               const message = "复职登记结果待核对。请先核对原结清记录，不要重复提交；原填写内容已保留。"
               onPendingChange({ payload, message })
-              throw new Error(message)
+              throw new Error(message, { cause })
             }
             throw cause
           }
@@ -1549,7 +1549,7 @@ function ReemployDialog({
             if (currentScopeSignature() !== scope) throw cause
             const message = "复职已提交，但原结清记录回读待核对；请先核对原结清记录，不要重复提交。"
             onPendingChange({ payload, message })
-            throw new Error(message)
+            throw new Error(message, { cause })
           }
         } finally {
           lock.current = false
@@ -1674,13 +1674,13 @@ function ReemploymentPlanDialog({
             const kind = separationFailureKind(cause)
             if (kind === "denied") {
               setPermissionLost(true)
-              throw new Error("当前账号没有薪资操作权限，已保留原方案选择。")
+              throw new Error("当前账号没有薪资操作权限，已保留原方案选择。", { cause })
             }
             if (kind === "unknown") {
               const message =
                 "复职薪资方案保存结果待核对。服务端暂未提供复职方案记录回读，请先核对员工后续薪资预览，不要重复提交；原方案选择已保留。"
               onPendingChange(message)
-              throw new Error(message)
+              throw new Error(message, { cause })
             }
             if (kind === "conflict" || kind === "invalid") void plans.reload()
             throw cause
@@ -1697,7 +1697,7 @@ function ReemploymentPlanDialog({
             const message =
               "复职薪资方案已提交，但回执待核对。服务端暂未提供复职方案记录回读，请先核对员工后续薪资预览，不要重复提交。"
             onPendingChange(message)
-            throw new Error(message)
+            throw new Error(message, { cause })
           }
         } finally {
           lock.current = false

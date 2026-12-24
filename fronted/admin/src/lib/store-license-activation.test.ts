@@ -78,12 +78,12 @@ function scope(overrides: Partial<LicenseScope> = {}): LicenseScope {
   }
 }
 
-test("授权路径使用 adminClient 前缀且无末尾斜杠", () => {
+await test("授权路径使用 adminClient 前缀且无末尾斜杠", () => {
   assert.equal(LICENSE_ACTIVATE_PATH, "/admin/license/activate")
   assert.equal(LICENSE_ACTIVATE_PATH.endsWith("/"), false)
 })
 
-test("解析授权状态并保留资格、期限与账号额度", () => {
+await test("解析授权状态并保留资格、期限与账号额度", () => {
   const status = parseLicenseStatus(statusPayload())
   assert.equal(status.status, "ACTIVE")
   assert.equal(status.tier, "PRO")
@@ -98,7 +98,7 @@ test("解析授权状态并保留资格、期限与账号额度", () => {
   assert.deepEqual(licenseRestrictionLabels(status), [])
 })
 
-test("未授权状态展示后端限制且不自行推断资格", () => {
+await test("未授权状态展示后端限制且不自行推断资格", () => {
   const status = parseLicenseStatus(
     statusPayload({
       status: "UNLICENSED",
@@ -119,7 +119,7 @@ test("未授权状态展示后端限制且不自行推断资格", () => {
   assert.match(licenseEligibilityMessage(status), /超级管理员或经平台授权的本店管理员/)
 })
 
-test("授权状态拒绝畸形响应和不自洽的账号额度", () => {
+await test("授权状态拒绝畸形响应和不自洽的账号额度", () => {
   const invalidValues: unknown[] = [
     null,
     {},
@@ -142,7 +142,7 @@ test("授权状态拒绝畸形响应和不自洽的账号额度", () => {
   }
 })
 
-test("只有后端明确可激活且在线可用时才显示输入与确认", () => {
+await test("只有后端明确可激活且在线可用时才显示输入与确认", () => {
   const online = parseLicenseStatus(statusPayload())
   assert.equal(canShowActivationForm(online), true)
 
@@ -171,7 +171,7 @@ test("只有后端明确可激活且在线可用时才显示输入与确认", ()
   assert.match(licenseEligibilityMessage(unknown), /暂无法确认/)
 })
 
-test("激活结果校验当前门店归属并区分新激活、同码重放和已取消", () => {
+await test("激活结果校验当前门店归属并区分新激活、同码重放和已取消", () => {
   const parsed = parseLicenseActivationResult(activationPayload(), "shenglang")
   assert.equal(parsed.storeSlug, "shenglang")
   assert.equal(parsed.newlyActivated, true)
@@ -216,7 +216,7 @@ test("激活结果校验当前门店归属并区分新激活、同码重放和�
   assert.match(activationSuccessMessage(recheckFailed), /状态复核暂不可用/)
 })
 
-test("写失败区分服务端拒绝、会话变化和结果未确认", () => {
+await test("写失败区分服务端拒绝、会话变化和结果未确认", () => {
   const rejected = Object.assign(new Error("授权码无效或已作废"), { status: 400 })
   assert.deepEqual(classifyLicenseWriteFailure(rejected), {
     kind: "rejected",
@@ -250,7 +250,7 @@ test("写失败区分服务端拒绝、会话变化和结果未确认", () => {
   )
 })
 
-test("会话与门店范围必须同时一致才允许回写", () => {
+await test("会话与门店范围必须同时一致才允许回写", () => {
   const expected = scope()
   assert.equal(licenseScopeActive(expected, scope()), true)
   assert.equal(licenseScopeActive(expected, scope({ storeSlug: "xinan" })), false)
@@ -269,7 +269,7 @@ test("会话与门店范围必须同时一致才允许回写", () => {
   assert.deepEqual(captured, expected)
 })
 
-test("提交或核对期间切店、换会话时丢弃结果且不再 GET", async () => {
+await test("提交或核对期间切店、换会话时丢弃结果且不再 GET", async () => {
   const calls: string[] = []
   let current = scope()
   const outcome = await reconcileLicenseActivation({
@@ -307,7 +307,7 @@ test("提交或核对期间切店、换会话时丢弃结果且不再 GET", asyn
   assert.deepEqual(beforeCalls, [])
 })
 
-test("激活成功只提交一次并重读状态；状态复核失败仍保留已确认结果", async () => {
+await test("激活成功只提交一次并重读状态；状态复核失败仍保留已确认结果", async () => {
   let submitCalls = 0
   let readCalls = 0
   const outcome = await reconcileLicenseActivation({
@@ -355,7 +355,7 @@ test("激活成功只提交一次并重读状态；状态复核失败仍保留�
   assert.equal(readFailedSubmit, 1)
 })
 
-test("断网先 GET 核对状态，不自动重试且不声称已激活", async () => {
+await test("断网先 GET 核对状态，不自动重试且不声称已激活", async () => {
   let submitCalls = 0
   let readCalls = 0
   let submittedCode = ""
@@ -391,7 +391,7 @@ test("断网先 GET 核对状态，不自动重试且不声称已激活", async 
   assert.equal(submittedCode, "one-time-code")
 })
 
-test("断网后 GET 也失败时保留原码并禁止在确认前重复提交", async () => {
+await test("断网后 GET 也失败时保留原码并禁止在确认前重复提交", async () => {
   let submitCalls = 0
   let readCalls = 0
   const outcome = await reconcileLicenseActivation({
@@ -421,7 +421,7 @@ test("断网后 GET 也失败时保留原码并禁止在确认前重复提交", 
   assert.equal(readCalls, 1)
 })
 
-test("已知拒绝保留服务端原因且不自动重读或重试", async () => {
+await test("已知拒绝保留服务端原因且不自动重读或重试", async () => {
   let submitCalls = 0
   let readCalls = 0
   const outcome = await reconcileLicenseActivation({
@@ -446,7 +446,7 @@ test("已知拒绝保留服务端原因且不自动重读或重试", async () =>
   assert.equal(readCalls, 0)
 })
 
-test("结果格式异常或跨店响应不作为激活成功，转入 GET 核对", async () => {
+await test("结果格式异常或跨店响应不作为激活成功，转入 GET 核对", async () => {
   let submitCalls = 0
   let readCalls = 0
   const outcome = await reconcileLicenseActivation({
@@ -474,7 +474,7 @@ test("结果格式异常或跨店响应不作为激活成功，转入 GET 核对
   assert.equal(readCalls, 1)
 })
 
-test("读取失败消息保留服务端或网络原因并提供默认提示", () => {
+await test("读取失败消息保留服务端或网络原因并提供默认提示", () => {
   assert.equal(licenseReadErrorMessage(new Error("服务返回异常，请稍后重试")), "服务返回异常，请稍后重试")
   assert.equal(licenseReadErrorMessage("断线"), "授权状态读取失败，请检查网络后重试。")
   assert.equal(licenseReadErrorMessage(new Error("   ")), "授权状态读取失败，请检查网络后重试。")

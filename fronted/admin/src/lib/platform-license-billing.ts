@@ -1,5 +1,7 @@
 /** 平台授权合同与线下到账：严格解析服务端事实、精确人民币分与同范围待核对。 */
 
+import { hasControlCharacter } from "./control-characters.ts"
+
 export type BillingProfileLike = {
   id: string
   grants: readonly { role: string; scope_slug: string }[]
@@ -91,7 +93,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const STORE_SLUG_RE = /^[a-z][a-z0-9-]{0,47}$/
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
 const INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
-const CONTROL_RE = /[\u0000-\u001f\u007f]/
 const FORMAT = "授权合同响应格式异常，已停止展示。"
 const DETAIL_KEYS = [
   "id", "store_slug", "amount_due_fen", "amount_received_fen",
@@ -139,7 +140,7 @@ function isFen(value: unknown, allowZero: boolean): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && (allowZero ? value >= 0 : value > 0)
 }
 function isPlainText(value: unknown, max: number, requireNonEmpty = false): value is string {
-  return typeof value === "string" && value.length <= max && !CONTROL_RE.test(value) &&
+  return typeof value === "string" && value.length <= max && !hasControlCharacter(value) &&
     (!requireNonEmpty || value.trim().length > 0)
 }
 function isReason(value: unknown): value is string {

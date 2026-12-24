@@ -180,8 +180,7 @@ export function RecruitmentAssessment({
   const progress = sourceData?.kind === "progress" ? sourceData.progress : null
   const initialSource = sourceData?.kind === "initial" ? sourceData : null
   const { training: initialTraining, assessment: initialAssessment } = initialEvidence(initialSource, revision)
-  const [, refreshClock] = useState(0)
-  const now = Date.now()
+  const [now, setNow] = useState(() => Date.now())
   let usable: Usability
   if (!canView) usable = { id: null, reason: "当前角色没有查看权限", validUntil: null }
   else if (ruleState.loading || sourceState.loading) usable = { id: null, reason: "正在读取岗位规则与实绩记录", validUntil: null }
@@ -198,7 +197,7 @@ export function RecruitmentAssessment({
   const trainingStatus = resultStatus(trainingLike, now)
   const assessmentStatus = resultStatus(assessmentLike, now)
   const onChangeRef = useRef(onAssessmentChange)
-  onChangeRef.current = onAssessmentChange
+  useEffect(() => { onChangeRef.current = onAssessmentChange })
   const emittedRef = useRef<{ scope: string; value: number | null } | null>(null)
   useEffect(() => {
     const previous = emittedRef.current
@@ -212,33 +211,31 @@ export function RecruitmentAssessment({
     if (!validUntil) return
     const delay = Date.parse(validUntil) - Date.now()
     if (!(delay > 0)) return
-    const timer = globalThis.setTimeout(() => refreshClock((value) => value + 1), Math.min(delay + 50, 2_147_483_647))
+    const timer = globalThis.setTimeout(() => setNow(Date.now()), Math.min(delay + 50, 2_147_483_647))
     return () => globalThis.clearTimeout(timer)
-  }, [usable.validUntil, refreshClock])
+  }, [usable.validUntil])
   const [pageChoice, setPageChoice] = useState<{ scope: string; page: number }>({ scope: "", page: 1 })
-  const page = pageChoice.scope === scopeKey ? pageChoice.page : 1
-  const [extraPage, setExtraPage] = useState<{ scope: string; page: number; rows: ResultRow[]; loading: boolean; error: string } | null>(null)
+  const [extraPage, setExtraPage] = useState<{ scope: string; page: number; source: SourceData; rows: ResultRow[]; error: string } | null>(null)
   const [pageRetry, setPageRetry] = useState(0)
   const totalPages = initialSource ? Math.max(1, Math.ceil(initialSource.total / initialSource.pageSize)) : 1
+  const selectedPage = pageChoice.scope === scopeKey ? pageChoice.page : 1
+  const page = initialSource ? Math.min(selectedPage, totalPages) : selectedPage
+  if (initialSource && selectedPage > totalPages) setPageChoice({ scope: scopeKey, page: totalPages })
   const cachedRows = initialSource && page <= initialSource.pages.length ? (initialSource.pages[page - 1] ?? null) : null
-  const activeExtra = extraPage && extraPage.scope === scopeKey && extraPage.page === page ? extraPage : null
+  const activeExtra = extraPage && extraPage.scope === scopeKey && extraPage.page === page && extraPage.source === initialSource ? extraPage : null
   const pageNeedsFetch = !!initialSource && cachedRows === null && page <= totalPages
   useEffect(() => {
     if (!pageNeedsFetch || !initialSource || !canView) return
     let cancelled = false
-    setExtraPage({ scope: scopeKey, page, rows: [], loading: true, error: "" })
     fetchResultsPage(applicationId, page, initialSource.pageSize).then((result) => {
-      if (!cancelled) setExtraPage({ scope: scopeKey, page, rows: result.rows, loading: false, error: "" })
+      if (!cancelled) setExtraPage({ scope: scopeKey, page, source: initialSource, rows: result.rows, error: "" })
     }).catch((cause) => {
-      if (!cancelled) setExtraPage({ scope: scopeKey, page, rows: [], loading: false, error: errorMessage(cause) })
+      if (!cancelled) setExtraPage({ scope: scopeKey, page, source: initialSource, rows: [], error: errorMessage(cause) })
     })
     return () => { cancelled = true }
   }, [pageNeedsFetch, initialSource, scopeKey, page, applicationId, canView, pageRetry])
-  useEffect(() => {
-    if (initialSource && page > totalPages) setPageChoice({ scope: scopeKey, page: totalPages })
-  }, [initialSource, page, totalPages, scopeKey])
   const pageRows = cachedRows ?? activeExtra?.rows ?? []
-  const pageLoading = pageNeedsFetch && (!activeExtra || activeExtra.loading)
+  const pageLoading = pageNeedsFetch && !activeExtra
   const pageError = pageNeedsFetch && activeExtra?.error ? activeExtra.error : ""
   const [stage, setStage] = useState<Stage>("TRAINING")
   const [passed, setPassed] = useState(true)
@@ -253,7 +250,7 @@ export function RecruitmentAssessment({
   const intentRef = useRef<{ signature: string; id: string } | null>(null)
   const mountedRef = useRef(true)
   const scopeRef = useRef(scopeKey)
-  scopeRef.current = scopeKey
+  useEffect(() => { scopeRef.current = scopeKey })
   const seenScopeRef = useRef(false)
   useEffect(() => {
     mountedRef.current = true
@@ -421,7 +418,7 @@ export function RecruitmentAssessment({
               </div>
               {!pageLoading && !pageError && pageRows.length === 0 && <p className="text-xs text-muted-foreground">暂无培训或考核记录。</p>}
               {pageLoading && <p role="status" className="text-xs text-muted-foreground">正在读取本页实绩记录…</p>}
-              {pageError && <Feedback message={pageError} retry={() => setPageRetry((value) => value + 1)} />}
+              {pageError && <Feedback message={pageError} retry={() => { setExtraPage(null); setPageRetry((value) => value + 1) }} />}
               <Pagination snapshotAvailable page={page} total={initialSource.total} loading={sourceState.loading || pageLoading} onChange={(next) => setPageChoice({ scope: scopeKey, page: next })} pageSize={initialSource.pageSize} />
             </>
           )}

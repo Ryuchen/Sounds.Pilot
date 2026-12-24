@@ -1,5 +1,7 @@
 /** Annual H5 contract validation, receipts, and request markers. */
 
+import { hasExtendedControlCharacter } from "./control-characters.ts"
+
 export const H5_CONTRACT_STATUS_LABELS = {
   NOT_PURCHASED: "未购买",
   SCHEDULED: "待生效",
@@ -129,7 +131,6 @@ const STORE_SLUG = /^[a-z][a-z0-9-]{0,47}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
 const SHA256 = /^[0-9a-f]{64}$/
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 const LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/
 const EVIDENCE_REF = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}:[A-Za-z0-9][A-Za-z0-9._:/-]*$/
@@ -208,7 +209,7 @@ function isUuid(value: unknown): value is string {
 }
 
 function isIdString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= 64 && !CONTROL_CHARACTER.test(value)
+  return typeof value === "string" && value.length > 0 && value.length <= 64 && !hasExtendedControlCharacter(value)
 }
 
 function isInstant(value: unknown): value is string {
@@ -225,7 +226,7 @@ function isContractNumber(value: unknown): value is string {
     value.length > 0 &&
     value.length <= 80 &&
     value.trim() === value &&
-    !CONTROL_CHARACTER.test(value)
+    !hasExtendedControlCharacter(value)
   )
 }
 
@@ -284,7 +285,7 @@ export function parseLocalDateTimeToIso(value: string, label: string): string {
 
 function contractNumberValue(value: string): string {
   const text = value.trim()
-  if (!text || text.length > 80 || CONTROL_CHARACTER.test(text))
+  if (!text || text.length > 80 || hasExtendedControlCharacter(text))
     throw new Error("请填写 1 至 80 字的合同编号。")
   return text
 }
@@ -327,7 +328,7 @@ export function paymentFormErrors(
   remainingFen?: number
 ): Partial<Record<H5PaymentField, string>> {
   const errors: Partial<Record<H5PaymentField, string>> = {}
-  let amountFen = 0
+  let amountFen: number
   try {
     amountFen = parseYuanToFen(input.amountYuan, "实收金额")
     if (remainingFen !== undefined && amountFen > remainingFen)

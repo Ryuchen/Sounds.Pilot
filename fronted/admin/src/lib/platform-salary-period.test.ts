@@ -98,7 +98,7 @@ function memoryStorage() {
   }
 }
 
-test("只有全局平台超管或平台财务可进入；账号目录仅全局超管读取", () => {
+await test("只有全局平台超管或平台财务可进入；账号目录仅全局超管读取", () => {
   assert.deepEqual(salaryPeriodAccess(superProfile), {
     view: true, configure: true, confirm: true, accountDirectory: true,
   })
@@ -110,7 +110,7 @@ test("只有全局平台超管或平台财务可进入；账号目录仅全局�
   assert.equal(salaryPeriodAccess(profile([{ role: "ORDER_VIEWER", scope_slug: "*" }])).view, false)
 })
 
-test("金额输入按字符串精确转换为整数分，不把未知显示成 0", () => {
+await test("金额输入按字符串精确转换为整数分，不把未知显示成 0", () => {
   assert.equal(parseSalaryFenInput("1.13"), 113)
   assert.equal(parseSalaryFenInput("0"), 0)
   assert.equal(parseSalaryFenInput("0.00"), 0)
@@ -126,7 +126,7 @@ test("金额输入按字符串精确转换为整数分，不把未知显示成 0
   assert.equal(formatSalaryFen(Number.NaN), "—")
 })
 
-test("月度响应严格校验名单、方案、确认快照和净额一致性", () => {
+await test("月度响应严格校验名单、方案、确认快照和净额一致性", () => {
   const pending = parseSalaryMonth(monthPayload(), "2026-11")
   assert.deepEqual(pending.roster, [A])
   assert.deepEqual(pending.missingPlans, [])
@@ -160,7 +160,7 @@ test("月度响应严格校验名单、方案、确认快照和净额一致性",
   assert.throws(() => parseSalaryPlan(plan({ account_id: "bad" })))
 })
 
-test("名单与关账回执只接受和原请求一致的结果", () => {
+await test("名单与关账回执只接受和原请求一致的结果", () => {
   assert.deepEqual(
     parseSalaryRosterResult({ month: "2026-11", roster: [B, A] }, { month: "2026-11", accountIds: [A, B] }),
     [A, B],
@@ -183,7 +183,7 @@ test("名单与关账回执只接受和原请求一致的结果", () => {
   ))
 })
 
-test("薪资调整记录校验类型、来源、剩余金额和唯一编号", () => {
+await test("薪资调整记录校验类型、来源、剩余金额和唯一编号", () => {
   const debit = adjustment()
   assert.equal(debit.kind, "DEBIT")
   assert.equal(debit.deductionSource, "REFUND_COMMISSION")
@@ -211,7 +211,7 @@ test("薪资调整记录校验类型、来源、剩余金额和唯一编号", ()
   assert.throws(() => parseSalaryAdjustmentList({ results: [adjustmentRecord(), adjustmentRecord()] }))
 })
 
-test("账号目录只接受已知职能，候选员工仅来自授权来源", () => {
+await test("账号目录只接受已知职能，候选员工仅来自授权来源", () => {
   const accounts = parseSalaryAccountDirectory({
     results: [
       { id: uid(8), username: "owner", nickname: "超管", is_active: true, grants: [{ role: "SUPER_ADMIN", scope_slug: "*" }], phone: "13800000000" },
@@ -253,7 +253,7 @@ test("账号目录只接受已知职能，候选员工仅来自授权来源", ()
   assert.ok(salaryAdjustmentAccountIds(month, rows, null, financeProfile).includes(uid(7)))
 })
 
-test("月度行覆盖名单缺方案、非名单方案，并计算关账阻断与已知合计", () => {
+await test("月度行覆盖名单缺方案、非名单方案，并计算关账阻断与已知合计", () => {
   const incomplete = parseSalaryMonth(monthPayload({
     roster: [A, B], missing_plans: [B], unconfirmed_accounts: [A, B],
     results: [plan()],
@@ -281,7 +281,7 @@ test("月度行覆盖名单缺方案、非名单方案，并计算关账阻断�
   assert.equal(normalizeSalaryAccountIds(["bad"]), null)
 })
 
-test("原请求按身份会话存储；损坏、错会话或字段不全均拒绝读取", () => {
+await test("原请求按身份会话存储；损坏、错会话或字段不全均拒绝读取", () => {
   const storage = memoryStorage()
   const key = salaryIntentStorageKey(A, "session-1")
   const roster: SalaryWriteIntent = {
@@ -312,7 +312,7 @@ test("原请求按身份会话存储；损坏、错会话或字段不全均拒�
   assert.equal(sameSalaryIntent(roster, { ...roster, month: "2026-12" }), false)
 })
 
-test("核对原请求只能返回匹配的回执，不把未查到当作已生效", () => {
+await test("核对原请求只能返回匹配的回执，不把未查到当作已生效", () => {
   const pendingMonth = parseSalaryMonth(monthPayload())
   assert.equal(verifySalaryIntent({
     version: 1, actorId: A, sessionId: "s", operation: "roster", month: "2026-11", accountIds: [A],

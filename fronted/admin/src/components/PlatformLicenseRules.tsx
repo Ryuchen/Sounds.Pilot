@@ -91,7 +91,9 @@ function LicenseRulesView({ profile, scope }: { profile: PlatformProfile; scope:
   const [revoked, setRevoked] = useState("")
   const mounted = useRef(true)
   const profileRef = useRef(profile)
-  profileRef.current = profile
+  useEffect(() => {
+    profileRef.current = profile
+  })
   const openSeq = useRef(0)
   const writeSeq = useRef(0)
 
@@ -341,7 +343,7 @@ function LicenseRulesView({ profile, scope }: { profile: PlatformProfile; scope:
         if (!liveWrite(started, sequence)) return
         const failure = licenseRequestFailure(cause)
         if (failure.denied) { revoke(`${failure.message}；${DENIED_SUFFIX}`); return }
-        throw new Error(`读取原设置失败，未提交修改：${failure.message}`)
+        throw new Error(`读取原设置失败，未提交修改：${failure.message}`, { cause })
       }
       if (fresh.default_grace_days !== edit.original.default_grace_days) {
         setSettingsData(fresh)
@@ -396,7 +398,7 @@ function LicenseRulesView({ profile, scope }: { profile: PlatformProfile; scope:
         if (!liveWrite(started, sequence)) return
         const failure = licenseRequestFailure(cause)
         if (failure.denied) { revoke(`${failure.message}；${DENIED_SUFFIX}`); return }
-        throw new Error(`读取原功能配置失败，未提交修改：${failure.message}`)
+        throw new Error(`读取原功能配置失败，未提交修改：${failure.message}`, { cause })
       }
       if (fresh.mode !== edit.original.mode || fresh.overridden !== edit.original.overridden ||
           fresh.default_mode !== edit.original.default_mode) {

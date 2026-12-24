@@ -70,7 +70,7 @@ function planRow(overrides: Record<string, unknown> = {}) {
   }
 }
 
-test("结清金额按人民币分严格解析，不接受浮点近似或混入文字", () => {
+await test("结清金额按人民币分严格解析，不接受浮点近似或混入文字", () => {
   assert.equal(formatFenInput(0), "0.00")
   assert.equal(formatFenInput(5), "0.05")
   assert.equal(formatFenInput(1234), "12.34")
@@ -85,7 +85,7 @@ test("结清金额按人民币分严格解析，不接受浮点近似或混入�
   assert.throws(() => parseSeparationAmountFen("999999999999999.99", 1), /超出可录入范围/)
 })
 
-test("离职结清只使用已确认快照与严格凭证，金额必须等于快照合计", () => {
+await test("离职结清只使用已确认快照与严格凭证，金额必须等于快照合计", () => {
   const employee = {
     runId: 7, month: "2026-03", accountId: 3, accountName: "张三",
     totalFen: 1234, planName: "客服月薪方案", positionName: "客服",
@@ -110,7 +110,7 @@ test("离职结清只使用已确认快照与严格凭证，金额必须等于�
   }), /须与已确认快照合计一致/)
 })
 
-test("快照回执校验对象身份与金额，未知结果只能按原内容核对", () => {
+await test("快照回执校验对象身份与金额，未知结果只能按原内容核对", () => {
   const payload = buildCloseoutPayload({
     employee: {
       runId: 7, month: "2026-03", accountId: 3, accountName: "张三",
@@ -140,7 +140,7 @@ test("快照回执校验对象身份与金额，未知结果只能按原内容�
   assert.equal(findCloseoutSettlement([{ ...row, settledFen: 1 }], payload), null)
 })
 
-test("已确认工资快照只能从真实校验通过的快照取员工", () => {
+await test("已确认工资快照只能从真实校验通过的快照取员工", () => {
   const snapshots = parseConfirmedRunSnapshots({
     list: [
       {
@@ -176,7 +176,7 @@ test("已确认工资快照只能从真实校验通过的快照取员工", () =>
   assert.deepEqual(parseConfirmedRunSnapshots({ list: [] }), [])
 })
 
-test("结算列表使用递增游标，结算编号回读拒绝跨记录", () => {
+await test("结算列表使用递增游标，结算编号回读拒绝跨记录", () => {
   const page = parseSettlementPage({
     list: [settlementRow({ id: 8 }), settlementRow({ id: 9, reemployment_id: 2, reemployed_at: "2026-04-02T09:00:00+08:00" })],
     has_more: true,
@@ -207,7 +207,7 @@ test("结算列表使用递增游标，结算编号回读拒绝跨记录", () =>
   }, 9), /编号不一致/)
 })
 
-test("免追明细解析保留空金额与游标，不编造缺失字段", () => {
+await test("免追明细解析保留空金额与游标，不编造缺失字段", () => {
   const performance = parsePerformanceWaiverPage({
     list: [{
       id: 21, settlement_id: 9, account_id: 3, original_run_id: 7,
@@ -239,7 +239,7 @@ test("免追明细解析保留空金额与游标，不编造缺失字段", () =>
   }), /免追金额/)
 })
 
-test("复职与复职薪资方案严格使用真实记录、原因和方案修订号", () => {
+await test("复职与复职薪资方案严格使用真实记录、原因和方案修订号", () => {
   const pending = parsedSettlement()
   const payload = buildReemploymentPayload(pending, "  原岗位复岗  ")
   assert.deepEqual(payload, {
@@ -290,7 +290,7 @@ test("复职与复职薪资方案严格使用真实记录、原因和方案修�
   }, planPayload, plan), /版本不一致/)
 })
 
-test("网络中断与 5xx 判为结果未知，403 和 409 不按未知重试", () => {
+await test("网络中断与 5xx 判为结果未知，403 和 409 不按未知重试", () => {
   assert.equal(separationFailureKind({ status: 0 }), "unknown")
   assert.equal(separationFailureKind({ status: 408 }), "unknown")
   assert.equal(separationFailureKind({ status: 503 }), "unknown")

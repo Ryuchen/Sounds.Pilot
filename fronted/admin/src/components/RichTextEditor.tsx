@@ -43,7 +43,9 @@ export default function RichTextEditor({
   const [error, setError] = useState("")
   const alive = useRef(true)
   const currentOnChange = useRef(onChange)
-  currentOnChange.current = onChange
+  useEffect(() => {
+    currentOnChange.current = onChange
+  })
 
   const editor = useEditor({
     extensions: [

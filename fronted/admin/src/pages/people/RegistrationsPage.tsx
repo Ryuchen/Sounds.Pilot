@@ -64,7 +64,7 @@ export function RegistrationsPage() {
   const canAudit = auth.hasPerm("registration:audit")
   const canViewRecruitment = hasRecruitmentViewAccess(auth.hasPerm)
   const canAdmitRecruitment = hasRecruitmentAdmitAccess(auth.hasPerm)
-  const [reviewVersion, setReviewVersion] = useState(0)
+  const [, setReviewVersion] = useState(0)
   useEffect(() => {
     const update = () => setReviewVersion((value) => value + 1)
     window.addEventListener("pilot:admin-reviews", update)
@@ -74,10 +74,7 @@ export function RegistrationsPage() {
       window.removeEventListener("storage", update)
     }
   }, [])
-  const pendingAdmission = useMemo(
-    () => pendingRegistrationAdmission(id),
-    [id, reviewVersion, auth.revision, auth.profile?.id],
-  )
+  const pendingAdmission = pendingRegistrationAdmission(id)
   const hasRecruitment = registrationHasRecruitment(current.data)
   const shouldCheckReentry =
     id != null &&
@@ -111,15 +108,20 @@ export function RegistrationsPage() {
     key: string
     id: number | null
   }>({ key: "", id: null })
-  useEffect(() => {
-    setAssessmentSelection((old) =>
-      current.loading || current.error || old.key !== assessmentKey
-        ? { key: assessmentKey, id: null }
-        : old,
-    )
-  }, [assessmentKey, current.loading, current.error])
+  const assessmentSelectionStale =
+    current.loading ||
+    !!current.error ||
+    assessmentSelection.key !== assessmentKey
+  if (
+    assessmentSelectionStale &&
+    (assessmentSelection.key !== assessmentKey || assessmentSelection.id !== null)
+  ) {
+    setAssessmentSelection({ key: assessmentKey, id: null })
+  }
   const assessmentResultId =
-    assessmentContext && assessmentSelection.key === assessmentContext.key
+    assessmentContext &&
+    !assessmentSelectionStale &&
+    assessmentSelection.key === assessmentContext.key
       ? assessmentSelection.id
       : null
   const handleAssessmentChange = useCallback(
@@ -129,7 +131,7 @@ export function RegistrationsPage() {
         id: validAssessmentResultId(next),
       })
     },
-    [assessmentKey],
+    [assessmentKey, setAssessmentSelection],
   )
   const recheck = async () => {
     await current.reload()

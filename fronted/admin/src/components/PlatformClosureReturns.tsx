@@ -118,8 +118,10 @@ export default function PlatformClosureReturns({ store, profile, sessionId, onAu
   const writeSequence = useRef(0)
   const pendingRef = useRef(pending)
   const deniedCallback = useRef(onAuthorizationDenied)
-  pendingRef.current = pending
-  deniedCallback.current = onAuthorizationDenied
+  useEffect(() => {
+    pendingRef.current = pending
+    deniedCallback.current = onAuthorizationDenied
+  })
 
   useEffect(() => {
     mounted.current = true

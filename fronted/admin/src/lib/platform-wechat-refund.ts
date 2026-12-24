@@ -1,3 +1,4 @@
+import { hasControlCharacter } from "./control-characters.ts"
 export type RefundStatus = "READY" | "PENDING" | "PROCESSING" | "ABNORMAL" | "CLOSED" | "SUCCESS" | "SUPERSEDED"
 export type RefundProgress = {
   receipt_id: number; amount_fen: number; merchant_refund_no: string | null; status: RefundStatus; refunded_at?: string
@@ -6,7 +7,7 @@ export type RefundDraft = { amount_fen: number; previous: string | null; client_
 
 export function refundReason(value: string) {
   const reason = value.trim()
-  return /[\u0000-\u001f\u007f]/.test(reason) || new TextEncoder().encode(reason).length > 80 ? "" : reason
+  return hasControlCharacter(reason) || new TextEncoder().encode(reason).length > 80 ? "" : reason
 }
 
 export function matchingRefundDraft(encoded: string | null, progress: RefundProgress): RefundDraft | null {

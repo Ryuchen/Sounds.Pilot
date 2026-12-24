@@ -89,7 +89,7 @@ export default function OrderExportAuditPage() {
         <Tabs
           value="export"
           onValueChange={(value) => {
-            if (value === "logs") navigate("/audit-logs")
+            if (value === "logs") void navigate("/audit-logs")
           }}
         >
           <TabsList aria-label="审计日志视图">

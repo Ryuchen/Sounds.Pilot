@@ -138,6 +138,12 @@ def _recheck_application_voice(request, obj, grant):
         raise ClubAccountAuthenticationUnavailable() from exc
 
 
+def _voice_availability():
+    """按需取 users 的录音校验函数，避免加载期 common 反向依赖 users。"""
+    from users import voice_availability
+    return voice_availability
+
+
 def _media_grant(account, field, *, audition_candidate=None, application_voice=None):
     """纯构造票据；账号、门店与字段白名单不通过时返回 None。"""
     if not account or not field:
@@ -175,8 +181,7 @@ def private_media_url(request, field, *, audition_candidate=None, application_vo
     if not _may_read_grant(account, obj, grant):
         return ''
     if application_voice is not None:
-        from users.voice_availability import recording_available
-        if not recording_available(obj, verify_content=True) or not _recheck_application_voice(request, obj, grant):
+        if not _voice_availability().recording_available(obj, verify_content=True) or not _recheck_application_voice(request, obj, grant):
             return ''
     return _signed_url(request, grant)
 
@@ -194,9 +199,9 @@ def pending_application_voice_urls(request, voices):
     allowed = readable_pending_voices(account, voices)
     if not allowed:
         return {}
-    from users.voice_availability import recording_available
+    availability = _voice_availability()
     verified = [voice for voice in voices
-                if voice.pk in allowed and recording_available(voice.recording, verify_content=True)]
+                if voice.pk in allowed and availability.recording_available(voice.recording, verify_content=True)]
     if not verified:
         return {}
     try:
@@ -246,8 +251,7 @@ class RenewPrivateMediaView(APIView):
             if not field or _fingerprint(field) != grant['file']:
                 raise Http404
             if grant['model'] == 'users.voicerecording':
-                from users.voice_availability import recording_available
-                if not recording_available(obj, verify_content=True):
+                if not _voice_availability().recording_available(obj, verify_content=True):
                     raise Http404
                 if 'application_voice' in grant and not _recheck_application_voice(request, obj, grant):
                     raise Http404
@@ -306,8 +310,7 @@ def private_media(request, ticket):
                     raise Http404
                 handle.seek(0)
             if label == 'users.voicerecording':
-                from users.voice_availability import recording_matches
-                if not recording_matches(obj, handle, verify_content=True):
+                if not _voice_availability().recording_matches(obj, handle, verify_content=True):
                     raise Http404
                 if 'application_voice' in grant and not _recheck_application_voice(request, obj, grant):
                     raise Http404

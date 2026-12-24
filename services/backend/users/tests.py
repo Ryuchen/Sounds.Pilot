@@ -54,14 +54,14 @@ class CustomerGameProfileTest(APITestCase):
                 {
                     'game_category': self.wzry.id,
                     'region': '微信区',
-                    'nickname': '王者老板',
+                    'nickname': '王者玩家',
                     'uid': 'WZ-1001',
                     'is_default': True,
                 },
                 {
                     'game_category': self.lol.id,
                     'region': '艾欧尼亚',
-                    'nickname': '峡谷老板',
+                    'nickname': '峡谷玩家',
                     'uid': 'LOL-1001',
                 },
             ],

@@ -23,6 +23,9 @@ from wallet.book_write_gate import WalletBookWritePaused, admit_wallet_write
 from wallet.models import Wallet
 
 from common.api_envelope import error_response
+from common.compliance import (
+    ComplianceUnavailable, ComplianceViolation, USER_NICKNAME, check_content, record_content_receipt,
+)
 from .boss_registration_models import BossRegistrationChallenge
 from .password_login import masked_phone, user_payload
 from .sms_transport import SmsUnavailable, send_verification_code
@@ -145,6 +148,7 @@ class BossRegistrationView(APIView):
                         denied.data['msg'] = '本店处于闭店公示或待结清阶段，暂不接受新老板注册'
                     return denied
                 display_name = nickname.strip() or username
+                nickname_result = check_content(USER_NICKNAME, display_name)
                 account = ClubAccount.objects.create_account(username=username, password=password,
                     account_type='BOSS', phone=phone, is_phone_verified=True, nickname=display_name, boss_type=boss_type)
                 user = user_model.objects.create_user(username=username, password=password, role=user_model.Role.CUSTOMER,
@@ -152,6 +156,11 @@ class BossRegistrationView(APIView):
                 LegacyAccountMap.objects.create(legacy_user_id=user.pk, account=account, legacy_role=user_model.Role.CUSTOMER)
                 if Wallet.objects.filter(user=user, account__isnull=True).update(account=account) != 1:
                     raise RuntimeError('老板钱包初始化失败')
+                if nickname_result is not None:
+                    record_content_receipt(
+                        'club_account', account.pk, USER_NICKNAME, nickname_result,
+                        actor_account=account,
+                    )
                 row.consumed = True
                 row.save(update_fields=['consumed'])
                 token, refresh = issue_account_tokens(account, auth_method='password_sms')
@@ -159,5 +168,9 @@ class BossRegistrationView(APIView):
             return Response({'code': 0, 'data': {'token': token, 'refreshToken': refresh, 'userInfo': payload}}, status=201)
         except WalletBookWritePaused:
             return _fail('门店钱包正在切换记账单位，请稍后使用仍有效的验证码重试', 503, 'WALLET_BOOK_WRITE_PAUSED')
+        except ComplianceViolation as exc:
+            return _fail(exc.message)
+        except ComplianceUnavailable as exc:
+            return _fail(str(exc.detail), 503, 'COMPLIANCE_RULES_UNAVAILABLE')
         except IntegrityError:
             return _fail('账号注册发生冲突，请重新核对后重试', 409, 'ACCOUNT_CONFLICT')

@@ -8,7 +8,7 @@ from PIL import Image, UnidentifiedImageError
 from club_accounts.models import ClubAccount, WechatIdentity
 from club_accounts.permissions import IsClubAccountAuthenticated, resolve_club_account
 from common.catalog_images import bounded_public_image_url
-from common.compliance import check_content, record_content_receipt
+from common.compliance import ComplianceUnavailable, ComplianceViolation, USER_NICKNAME, check_content, record_content_receipt
 from common.media import build_media_url
 from .companion_picker import companion_service_amounts, order_service_companions
 from .companion_shortcuts import recent_provider_ids
@@ -161,13 +161,17 @@ class MeView(APIView):
         # Validate every scalar before game profile writes, so malformed mixed
         # updates cannot save one part and then report a validation failure.
         editable = {"nickname": 50, "phone": 20, "game_region": 50, "game_nickname": 50, "game_uid": 50}
+        scalar_updates = {}
         for field, max_len in editable.items():
             if field not in request.data:
                 continue
             value = request.data.get(field) or ""
             if not isinstance(value, str) or len(value.strip()) > max_len:
                 return error_from_status(400, f"{field} 格式或长度无效")
+            scalar_updates[field] = value.strip()
         game_profiles = request.data.get("game_profiles")
+        normalized = []
+        category_ids = []
         if game_profiles is not None:
             if account.account_type != ClubAccount.AccountType.BOSS:
                 return error_from_status(403, "仅老板可维护常用游戏资料")
@@ -184,7 +188,6 @@ class MeView(APIView):
             if active_categories != set(category_ids):
                 return error_from_status(400, "包含不存在或已停用的游戏类目")
 
-            normalized = []
             for item in game_profiles:
                 values = {}
                 for source, target in (("region", "region"), ("nickname", "nickname"), ("uid", "uid")):
@@ -199,93 +202,137 @@ class MeView(APIView):
                 values["is_default"] = bool(item.get("is_default"))
                 normalized.append(values)
 
+        try:
             with transaction.atomic():
-                locked_account = ClubAccount.objects.select_for_update().get(pk=account.pk)
-                if (
-                    locked_account.account_type != ClubAccount.AccountType.BOSS
-                    or not locked_account.is_active
-                    or not locked_account.can_login
-                    or not locked_account.license_membership_active
-                    or locked_account.business_cycle != account.business_cycle
-                ):
-                    return error_from_status(409, "老板账号状态已变化，请重新登录")
-                account = locked_account
-                default_assigned = False
-                saved_profiles = []
-                for values in normalized:
-                    has_content = any(values[field] for field in ("region", "nickname", "uid"))
-                    if not has_content:
-                        CustomerGameProfile.objects.filter(
+                account = ClubAccount.objects.select_for_update().get(pk=account.pk)
+                profile_results = []
+                if game_profiles is not None:
+                    if (
+                        account.account_type != ClubAccount.AccountType.BOSS
+                        or not account.is_active
+                        or not account.can_login
+                        or not account.license_membership_active
+                        or account.business_cycle != request.account.business_cycle
+                    ):
+                        return error_from_status(409, "老板账号状态已变化，请重新登录")
+                    existing_profiles = {
+                        profile.game_category_id: profile
+                        for profile in CustomerGameProfile.objects.select_for_update().filter(account=account)
+                    }
+                    for values in normalized:
+                        if not any(values[field] for field in ("region", "nickname", "uid")):
+                            continue
+                        existing = existing_profiles.get(values["game_category_id"])
+                        old_nickname = existing.nickname if existing is not None else ""
+                        if values["nickname"] != old_nickname:
+                            profile_results.append((
+                                values["game_category_id"],
+                                check_content(USER_NICKNAME, values["nickname"]),
+                            ))
+                nickname_result = None
+                if "nickname" in scalar_updates and scalar_updates["nickname"] != account.nickname:
+                    nickname_result = check_content(USER_NICKNAME, scalar_updates["nickname"])
+                game_nickname_result = None
+                if "game_nickname" in scalar_updates and scalar_updates["game_nickname"] != account.game_nickname:
+                    game_nickname_result = check_content(USER_NICKNAME, scalar_updates["game_nickname"])
+
+                saved_profiles = {}
+                if game_profiles is not None:
+                    default_assigned = False
+                    saved = []
+                    for values in normalized:
+                        has_content = any(values[field] for field in ("region", "nickname", "uid"))
+                        category_id = values["game_category_id"]
+                        if not has_content:
+                            CustomerGameProfile.objects.filter(
+                                account=account,
+                                game_category_id=category_id,
+                            ).delete()
+                            continue
+                        is_default = values.pop("is_default") and not default_assigned
+                        profile, _ = CustomerGameProfile.objects.update_or_create(
                             account=account,
-                            game_category_id=values["game_category_id"],
-                        ).delete()
-                        continue
-                    is_default = values.pop("is_default") and not default_assigned
-                    profile, _ = CustomerGameProfile.objects.update_or_create(
-                        account=account,
-                        game_category_id=values.pop("game_category_id"),
-                        defaults={
-                            **values,
-                            "user": legacy_user,
-                            "is_default": is_default,
-                        },
-                    )
-                    if is_default:
+                            game_category_id=values.pop("game_category_id"),
+                            defaults={
+                                **values,
+                                "user": legacy_user,
+                                "is_default": is_default,
+                            },
+                        )
+                        if is_default:
+                            default_assigned = True
+                        saved.append(profile)
+                        saved_profiles[category_id] = profile
+                    CustomerGameProfile.objects.filter(account=account).exclude(
+                        game_category_id__in=category_ids,
+                    ).delete()
+                    if saved and not default_assigned:
+                        saved[0].is_default = True
+                        saved[0].save(update_fields=["is_default"])
                         default_assigned = True
-                    saved_profiles.append(profile)
-                CustomerGameProfile.objects.filter(account=account).exclude(
-                    game_category_id__in=category_ids,
-                ).delete()
-                if saved_profiles and not default_assigned:
-                    saved_profiles[0].is_default = True
-                    saved_profiles[0].save(update_fields=["is_default"])
-                    default_assigned = True
-                default_profile = next((item for item in saved_profiles if item.is_default), None)
-                if default_profile is None and saved_profiles:
-                    default_profile = saved_profiles[0]
-                account.game_region = default_profile.region if default_profile else ""
-                account.game_nickname = default_profile.nickname if default_profile else ""
-                account.game_uid = default_profile.uid if default_profile else ""
-                account.save(update_fields=["game_region", "game_nickname", "game_uid"])
-                if legacy_user:
-                    legacy_user.game_region = account.game_region
-                    legacy_user.game_nickname = account.game_nickname
-                    legacy_user.game_uid = account.game_uid
-                    legacy_user.save(
-                        update_fields=[
-                            "game_region",
-                            "game_nickname",
-                            "game_uid",
-                        ]
+                    default_profile = next((item for item in saved if item.is_default), None)
+                    if default_profile is None and saved:
+                        default_profile = saved[0]
+                    account.game_region = default_profile.region if default_profile else ""
+                    account.game_nickname = default_profile.nickname if default_profile else ""
+                    account.game_uid = default_profile.uid if default_profile else ""
+                    account.save(update_fields=["game_region", "game_nickname", "game_uid"])
+                    if legacy_user:
+                        legacy_user.game_region = account.game_region
+                        legacy_user.game_nickname = account.game_nickname
+                        legacy_user.game_uid = account.game_uid
+                        legacy_user.save(
+                            update_fields=[
+                                "game_region",
+                                "game_nickname",
+                                "game_uid",
+                            ]
+                        )
+
+                updated_fields = []
+                for field, value in scalar_updates.items():
+                    if field == "phone" and value != (account.phone or ""):
+                        account.is_phone_verified = False
+                        updated_fields.append("is_phone_verified")
+                    setattr(account, field, value)
+                    updated_fields.append(field)
+
+                if updated_fields:
+                    account.save(update_fields=updated_fields)
+                    if legacy_user:
+                        for field in updated_fields:
+                            setattr(legacy_user, field, getattr(account, field))
+                        legacy_user.save(update_fields=updated_fields)
+
+                for category_id, result in profile_results:
+                    if result is not None:
+                        record_content_receipt(
+                            "customer_game_profile",
+                            saved_profiles[category_id].pk,
+                            USER_NICKNAME,
+                            result,
+                            actor_account=request.account,
+                        )
+                if nickname_result is not None:
+                    record_content_receipt(
+                        "club_account",
+                        account.pk,
+                        USER_NICKNAME,
+                        nickname_result,
+                        actor_account=request.account,
                     )
-
-        # 允许更新的字段及其最大长度
-        editable = {
-            "nickname": 50,
-            "phone": 20,
-            "game_region": 50,
-            "game_nickname": 50,
-            "game_uid": 50,
-        }
-        updated_fields = []
-        for field, max_len in editable.items():
-            if field not in request.data:
-                continue
-            value = (request.data.get(field) or "").strip()
-            if len(value) > max_len:
-                return error_from_status(400, f"{field} 长度不能超过 {max_len}")
-            if field == "phone" and value != (account.phone or ""):
-                account.is_phone_verified = False
-                updated_fields.append("is_phone_verified")
-            setattr(account, field, value)
-            updated_fields.append(field)
-
-        if updated_fields:
-            account.save(update_fields=updated_fields)
-            if legacy_user:
-                for field in updated_fields:
-                    setattr(legacy_user, field, getattr(account, field))
-                legacy_user.save(update_fields=updated_fields)
+                if game_nickname_result is not None:
+                    record_content_receipt(
+                        "club_account",
+                        account.pk,
+                        USER_NICKNAME,
+                        game_nickname_result,
+                        actor_account=request.account,
+                    )
+        except ComplianceViolation as exc:
+            return error_response(400, "CONTENT_COMPLIANCE_VIOLATION", exc.message)
+        except ComplianceUnavailable as exc:
+            return error_response(503, "COMPLIANCE_RULES_UNAVAILABLE", str(exc.detail))
 
         return Response({"code": 0, "msg": "已更新", "data": self._serialize(account)})
 

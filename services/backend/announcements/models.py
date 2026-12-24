@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -14,6 +15,26 @@ class Announcement(models.Model):
         verbose_name = '公告'
         verbose_name_plural = '公告'
         ordering = ['-is_pinned', 'sort_order', '-created_at']
+
+    def clean(self):
+        super().clean()
+        from common.compliance import (
+            ANNOUNCEMENT_CONTENT, ANNOUNCEMENT_TITLE, ComplianceUnavailable,
+            ComplianceViolation, check_content,
+        )
+        errors = {}
+        for name, field_name, value in (
+            ('title', ANNOUNCEMENT_TITLE, self.title),
+            ('content', ANNOUNCEMENT_CONTENT, self.content),
+        ):
+            if not value:
+                continue
+            try:
+                check_content(field_name, value)
+            except (ComplianceViolation, ComplianceUnavailable) as exc:
+                errors[name] = str(exc.detail)
+        if errors:
+            raise ValidationError(errors)
 
     def __str__(self):
         return self.title

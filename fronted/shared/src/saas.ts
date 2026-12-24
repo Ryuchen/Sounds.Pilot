@@ -42,7 +42,7 @@ export const DEFAULT_H5_BRANDING: H5Branding = {
   density: "comfortable",
 };
 export type H5Entitlement = {
-  status: "NOT_PURCHASED" | "ACTIVE" | "SCHEDULED" | "EXPIRED" | "SUSPENDED";
+  status: "NOT_PURCHASED" | "ACTIVE" | "SCHEDULED" | "EXPIRED";
   starts_at?: string;
   ends_at?: string;
   can_create_order: boolean;
@@ -54,13 +54,12 @@ export type ModuleContract = {
   read_at: string;
   h5: H5Entitlement;
   branding: H5Branding;
-  allowed_actions: (
-    "REQUEST_PURCHASE" | "REQUEST_CUSTOMIZATION" | "SAVE_BRANDING"
-  )[];
+  allowed_actions: ("REQUEST_PURCHASE" | "SAVE_BRANDING")[];
   requests: {
     id: string;
-    kind: "PURCHASE" | "CUSTOMIZATION";
-    status: string;
+    client_request_id: string;
+    kind: "PURCHASE";
+    status: "SUBMITTED";
     created_at: string;
     note: string;
   }[];
@@ -70,7 +69,6 @@ export const H5_ENTITLEMENT_LABELS: Record<H5Entitlement["status"], string> = {
   ACTIVE: "已开通",
   SCHEDULED: "待生效",
   EXPIRED: "已到期",
-  SUSPENDED: "已暂停",
 };
 export function validateH5Branding(value: H5Branding): string {
   if (!value.display_name.trim() || value.display_name.trim().length > 30)

@@ -116,8 +116,7 @@ def otp_login_gate(account,data,scope,*,existing_only=False,setup_only=False):
     authenticated_cycle = account.business_cycle
     account_type = account.account_type
     if setup_only and getattr(settings, 'PROVIDER_LIFECYCLE_INTEGRATION_ENABLED', False):
-        from stores.context import current_database
-        if account._state.db != current_database():
+        if _account_database_changed(account):
             return _failure('账号所属门店已变化，请重新登录')
     with transaction.atomic():
         account=ClubAccount.objects.select_for_update().get(pk=account.pk)
@@ -196,26 +195,21 @@ def _replace_fingerprint(account, credential):
     return hashlib.sha256(f'{base}|otp-version:{credential.version}'.encode()).hexdigest()
 
 
+def _account_database_changed(account):
+    from stores.context import current_database
+    return account._state.db != current_database()
+
+
 def _audit_otp_replace(account, event, status, path):
+    from .initial_otp_views import audit_resource
     # Audit rows never carry secrets, dynamic codes or recovery codes.
-    from console.models import AdminAuditLog
-    AdminAuditLog.objects.create(
-        operator_account=account,
-        operator_name=account.username[:150],
-        method='POST',
-        path=(path or 'otp-setup')[:255],
-        resource='otp_replace',
-        object_id=str(account.pk),
-        request_body={'event': event},
-        status_code=status,
-    )
+    audit_resource(account, 'otp_replace', (path or 'otp-setup')[:255], {'event': event}, status)
 
 
 def replace_otp(account, data, path=''):
     """Two-step authenticator replacement for the signed-in account's own factor."""
     if getattr(settings, 'PROVIDER_LIFECYCLE_INTEGRATION_ENABLED', False):
-        from stores.context import current_database
-        if account._state.db != current_database():
+        if _account_database_changed(account):
             return _failure('账号所属门店已变化，请重新登录')
     step = data.get('step') or ('confirm' if data.get('otpChallenge') else 'start')
     if step == 'start':

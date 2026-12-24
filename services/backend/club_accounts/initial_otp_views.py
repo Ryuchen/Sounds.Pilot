@@ -32,6 +32,19 @@ def audit(account, event, status):
         path='/api/admin/auth/initial-otp', resource='initial_admin_otp', object_id=str(account.pk),
         request_body={'event': event}, status_code=status)
 
+
+def audit_resource(account, resource, path, body, status):
+    AdminAuditLog.objects.create(
+        operator_account=account,
+        operator_name=account.username[:150],
+        method='POST',
+        path=(path or 'otp-setup')[:255],
+        resource=resource,
+        object_id=str(account.pk),
+        request_body=body,
+        status_code=status,
+    )
+
 class InitialAdminOtpView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]

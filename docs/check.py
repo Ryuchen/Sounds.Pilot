@@ -2,6 +2,7 @@
 from collections import Counter
 from pathlib import Path
 import re
+import urllib.parse
 
 ROOT = Path(__file__).resolve().parent
 
@@ -36,7 +37,7 @@ def heading_anchor(title):
 
 def check_links():
     repo = ROOT.parent
-    excluded = {'.git', '.agents', 'node_modules', '.venv', '__pycache__', 'dist', 'build'}
+    excluded = {'.git', '.agents', 'node_modules', '.venv', '__pycache__', 'dist', 'build', '.tower', '.runtime'}
     markdown = [path for path in repo.rglob('*.md')
                 if not excluded.intersection(path.relative_to(repo).parts)]
     anchors = {}
@@ -47,7 +48,8 @@ def check_links():
         anchors[path.resolve()] = ids
     problems = []
     for path in markdown:
-        for target in re.findall(r'\[[^\]]*\]\(([^)]+)\)', path.read_text()):
+        for raw_target in re.findall(r'\[[^\]]*\]\(([^)]+)\)', path.read_text()):
+            target = urllib.parse.unquote(raw_target.strip('<>').split(' "')[0])
             if target.startswith(('http://', 'https://', 'mailto:')):
                 continue
             if target.startswith('#'):

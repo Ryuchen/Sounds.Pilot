@@ -18,9 +18,9 @@
 - 管理后台使用 `/api/admin/auth/h5-login/start|callback|status`。
 - 网页只获得短期登录票和微信官方授权地址。回调完成后，业务 JWT 只返回给持有私密 `poll_token` 的原页面。
 - H5 和未来微信开放平台的 `openid` 分开保存为 `WechatIdentity`；同一账号可有多个渠道身份，微信返回 `unionid` 时一并保存。
-- 陪玩和后台账号不会因扫码或 H5 授权自动创建。老板可以通过微信建立老板账号，手机号验证和密码设置仍按后续安全流程完成。
+- 陪玩和后台账号不会因 H5 授权自动创建。仅老板端登录用途（`audience=boss`、`purpose=login`）且该微信尚未绑定本渠道 H5 身份时，授权通过后才会自动创建老板账号（仍需满足门店钱包写入门禁等条件）；手机号验证和密码设置按后续安全流程完成。
 
-扫码与公众号网页授权分别验收。未配置的渠道不能显示授权成功，隔离回调不能证明真实扫码可用。
+首版统一按公众号 H5 网页授权验收：链接进入与扫码打开授权链接走同一套 `/h5-login/` 流程（与 [PRD D09](../docs/prd/门店.md#身份与权限)、[T25](../docs/prd/验收场景.md#验收03) 一致）；微信开放平台扫码登录不在首版验收范围。未配置的渠道不能显示授权成功，隔离回调不能证明真实微信内能力可用。
 
 ## 配置
 
@@ -29,7 +29,8 @@
 - `WECHAT_H5_APPID`
 - `WECHAT_H5_SECRET`
 - `WECHAT_H5_ALLOWED_ORIGINS`：允许完成授权后返回的网页来源，多个来源用英文逗号分隔。
-- 可选 `WECHAT_H5_API_ORIGIN`：微信回调接口的公网 HTTPS 来源。
+- `WECHAT_H5_APPID`／`WECHAT_H5_SECRET` 缺省时，代码回退读取 `WECHAT_OFFICIAL_APPID`／`WECHAT_OFFICIAL_SECRET`（不读取旧名 `WECHAT_APPID`／`WECHAT_SECRET`）。
+- `settings.WECHAT_H5_API_ORIGIN`：微信回调接口的公网 HTTPS 来源。注意 `users/h5_login.py` 读取的是 Django `settings.WECHAT_H5_API_ORIGIN`，而当前 `config/settings.py` 尚未从同名环境变量注入该设置——仅在环境中导出 `WECHAT_H5_API_ORIGIN` 不会生效，需代码补齐 settings 映射或在部署设置中显式覆盖。
 
 本机隔离环境的私有凭据只写入 `.tools/fronted-acceptance/runtime.private.json`，不进入前端、源码、镜像或 Git。生产凭据必须由部署环境独立注入。
 

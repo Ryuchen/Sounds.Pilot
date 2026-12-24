@@ -59,7 +59,7 @@
 
 由服务端环境变量 `WECHAT_RECHARGE_CREDENTIALS_FILE` 指向容器内只读的 JSON 文件（已在 `deploy/release.env.example` 与 `deploy/managed.env.example` 列出；Compose 内该变量的转发/挂载属代码侧，待跟进）。每个门店 slug 对应一组 `appid`、`mchid`、`serial`、`private_key_file`、`api_v3_key`、`platform_key_files`。`platform_key_files` 按微信支付公钥 ID 或证书序列号映射到容器内 PEM 文件路径。配置 `enabled` 为 `true` 且 `appid` 与当前公众号 H5 登录配置一致时允许预下单。未配置的店沿用线下充值。
 
-校验约束：`mchid` 为 6–32 位数字，`appid` 形如 `wx…`，同一 `mchid` 不得跨店复用，`notify_host` 须为域名格式且与门店匹配；不符合时统一返回「本店微信收款配置待核对」。
+校验约束（`wallet/wechat_recharge_gateway.py`）：`mchid` 须匹配 `[0-9]{6,32}`，`appid` 须匹配 `wx[A-Za-z0-9_-]{1,30}`，同一 `mchid` 不得出现在配置文件中其他门店 slug 的配置项下；可选 `notify_host`（缺省取门店注册域名）须匹配小写 `[a-z0-9.-]+` 且按域名解析归属当前门店。以上任一不符统一报「本店微信收款配置待核对」；未配置文件或本店条目时报「本店微信收款尚未配置」。
 
 回调使用本店注册域名上的 HTTPS 路径 `/api/wallet/wechat-recharges/notify/`，可用同店的 `notify_host` 指定回调域名。代理须把原始请求体和签名头传给 ASGI。上线验收须验证重复签名头经过代理后仍能被识别并拒绝。停开新支付可将 `enabled` 设为 `false`。保留原商户身份、验签与解密凭据及原回调域名，直到原预下单全部核对完毕。密钥文件及挂载参数按 M7 真实渠道验证要求登记。
 

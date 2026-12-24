@@ -3,7 +3,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from console.permissions import HasConsolePerm
 from .models import KookPointsConfig,KookBinding
-from common.api_envelope import error_from_status
+from common.api_envelope import error_from_status, error_response
+from common.external_channels import DISABLED_ERROR_CODE, DISABLED_MESSAGE, external_channels_enabled
 
 
 class KookPointsStatusView(APIView):
@@ -77,6 +78,8 @@ class KookPointsConfigView(APIView):
             raise serializers.ValidationError('请先保存草稿，再单独发布')
         if ('online_draft_window_ms' in data) != ('online_draft_points' in data):
             raise serializers.ValidationError('在线规则草稿须同时填写时长及积分')
+        if data['enabled'] and not external_channels_enabled():
+            return error_response(409, DISABLED_ERROR_CODE, DISABLED_MESSAGE)
         if data['enabled'] and (not data['guild_id'] or not data['checkin_channel_id']):
             raise serializers.ValidationError('启用前请填写服务器和签到频道')
         if data['enabled']:

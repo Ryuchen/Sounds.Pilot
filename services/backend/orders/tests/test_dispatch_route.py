@@ -20,7 +20,8 @@ from users.models import EscortProfile
 from wallet.models import Transaction, Wallet
 
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, WECOM_DISPATCH_ENABLED=True,
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True,
+                   WECOM_DISPATCH_ENABLED=True,
                    GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
                    GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True,
                    WECOM_DISPATCH_WEBHOOK='https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test-only')

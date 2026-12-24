@@ -33,7 +33,7 @@ def setup_order():
     return order, pool.opened_at + timedelta(seconds=300)
 
 
-@override_settings(GRAB_POOL_GROUP_DISPATCH_ENABLED=True)
+@override_settings(GRAB_POOL_GROUP_DISPATCH_ENABLED=True, FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class GrabGroupRecoveryTest(TransactionTestCase):
     def setUp(self):
         self.store = resolve_store()
@@ -176,7 +176,7 @@ class GrabGroupRecoveryTest(TransactionTestCase):
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated databases')
-@override_settings(GRAB_POOL_GROUP_DISPATCH_ENABLED=True)
+@override_settings(GRAB_POOL_GROUP_DISPATCH_ENABLED=True, FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class GrabGroupRecoveryStoreTest(TransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     reset_sequences = True

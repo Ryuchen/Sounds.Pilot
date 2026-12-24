@@ -25,7 +25,7 @@ from orders.tests.factories import configure_isolated_wecom, make_provider, make
 from users.models import EscortProfile
 
 
-@override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
+@override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True, FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class DirectPaymentDeliveryTest(TestCase):
     def setUp(self):
         from engagement.services import config as membership_config

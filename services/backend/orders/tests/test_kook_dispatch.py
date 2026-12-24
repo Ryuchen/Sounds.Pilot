@@ -37,6 +37,7 @@ class KookClientTest(SimpleTestCase):
 
 
 @override_settings(
+    FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True,
     KOOK_ENABLED=True,
     KOOK_BOT_TOKEN='test-token',
     KOOK_DISPATCH_CHANNEL_ID='channel-1',

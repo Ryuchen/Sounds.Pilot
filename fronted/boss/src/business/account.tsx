@@ -89,6 +89,7 @@ import { loadWalletInfo, loadWalletTransactions, walletTxTypeLabels } from "./tr
 import { WechatBindingButton } from "./wechat-binding"
 import { OtpSetupPanel } from "@pilot/shared"
 import { PasswordSecurityForm } from "./password-security"
+import { PasswordRecoveryForm } from "./password-recovery"
 import { StoreGuaranteeCard } from "./guarantee-card"
 import { StoreFollow } from "./store-follow"
 
@@ -104,6 +105,8 @@ export function LoginPage() {
     // 登录回调在 useH5Auth 内部完成、早于 wechat 声明，所以错误先落到本地状态，
     // 渠道自身的 error 仍优先展示。
     [authError, setAuthError] = useState(""),
+    [recovering, setRecovering] = useState(false),
+    [recoveryNotice, setRecoveryNotice] = useState(""),
     ownerRef = useRef<string | number | null>(null)
   const wechat = useH5Auth("boss", (result) => {
     setAuthError("")
@@ -148,16 +151,18 @@ export function LoginPage() {
   return (
     <div className="boss-login-layout">
       <section className="boss-login-welcome">
-        <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary">微信安全登录</Badge>
+        <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary">{recovering ? "账号安全" : "微信安全登录"}</Badge>
         <Title
-          title={verifyPhone ? "微信授权绑定当前账号" : "每一次组队，都从安心登录开始。"}
-          description={verifyPhone ? "使用当前账号对应的微信完成绑定验证" : `微信快捷登录${store.name}老板服务中心`}
+          title={recovering ? "找回登录密码" : verifyPhone ? "微信授权绑定当前账号" : "每一次组队，都从安心登录开始。"}
+          description={recovering ? "使用已核验的手机号接收短信验证码并设置新密码，完成后返回登录。" : verifyPhone ? "使用当前账号对应的微信完成绑定验证" : `微信快捷登录${store.name}老板服务中心`}
         />
-        <p className="boss-muted">{coinText("使用微信快捷登录，即可管理订单、浪花与专属服务。")}</p>
+        <p className="boss-muted">{recovering ? "设置新密码后，请返回登录页重新登录。" : coinText("使用微信快捷登录，即可管理订单、浪花与专属服务。")}</p>
         <div className="boss-login-benefits"><span><CalendarDays size={16} />订单进度</span><span><Wallet size={16} />钱包资产</span><span><Headphones size={16} />专属服务</span></div>
       </section>
-      <Panel title={verifyPhone ? "微信授权验证" : "微信快捷登录"} className="boss-login-authorization">
+      <Panel title={recovering ? "找回密码" : verifyPhone ? "微信授权验证" : "微信快捷登录"} className="boss-login-authorization">
         <div className="boss-form">
+          {recovering ? <PasswordRecoveryForm onCancel={() => setRecovering(false)} onSuccess={(message) => { setRecovering(false); setRecoveryNotice(message); setAuthError("") }} /> : <>
+          {recoveryNotice && <p role="status" className="boss-login-status">{recoveryNotice}</p>}
           {(wechat.error || authError) && <div className="boss-feedback error" role="alert">{wechat.error || authError}</div>}
           {!pending && <span className="boss-login-primary-icon"><MessageCircle size={24} /></span>}
           {pending && <p role="status" className="boss-login-status">请在微信授权页确认登录 · 授权链接约 5 分钟有效</p>}
@@ -178,6 +183,7 @@ export function LoginPage() {
           >
             {wechat.busy ? "正在获取微信授权…" : pending ? "重新获取微信授权" : <><MessageCircle size={18} />微信快捷登录</>}
           </Button>
+          {!verifyPhone && <Button type="button" variant="ghost" className="h-11 w-full rounded-[8px]" onClick={() => { setRecoveryNotice(""); setAuthError(""); wechat.stop(); wechat.setError(""); setRecovering(true) }}>忘记密码？</Button>}
           <div className="boss-login-agreement">
             <div className="boss-login-agreement-row">
               <input id="boss-login-privacy" name="privacy_agreement" autoComplete="off" type="checkbox" checked={agreed} aria-invalid={agreementError} aria-describedby={agreementError ? "boss-login-privacy-error" : undefined} disabled={busy} onChange={event => { setAgreed(event.target.checked); if (event.target.checked) setAgreementError(false) }} />
@@ -187,6 +193,7 @@ export function LoginPage() {
           </div>
           <LoginSupport />
           <p className="boss-login-privacy-note"><LockKeyhole size={14} />授权仅用于账号识别与绑定，不读取微信聊天记录</p>
+          </>}
         </div>
       </Panel>
     </div>

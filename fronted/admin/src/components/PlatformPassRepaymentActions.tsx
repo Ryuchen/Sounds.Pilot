@@ -10,7 +10,7 @@ import {
   refundRemainingAmount,
   validatePassAllocation,
 } from "@/lib/platform-order-funding"
-import type { Reconciliation } from "@/components/PlatformPassRepaymentRead"
+import type { Reconciliation } from "@/components/pass-repayment-types"
 
 type Pending = { version: 1; actor: string; slug: string; kind: "register" | "verify" | "allocate";
   claimId: string | null; body: Record<string, unknown>; summary: string }

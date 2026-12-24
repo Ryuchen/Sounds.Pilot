@@ -236,7 +236,7 @@ export function parseComplianceRulesJson(raw: string): ComplianceRule[] {
     return parseComplianceRules(JSON.parse(raw))
   } catch (error) {
     if (error instanceof Error && (error.message.startsWith("第 ") || error.message === "规则须为不超过 500 条的数组")) throw error
-    throw new Error("规则 JSON 格式无效，请检查逗号、引号和括号")
+    throw new Error("规则 JSON 格式无效，请检查逗号、引号和括号", { cause: error })
   }
 }
 

@@ -168,7 +168,7 @@ function ModuleCenter({
   canEdit: boolean
 }) {
   const pendingKey = `pilot:saas:modules:${platform ? platformSession()?.sessionId : getSession("admin").sessionId}:${store.slug}`
-  const saved = useRef(readSaasPending(pendingKey))
+  const [initialPending] = useState(() => readSaasPending(pendingKey))
   const load = useResource<ModuleContract | null>(async () => {
     if (!supported) return null
     const result = platform
@@ -193,13 +193,13 @@ function ModuleCenter({
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
   const [busy, setBusy] = useState(false)
-  const [uncertain, setUncertain] = useState(!!saved.current)
+  const [uncertain, setUncertain] = useState(() => !!initialPending)
   const [review, setReview] = useState(false)
   const [tab, setTab] = useState<"modules" | "license">("modules")
   // 草稿由渲染期派生：未手动编辑时跟随最新读取的品牌设置，编辑后以本地草稿为准
   const [draft, setDraft] = useState<{ source: H5Branding | null; branding: H5Branding } | null>(null)
   const locked = useRef(false)
-  const intent = useRef(saved.current?.id || randomUuid())
+  const intent = useRef(initialPending?.id || randomUuid())
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true

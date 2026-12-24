@@ -6,6 +6,7 @@ import {
   type OrderStatus,
   type PaymentStatus,
 } from "@pilot/shared"
+import { hasControlCharacter } from "./control-characters.ts"
 
 export const PLATFORM_ORDER_PAGE_SIZE = 20
 export const PLATFORM_ORDERS_CAPABILITY = "PLATFORM_ORDERS_V1"
@@ -170,7 +171,6 @@ const SETTLEMENT_STATUS_VALUES = Object.keys(
 const STORE_SLUG = /^[a-z][a-z0-9-]{0,47}$/
 const ISO_DATE_TIME =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
 
 export class PlatformOrderContractError extends Error {
   constructor(
@@ -440,7 +440,7 @@ export function parsePlatformOrderSearch(search: string): {
     (status !== "" && !isOneOf(status, ORDER_STATUS_VALUES)) ||
     (payment !== "" && !isOneOf(payment, PAYMENT_STATUS_VALUES)) ||
     keyword.length > 100 ||
-    CONTROL_CHARACTER.test(keyword)
+    hasControlCharacter(keyword)
   )
     throw new PlatformOrderContractError("筛选条件无效，请清除后重试。")
   return {

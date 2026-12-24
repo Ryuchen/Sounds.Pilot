@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { toast } from "sonner"
 import { request, requestId } from "@/api/request"
 import { MutationDialog, type Row } from "@/components/business"
@@ -65,7 +65,10 @@ export function RegistrationConfirmDialog({
   const [requestKey, setRequestKey] = useState(() =>
     requestId("registration-approve"),
   )
-  useEffect(() => {
+  const admissionSnapshot = JSON.stringify([id, pendingAdmission ?? null])
+  const [syncedAdmission, setSyncedAdmission] = useState(admissionSnapshot)
+  if (syncedAdmission !== admissionSnapshot) {
+    setSyncedAdmission(admissionSnapshot)
     const next = admissionPayloadFromReview(pendingAdmission)
     if (next) {
       setPendingPayload((old) =>
@@ -75,7 +78,7 @@ export function RegistrationConfirmDialog({
       setPendingPayload(null)
       setRequestKey(requestId("registration-approve"))
     }
-  }, [pendingAdmission])
+  }
   const activePending = action === "approve" ? pendingPayload : null
   const opaquePending =
     action === "approve" && !!pendingAdmission && activePending == null

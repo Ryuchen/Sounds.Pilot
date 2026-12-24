@@ -462,6 +462,7 @@ function BankEntryDialog({
           uncertain
             ? `${message}。登记结果待核对，请关闭后按原流水号查回，勿换号重写。`
             : message,
+          { cause },
         )
       }
       throw cause
@@ -740,6 +741,7 @@ function PrepareOrderDialog({
           uncertain
             ? `${message}。原单结果待核对，请关闭后按原单号读取核对，勿换号重写。`
             : message,
+          { cause },
         )
       }
       throw cause
@@ -979,6 +981,7 @@ function VerifyBankDialog({
           uncertain
             ? `${message}。核证结果待核对，请关闭后按原流水号重新读取核对，勿重复提交。`
             : message,
+          { cause },
         )
       }
       throw cause
@@ -1100,6 +1103,7 @@ function VerifyReversalDialog({
           uncertain
             ? `${message}。冲正核对结果待核对，请关闭后按原流水号重新读取核对，勿重复提交。`
             : message,
+          { cause },
         )
       }
       throw cause
@@ -1290,6 +1294,7 @@ function PostCreditDialog({
         uncertain
           ? `${message}。入账结果待核对，请关闭后按原流水号查回；请勿换号重复入卡。`
           : message,
+        { cause },
       )
     }
   }

@@ -4,7 +4,7 @@ import { DataRegion } from "@/components/page-data-state"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PlatformRequestError, platformRequest, platformSession } from "@/lib/platform-session"
-import type { Reconciliation } from "@/components/PlatformPassRepaymentRead"
+import type { Reconciliation } from "@/components/pass-repayment-types"
 import {
   OrderFundingContractError,
   clearServiceAllocationIntent,

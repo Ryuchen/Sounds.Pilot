@@ -1,4 +1,5 @@
 import type { PlatformProfile, PlatformStore } from "./platform-session.ts"
+import { hasControlCharacter } from "./control-characters.ts"
 
 export const LICENSE_TIERS = ["BASIC", "PRO", "ULTRA"] as const
 export type LicenseTier = (typeof LICENSE_TIERS)[number]
@@ -69,7 +70,6 @@ export type PendingCheck = { status: "applied" | "matched" | "not_found" | "mism
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const STORE_SLUG = /^[a-z][a-z0-9-]{0,47}$/
-const CONTROL = /[\u0000-\u001f\u007f]/
 const LOCAL_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/
 const FEATURE_MODES = new Set(["OFF", "READ_ONLY", "FULL", "BASIC", "RECENT"])
 const IDENTITY_STATUSES = new Set<string>(["MATCH", "UNKNOWN", "MISSING", "MISMATCH"])
@@ -92,7 +92,7 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
   return actual.length === keys.length && keys.every(name => Object.hasOwn(value, name))
 }
 function text(value: unknown, maximum: number, label: string, allowEmpty = false): string {
-  if (typeof value !== "string" || value.length > maximum || CONTROL.test(value) || (!allowEmpty && !value.trim())) {
+  if (typeof value !== "string" || value.length > maximum || hasControlCharacter(value) || (!allowEmpty && !value.trim())) {
     invalid(`${label}格式异常`)
   }
   return value
@@ -157,7 +157,7 @@ export function licenseContext(
 ): LicenseContext | null {
   if (!session || !licenseAccess(profile, store) || !licenseAccess(session.profile, store) ||
       session.profile.id !== profile.id || typeof session.sessionId !== "string" ||
-      !session.sessionId || session.sessionId.length > 128 || CONTROL.test(session.sessionId)) return null
+      !session.sessionId || session.sessionId.length > 128 || hasControlCharacter(session.sessionId)) return null
   return { actorId: session.profile.id, sessionId: session.sessionId, storeId: store.id, storeSlug: store.slug }
 }
 
@@ -267,7 +267,7 @@ export function parseIssuedCode(
     invalid("补发记录与原授权不一致，未展示授权码")
   }
   const code = value.license_code
-  if (typeof code !== "string" || !code || code.length > 256 || /\s/.test(code) || CONTROL.test(code)) {
+  if (typeof code !== "string" || !code || code.length > 256 || /\s/.test(code) || hasControlCharacter(code)) {
     invalid("授权码响应格式异常，未展示授权码")
   }
   return { record: recordSummary, license_code: code }
@@ -483,7 +483,7 @@ export function localDateTimeToInstant(raw: string, label: string): string {
 
 export function parseReason(raw: string, label: string): string {
   const value = raw.trim()
-  if (!value || value.length > 200 || CONTROL.test(value)) invalid(`请填写有效的${label}（不超过200字）`)
+  if (!value || value.length > 200 || hasControlCharacter(value)) invalid(`请填写有效的${label}（不超过200字）`)
   return value
 }
 
@@ -515,7 +515,7 @@ export function issueFormErrors(form: IssueForm, now = Date.now()): Partial<Reco
   if (starts !== null && ends !== null && ends <= starts) errors.endsAt = "授权结束时间须晚于开始时间"
   else if (ends !== null && ends <= now) errors.endsAt = "授权结束时间须晚于当前时间"
   const reason = form.backdateReason.trim()
-  if (reason.length > 200 || CONTROL.test(reason)) errors.backdateReason = "追溯原因不超过200字"
+  if (reason.length > 200 || hasControlCharacter(reason)) errors.backdateReason = "追溯原因不超过200字"
   else if (starts !== null && starts < now && !reason) errors.backdateReason = "过去生效须填写追溯原因"
   return errors
 }

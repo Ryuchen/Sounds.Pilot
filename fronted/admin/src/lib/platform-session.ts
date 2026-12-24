@@ -1,4 +1,5 @@
 import { clearSession, isAdminEntry } from "@pilot/shared"
+import { hasControlCharacter } from "./control-characters.ts"
 import { withdrawalIntentKey } from "./withdrawal-intent.ts"
 
 const key = "pilot:fronted:platform:session:v1"
@@ -61,7 +62,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const STORE_SLUG = /^[a-z][a-z0-9-]{0,47}$/
 const ENTITY_PREFIX = /^[A-Z0-9]{2,4}$/
 const PROVIDER_PREFIX = /^[A-Z]{2,8}$/
-const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -74,7 +74,7 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]) {
 
 function boundedString(value: unknown, maximum: number, allowEmpty = true): value is string {
   return typeof value === "string" && value.length <= maximum &&
-    (allowEmpty || value.length > 0) && !CONTROL_CHARACTER.test(value)
+    (allowEmpty || value.length > 0) && !hasControlCharacter(value)
 }
 
 function credential(value: unknown): value is string {

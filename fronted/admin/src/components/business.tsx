@@ -242,7 +242,9 @@ export function useLiveReload(reload: () => unknown, enabled = true, types?: rea
   const eventTypes = types || adminRealtimeTypes(location.pathname, location.search)
   const eventKey = eventTypes.join(",")
   const latest = useRef(reload)
-  latest.current = reload
+  useEffect(() => {
+    latest.current = reload
+  })
   const coordinator = useRef<ReturnType<typeof createRefreshCoordinator> | null>(null)
   useRealtime(
     "admin",
@@ -539,6 +541,7 @@ export function RefreshButton(_props: {
   loading?: boolean
   reload: () => void
 }) {
+  void _props
   // Page-level refresh actions are hidden; initial loads and error retries remain intact.
   return null
 }
@@ -893,7 +896,9 @@ export function OptionPicker({
     [resource, endpoint, keyword, optionPage, queryKey]
   )
   const availabilityCallback = useRef(onAvailabilityChange)
-  availabilityCallback.current = onAvailabilityChange
+  useEffect(() => {
+    availabilityCallback.current = onAvailabilityChange
+  })
   useEffect(() => {
     availabilityCallback.current?.(!result.loading && !result.error)
   }, [result.loading, result.error])

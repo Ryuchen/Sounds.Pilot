@@ -30,7 +30,7 @@ function memoryStorage() {
   }
 }
 
-test("建群名称按服务端规则保留规范化文本，存储键绑定门店与后台会话", () => {
+await test("建群名称按服务端规则保留规范化文本，存储键绑定门店与后台会话", () => {
   assert.equal(normalizeUserGroupName("  周末活动群  "), "周末活动群")
   assert.equal(userGroupCreateStorageKey("shenglang", "session-1"), "pilot:admin:group-create:shenglang:session-1")
   assert.notEqual(
@@ -39,7 +39,7 @@ test("建群名称按服务端规则保留规范化文本，存储键绑定门�
   )
 })
 
-test("只接受结构完整且属于当前门店和会话的待核对建群记录", () => {
+await test("只接受结构完整且属于当前门店和会话的待核对建群记录", () => {
   assert.equal(parseUserGroupCreateIntent(null, context), null)
   const raw = (value: unknown) => JSON.stringify(value)
   const valid = { version: 1, storeSlug: "shenglang", sessionId: "session-1", ...intent }
@@ -62,7 +62,7 @@ test("只接受结构完整且属于当前门店和会话的待核对建群记�
   }
 })
 
-test("建群前写入原请求号与规范化名称，同内容可核对，异内容被阻止", () => {
+await test("建群前写入原请求号与规范化名称，同内容可核对，异内容被阻止", () => {
   const storage = memoryStorage()
   const key = userGroupCreateStorageKey(context.storeSlug, context.sessionId)
   rememberUserGroupCreateIntent(storage, key, intent, context)
@@ -85,7 +85,7 @@ test("建群前写入原请求号与规范化名称，同内容可核对，异�
   assert.deepEqual(readUserGroupCreateIntent(storage, key, context), intent, "不同内容不得覆盖原请求")
 })
 
-test("核对成功仅清除匹配的原记录，不误删其他请求", () => {
+await test("核对成功仅清除匹配的原记录，不误删其他请求", () => {
   const storage = memoryStorage()
   const key = userGroupCreateStorageKey(context.storeSlug, context.sessionId)
   rememberUserGroupCreateIntent(storage, key, intent, context)
@@ -96,7 +96,7 @@ test("核对成功仅清除匹配的原记录，不误删其他请求", () => {
   assert.equal(storage.getItem(key), null)
 })
 
-test("受限、无响应或损坏的会话存储不被当作已保存或成功清除", () => {
+await test("受限、无响应或损坏的会话存储不被当作已保存或成功清除", () => {
   const key = userGroupCreateStorageKey(context.storeSlug, context.sessionId)
   assert.throws(() => readUserGroupCreateIntent(null, key, context), /无法读取本机待核对建群记录/)
   assert.throws(() => rememberUserGroupCreateIntent(null, key, intent, context), /本次未提交/)
@@ -127,7 +127,7 @@ test("受限、无响应或损坏的会话存储不被当作已保存或成功�
   assert.equal(corrupt.getItem(key), "{")
 })
 
-test("存储错误按类型编码区分阻塞新建与可重试失败", () => {
+await test("存储错误按类型编码区分阻塞新建与可重试失败", () => {
   const key = userGroupCreateStorageKey(context.storeSlug, context.sessionId)
   const capture = (run: () => void) => {
     try {

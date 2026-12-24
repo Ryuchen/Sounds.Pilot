@@ -116,7 +116,7 @@ const status = {
   feature_modes: { PROMOTIONS: "OFF", PAYROLL: "BASIC" },
 }
 
-test("只允许同一会话有效的全局 * SUPER_ADMIN，且绑定门店 id 和 slug", () => {
+await test("只允许同一会话有效的全局 * SUPER_ADMIN，且绑定门店 id 和 slug", () => {
   assert.equal(licenseAccess(profile, store), true)
   assert.equal(licenseAccess({ ...profile, grants: [{ role: "SUPER_ADMIN", scope_slug: storeSlug }] }, store), false)
   assert.equal(licenseAccess({ ...profile, grants: [{ role: "FINANCE", scope_slug: "*" }] }, store), false)
@@ -134,7 +134,7 @@ test("只允许同一会话有效的全局 * SUPER_ADMIN，且绑定门店 id �
   }, { ...profile, grants: [{ role: "SUPER_ADMIN", scope_slug: storeSlug }] }, store, context), false)
 })
 
-test("路径绑定当前门店和对象，拒绝无效编号或游标", () => {
+await test("路径绑定当前门店和对象，拒绝无效编号或游标", () => {
   assert.equal(licenseListPath(storeId, null), "store-management/2/licenses")
   assert.match(licenseListPath(storeId, "a+b/c"), /^store-management\/2\/licenses\?cursor=a%2Bb%2Fc$/)
   assert.throws(() => licenseListPath(0, null), /门店编号/)
@@ -149,7 +149,7 @@ test("路径绑定当前门店和对象，拒绝无效编号或游标", () => {
   assert.throws(() => licenseActivatorPath(storeId, 0), /账号编号/)
 })
 
-test("授权记录列表校验门店归属、唯一性且不回显授权码字段", () => {
+await test("授权记录列表校验门店归属、唯一性且不回显授权码字段", () => {
   const page = parseLicensePage({ results: [row()], next_cursor: "next-token" }, { storeSlug })
   assert.equal(page.results[0]?.contract_id, contractId)
   assert.equal(page.results[0]?.backdate_reason, null)
@@ -161,7 +161,7 @@ test("授权记录列表校验门店归属、唯一性且不回显授权码字�
   assert.throws(() => parseLicensePage({ results: [], next_cursor: "" }, { storeSlug }), /游标/)
 })
 
-test("签发、补发和作废响应核对原对象，格式异常不附带明文码", () => {
+await test("签发、补发和作废响应核对原对象，格式异常不附带明文码", () => {
   const issued = parseIssuedCode({ ...summary(), license_code: "fake-issue-code-for-test" }, { storeSlug, tier: "BASIC", kind: "INITIAL" })
   assert.equal(issued.record.contract_id, contractId)
   assert.equal(issued.license_code, "fake-issue-code-for-test")
@@ -189,7 +189,7 @@ test("签发、补发和作废响应核对原对象，格式异常不附带明�
   }), /不一致/)
 })
 
-test("授权状态、档位额度和激活经办人响应按服务端字段解析", () => {
+await test("授权状态、档位额度和激活经办人响应按服务端字段解析", () => {
   const parsed = parseLicenseStatus(status)
   assert.equal(parsed.status, "ACTIVE")
   assert.equal(parsed.current?.tier, "BASIC")
@@ -225,7 +225,7 @@ test("授权状态、档位额度和激活经办人响应按服务端字段解�
   }), /不一致/)
 })
 
-test("合同人民币金额精确到分，时间、追溯和表单校验不自动提交", () => {
+await test("合同人民币金额精确到分，时间、追溯和表单校验不自动提交", () => {
   assert.equal(parseRmbFen("0"), 0)
   assert.equal(parseRmbFen("2880"), 288000)
   assert.equal(parseRmbFen("2880.05"), 288005)
@@ -261,7 +261,7 @@ test("合同人民币金额精确到分，时间、追溯和表单校验不自�
   }
 })
 
-test("结果未知先核对同一原对象，不推断发码、不自动补发", () => {
+await test("结果未知先核对同一原对象，不推断发码、不自动补发", () => {
   const issuePending = { kind: "issue" as const, payload: { tier: "BASIC" as const, kind: "INITIAL" as const }, baselineIds: [codeId], actorId }
   const matched = verifyCodePending(issuePending, parseLicensePage({
     results: [row({ id: codeId }), row({ id: replacementId, created_by: actor })], next_cursor: null,
@@ -300,7 +300,7 @@ test("结果未知先核对同一原对象，不推断发码、不自动补发",
   assert.equal(verifyActivatorPending({ ...activatorPending, active: false }, activators).status, "not_found")
 })
 
-test("单店宽限期输入严格区分 0 和 null，并校验 0 至最大天数边界", () => {
+await test("单店宽限期输入严格区分 0 和 null，并校验 0 至最大天数边界", () => {
   assert.equal(parseGraceDaysOverride(""), null)
   assert.equal(parseGraceDaysOverride(" 0 "), 0)
   assert.notEqual(parseGraceDaysOverride("0"), null)
@@ -326,7 +326,7 @@ test("单店宽限期输入严格区分 0 和 null，并校验 0 至最大天数
   assert.throws(() => parseLicenseStatus({ ...status, grace_days: 8, grace_days_override: 6 }), /宽限期不一致/)
 })
 
-test("单店宽限期调整计划准确计算前后天数和缩短风险，提交前复核原值", () => {
+await test("单店宽限期调整计划准确计算前后天数和缩短风险，提交前复核原值", () => {
   const base = parseLicenseStatus(status)
   const toZero = graceChangePlan(base, 0)
   assert.deepEqual(toZero, {
@@ -360,7 +360,7 @@ test("单店宽限期调整计划准确计算前后天数和缩短风险，提�
   assert.throws(() => graceChangePlan(base, 1000000000), /0 至 999999999/)
 })
 
-test("宽限期结果未知只核对原店配置，区分 0/null 且不自动重放", () => {
+await test("宽限期结果未知只核对原店配置，区分 0/null 且不自动重放", () => {
   const pendingZero: GracePending = { kind: "grace", storeId, baselineOverride: null, targetOverride: 0 }
   const appliedZero = verifyGracePending(pendingZero, parseLicenseStatus({
     ...status, grace_days: 0, grace_days_override: 0,
@@ -388,7 +388,7 @@ test("宽限期结果未知只核对原店配置，区分 0/null 且不自动重
   })).status, "mismatch")
 })
 
-test("宽限期调整入口仅在可靠状态旁显示，确认展示本店前后天数与缩短风险，未知结果仅核对不重放", () => {
+await test("宽限期调整入口仅在可靠状态旁显示，确认展示本店前后天数与缩短风险，未知结果仅核对不重放", () => {
   const source = readFileSync(new URL("../components/PlatformLicenseCodes.tsx", import.meta.url), "utf8")
   assert.match(source, /aria-label="调整本店宽限期"/)
   assert.match(source, /!statusRead\.error && <Button/)
@@ -403,7 +403,7 @@ test("宽限期调整入口仅在可靠状态旁显示，确认展示本店前�
   assert.doesNotMatch(source, /setInterval|setTimeout/)
 })
 
-test("组件只在内存临时展示明文码，不使用持久化、日志、URL 或自动复制", () => {
+await test("组件只在内存临时展示明文码，不使用持久化、日志、URL 或自动复制", () => {
   const source = readFileSync(new URL("../components/PlatformLicenseCodes.tsx", import.meta.url), "utf8")
   assert.match(source, /export function PlatformLicenseCodes\(/)
   assert.doesNotMatch(source, /localStorage|sessionStorage|console\.|clipboard|history\.|window\.location|URLSearchParams/)

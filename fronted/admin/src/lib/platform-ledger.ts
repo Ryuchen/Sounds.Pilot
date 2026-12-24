@@ -1,4 +1,5 @@
 import { formatPilotCoin, formatRmbFen, type CoinUnitsPerCoin } from "@pilot/shared"
+import { hasControlCharacter } from "./control-characters.ts"
 import type { PlatformProfile } from "./platform-session.ts"
 
 export type PlatformLedgerAccess = "ledger" | "service-fees" | "none"
@@ -91,7 +92,6 @@ export type PlatformLedgerReport = {
 const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const STORE_SLUG = /^[a-z][a-z0-9-]{0,47}$/
-const CONTROL = /[\u0000-\u001f\u007f]/
 
 export function platformLedgerAccess(profile: PlatformProfile): PlatformLedgerAccess {
   const globalGrant = profile.grants.some(
@@ -180,7 +180,7 @@ function text(value: unknown, maximum: number): string {
     typeof value !== "string" ||
     value.length > maximum ||
     value.trim().length === 0 ||
-    CONTROL.test(value)
+    hasControlCharacter(value)
   ) {
     fail()
   }

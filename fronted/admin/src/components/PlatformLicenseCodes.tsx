@@ -146,7 +146,9 @@ function useLicenseRead<T>(key: string | null, load: (() => Promise<T | null>) |
   const [version, setVersion] = useState(0)
   const [state, setState] = useState<ReadState<T>>({ key: "", version: -1, data: null, error: "" })
   const loadRef = useRef(load)
-  loadRef.current = load
+  useEffect(() => {
+    loadRef.current = load
+  })
   useEffect(() => {
     const load = loadRef.current
     if (key === null || load === null) return
@@ -218,12 +220,15 @@ function LicenseWorkspace({
   context: LicenseContext
   onContract: (contractId: string) => void
 }) {
+  const [now, setNow] = useState(() => Date.now())
   const formPrefix = useId()
   const activatorPanelId = useId()
   const mounted = useRef(true)
   const busyRef = useRef(false)
   const latest = useRef({ profile, store, context })
-  latest.current = { profile, store, context }
+  useEffect(() => {
+    latest.current = { profile, store, context }
+  })
   const [attempt, setAttempt] = useState(0)
   const [denied, setDenied] = useState("")
   const [busy, setBusy] = useState(false)
@@ -611,7 +616,7 @@ function LicenseWorkspace({
       return
     }
     setGraceTouched(true)
-    let target: number | null = null
+    let target: number | null
     try { target = parseGraceDaysOverride(graceInput) }
     catch { return }
     if (!statusData || statusRead.error || statusRead.loading) {
@@ -1083,7 +1088,7 @@ function LicenseWorkspace({
     <div className="space-y-2 border-t pt-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-medium">授权记录与审计</h3>
-        <Button type="button" size="sm" variant="outline" disabled={listRead.loading} onClick={() => setListVersion(value => value + 1)}>刷新记录</Button>
+        <Button type="button" size="sm" variant="outline" disabled={listRead.loading} onClick={() => { setNow(Date.now()); setListVersion(value => value + 1) }}>刷新记录</Button>
       </div>
       {listRead.error && <ReadErrorNotice error={listRead.error} retry={listRead.reload} hasSnapshot={!!listData} />}
       {!listData && !listRead.error && <p role="status" className="text-sm text-muted-foreground">正在读取授权记录…</p>}
@@ -1124,7 +1129,7 @@ function LicenseWorkspace({
                       setVoidTouched(false)
                       setVoidTarget(row)
                     }}>作废</Button>}
-                    {row.voided_at && Date.parse(row.ends_at) > Date.now() && <Button type="button" size="sm" variant="outline" disabled={writesBlocked} onClick={() => {
+                    {row.voided_at && Date.parse(row.ends_at) > now && <Button type="button" size="sm" variant="outline" disabled={writesBlocked} onClick={() => {
                       setActionError("")
                       setNotice("")
                       setReissueTarget(row)

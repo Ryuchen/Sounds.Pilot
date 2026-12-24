@@ -892,14 +892,11 @@ function PlatformLicensesWorkspace({
     .map((grant) => `${grant.role}:${grant.scope_slug}`)
     .sort()
     .join("|")
-  useEffect(() => {
-    if (storesLoading || storesError) return
-    if (storeSlug && !stores.some((store) => store.slug === storeSlug)) {
-      setStoreSlug("")
-      setContractId(null)
-      setViewRevision((value) => value + 1)
-    }
-  }, [storeSlug, stores, storesLoading, storesError])
+  if (!storesLoading && !storesError && storeSlug && !stores.some((store) => store.slug === storeSlug)) {
+    setStoreSlug("")
+    setContractId(null)
+    setViewRevision((value) => value + 1)
+  }
   function changeTab(value: string) {
     const next: PlatformLicenseTab = value === "rules" ? "rules" : "records"
     if (next === tab) return

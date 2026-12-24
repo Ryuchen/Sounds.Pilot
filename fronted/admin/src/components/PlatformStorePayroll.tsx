@@ -177,6 +177,10 @@ const TARGET_SCOPE_OPTIONS: Array<[string, string]> = [
 function usePayrollRead<T>(scopeKey: string, loader: () => Promise<T>): PayrollRead<T> {
   const sequence = useRef(0)
   const mounted = useRef(false)
+  const loaderRef = useRef(loader)
+  useEffect(() => {
+    loaderRef.current = loader
+  })
   const [state, setState] = useState<{
     scope: string
     data: T | null
@@ -200,7 +204,7 @@ function usePayrollRead<T>(scopeKey: string, loader: () => Promise<T>): PayrollR
       error: "",
     }))
     try {
-      const result = await loader()
+      const result = await loaderRef.current()
       if (mounted.current && current === sequence.current) {
         setState({ scope: scopeKey, data: result, loading: false, error: "" })
       }
@@ -217,7 +221,7 @@ function usePayrollRead<T>(scopeKey: string, loader: () => Promise<T>): PayrollR
       }
       return null
     }
-  }, [loader, scopeKey])
+  }, [scopeKey])
   useEffect(() => {
     if (!scopeKey) {
       sequence.current += 1
@@ -227,7 +231,7 @@ function usePayrollRead<T>(scopeKey: string, loader: () => Promise<T>): PayrollR
     let active = true
     const run = async () => {
       try {
-        const result = await loader()
+        const result = await loaderRef.current()
         if (active && mounted.current && current === sequence.current) {
           setState({ scope: scopeKey, data: result, loading: false, error: "" })
         }
@@ -247,7 +251,7 @@ function usePayrollRead<T>(scopeKey: string, loader: () => Promise<T>): PayrollR
     return () => {
       active = false
     }
-  }, [loader, scopeKey])
+  }, [scopeKey])
   const applied = state.scope === scopeKey
   return {
     data: applied ? state.data : null,
@@ -1576,61 +1580,37 @@ function PayrollWorkspace({
     : []
   const writesBlocked = !!storageError || storePending.length > 0 || retrying !== null
 
-  const loadPlansForStore = useCallback(
-    () => activeSlug ? loadPlans(activeSlug) : Promise.resolve<PayrollPlan[]>([]),
-    [activeSlug],
-  )
-  const loadConfigForStore = useCallback(
-    () => activeSlug
-      ? loadConfig(activeSlug)
-      : Promise.resolve<PayrollConfigValues>({ night_start: null, night_end: null, revision: 0 }),
-    [activeSlug],
-  )
-  const loadEmployeesForStore = useCallback(
-    () => activeSlug ? loadEmployees(activeSlug) : Promise.resolve<PayrollEmployee[]>([]),
-    [activeSlug],
-  )
-  const loadAssignmentsForStore = useCallback(
-    () => activeSlug && readMonth
-      ? loadAssignments(activeSlug, readMonth)
-      : Promise.resolve<PayrollAssignment[]>([]),
-    [activeSlug, readMonth],
-  )
-  const loadPreviewForStore = useCallback(
-    () => activeSlug && readMonth
-      ? loadPreview(activeSlug, readMonth)
-      : Promise.resolve<PayrollPreview>({}),
-    [activeSlug, readMonth],
-  )
-  const loadRunForStore = useCallback(
-    () => activeSlug && readMonth
-      ? loadRun(activeSlug, readMonth)
-      : Promise.resolve<PayrollRunRecord | null>(null),
-    [activeSlug, readMonth],
-  )
   const plansRead = usePayrollRead<PayrollPlan[]>(
     activeSlug ? `${revision}:${activeSlug}:plans` : "",
-    loadPlansForStore,
+    () => activeSlug ? loadPlans(activeSlug) : Promise.resolve<PayrollPlan[]>([]),
   )
   const configRead = usePayrollRead<PayrollConfigValues>(
     activeSlug ? `${revision}:${activeSlug}:config` : "",
-    loadConfigForStore,
+    () => activeSlug
+      ? loadConfig(activeSlug)
+      : Promise.resolve<PayrollConfigValues>({ night_start: null, night_end: null, revision: 0 }),
   )
   const employeesRead = usePayrollRead<PayrollEmployee[]>(
     activeSlug ? `${revision}:${activeSlug}:employees` : "",
-    loadEmployeesForStore,
+    () => activeSlug ? loadEmployees(activeSlug) : Promise.resolve<PayrollEmployee[]>([]),
   )
   const assignmentsRead = usePayrollRead<PayrollAssignment[]>(
     activeSlug && readMonth ? `${revision}:${activeSlug}:${readMonth}:assignments` : "",
-    loadAssignmentsForStore,
+    () => activeSlug && readMonth
+      ? loadAssignments(activeSlug, readMonth)
+      : Promise.resolve<PayrollAssignment[]>([]),
   )
   const previewRead = usePayrollRead<PayrollPreview>(
     activeSlug && readMonth ? `${revision}:${activeSlug}:${readMonth}:preview` : "",
-    loadPreviewForStore,
+    () => activeSlug && readMonth
+      ? loadPreview(activeSlug, readMonth)
+      : Promise.resolve<PayrollPreview>({}),
   )
   const runsRead = usePayrollRead<PayrollRunRecord | null>(
     activeSlug && readMonth ? `${revision}:${activeSlug}:${readMonth}:runs` : "",
-    loadRunForStore,
+    () => activeSlug && readMonth
+      ? loadRun(activeSlug, readMonth)
+      : Promise.resolve<PayrollRunRecord | null>(null),
   )
 
   const plans = plansRead.data

@@ -15,7 +15,8 @@ from orders.kook_dispatch import build_card
 from orders.models import GameCategory, Gameplay
 from .models import KookDispatchConfig, KookDispatchProbe
 from .permissions import IsConsoleUser, get_account_permissions
-from common.api_envelope import error_from_status
+from common.api_envelope import error_from_status, error_response
+from common.external_channels import DISABLED_ERROR_CODE, DISABLED_MESSAGE, external_channels_enabled
 
 
 class ConfigConflict(APIException):
@@ -138,6 +139,8 @@ class KookConfigView(APIView):
         serializer = ConfigInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         if serializer.validated_data['enabled']:
+            if not external_channels_enabled():
+                return error_response(409, DISABLED_ERROR_CODE, DISABLED_MESSAGE)
             from stores.license_benefits import require_content_operations
             require_content_operations()
         save_config(serializer.validated_data)
@@ -195,6 +198,8 @@ class KookProbeView(APIView):
 
     def post(self, request):
         require_edit(request)
+        if not external_channels_enabled():
+            return error_response(409, DISABLED_ERROR_CODE, DISABLED_MESSAGE)
         config, route = selected_route(request)
         request_id = serializers.UUIDField().run_validation(request.data.get('request_id'))
         if request.data.get('confirm') is not True:

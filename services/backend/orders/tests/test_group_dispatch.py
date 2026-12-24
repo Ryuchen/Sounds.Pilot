@@ -27,7 +27,8 @@ from wallet.models import Transaction, Wallet
 TEST_WEBHOOK = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test-only-key'
 
 
-@override_settings(WECOM_DISPATCH_ENABLED=True, WECOM_DISPATCH_WEBHOOK=TEST_WEBHOOK)
+@override_settings(WECOM_DISPATCH_ENABLED=True, WECOM_DISPATCH_WEBHOOK=TEST_WEBHOOK,
+                   FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class GroupDispatchConcurrencyTest(TransactionTestCase):
     @skipUnlessDBFeature('has_select_for_update')
     @patch('integrations.wecom.WecomClient.send_text')
@@ -146,7 +147,8 @@ class WecomClientTest(SimpleTestCase):
 
 
 @override_settings(
-    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=True, KOOK_BOT_TOKEN='test-only-token',
+    LEGACY_FORCE_AUTH_COMPAT=False, FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True,
+    KOOK_ENABLED=True, KOOK_BOT_TOKEN='test-only-token',
     KOOK_DISPATCH_CHANNEL_ID='test-channel', WECOM_DISPATCH_ENABLED=True,
     WECOM_DISPATCH_WEBHOOK=TEST_WEBHOOK,
 )

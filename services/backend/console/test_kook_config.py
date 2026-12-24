@@ -55,7 +55,9 @@ class TokenEncryptionTest(SimpleTestCase):
         self.assertEqual(network.call_args.args[0].get_method(), 'GET')
 
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, KOOK_BOT_TOKEN='')
+# 本类验证后续付费版本的渠道机制；首版硬禁用由独立用例锁定。
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, KOOK_BOT_TOKEN='',
+                   FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class KookConfigTest(APITestCase):
     def setUp(self):
         self.staff = make_console_user(['dispatch_config:view', 'dispatch_config:edit', 'order:dispatch'])

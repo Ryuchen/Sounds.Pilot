@@ -6,6 +6,7 @@ from stores.db import transaction
 from django.utils import timezone
 
 from common.canonical_json import digest
+from common.external_channels import DISABLED_MESSAGE, external_channels_enabled
 from .grab_customer_review import has_pending_review
 from .grab_group_dispatch import GroupRoundWaiting, current_time, deadline_reached, delivery_timing
 from .models import KookDispatchRecord, Order, WecomDispatchRecord
@@ -118,9 +119,13 @@ def build_dispatch_text(order):
 
 def channel_config(channel, order=None, *, kook_config=None):
     if channel == 'KOOK':
+        if not external_channels_enabled():
+            return False, '', 'KOOK 频道'
         config = kook_config if kook_config is not None else get_kook_config()
         route = route_for_order(config, order) if order else next((r for r in config.routes if r['enabled']), None)
         return bool(config.ready and route), route['channel_id'] if route else '', 'KOOK 频道'
+    if not external_channels_enabled():
+        return False, '', '企业微信群'
     from integrations.wecom_config import get_wecom_config
     config = get_wecom_config()
     ready = config.ready
@@ -324,6 +329,8 @@ def send_task_safely(channel, record_id, *, eta=None):
 
 
 def enqueue_wecom_dispatch(order, trigger):
+    if not external_channels_enabled():
+        return None
     from integrations.wecom_config import get_wecom_config
     try:
         # Keep database/configuration errors inside a savepoint so an outer
@@ -363,6 +370,10 @@ def deliver_dispatch(channel, record_id):
             return f'already_sent:{record.message_id}'
         if record.status != 'PENDING':
             return f'skip:delivery={record.status}'
+        if not external_channels_enabled():
+            record.status, record.last_error = 'FAILED', DISABLED_MESSAGE
+            record.save(update_fields=['status', 'last_error'])
+            return 'failed:first_release_disabled'
         timing = None
         try:
             timing = _eligible_timing(order, lock=True)

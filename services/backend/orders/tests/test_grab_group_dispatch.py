@@ -39,7 +39,7 @@ class GrabGroupTaskEnvelopeTest(SimpleTestCase):
                 self.assertEqual(kwargs['headers']['store_slug'], 'xinan')
 
 
-@override_settings(GRAB_POOL_GROUP_DISPATCH_ENABLED=True)
+@override_settings(GRAB_POOL_GROUP_DISPATCH_ENABLED=True, FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class GrabGroupDispatchTest(TestCase):
     def setUp(self):
         self.enterContext(store_context(resolve_store()))
@@ -184,7 +184,7 @@ class GrabGroupDispatchTest(TestCase):
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated databases')
-@override_settings(GRAB_POOL_GROUP_DISPATCH_ENABLED=True)
+@override_settings(GRAB_POOL_GROUP_DISPATCH_ENABLED=True, FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class GrabGroupDispatchStoreTest(TransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     reset_sequences = True

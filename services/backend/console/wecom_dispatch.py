@@ -6,6 +6,8 @@ from rest_framework.views import APIView
 from stores.db import transaction
 from integrations.kook_config import decrypt_token, encrypt_token
 from integrations.wecom import valid_webhook
+from common.api_envelope import error_response
+from common.external_channels import DISABLED_ERROR_CODE, DISABLED_MESSAGE, external_channels_enabled
 from .kook_dispatch import ConfigConflict
 from .models import WecomDispatchConfig
 from .permissions import IsConsoleUser, get_account_permissions
@@ -54,6 +56,8 @@ class WecomConfigView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         if data['enabled']:
+            if not external_channels_enabled():
+                return error_response(409, DISABLED_ERROR_CODE, DISABLED_MESSAGE)
             from stores.license_benefits import require_content_operations
             require_content_operations()
         with transaction.atomic():

@@ -30,7 +30,7 @@
 - `WECHAT_H5_SECRET`
 - `WECHAT_H5_ALLOWED_ORIGINS`：允许完成授权后返回的网页来源，多个来源用英文逗号分隔。
 - `WECHAT_H5_APPID`／`WECHAT_H5_SECRET` 缺省时，代码回退读取 `WECHAT_OFFICIAL_APPID`／`WECHAT_OFFICIAL_SECRET`（不读取旧名 `WECHAT_APPID`／`WECHAT_SECRET`）。
-- `settings.WECHAT_H5_API_ORIGIN`：微信回调接口的公网 HTTPS 来源。注意 `users/h5_login.py` 读取的是 Django `settings.WECHAT_H5_API_ORIGIN`，而当前 `config/settings.py` 尚未从同名环境变量注入该设置——仅在环境中导出 `WECHAT_H5_API_ORIGIN` 不会生效，需代码补齐 settings 映射或在部署设置中显式覆盖。
+- `WECHAT_H5_API_ORIGIN`：微信回调接口的公网 HTTPS 来源。`config/settings.py` 已从同名环境变量注入 `settings.WECHAT_H5_API_ORIGIN`（默认空串，沿用请求来源），`users/h5_login.py` 直接读取该设置；Compose 的发布与托管编排也会转发该变量。
 
 本机隔离环境的私有凭据只写入 `.tools/fronted-acceptance/runtime.private.json`，不进入前端、源码、镜像或 Git。生产凭据必须由部署环境独立注入。
 

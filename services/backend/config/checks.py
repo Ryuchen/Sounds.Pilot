@@ -113,7 +113,7 @@ def check_wechat(debug: bool, mock_login: bool) -> List[str]:
         return []
     if mock_login:
         return [
-            'WECHAT_MOCK_LOGIN 在生产环境为 True：请配置 WECHAT_APPID / WECHAT_SECRET，'
+            'WECHAT_MOCK_LOGIN 在生产环境为 True：请配置 WECHAT_H5_APPID / WECHAT_H5_SECRET，'
             '否则任何人都能伪造微信身份登录。'
         ]
     return []

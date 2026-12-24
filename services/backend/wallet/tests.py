@@ -38,7 +38,7 @@ class CustomerTopupDisabledTest(APITestCase):
         res = self.client.post('/api/wallet/topup/', {'amount': 10000})
 
         self.assertEqual(res.data['code'], 403)
-        self.assertIn('企业微信客服', res.data['msg'])
+        self.assertEqual(res.data['msg'], '请联系本店客服核对充值渠道与入账')
         wallet.refresh_from_db()
         self.assertEqual(wallet.balance, 1200)
         self.assertFalse(wallet.transactions.filter(tx_type=Transaction.TxType.TOPUP).exists())

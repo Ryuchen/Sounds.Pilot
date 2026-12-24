@@ -161,12 +161,15 @@ def prime_entity_numbers(instances, using=None):
         alias = using or entity_alias(instance)
         label, entity_id = entity_key(instance)
         groups.setdefault((alias, label), set()).add(entity_id)
+    cache = cache_store()
     for (alias, label), entity_ids in groups.items():
         _flush_numbers(alias)
+        entity_ids = {eid for eid in entity_ids if (alias, label, eid) not in cache}
+        if not entity_ids:
+            continue
         rows = dict(EntityNumber.objects.using(alias).filter(
             entity_type=label, entity_id__in=entity_ids,
         ).values_list('entity_id', 'code'))
-        cache = cache_store()
         for entity_id in entity_ids:
             cache[(alias, label, entity_id)] = rows.get(entity_id, '')
 

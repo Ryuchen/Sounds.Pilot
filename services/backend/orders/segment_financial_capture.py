@@ -131,8 +131,18 @@ def prepare_transfer_display(orders):
         order._display_native_transfer = order.pk in native_ids
 
 
-def transfer_income_pending(order, account_id=None, *, display_only=False):
+def transfer_income_pending(order, account_id=None, *, display_only=False, cache=None):
     """Read-only presentation check; already settled historical shares remain visible."""
+    key = (order.pk, account_id, display_only) if (order and order.pk) else None
+    if cache is not None and key is not None and key in cache:
+        return cache[key]
+    value = _transfer_income_pending_uncached(order, account_id, display_only)
+    if cache is not None and key is not None:
+        cache[key] = value
+    return value
+
+
+def _transfer_income_pending_uncached(order, account_id, display_only):
     if not order or not order.pk:
         return False
     from .segment_settlement import protection_enabled
@@ -156,6 +166,83 @@ def transfer_income_pending(order, account_id=None, *, display_only=False):
     if covered is True:
         return True
     return covered_transfers(order.pk, account_id).exists()
+
+
+def prime_transfer_income_pending(orders, cache):
+    """Batch-fill display_only=False results for list serialization (exact same predicates)."""
+    pending_orders = []
+    seen_ids = set()
+    for order in orders:
+        if order and order.pk and order.pk not in seen_ids:
+            seen_ids.add(order.pk)
+            pending_orders.append(order)
+    if not pending_orders:
+        return
+    from .segment_settlement import protection_enabled
+    protection = protection_enabled()
+    for start in range(0, len(pending_orders), 500):
+        chunk = pending_orders[start:start + 500]
+        order_ids = [order.pk for order in chunk]
+        manifest_ids = set()
+        if protection:
+            from .models import OrderSegmentSettlementManifest
+            manifest_ids = set(OrderSegmentSettlementManifest.objects.filter(
+                order_id__in=order_ids).values_list('order_id', flat=True))
+        provider_rows = list(OrderProvider.objects.filter(
+            order_id__in=order_ids,
+        ).values_list('order_id', 'provider_account_id', 'settled_at'))
+        settled_providers = {(oid, aid) for oid, aid, settled_at in provider_rows if aid is not None and settled_at is not None}
+        accounts_by_order = {}
+        for oid, aid, _settled_at in provider_rows:
+            if aid is not None:
+                accounts_by_order.setdefault(oid, set()).add(aid)
+        covered_order_ids = set()
+        covered_pairs = set()
+        from .models import OrderOriginalShareTransfer
+        for oid, prev_id, next_id in OrderOriginalShareTransfer.objects.filter(
+            previous_segment__attribution__order_id__in=order_ids,
+            previous_segment__attribution__financial_coverage__isnull=False,
+        ).values_list('previous_segment__attribution__order_id',
+                      'previous_segment__provider_account_id',
+                      'next_segment__provider_account_id'):
+            covered_order_ids.add(oid)
+            if prev_id is not None:
+                covered_pairs.add((oid, prev_id))
+            if next_id is not None:
+                covered_pairs.add((oid, next_id))
+
+        pairs = []
+        seen_keys = set()
+        for order in chunk:
+            candidates = [None, *sorted(accounts_by_order.get(order.pk, ()))]
+            for account_id in candidates:
+                key = (order.pk, account_id, False)
+                if key not in cache and key not in seen_keys:
+                    seen_keys.add(key)
+                    pairs.append((order, account_id))
+        # 分支条件与 _transfer_income_pending_uncached 一一对应；未预热的键由 cache 回退原逻辑。
+        for order, account_id in pairs:
+            key = (order.pk, account_id, False)
+            has_manifest = None
+            if protection:
+                has_manifest = getattr(order, '_provider_has_manifest', None)
+                if has_manifest is None:
+                    has_manifest = order.pk in manifest_ids
+            if protection and has_manifest:
+                cache[key] = True
+                continue
+            covered = (order._provider_has_covered_transfer
+                       if account_id and account_id == getattr(order, '_provider_display_account_id', None) else None)
+            if order.settled_at or covered is False:
+                cache[key] = False
+            elif account_id is not None and (order.pk, account_id) in settled_providers:
+                cache[key] = False
+            elif covered is True:
+                cache[key] = True
+            elif account_id is None:
+                cache[key] = order.pk in covered_order_ids
+            else:
+                cache[key] = (order.pk, account_id) in covered_pairs
 
 
 def retained_transfer_accounts(order):

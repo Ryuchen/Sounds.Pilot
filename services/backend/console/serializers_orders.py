@@ -34,7 +34,7 @@ class AdminOrderProviderSerializer(EntityNumberModelSerializer):
             amounts = dual_full_waiver_amounts(dual_full_waiver_seat(waiver[1], obj) is not None)
             data.update(expected_income=amounts['expected_income'], precise_income=amounts, settled_at=None)
         from orders.segment_financial_capture import transfer_income_pending
-        if transfer_income_pending(obj.order, obj.provider_account_id):
+        if transfer_income_pending(obj.order, obj.provider_account_id, cache=self.context.get('_transfer_pending_cache')):
             for field in ('provider_income', 'expected_income', 'transferable_income'):
                 data[field] = None
         return data
@@ -115,9 +115,14 @@ class AdminOrderSerializer(EntityNumberModelSerializer):
         return obj.settlement_addon_contribution if obj.settled_at else None
 
     def to_representation(self, obj):
+        from orders.segment_financial_capture import prime_transfer_income_pending, transfer_income_pending
+        pending_cache = self.context.get('_transfer_pending_cache')
+        if pending_cache is not None and not self.context.get('_transfer_pending_primed'):
+            page_rows = self.context.get('_page_order_rows')
+            prime_transfer_income_pending(page_rows if page_rows is not None else [obj], pending_cache)
+            self.context['_transfer_pending_primed'] = True
         data = super().to_representation(obj)
-        from orders.segment_financial_capture import transfer_income_pending
-        if transfer_income_pending(obj):
+        if transfer_income_pending(obj, cache=pending_cache):
             from orders.models import OrderSegmentSettlementManifest
             if data['settlement_status'] != 'SETTLED' or not OrderSegmentSettlementManifest.objects.filter(
                     order=obj).filter(Q(legacy_wallet_cutover__isnull=False) |

@@ -204,6 +204,12 @@ def prepare_order_settlement_display(orders, *, points_prepared=False, order_lis
 class OrderSettlementListSerializer(EntityNumberListSerializer):
     def to_representation(self, data):
         rows = list(data.all() if hasattr(data, 'all') else data)
+        if rows:
+            prefetch_related_objects(rows, 'refund_records', 'refund_records__recovery_lines', 'providers')
+            order_providers = {order.pk: list(order.providers.all()) for order in rows}
+            prime_entity_numbers([*rows, *(item for values in order_providers.values() for item in values)])
+            self.context['_page_order_rows'] = rows
+            self.context.setdefault('_transfer_pending_cache', {})
         prepare_order_settlement_display(rows)
         from orders.team_progress import prepare_team_progress
         prepare_team_progress(rows)

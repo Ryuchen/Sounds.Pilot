@@ -55,7 +55,7 @@ test("门店模块中心只在非平台模式提供门店授权页签并保留�
   assert.match(source, /!platform &&[\s\S]*?tab === "license" && <StoreLicenseActivation \/>/)
   assert.match(source, /forceMount/)
   assert.match(source, /老板端 H5/)
-  assert.match(source, /购买与私人定制需求/)
+  assert.match(source, /购买需求/)
 })
 
 test("平台请求路径覆盖授权四组件契约并支持 DELETE 写请求", () => {

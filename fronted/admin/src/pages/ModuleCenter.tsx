@@ -1,5 +1,5 @@
 import { DataValue, ReadErrorNotice } from "@/components/page-data-state"
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   SAAS_MODULES,
   SAAS_CAPABILITIES,
@@ -39,7 +39,6 @@ import {
   clearSaasPending,
   verifySaasReceipt,
   moduleRequestAvailability,
-  type ModuleRequestKind,
   type SaasReceipt,
 } from "@/lib/saas-intent"
 import "./saas.css"
@@ -190,8 +189,6 @@ function ModuleCenter({
     ...DEFAULT_H5_BRANDING,
     display_name: store.name,
   })
-  const [kind, setKind] = useState<ModuleRequestKind>("PURCHASE")
-  const kindNoteId = useId()
   const [note, setNote] = useState("")
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
@@ -223,7 +220,6 @@ function ModuleCenter({
   const contractPlatformSession = platform ? platformSession() : null
   const contractReadState = contract ? undefined : load.loading ? "loading" : load.error ? "error" : "unread"
   const availability = moduleRequestAvailability({
-    kind,
     allowedActions: contract?.allowed_actions,
     canEdit,
     supported,
@@ -253,19 +249,14 @@ function ModuleCenter({
       return
     let data: Record<string, unknown>
     try {
-      const clean = h5BrandingPayload(branding)
       if (operation === "request" && !note.trim())
-        throw new Error("请填写购买或定制需求，方便平台核对")
+        throw new Error("请填写购买需求，方便平台核对")
       data = {
         client_request_id: intent.current,
         expected_version: contract.version,
         ...(operation === "branding"
-          ? { branding: clean }
-          : {
-              kind,
-              note: note.trim(),
-              ...(kind === "CUSTOMIZATION" ? { branding: clean } : {}),
-            }),
+          ? { branding: h5BrandingPayload(branding) }
+          : { kind: "PURCHASE", note: note.trim() }),
       }
     } catch (cause) {
       setError((cause as Error).message)
@@ -391,7 +382,7 @@ function ModuleCenter({
             授权
           </h2>
           <Status value={h5?.status} label={h5?.status ? H5_ENTITLEMENT_LABELS[h5.status] || "授权待核对" : undefined}
-            tone={h5?.status === "SCHEDULED" ? "warning" : h5?.status === "SUSPENDED" || h5?.status === "NOT_PURCHASED" ? "muted" : undefined}
+            tone={h5?.status === "SCHEDULED" ? "warning" : h5?.status === "NOT_PURCHASED" ? "muted" : undefined}
             readState={contractReadState} />
         </div>
         <dl className="saas-definition">
@@ -587,8 +578,8 @@ function ModuleCenter({
         </aside>
       </div>
       <section className="saas-section">
-        <h2>购买与私人定制需求</h2>
-        {availability.purchaseEnabled || availability.customizationEnabled ? (
+        <h2>购买需求</h2>
+        {availability.purchaseEnabled ? (
           <form
             className="mt-4 grid gap-4"
             onSubmit={(event) => {
@@ -600,28 +591,6 @@ function ModuleCenter({
               disabled={busy || uncertain || !canEdit}
               className="grid gap-4"
             >
-              <Field label="需求类型">
-                <select
-                  className="saas-select"
-                  value={kind}
-                  aria-describedby={availability.customizationNote ? kindNoteId : undefined}
-                  onChange={(event) => {
-                    const next = event.target.value === "CUSTOMIZATION" ? "CUSTOMIZATION" : "PURCHASE"
-                    if (next === "PURCHASE" && !availability.purchaseEnabled) return
-                    if (next === "CUSTOMIZATION" && !availability.customizationEnabled) return
-                    setKind(next)
-                    setSuccess("")
-                  }}
-                >
-                  <option value="PURCHASE" disabled={!availability.purchaseEnabled}>单独购买老板端 H5</option>
-                  <option value="CUSTOMIZATION" disabled={!availability.customizationEnabled}>老板端 H5 私人定制</option>
-                </select>
-              </Field>
-              {availability.customizationNote && (
-                <p id={kindNoteId} className="-mt-2 text-xs leading-5 text-muted-foreground">
-                  {availability.customizationNote}
-                </p>
-              )}
               <Field label="具体需求">
                 <Textarea
                   required
@@ -633,10 +602,11 @@ function ModuleCenter({
               </Field>
             </fieldset>
             <p className="saas-note">
-              {kind === "PURCHASE"
-                ? "说明需要开放的服务和期望启用时间，提交后可在处理记录核对进展。"
-                : "说明品牌、首页展示或内容需求，提交后可在处理记录核对进展。"}
+              说明需要开放的服务和期望启用时间，提交后可在处理记录核对进展。
             </p>
+            {availability.customizationNote && (
+              <p className="saas-note">{availability.customizationNote}</p>
+            )}
             <div className="flex flex-wrap items-center gap-3">
               <Button type="submit" disabled={busy || uncertain || !canSubmit}>
                 {busy ? "提交中…" : "提交需求"}
@@ -686,17 +656,9 @@ function ModuleCenter({
             <tbody>
               {(contract?.requests || []).map((request) => (
                 <tr key={request.id}>
-                  <td>{request.kind === "PURCHASE" ? "购买 H5" : request.kind === "CUSTOMIZATION" ? "H5 定制" : "—"}</td>
+                  <td>{request.kind === "PURCHASE" ? "购买 H5" : "—"}</td>
                   <td>
-                    <Status value={request.status} label={(
-                      {
-                        SUBMITTED: "待受理",
-                        REVIEWING: "受理中",
-                        APPROVED: "已确认",
-                        REJECTED: "已退回",
-                        DELIVERED: "已交付",
-                      } as Record<string, string>
-                    )[request.status]} tone={request.status === "DELIVERED" ? "success" : request.status === "SUBMITTED" ? "warning" : undefined} />
+                    <Status value={request.status} label={request.status === "SUBMITTED" ? "待受理" : undefined} tone={request.status === "SUBMITTED" ? "warning" : undefined} />
                   </td>
                   <td>{formatDateTime(request.created_at)}</td>
                   <td className="max-w-lg break-words whitespace-pre-wrap">
@@ -704,7 +666,7 @@ function ModuleCenter({
                   </td>
                 </tr>
               ))}
-              {!contract?.requests.length && <tr><td colSpan={4}>{contract ? "暂无购买或定制需求。" : <Status readState={contractReadState} />}</td></tr>}
+              {!contract?.requests.length && <tr><td colSpan={4}>{contract ? "暂无购买需求。" : <Status readState={contractReadState} />}</td></tr>}
             </tbody>
           </table>
       </section>

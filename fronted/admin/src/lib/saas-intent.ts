@@ -42,10 +42,9 @@ export function verifySaasReceipt(
   return receipt.status === "APPLIED" || receipt.status === "REJECTED"
 }
 
-export type ModuleRequestKind = "PURCHASE" | "CUSTOMIZATION"
+export type ModuleRequestKind = "PURCHASE"
 
 export type ModuleRequestAvailabilityInput = {
-  kind: ModuleRequestKind
   allowedActions?: readonly string[]
   canEdit: boolean
   supported: boolean
@@ -56,14 +55,12 @@ export type ModuleRequestAvailabilityInput = {
 
 export type ModuleRequestAvailability = {
   purchaseEnabled: boolean
-  customizationEnabled: boolean
   canSubmit: boolean
   customizationNote: string
   notice: string
 }
 
 export function moduleRequestAvailability({
-  kind,
   allowedActions,
   canEdit,
   supported,
@@ -72,27 +69,18 @@ export function moduleRequestAvailability({
   hasContract,
 }: ModuleRequestAvailabilityInput): ModuleRequestAvailability {
   const ready = hasContract && supported && !loading && !error
-  const actions = allowedActions ?? []
-  const purchaseAction = actions.includes("REQUEST_PURCHASE")
-  const customizationAction = actions.includes("REQUEST_CUSTOMIZATION")
+  const purchaseAction = (allowedActions ?? []).includes("REQUEST_PURCHASE")
   const purchaseEnabled = canEdit && ready && purchaseAction
-  const customizationEnabled = canEdit && ready && customizationAction
-  const canSubmit = kind === "PURCHASE" ? purchaseEnabled : customizationEnabled
+  const canSubmit = purchaseEnabled
   const customizationNote =
-    canEdit && ready && !customizationAction
-      ? "私人定制由平台通过合同办理。"
-      : ""
+    canEdit && ready ? "私人定制由平台通过合同办理。" : ""
   let notice = ""
   if (ready) {
     if (!canEdit) notice = "当前身份仅可查看，请由俱乐部管理员处理。"
-    else if (!purchaseAction && !customizationAction)
-      notice = "当前没有可提交的需求类型。"
-    else if (!canSubmit)
-      notice = "当前所选需求类型不可提交，请选择可用的类型。"
+    else if (!purchaseAction) notice = "当前没有可提交的需求类型。"
   }
   return {
     purchaseEnabled,
-    customizationEnabled,
     canSubmit,
     customizationNote,
     notice,

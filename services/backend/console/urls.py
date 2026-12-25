@@ -88,6 +88,10 @@ from orders.addon_completion import StaffAddonCompletionView
 from orders.legacy_room_completion import LegacyRoomCompletionView
 from orders.legacy_clock_cutover import LegacyClockCutoverView
 from orders.room_completion_review import RoomCompletionReviewQueueView, RoomCompletionReviewView, RoomConfirmationProblemQueueView
+from .views_gift_liability import (
+    GiftLiabilityCollectionView, GiftLiabilityDetailView, GiftLiabilityReviewView,
+    GiftLiabilityChargeView, GiftLiabilityReleaseView,
+)
 from site_messages.review_views import NoticeReviewActionView, NoticeReviewListView
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
@@ -484,6 +488,11 @@ urlpatterns = [
     path('deposit-applications/<int:pk>/process/', StaffDepositApplicationProcessView.as_view()),
     path('deposit-applications/<int:pk>/reject/', StaffDepositApplicationRejectView.as_view()),
     path('deposit-applications/<int:pk>/remind/', StaffDepositApplicationRemindView.as_view()),
+    path('orders/gift-liabilities', GiftLiabilityCollectionView.as_view()),
+    path('orders/gift-liabilities/<int:pk>', GiftLiabilityDetailView.as_view()),
+    path('orders/gift-liabilities/<int:pk>/review/', GiftLiabilityReviewView.as_view()),
+    path('orders/gift-liabilities/<int:pk>/charge/', GiftLiabilityChargeView.as_view()),
+    path('orders/gift-liabilities/<int:pk>/release/', GiftLiabilityReleaseView.as_view()),
     path('orders/export/', StaffOrderExportView.as_view()),
     path('orders/export/audit/', StaffOrderExportAuditView.as_view()),
     path('', include('chat.group_admin_urls')),

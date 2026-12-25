@@ -2002,3 +2002,4 @@ from .platform_service_fee_models import PlatformServiceFeeAccrual, PlatformServ
 from .precise_settlement_models import OrderPreciseFundingRelease, OrderPreciseSettlement, OrderPreciseSettlementShare  # noqa: E402,F401
 
 from .fund_ledger import OrderFundEntry  # noqa: E402,F401
+from .gift_liability_models import OrderGiftLiability, OrderGiftLiabilityEvent  # noqa: E402,F401

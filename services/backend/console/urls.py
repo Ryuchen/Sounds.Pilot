@@ -1,5 +1,6 @@
 from engagement.kook_console import KookPointsConfigView
 from .wecom_dispatch import WecomConfigView
+from wallet.store_card_tier_views import PlatformStoreCardTierReviewView
 from wallet.deposit_applications import (StaffDepositApplicationListView, StaffDepositApplicationProcessView,
                                          StaffDepositApplicationRejectView, StaffDepositApplicationRemindView)
 from club_accounts.initial_otp_views import InitialAdminOtpView
@@ -326,6 +327,7 @@ urlpatterns = [
     path('platform/store-management/<int:pk>', PlatformStoreManagementDetailView.as_view()),
     path('platform/store-management/<int:pk>/content-compliance-receipts', PlatformStoreContentComplianceReceiptsView.as_view()),
     path('platform/store-management/<int:pk>/business-content-compliance-receipts', PlatformBusinessContentComplianceReceiptsView.as_view()),
+    path('platform/store-management/<int:pk>/store-card-tiers/review', PlatformStoreCardTierReviewView.as_view()),
     path('platform/compliance-rules', PlatformComplianceRulesView.as_view()),
     path('platform/compliance-rules/<int:version>', PlatformComplianceRuleDetailView.as_view()),
     path('platform/compliance-rules/<int:version>/publish', PlatformComplianceRulePublishView.as_view()),

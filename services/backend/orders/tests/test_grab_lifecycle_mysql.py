@@ -1,4 +1,5 @@
 """Experimental grab intent APIs serialize with lifecycle on disposable MySQL."""
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event, get_ident
@@ -23,6 +24,14 @@ from stores.context import store_context
 from stores.db import transaction
 from stores.tests_hosts import xinan_store
 from wallet.test_deposit_lifecycle_mysql import require_isolated
+
+
+def _from_record_intent():
+    frame = sys._getframe(2)
+    while frame is not None and frame.f_code.co_filename.endswith('/mock.py'):
+        frame = frame.f_back
+    return (frame is not None and frame.f_code.co_name == 'record_intent'
+            and frame.f_code.co_filename.endswith('grab_receipt_probe.py'))
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires two isolated MySQL stores')
@@ -358,6 +367,8 @@ class GrabSingleLifecycleMySQLTest(TransactionTestCase):
         clock_count, lock_count = [0], [0]
 
         def sample():
+            if not _from_record_intent():
+                return clock()
             value = clock()
             clock_count[0] += 1
             if clock_count[0] == 2:

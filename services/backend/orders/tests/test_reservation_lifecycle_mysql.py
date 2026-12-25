@@ -222,7 +222,7 @@ class ReservationDecisionLifecycleMySQLTest(TransactionTestCase):
                         license_membership_active=False, business_cycle=F('business_cycle') + 1)
                 return future.result(timeout=30)
 
-    def test_single_confirmation_rechecks_but_rejection_can_complete(self):
+    def test_single_confirmation_and_old_cycle_rejection_recheck_membership(self):
         with store_context(self.store):
             booking = create_reservation(customer_account=self.boss_account, customer=self.boss,
                 provider_account=self.members[0], service=self.service, start_time=self.start, end_time=self.end)
@@ -237,11 +237,13 @@ class ReservationDecisionLifecycleMySQLTest(TransactionTestCase):
             self.members[0].refresh_from_db()
             token, _ = issue_account_tokens(self.members[0])
         client = APIClient(HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION='Bearer '+token)
-        result = self.race(self.members[0], lambda: client.post(path+'reject/', {}, format='json'), plural=False)
-        self.assertEqual(result.data['code'], 0, result.data)
+        # business_cycle 已递增，旧周期预约对当前周期不可执行操作，统一收敛 404 防探测。
+        result = client.post(path+'reject/', {}, format='json')
+        self.assertEqual(result.status_code, 404, result.data)
+        self.assertEqual(result.data.get('code'), 404)
         with store_context(self.store):
             booking.refresh_from_db()
-            self.assertEqual(booking.status, Reservation.Status.REJECTED)
+            self.assertEqual(booking.status, Reservation.Status.PENDING)
 
     def test_team_confirmation_rechecks_actor(self):
         booking = self.team()
@@ -252,17 +254,18 @@ class ReservationDecisionLifecycleMySQLTest(TransactionTestCase):
         with store_context(self.store):
             self.assertEqual(booking.seats.get(number=2).status, ReservationSeat.Status.PENDING)
 
-    def test_team_rejection_completes_after_actor_membership_changes(self):
+    def test_team_rejection_refuses_after_actor_cycle_change(self):
         booking = self.team()
         with store_context(self.store):
             decide(booking.pk, self.members[0], accept=True)
         client = self.client_for(self.members[1])
         result = self.race(self.members[1], lambda: client.post(
             f'/api/orders/reservations/{booking.pk}/reject/', {}, format='json'), plural=True)
-        self.assertEqual(result.data['code'], 0, result.data)
+        self.assertIn(result.data['code'], (400, 404), result.data)
         with store_context(self.store):
+            booking.refresh_from_db()
             self.assertEqual(booking.seats.get(number=1).status, ReservationSeat.Status.CONFIRMED)
-            self.assertEqual(booking.seats.get(number=2).status, ReservationSeat.Status.VACANT)
+            self.assertEqual(booking.seats.get(number=2).status, ReservationSeat.Status.PENDING)
 
     def test_team_replacement_rechecks_new_member_before_service_lock(self):
         booking = self.team()

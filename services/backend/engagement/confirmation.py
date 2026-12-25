@@ -269,7 +269,9 @@ def _process_order(order_id, *, lifecycle=None, locked=None):
         verify(order_id, lifecycle)
     from orders.points_service_payment import needs_integrated_processing
     points_order = needs_integrated_processing(order)
-    if points_order:
+    from orders.early_completion_hours import early_hourly_return_mode
+    early_points_hourly = points_order and early_hourly_return_mode(order) == 'LEGACY_POINTS'
+    if points_order and not early_points_hourly:
         from orders.points_checkout import settlement_enabled
         if settlement_enabled() and not order.settled_at:
             settle_order(order)
@@ -461,6 +463,9 @@ def _process_order(order_id, *, lifecycle=None, locked=None):
         if completion_plan is not None:
             from orders.precise_settlement import verify_plan
             verify_plan(order, completion_plan, list(order.providers.order_by('pk')), clock=service_clock)
+        elif order.price_unit_snapshot in ('小时', '时', 'hour', '人·小时'):
+            from orders.early_completion_hours import verify_legacy_hourly_credits
+            verify_legacy_hourly_credits(order)
         else:
             from orders.precise_round_completion import verify_legacy_round_credits
             verify_legacy_round_credits(order)

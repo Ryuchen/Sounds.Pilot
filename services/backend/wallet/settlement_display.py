@@ -8,7 +8,7 @@ from identifiers.services import prime_entity_numbers
 
 from club_accounts.models import LegacyAccountMap
 from orders.direct_payment_models import DirectPaymentIntent
-from orders.models import (NegotiationExecution, Order, OrderOrdinaryRefundAddonSettlementEvidence,
+from orders.models import (NegotiationExecution, OrderOrdinaryRefundAddonSettlementEvidence,
                            OrderPlatformSubsidyShare, OrderProvider, OrderRefund, OrderSegmentPersonSettlement,
                            OrderSegmentSettlementManifest, refund_summary_prefetch_queryset)
 from .models import ProviderReport, Transaction
@@ -20,8 +20,11 @@ SETTLED = 'SETTLED'
 
 
 def _legacy_round_income(order):
-    """只读核验历史局单提前完成退差后的收益；不适用时返回 None。"""
-    if getattr(order, 'price_unit_snapshot', None) != '局':
+    """只读核验历史局单/小时单提前完成退差后的收益；不适用时返回 None。"""
+    from orders.reservation_pricing import HOURLY_UNITS
+
+    unit = getattr(order, 'price_unit_snapshot', None)
+    if unit != '局' and unit not in HOURLY_UNITS:
         return None
     if order.payment_status not in ('PARTIALLY_REFUNDED', 'REFUNDED'):
         return None
@@ -30,27 +33,41 @@ def _legacy_round_income(order):
 
     if not early_completion_returns.has_posted_return(order):
         return None
+    hourly = unit in HOURLY_UNITS
     review = {'verified': False, 'provider_income': None, 'shop_income': None,
               'settled_at': None, 'coin_units_per_coin': LEGACY_COIN_UNITS}
     try:
-        verified = precise_round_completion.posted_return(order)
+        if hourly:
+            from orders import early_completion_hours
+            verified = early_completion_hours.posted_return(order)
+        else:
+            verified = precise_round_completion.posted_return(order)
     except SettlementError:
         return review
     if verified is None:
         return review
     original, state = verified
-    if original.plan_id:
-        return None
-    if original.payment.coin_units_per_coin != LEGACY_COIN_UNITS:
-        return review
-    net = -original.payment.amount - state['refund_amount']
+    if hourly:
+        if original.mode != 'LEGACY' or original.payment.coin_units_per_coin != LEGACY_COIN_UNITS:
+            return review
+        net = state['retained_amount']
+    else:
+        if original.plan_id:
+            return None
+        if original.payment.coin_units_per_coin != LEGACY_COIN_UNITS:
+            return review
+        net = -original.payment.amount - state['refund_amount']
     settled_at = getattr(order, 'settled_at', None)
     if not settled_at and (original.assignment.settled_at or order.transactions.filter(
             tx_type__in=(Transaction.TxType.INCOME, Transaction.TxType.SHOP_INCOME)).exists()):
         return review
     if settled_at:
         try:
-            precise_round_completion.verify_legacy_round_credits(order)
+            if hourly:
+                from orders.early_completion_hours import verify_legacy_hourly_credits
+                verify_legacy_hourly_credits(order)
+            else:
+                precise_round_completion.verify_legacy_round_credits(order)
         except SettlementError:
             return review
     provider_income = compute_provider_income(net, commission_rate=order.commission_rate)

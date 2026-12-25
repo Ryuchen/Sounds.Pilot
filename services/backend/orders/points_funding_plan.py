@@ -156,8 +156,12 @@ def plan_verified_order(order_id, *, allow_finalized=False):
             and verified_maturing_waiver(order))
     except ValidationError as exc:
         raise PointsFundingPlanError('积分部分免单的原支付与实退凭证待核对') from exc
+    hourly_early = False
+    if order and order.refund_records.exists():
+        from .early_completion_hours import early_hourly_return_applied
+        hourly_early = early_hourly_return_applied(order)
     if (not order or order.status not in (Order.Status.GRABBED, Order.Status.IN_SERVICE, Order.Status.COMPLETED)
-            or (order.payment_status != Order.PaymentStatus.PAID and not maturing_waiver)
+            or (order.payment_status != Order.PaymentStatus.PAID and not maturing_waiver and not hourly_early)
             or (order.settled_at and not allow_finalized)):
         raise PointsFundingPlanError('订单状态不支持补资测算')
     if order.settled_at:
@@ -167,7 +171,8 @@ def plan_verified_order(order_id, *, allow_finalized=False):
     attribution = OrderOriginalAttribution.objects.select_for_update().filter(order=order).first()
     coverage = OrderSegmentFinancialCoverage.objects.select_for_update().filter(attribution=attribution).first() if attribution else None
     if (not attribution or attribution.status != 'ACTIVE' or not coverage or coverage.status != 'ACTIVE'
-            or coverage.source != 'WALLET_POINTS' or (order.refund_records.exists() and not maturing_waiver)
+            or coverage.source != 'WALLET_POINTS'
+            or (order.refund_records.exists() and not maturing_waiver and not hourly_early)
             or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution=attribution).exists()):
         raise PointsFundingPlanError('订单履约或退款记录尚待核对')
     from .models import OrderPrestartHandoff
@@ -186,7 +191,7 @@ def plan_verified_order(order_id, *, allow_finalized=False):
             receipt = OrderPointsRedemption.objects.select_for_update().get(order=order)
             shares = verified_points_shares(order, assignments, segments, receipt)
         else:
-            shares = _points_shares(order, coverage, assignments, segments)
+            shares = _points_shares(order, coverage, assignments, segments, early_completion=hourly_early)
     except (ValueError, TypeError, ValidationError, KeyError, OrderPointsRedemption.DoesNotExist) as exc:
         raise PointsFundingPlanError('积分付款或陪玩抽成待核对') from exc
     snapshots = {row.segment_id: row for row in OrderSegmentFinancialSnapshot.objects.select_for_update()

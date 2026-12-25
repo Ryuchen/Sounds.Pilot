@@ -274,7 +274,7 @@ def _capture(segment, assignment, *, fixed_rule_total, commission_source, share=
         income_at_entry=share.provider_income, game_commission_snapshot=deepcopy(assignment.game_commission_snapshot))
 
 
-def _points_shares(order, coverage, assignments, segments):
+def _points_shares(order, coverage, assignments, segments, *, early_completion=False):
     """Verify paid assets and apply the basis for the saved commission rule."""
     from .models import OrderPointsRedemption
     from .points_service_payment import MARKER
@@ -285,9 +285,14 @@ def _points_shares(order, coverage, assignments, segments):
             or receipt.deal_units != coverage.deal_amount or receipt.paid_units != order.amount
             or receipt.deal_units != (order.original_amount - order.boss_discount
                                       - order.promo_discount - order.coupon_discount)
-            or order.refund_records.exists()):
+            or (order.refund_records.exists() and not early_completion)):
         raise ValueError('积分付款和成交基数不一致')
-    validate_payment_assets(order, None, receipt.deal_units)
+    if early_completion:
+        from .early_completion_hours import early_hourly_return_applied
+        if not early_hourly_return_applied(order):
+            raise ValueError('提前完成积分退款凭证待核对')
+    else:
+        validate_payment_assets(order, None, receipt.deal_units)
     return verified_points_shares(order, assignments, segments, receipt)
 
 

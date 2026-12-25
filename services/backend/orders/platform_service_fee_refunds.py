@@ -234,8 +234,13 @@ def _primary_credit(refund, payment, *, basis_key=None, settled_at=None, funds=N
             if not plan:
                 from .precise_round_completion import verify_legacy_round_credits
                 from .settlement import SettlementError
+                from .reservation_pricing import HOURLY_UNITS
                 try:
-                    verify_legacy_round_credits(refund.order, payment=payment)
+                    if refund.order.price_unit_snapshot in HOURLY_UNITS:
+                        from .early_completion_hours import verify_legacy_hourly_credits
+                        verify_legacy_hourly_credits(refund.order, payment=payment)
+                    else:
+                        verify_legacy_round_credits(refund.order, payment=payment)
                 except SettlementError as exc:
                     raise ValueError('提前完成的订单缺少原百分位分账') from exc
             else:

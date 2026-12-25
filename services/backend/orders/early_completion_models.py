@@ -38,6 +38,8 @@ class EarlyCompletionHours(models.Model):
     refund = models.OneToOneField('orders.OrderRefund', null=True, blank=True, on_delete=models.PROTECT,
                                   related_name='hourly_completion')
     applied_at = models.DateTimeField(null=True, blank=True)
+    selected_addon_payment_ids = models.JSONField(default=list, blank=True)
+    plan_snapshot = models.JSONField(default=dict, blank=True)
 
     class Meta:
         constraints = [

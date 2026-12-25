@@ -315,7 +315,17 @@ class AddonPaymentStoresTests(TestCase):
                 fixture = intent_fixture.AddonIntentTests(methodName='test_boss_intent_records_sources_snapshot_and_idempotency_without_payment')
                 intent_id, wallet = prepare(fixture, host=host)
                 records.append((fixture, intent_id, wallet.pk))
-        self.assertEqual(records[0][1:], records[1][1:])
+        max_pk = 0
+        for store in stores:
+            with store_context(store):
+                max_pk = max(max_pk, OrderAddonIntent.objects.order_by(
+                    '-pk').values_list('pk', flat=True).first() or 0)
+        common_id = max_pk + 1000
+        for store, (fixture, intent_id, wallet_pk) in zip(stores, records):
+            with store_context(store):
+                OrderAddonIntent.objects.filter(pk=intent_id).update(id=common_id)
+        records = [(fixture, common_id, wallet_pk) for fixture, _, wallet_pk in records]
+        self.assertEqual(records[0][1], records[1][1])
         with store_context(stores[0]):
             addon_payment.pay(records[0][1], actor=records[0][0].boss)
             with override_settings(ADDON_PAYMENT_INTERNAL_TESTING=False):

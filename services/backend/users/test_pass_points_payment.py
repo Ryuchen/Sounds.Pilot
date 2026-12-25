@@ -44,6 +44,33 @@ class PassPointsPaymentTests(APITestCase):
         self.assertEqual(result.data['code'], 0, result.data)
         return result.data['data']
 
+    def test_license_denied_or_unavailable_blocks_new_points_pass_quotes_and_purchase(self):
+        quote = self.quote()
+        denied_evidence = {'status': 'EXPIRED', 'feature': 'PROVIDER_PASS', 'feature_mode': 'OFF'}
+        with override_settings(LICENSE_BENEFIT_ENFORCEMENT_ENABLED=True), \
+                patch('stores.license_benefits.check_license_benefits', return_value=('DENY', denied_evidence)):
+            quote_denied = self.client.post(self.url + 'points-quote/', {'tier': 'BRONZE',
+                'selected_point_hundredths': 20000}, format='json')
+            self.assertEqual((quote_denied.status_code, quote_denied.data['errorCode']),
+                             (403, 'PROVIDER_PASS_LICENSE_DENIED'))
+            buy_denied = self.buy(quote, 'license-denied-points')
+            self.assertEqual((buy_denied.status_code, buy_denied.data['errorCode']),
+                             (403, 'PROVIDER_PASS_LICENSE_DENIED'))
+        unavailable = {'status': 'CONTROL_UNAVAILABLE', 'feature': 'PROVIDER_PASS', 'feature_mode': 'FULL'}
+        with override_settings(LICENSE_BENEFIT_ENFORCEMENT_ENABLED=True), \
+                patch('stores.license_benefits.check_license_benefits', return_value=('UNKNOWN', unavailable)):
+            quote_unavailable = self.client.post(self.url + 'points-quote/', {'tier': 'BRONZE',
+                'selected_point_hundredths': 20000}, format='json')
+            self.assertEqual((quote_unavailable.status_code, quote_unavailable.data['errorCode']),
+                             (503, 'LICENSE_UNAVAILABLE'))
+            buy_unavailable = self.buy(quote, 'license-unavailable-points')
+            self.assertEqual((buy_unavailable.status_code, buy_unavailable.data['errorCode']),
+                             (503, 'LICENSE_UNAVAILABLE'))
+        self.assertFalse(ProviderPassPurchase.objects.exists())
+        self.assertFalse(ProviderPassPointRedemption.objects.exists())
+        self.wallet.refresh_from_db(); self.points.refresh_from_db()
+        self.assertEqual((self.wallet.balance, self.points.points_balance), (1000, 30000))
+
     def buy(self, quote, request_id='points-pass-01'):
         return self.client.post(self.url, {'tier': 'BRONZE', 'days': 1,
             'expected_daily_price': quote['daily_price'], 'points_quote_token': quote['quote_token'],

@@ -5,12 +5,12 @@ from channels.testing import WebsocketCommunicator
 from django.test import override_settings
 from rest_framework.test import APITransactionTestCase
 
-from club_accounts.tokens import issue_account_tokens
 from club_accounts.services import get_or_create_account_for_legacy_user
+from club_accounts.tokens import issue_account_tokens
 from config.asgi import application
 from orders.models import Order, OrderRefund
-from orders.tests.factories import make_provider
 from orders.tests import test_release_flow as release_flow
+from orders.tests.factories import make_escort_level, make_provider
 from orders.tests.test_report_realtime import ReportFixtures
 
 
@@ -52,7 +52,8 @@ class RefundedReportLiveTest(ReportFixtures, APITransactionTestCase):
                    'client_request_id': 'report-view-realtime-refund', 'plan_token': preview['plan_token']}
 
         async def verify():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}')
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}',
+                                          headers=[(b'host', b'sl.esports.club')])
                        for token in (reviewer_token, order_reader_token)]
             try:
                 for socket in sockets:
@@ -91,17 +92,22 @@ class RefundedReportLiveTest(ReportFixtures, APITransactionTestCase):
         role.save(update_fields=['permissions'])
         self.service.price = 5000
         self.service.billing_provider_count = 2
-        self.service.save(update_fields=['price', 'billing_provider_count'])
-        second = make_provider()
+        self.service.fulfillment_provider_count = 2
+        self.service.commission_rate = None
+        self.service.save(update_fields=['price', 'billing_provider_count', 'fulfillment_provider_count', 'commission_rate'])
+        second = make_provider(deposit_paid=40000, wechat_avatar_legacy_exempt=True)
         self.accounts[second.pk] = get_or_create_account_for_legacy_user(second)
-        second.escort_profile.account = self.accounts[second.pk]
-        second.escort_profile.save(update_fields=['account'])
+        for user, rate in ((self.provider, 20), (second, 30)):
+            profile = user.escort_profile
+            profile.account = self.accounts[user.pk]
+            profile.level = make_escort_level(commission_rate=rate)
+            profile.save(update_fields=['account', 'level'])
         self.ok(self.recharge())
-        data = self.ok(self.client.post('/api/admin/orders/dispatch/', {
-            'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk,
-            'client_request_id': 'report-live-double', 'escort_mode': 'DOUBLE',
-            'providers': [{'provider_id': self.accounts[self.provider.pk].pk, 'commission_rate': 20},
-                          {'provider_id': self.accounts[second.pk].pk, 'commission_rate': 30}],
+        self.login(self.boss)
+        data = self.ok(self.client.post('/api/orders/create/', {
+            'service_id': self.service.pk,
+            'provider_ids': [self.accounts[self.provider.pk].pk, self.accounts[second.pk].pk],
+            'support_contact_id': self.card.pk, 'client_request_id': 'report-live-double',
         }, format='json'))
         order = Order.objects.get(pk=data['id'])
         for user in (self.provider, second):
@@ -136,7 +142,8 @@ class RefundedReportLiveTest(ReportFixtures, APITransactionTestCase):
                    'client_request_id': 'report-live-double-refund', 'plan_token': preview['plan_token']}
 
         async def verify():
-            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}')
+            socket = WebsocketCommunicator(application, f'/ws/orders/?token={token}',
+                                           headers=[(b'host', b'sl.esports.club')])
             self.assertTrue((await socket.connect())[0])
             try:
                 result = await database_sync_to_async(self.client.post)(

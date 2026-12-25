@@ -16,6 +16,7 @@ from users.models import EscortLevel, ProviderQualification
 
 
 @override_settings(PRESTART_SCOPE_SNAPSHOT_ENABLED=True, GAME_COMMISSION_PAYMENT_ENABLED=False,
+                   REFUND_DEPOSIT_DEFICIT_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_SINGLE_WINDOW_ENABLED=True,
@@ -23,7 +24,17 @@ from users.models import EscortLevel, ProviderQualification
 class PaidScopePoolTest(APITransactionTestCase):
     def setUp(self):
         from console.grab_config import save_grab_window
+        from console.capacity_config import save_capacity
         fixture.GameCommissionPaymentTest.setUp(self)
+        save_capacity(10, 0, lambda *args: None)
+        for provider, account in zip(self.providers, self.accounts):
+            profile = provider.escort_profile
+            profile.account = account
+            profile.wechat_avatar_legacy_exempt = True
+            profile.save(update_fields=['account', 'wechat_avatar_legacy_exempt'])
+            account.openid = f'paid-scope-openid-{account.pk}'
+            account.is_openid_bound = True
+            account.save(update_fields=['openid', 'is_openid_bound'])
         save_grab_window(30, 0, lambda *args: None)
         media = TemporaryDirectory(prefix='pilot-paid-scope-')
         self.addCleanup(media.cleanup)
@@ -49,6 +60,8 @@ class PaidScopePoolTest(APITransactionTestCase):
         self.service.required_level = level; self.service.save(update_fields=['required_level'])
         self.providers[0].escort_profile.level = low; self.providers[0].escort_profile.save(update_fields=['level'])
         self.providers[1].escort_profile.level = level; self.providers[1].escort_profile.save(update_fields=['level'])
+        from console.grab_config import save_grab_window
+        save_grab_window(1, 1, lambda *args: None)
         order = self.pool_order()
         self.service.required_level = None; self.service.save(update_fields=['required_level'])
         self.auth(self.accounts[0])
@@ -63,8 +76,13 @@ class PaidScopePoolTest(APITransactionTestCase):
         self.providers[1].escort_profile.level = low; self.providers[1].escort_profile.save(update_fields=['level'])
         self.assertNotEqual(self.client.post(f'/api/orders/orders/{order.pk}/grab/', {}, format='json').data['code'], 0)
         self.providers[1].escort_profile.level = level; self.providers[1].escort_profile.save(update_fields=['level'])
-        grabbed = self.client.post(f'/api/orders/orders/{order.pk}/grab/', {}, format='json')
+        from time import sleep
+        from orders.grab_single_flow import resolve
+        grabbed = self.client.post(f'/api/orders/orders/{order.pk}/grab/',
+                                   {'team_size': 1, 'client_request_id': 'scope-grab-final'}, format='json')
         self.assertEqual(grabbed.data['code'], 0, grabbed.data)
+        sleep(1.2)
+        self.assertEqual(resolve(order.pk), 'ASSIGNED')
         order.refresh_from_db(); self.assertEqual(order.provider_account_id, self.accounts[1].pk)
 
     @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')

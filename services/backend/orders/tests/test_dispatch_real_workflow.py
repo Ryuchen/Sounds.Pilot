@@ -343,25 +343,25 @@ class DispatchRealWorkflowTest(APITestCase):
         created = self.client.post('/api/admin/orders/dispatch/', self.payload(self.quote()['amount']), format='json')
         self.assertEqual(created.data['code'], 0, created.data)
         order = Order.objects.get(pk=created.data['data']['id'])
-        update = self.client.patch(f'/api/admin/users/{self.boss_account.pk}/', {'nickname': '当前老板资料', 'phone': '18800001111'}, format='json')
+        update = self.client.patch(f'/api/admin/users/{self.boss_account.pk}/', {'nickname': '当前买家资料', 'phone': '18800001111'}, format='json')
         self.assertEqual(update.data['code'], 0, update.data)
         # Historical records may retain values different from the current business account.
         self.boss.username = 'legacy_owner_filter'
-        self.boss.nickname = '历史老板资料'
+        self.boss.nickname = '历史买家资料'
         self.boss.phone = '18800002222'
         self.boss.save(update_fields=['username', 'nickname', 'phone'])
-        for field, value in [('customer_username', self.boss_account.username), ('customer_nickname', '当前老板资料'), ('customer_phone', '18800001111'), ('keyword', '18800001111')]:
+        for field, value in [('customer_username', self.boss_account.username), ('customer_nickname', '当前买家资料'), ('customer_phone', '18800001111'), ('keyword', '18800001111')]:
             response = self.client.get('/api/admin/orders/', {field: value})
             self.assertEqual([item['id'] for item in response.data['data']['list']], [order.pk], (field, response.data))
-        for field, value in [('customer_username', 'legacy_owner_filter'), ('customer_nickname', '历史老板资料'), ('customer_phone', '18800002222')]:
+        for field, value in [('customer_username', 'legacy_owner_filter'), ('customer_nickname', '历史买家资料'), ('customer_phone', '18800002222')]:
             self.assertEqual(self.client.get('/api/admin/orders/', {field: value}).data['data']['total'], 0)
-        combined = self.client.get('/api/admin/orders/', {'customer_nickname': '当前老板资料', 'customer_phone': '18800001111', 'status': 'PENDING'})
+        combined = self.client.get('/api/admin/orders/', {'customer_nickname': '当前买家资料', 'customer_phone': '18800001111', 'status': 'PENDING'})
         self.assertEqual([item['id'] for item in combined.data['data']['list']], [order.pk])
         Order.objects.filter(pk=order.pk).update(customer_account=None)
         historical = self.client.get('/api/admin/orders/', {'customer_username': 'legacy_owner_filter'})
         self.assertEqual([item['id'] for item in historical.data['data']['list']], [order.pk])
-        self.assertEqual(historical.data['data']['list'][0]['customer_nickname'], '历史老板资料')
-        self.assertEqual(self.client.get('/api/admin/orders/', {'customer_nickname': '当前老板资料'}).data['data']['total'], 0)
+        self.assertEqual(historical.data['data']['list'][0]['customer_nickname'], '历史买家资料')
+        self.assertEqual(self.client.get('/api/admin/orders/', {'customer_nickname': '当前买家资料'}).data['data']['total'], 0)
 
     def test_support_contacts_follow_real_order_and_fallback(self):
         role = self.staff.admin_membership.roles.get()

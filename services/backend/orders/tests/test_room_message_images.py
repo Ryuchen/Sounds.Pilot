@@ -221,12 +221,16 @@ class RoomMessageImagesStoresTest(APITransactionTestCase):
     def test_same_identifiers_do_not_share_attachment_or_ticket(self):
         with TemporaryDirectory(prefix='pilot-room-images-stores-') as media, override_settings(MEDIA_ROOT=media):
             rows = []
+            from django.db.models import Max
+            max_a = Order.objects.using('default').aggregate(Max('pk'))['pk__max'] or 0
+            max_b = Order.objects.using('store_b').aggregate(Max('pk'))['pk__max'] or 0
+            shared_pk = max(max_a, max_b) + 1000
             for store, host in ((resolve_store(), 'sl.esports.club'), (xinan_store(), 'xa.esports.club')):
                 with store_context(store):
                     boss, player = make_user(), make_provider(deposit_mode='EARNINGS')
                     account, player_account = [get_or_create_account_for_legacy_user(u) for u in (boss, player)]
                     order = make_order(boss, service=make_service(room_enabled=True), customer_account=account,
-                                       payment_status='PAID')
+                                       payment_status='PAID', pk=shared_pk)
                     def assign(row):
                         row.provider, row.provider_account = player, player_account
                         OrderProvider.objects.create(order=row, provider=player, provider_account=player_account)

@@ -312,11 +312,12 @@ class RejectRouteFeedbackTest(APITransactionTestCase):
         self.ok(self.client.post(f"/api/orders/orders/{order_id}/applications/{app['id']}/action/",
                                  {'action': 'CONFIRM_TEAM', 'recording_id': second}, format='json'))
         barrier = Barrier(2)
+        tokens = {user.pk: issue_account_tokens(self.accounts[user.pk])[0] for user in (self.boss, self.observer)}
         def run(user, suffix, data):
             close_old_connections()
             try:
                 client = APIClient()
-                client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(self.accounts[user.pk])[0])
+                client.credentials(HTTP_AUTHORIZATION='Bearer ' + tokens[user.pk])
                 barrier.wait(timeout=10)
                 response = client.post(f"/api/orders/orders/{order_id}/applications/{app['id']}/{suffix}/", data, format='json')
                 return response.data['code']

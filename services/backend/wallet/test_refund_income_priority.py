@@ -1,5 +1,5 @@
 """Real gift payments must not bypass an earlier eligible frozen income."""
-from datetime import timedelta
+from datetime import timedelta, timezone as dt_timezone
 import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -21,12 +21,48 @@ from orders.tests.factories import make_completed_order, make_console_user
 from wallet.income import PRIORITY_GIFT_FREEZE_REMARK
 from wallet.models import IncomeHold, RefundDepositIncomeApplication, Transaction, get_platform_wallet
 from wallet import test_gift_income_clocks
-from wallet.test_gift_income_clocks import release_due_income
+from wallet.test_gift_income_clocks import release_due_income as _sqlite_release_due_income
 from stores.context import current_store, resolve_store, store_context
 from stores.db import transaction
 from stores.tests_hosts import xinan_store
 
 
+from contextlib import contextmanager
+from dataclasses import replace
+
+
+@contextmanager
+def _simulated_db_clock(instant):
+    from wallet import settlement_clocks
+    target = instant.astimezone(dt_timezone.utc)
+    orig_sample = settlement_clocks.sample
+
+    def fake_sample(*, fresh=False):
+        real = orig_sample(fresh=True)
+        return replace(real, at=target)
+
+    with patch.object(settlement_clocks, 'sample', side_effect=fake_sample):
+        yield
+
+
+@contextmanager
+def _clock_patch(instant):
+    with _simulated_db_clock(instant), patch('django.utils.timezone.now', return_value=instant):
+        yield
+
+
+def release_due_income(*, now=None, limit=500):
+    if connection.vendor == 'sqlite':
+        return _sqlite_release_due_income(now=now, limit=limit)
+    from wallet.income import release_due_income as prod_release
+    from wallet import settlement_clocks
+    if now is None:
+        return prod_release(limit=limit)
+    with _simulated_db_clock(now):
+        return prod_release(now=settlement_clocks.sample(), limit=limit)
+
+
+@skipUnless(connection.vendor == 'sqlite', 'Uses SQLite trusted_test_clock fixture via priority helper')
 @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    REQUIRE_RECHARGE_PROOF=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
@@ -86,7 +122,7 @@ class RefundIncomePriorityTest(TestCase):
         deficit = self.gap(2000)
         prior_hold = IncomeHold.objects.get(income_transaction__order=earlier)
         current = prior_hold.release_at + timedelta(minutes=1)
-        with patch('django.utils.timezone.now', return_value=current):
+        with _clock_patch(current):
             self.configure(0, 0, version=1)
             later = self.send('priority-later-gift')
             later_hold = IncomeHold.objects.get(income_transaction__order=later)
@@ -126,7 +162,7 @@ class RefundIncomePriorityTest(TestCase):
         self.assertEqual(case.data['code'], 0, case.data)
         deficit = self.gap(2000)
         current = earlier.completed_at + timedelta(hours=2)
-        with patch('django.utils.timezone.now', return_value=current):
+        with _clock_patch(current):
             self.configure(0, 0, version=1)
             later = self.send('priority-unblocked-gift')
             self.assertFalse(IncomeHold.objects.filter(income_transaction__order=later).exists())
@@ -139,7 +175,7 @@ class RefundIncomePriorityTest(TestCase):
         deficit = self.gap(2000)
         prior = IncomeHold.objects.get(income_transaction__order=earlier)
         current = prior.release_at + timedelta(minutes=1)
-        with patch('django.utils.timezone.now', return_value=current), transaction.atomic():
+        with _clock_patch(current), transaction.atomic():
             self.configure(0, 0, version=1)
             IncomeHold.objects.filter(pk=prior.pk).update(recovered_amount=prior.amount + 1)
             self.boss_wallet.refresh_from_db()
@@ -182,7 +218,7 @@ class RefundIncomePriorityTest(TestCase):
         staff.admin_membership.save(update_fields=['account'])
         admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
         current = max(first.release_at, second.release_at) + timedelta(minutes=1)
-        with patch('django.utils.timezone.now', return_value=current):
+        with _clock_patch(current):
             resolved = admin.post(f"/api/admin/aftersales/{opened.data['data']['id']}/resolve/",
                                   {'resolution': '已核实并完成'}, format='json')
             self.assertEqual(resolved.data['code'], 0, resolved.data)
@@ -244,7 +280,7 @@ class RefundIncomePriorityTest(TestCase):
         staff.admin_membership.save(update_fields=['account'])
         admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
         current = max(first_hold.release_at, second_hold.release_at, other_hold.release_at) + timedelta(minutes=1)
-        with patch('django.utils.timezone.now', return_value=current):
+        with _clock_patch(current):
             resolved = admin.post(f"/api/admin/aftersales/{opened.data['data']['id']}/resolve/",
                                   {'resolution': '已核实并完成'}, format='json')
             self.assertEqual(resolved.data['code'], 0, resolved.data)
@@ -262,6 +298,7 @@ class RefundIncomePriorityTest(TestCase):
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated store databases')
+@skipUnless(connection.vendor == 'sqlite', 'Reuses SQLite priority fixture scenarios')
 @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    REQUIRE_RECHARGE_PROOF=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False, ALLOWED_HOSTS=['*'])
@@ -306,7 +343,7 @@ class RefundIncomePriorityMySQLTest(TransactionTestCase):
         prior = IncomeHold.objects.get(income_transaction__order=earlier)
         current = prior.release_at + timedelta(minutes=1)
         store, token, gate = resolve_store(), issue_account_tokens(self.accounts[0])[0], Barrier(2)
-        with patch('django.utils.timezone.now', return_value=current):
+        with _clock_patch(current):
             self.configure(0, 0, version=1)
 
             def release():

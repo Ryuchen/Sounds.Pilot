@@ -37,6 +37,10 @@ def console_exception_handler(exc, context):
             'REFUND_REQUEST_CONFLICT', 'REFUND_RECEIPT_REVIEW',
             'REQUEST_ID_CONFLICT', 'FUND_RESULT_UNAVAILABLE', 'CANCEL_STATE_CHANGED'):
         response.data['errorCode'] = error_code
+    if error_code in ('GIFT_LIABILITY_CONFLICT', 'GIFT_LIABILITY_NOT_PERFORMED',
+                      'GIFT_LIABILITY_NOT_FOUND', 'GIFT_LIABILITY_FORBIDDEN',
+                      'GIFT_LIABILITY_INVALID', 'GIFT_LIABILITY_SHORTFALL'):
+        response.data['errorCode'] = error_code
     if response.status_code == 429:
         import math
         wait = max(1, math.ceil(getattr(exc, 'wait', None) or 1))

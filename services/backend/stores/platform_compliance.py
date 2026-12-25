@@ -14,10 +14,15 @@ from common.compliance import (
     ComplianceUnavailable, CONTENT_FIELDS, MAX_RULES, current_rules, normalize_actor_label,
     normalize_rules, rules_sha256,
 )
-from common.api_envelope import error_response
+from common.api_envelope import error_from_status, error_response
 from .platform_gate import PlatformAdminGateMixin, can_access
 from .models import ComplianceRuleState, ComplianceRuleVersion, PlatformAuditEvent, Store, StoreContentComplianceReceipt
 from .platform_auth import IsPlatformAuthenticated, PlatformAuthentication
+from .context import store_context
+from .dynamic_database import store_connection_ready
+from .hosts import is_admin_host
+from .platform_permissions import platform_may
+from console.models import ContentComplianceReceipt
 
 
 def _version_data(row):
@@ -323,3 +328,109 @@ class PlatformStoreContentComplianceReceiptsView(PlatformComplianceBase):
             return self.invalid(str(exc.detail[0]))
         except (DatabaseError, InterfaceError):
             return self.unavailable()
+
+
+class PlatformBusinessContentComplianceReceiptsView(PlatformComplianceBase):
+    """Cross-store read-only trace of store-local business content receipts (SA13)."""
+
+    def invalid(self, message):
+        return error_response(400, 'VALIDATION_ERROR', message)
+
+    def single_param(self, request, name, default=''):
+        values = request.query_params.getlist(name)
+        if len(values) > 1:
+            raise ValidationError(f'{name} 不能重复')
+        return values[0] if values else default
+
+    def positive_param(self, request, name, default, maximum):
+        raw = self.single_param(request, name, str(default))
+        if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= maximum:
+            raise ValidationError(f'{name} 无效')
+        return int(raw)
+
+    def handle_exception(self, exc):
+        response = super().handle_exception(exc)
+        response['Cache-Control'] = 'no-store'
+        response['Pragma'] = 'no-cache'
+        return response
+
+    def page_link(self, request, page, filters, page_size):
+        return request.build_absolute_uri(request.path) + '?' + urlencode({**filters, 'page': page, 'page_size': page_size})
+
+    def get(self, request, pk):
+        if not is_admin_host(request.get_host()):
+            return error_response(403, 'PLATFORM_FORBIDDEN', '请从管理后台入口访问')
+        if any(key not in {'content_type', 'object_id', 'field_name', 'page', 'page_size'}
+               for key in request.query_params):
+            return self.invalid('存在不支持的查询参数')
+        try:
+            content_type = self.single_param(request, 'content_type')
+            field_name = self.single_param(request, 'field_name')
+            object_id = self.single_param(request, 'object_id')
+            page_number = self.positive_param(request, 'page', 1, 2_147_483_647)
+            page_size = self.positive_param(request, 'page_size', 20, 100)
+        except ValidationError as exc:
+            return self.invalid(str(exc.detail[0]))
+        if content_type and not 0 < len(content_type) <= 32:
+            return self.invalid('content_type 无效')
+        if field_name and field_name not in CONTENT_FIELDS:
+            return self.invalid('field_name 无效')
+        if object_id and (not object_id.isascii() or not object_id.isdigit()
+                          or not 0 < int(object_id) <= 9223372036854775807):
+            return self.invalid('object_id 无效')
+        orm_filters = {}
+        if content_type:
+            orm_filters['content_type'] = content_type
+        if field_name:
+            orm_filters['field_name'] = field_name
+        if object_id:
+            orm_filters['object_id'] = int(object_id)
+        link_filters = {key: value for key, value in
+                        (('content_type', content_type), ('field_name', field_name), ('object_id', object_id)) if value}
+        try:
+            store = Store.objects.filter(pk=pk).first()
+            if store is None:
+                return error_response(404, 'NOT_FOUND', '门店不存在')
+            if not platform_may(request.platform_account, 'compliance:view', store_slug=store.slug):
+                return error_response(403, 'PLATFORM_FORBIDDEN', '缺少该门店的合规回执查阅权限')
+            if not store_connection_ready(store):
+                return error_from_status(409, '门店业务库尚未完成初始化')
+            with store_context(store):
+                paginator = Paginator(
+                    ContentComplianceReceipt.objects.filter(**orm_filters).order_by('-created_at', '-pk'),
+                    page_size,
+                )
+                page = paginator.page(page_number)
+                items = [{
+                    'id': row.pk,
+                    'contentType': row.content_type,
+                    'objectId': row.object_id,
+                    'fieldName': row.field_name,
+                    'contentSha256': row.content_sha256,
+                    'ruleVersion': row.rule_version,
+                    'ruleSetSha256': row.rule_set_sha256,
+                    'matchedRuleCodes': row.matched_rule_codes,
+                    'exemptedRuleCodes': row.exempted_rule_codes,
+                    'actorType': row.actor_type,
+                    'actorId': row.actor_id,
+                    'actorAccountId': str(row.actor_account_id) if row.actor_account_id else None,
+                    'actorLabel': normalize_actor_label(
+                        row.actor_type, row.actor_id or row.actor_account_id, row.actor_label,
+                    ),
+                    'createdAt': row.created_at.isoformat(),
+                } for row in page.object_list]
+                count = paginator.count
+                next_link = (self.page_link(request, page.next_page_number(), link_filters, page_size)
+                             if page.has_next() else None)
+                prev_link = (self.page_link(request, page.previous_page_number(), link_filters, page_size)
+                             if page.has_previous() else None)
+        except EmptyPage:
+            return self.invalid('page 超出范围')
+        except (DatabaseError, InterfaceError, ValueError):
+            return error_response(503, 'COMPLIANCE_RECEIPTS_UNAVAILABLE', '门店合规回执暂不可读取')
+        response = Response({'code': 0, 'data': {
+            'storeId': store.pk, 'storeSlug': store.slug, 'storeName': store.name,
+            'results': items, 'count': count, 'next': next_link, 'previous': prev_link,
+        }})
+        response['Cache-Control'] = 'no-store'
+        return response

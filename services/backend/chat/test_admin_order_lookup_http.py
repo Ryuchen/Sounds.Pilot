@@ -24,6 +24,8 @@ class AdminChatOrderLookupHTTPTest(LiveServerTestCase):
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
         self.enterContext(store_context(resolve_store()))
+        from engagement.services import config as membership_config
+        membership_config()
         boss, staff = make_user(), make_console_user(['chat:view', 'chat:reply', 'order:view'])
         boss_account, staff_account = (get_or_create_account_for_legacy_user(user) for user in (boss, staff))
         for user, account in ((boss, boss_account), (staff, staff_account)):

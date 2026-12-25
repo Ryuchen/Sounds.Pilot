@@ -93,7 +93,8 @@ class PassRefundRepaymentTests(TestCase):
 
     @integration_gates.ordinary_settlement
     def test_rejects_missing_context_or_invalid_values(self):
-        with self.assertRaises(ValidationError): self.receipt()
+        with store_context(None):
+            with self.assertRaises(ValidationError): self.receipt()
         with store_context(self.store):
             for amount in (0, -1, True, 1.5):
                 with self.assertRaises(ValidationError): self.receipt(amount=amount)

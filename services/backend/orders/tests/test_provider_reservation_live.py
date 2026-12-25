@@ -25,6 +25,10 @@ class ProviderReservationPageTest(LiveServerTestCase):
         node = shutil.which('node')
         if not node:
             self.skipTest('Node runtime required')
+        from engagement.services import config as membership_config
+        membership_config()
+        from console.reservation_deadlines import save_deadlines
+        save_deadlines(30, 60, 0, lambda *args: None)
         boss = make_user()
         boss_account = get_or_create_account_for_legacy_user(boss)
         link_legacy_relations(boss, boss_account)
@@ -33,7 +37,7 @@ class ProviderReservationPageTest(LiveServerTestCase):
         client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(boss_account)[0])
         accounts, ids = [], []
         for days in (1, 2):
-            provider = make_provider()
+            provider = make_provider(deposit_paid=40000)
             account = get_or_create_account_for_legacy_user(provider)
             link_legacy_relations(provider, account)
             EscortProfile.objects.filter(user=provider).update(account=account)
@@ -57,11 +61,15 @@ class ProviderReservationPageTest(LiveServerTestCase):
         node = shutil.which('node')
         if not node:
             self.skipTest('Node runtime required')
+        from engagement.services import config as membership_config
+        membership_config()
+        from console.reservation_deadlines import save_deadlines
+        save_deadlines(30, 60, 0, lambda *args: None)
         boss = make_user()
         boss_account = get_or_create_account_for_legacy_user(boss)
         link_legacy_relations(boss, boss_account)
         make_wallet(boss, balance=50000)
-        provider = make_provider()
+        provider = make_provider(deposit_paid=40000)
         provider_account = get_or_create_account_for_legacy_user(provider)
         link_legacy_relations(provider, provider_account)
         EscortProfile.objects.filter(user=provider).update(account=provider_account)

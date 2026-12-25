@@ -168,8 +168,12 @@ class PaidScopeStoreTest(TestCase):
         saved = []
         for store, host, rank in ((resolve_store(), 'sl.esports.club', 2), (xinan_store(), 'xa.esports.club', 7)):
             with store_context(store):
+                from engagement.services import config as membership_config
+                membership_config()
                 boss = make_user(); account = get_or_create_account_for_legacy_user(boss)
                 wallet = get_wallet(account=account, user=boss); wallet.balance = 2000; wallet.save(update_fields=['balance'])
+                from engagement.models import PointFundingLot
+                PointFundingLot.objects.create(account=account, source_key=f'scope-prepaid-{store.pk}', remaining=2000)
                 level = EscortLevel.objects.create(name='本店等级', commission_rate=20, sort_order=rank)
                 provider = make_provider(deposit_mode='EARNINGS'); player = get_or_create_account_for_legacy_user(provider)
                 provider.escort_profile.account = player; provider.escort_profile.level = level

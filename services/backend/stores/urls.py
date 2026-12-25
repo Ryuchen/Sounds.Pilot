@@ -13,6 +13,11 @@ from .platform_closure_card_refunds import (
     PlatformStoreClosureCardReturnPrepareView, PlatformStoreClosureCardReturnReleaseView,
     PlatformStoreClosureCardReturnsView,
 )
+from .platform_closure_assets import (
+    PlatformStoreClosureAssetDisposalsView, PlatformStoreClosureAssetDisposeView,
+    PlatformStoreClosureBenefitGrantDisposeView, PlatformStoreClosurePayrollConfirmView,
+    PlatformStoreClosureRightsConfirmView,
+)
 
 # Root URLconf includes these exact admin-origin routes. Keeping their complete
 # contracts here avoids exposing any boss-store public return endpoint.
@@ -39,6 +44,16 @@ closure_return_urlpatterns = [
          PlatformStoreClosureCardReturnReleaseView.as_view()),
     path('api/admin/platform/store-management/<int:pk>/closure/card-returns/<uuid:case_id>',
          PlatformStoreClosureCardReturnDetailView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/asset-disposals',
+         PlatformStoreClosureAssetDisposalsView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/asset-disposals/dispose',
+         PlatformStoreClosureAssetDisposeView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/asset-disposals/dispose-right',
+         PlatformStoreClosureBenefitGrantDisposeView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/asset-disposals/confirm-payroll',
+         PlatformStoreClosurePayrollConfirmView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/asset-disposals/confirm-rights',
+         PlatformStoreClosureRightsConfirmView.as_view()),
 ]
 
 urlpatterns = [

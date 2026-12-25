@@ -22,6 +22,7 @@ urlpatterns = [
     path('api/admin/platform/store-management/<int:pk>/guarantee/events', PlatformStoreGuaranteeEventView.as_view()),
     path('api/health/', readiness),
     path('api/stores/', include('stores.urls')),
+    path('api/closure-history/', include('stores.closure_history_urls')),
     path('api/saas/modules/', include(h5_brand_urlpatterns)),
     path('api/media/renew/', RenewPrivateMediaView.as_view()),
     path('api/media/private/<str:ticket>/', private_media, name='private-media'),

@@ -80,12 +80,33 @@ class StoreMiddleware:
             try:
                 store = resolve_store(slug, allow_cached=allow_cached, publish_snapshot=not control_only)
             except StoreUnavailable:
-                if (request.method not in ('GET', 'HEAD') or request.path not in (
-                        '/api/stores/current/', '/api/stores/closure/')):
-                    raise
-                store = resolve_store(slug, require_active=False, allow_cached=allow_cached)
-                if store.status != 'DISABLED':
-                    raise
+                public_disabled_read = (
+                    request.method in ('GET', 'HEAD')
+                    and request.path in ('/api/stores/current/', '/api/stores/closure/')
+                )
+                if public_disabled_read:
+                    store = resolve_store(slug, require_active=False, allow_cached=allow_cached)
+                    if store.status != 'DISABLED':
+                        raise
+                else:
+                    store = resolve_store(slug, require_active=False, allow_cached=allow_cached)
+                    if store.status != 'DISABLED':
+                        raise
+                    from .models import StoreClosureFinalization
+                    if not StoreClosureFinalization.objects.filter(store_id=store.pk).exists():
+                        # Ordinary disabled stores keep their exact legacy refusal.
+                        raise
+                    history_path = request.path.startswith('/api/closure-history/')
+                    history_allowed = history_path and (
+                        request.method in ('GET', 'HEAD')
+                        or (request.method == 'POST' and request.path == '/api/closure-history/session')
+                    )
+                    if not history_allowed:
+                        response = django_error_response(
+                            410, 'STORE_FINALIZED', '门店已完成闭店结清，常规业务入口已关闭',
+                        )
+                        response['X-Store-Slug'] = store.slug
+                        return response
         except StoreNotFound as exc:
             return django_error_response(404, 'STORE_NOT_FOUND', str(exc))
         except StoreUnavailable as exc:

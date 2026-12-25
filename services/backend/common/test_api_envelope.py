@@ -89,3 +89,32 @@ class ErrorPayloadTests(SimpleTestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.data['errorCode'], 'STORE_NOT_FOUND')
         self.assertEqual(response.data['msg'], '门店不存在')
+
+    def test_error_from_only_exposes_data_for_closure_errors(self):
+        from orders.refund_math import RefundError
+        from stores.closure import ClosureError
+
+        refund = RefundError('退款分摊异常', data={'detail': '不应透出'})
+        refund.status = 409
+        refund_response = error_from(refund)
+        self.assertEqual(
+            set(refund_response.data), {'code', 'errorCode', 'msg'},
+        )
+        self.assertNotIn('data', refund_response.data)
+
+        plain = DomainError('普通错误', status=400, code='PLAIN_ERROR')
+        plain.data = {'detail': '不应透出'}
+        self.assertNotIn('data', error_from(plain).data)
+
+        closure = ClosureError(
+            '门店仍有未清事项', 409, 'CLOSURE_NOT_READY',
+            data={'blocking_reasons': ['FUNDS_REVIEW_REQUIRED']},
+        )
+        closure_response = error_from(closure)
+        self.assertEqual(closure_response.status_code, 409)
+        self.assertEqual(
+            closure_response.data['data'],
+            {'blocking_reasons': ['FUNDS_REVIEW_REQUIRED']},
+        )
+        empty_closure = ClosureError('无附加数据', 409, 'CLOSURE_NOT_READY', data={})
+        self.assertNotIn('data', error_from(empty_closure).data)

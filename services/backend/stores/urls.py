@@ -18,6 +18,11 @@ from .platform_closure_assets import (
     PlatformStoreClosureBenefitGrantDisposeView, PlatformStoreClosurePayrollConfirmView,
     PlatformStoreClosureRightsConfirmView,
 )
+from .closure_finalize import PlatformStoreClosureFinalizeView
+from .platform_closure_history import (
+    PlatformStoreClosureDisposalApprovalsView, PlatformStoreClosureHistoryGrantRecordsView,
+    PlatformStoreClosureHistoryGrantsView, PlatformStoreClosureHistoryOverviewView,
+)
 
 # Root URLconf includes these exact admin-origin routes. Keeping their complete
 # contracts here avoids exposing any boss-store public return endpoint.
@@ -54,6 +59,16 @@ closure_return_urlpatterns = [
          PlatformStoreClosurePayrollConfirmView.as_view()),
     path('api/admin/platform/store-management/<int:pk>/closure/asset-disposals/confirm-rights',
          PlatformStoreClosureRightsConfirmView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/finalize',
+         PlatformStoreClosureFinalizeView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/closure-history/overview',
+         PlatformStoreClosureHistoryOverviewView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/closure-history/grants',
+         PlatformStoreClosureHistoryGrantsView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/closure-history/grants/<uuid:grant_id>/records',
+         PlatformStoreClosureHistoryGrantRecordsView.as_view()),
+    path('api/admin/platform/store-management/<int:pk>/closure/closure-history/disposal-approvals',
+         PlatformStoreClosureDisposalApprovalsView.as_view()),
 ]
 
 urlpatterns = [

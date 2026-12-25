@@ -164,7 +164,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
             response = self.client.get(path, **headers)
             self.assertIn(response.status_code, (400, 403), response.content)
 
-    def test_pending_contract_is_complete_redacted_stable_and_never_finalizable(self):
+    def test_pending_contract_is_complete_redacted_stable_and_not_finalizable_while_blocked(self):
         self.enter_settlement(self.first)
         with (
             patch('stores.platform_closure_readiness.build_closure_funds_readiness',
@@ -192,16 +192,10 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         self.assertEqual(set(data['funds']['totals']), set(TOTALS))
         self.assertEqual([row['code'] for row in data['obligations']['metrics']], list(OBLIGATION_CODES))
         self.assertEqual(data['policy'], {
-            'complete': True, 'fee_rules': 'PENDING', 'final_write_barrier': 'UNAVAILABLE',
-            'blockers': [
-                {'code': 'FEE_RULES_PENDING', 'resource': 'closure_policy', 'reference': 'PC04'},
-                {'code': 'FINAL_WRITE_BARRIER_UNAVAILABLE', 'resource': 'closure_policy',
-                 'reference': 'shared-write-barrier'},
-            ],
+            'complete': True, 'fee_rules': 'PC04_READY', 'final_write_barrier': 'ENFORCED',
+            'blockers': [],
         })
-        self.assertEqual(data['blocking_reasons'], [
-            'FUNDS_REVIEW_REQUIRED', 'FEE_RULES_PENDING', 'FINAL_WRITE_BARRIER_UNAVAILABLE',
-        ])
+        self.assertEqual(data['blocking_reasons'], ['FUNDS_REVIEW_REQUIRED'])
         self.assertEqual(first.data['data']['snapshot_sha256'], second.data['data']['snapshot_sha256'])
         rendered = str(first.data)
         for secret in ('内部闭店秘密原因', '内部到期确认秘密', '内部姓名', '807001老板', 'sqlite-test:default'):
@@ -280,8 +274,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
                     row['code'] for row in data['obligations']['blockers']
                 })
                 self.assertLessEqual(
-                    {'BUSINESS_OBLIGATIONS', 'READ_INCOMPLETE', 'FEE_RULES_PENDING',
-                     'FINAL_WRITE_BARRIER_UNAVAILABLE'},
+                    {'BUSINESS_OBLIGATIONS', 'READ_INCOMPLETE'},
                     set(data['blocking_reasons']),
                 )
 

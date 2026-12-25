@@ -252,7 +252,7 @@ class ClosureAssetDisposalTests(TransactionTestCase):
         self.assertEqual((counts['PAYROLL'], counts['OTHER_RIGHTS']), (0, 0))
         combined = settlement_readiness(store)
         self.assertTrue(combined['complete'])
-        self.assertFalse(combined['can_finalize'])
+        self.assertTrue(combined['can_finalize'])
         self.assertEqual((combined['funds']['status'], combined['obligations']['status']), ('CLEAR', 'CLEAR'))
         store.refresh_from_db()
         self.assertEqual(store.status, Store.Status.ACTIVE)

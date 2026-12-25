@@ -37,6 +37,10 @@ class ClubAccountAuthentication(BaseAuthentication):
 
         if token.get('token_kind') != ACCOUNT_TOKEN_KIND:
             return None
+        if token.get('closure_history_only') is True:
+            path = getattr(request, 'path', '')
+            if not isinstance(path, str) or not path.startswith('/api/closure-history/'):
+                raise AuthenticationFailed('闭店历史令牌仅限闭店历史查询使用')
 
         try:
             account = account_for_claims(token)

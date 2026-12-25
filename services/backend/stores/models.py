@@ -1077,6 +1077,180 @@ class StoreClosureWithdrawal(DirectoryModel):
         raise ValidationError('闭店公示撤回记录不可删除')
 
 
+class ClosureImmutableRecordQuerySet(DirectoryQuerySet):
+    def update(self, **kwargs):
+        from django.core.exceptions import ValidationError
+        raise ValidationError('闭店终态、历史授权与处置审批记录不可修改，请追加后续事实')
+
+    def delete(self):
+        from django.core.exceptions import ValidationError
+        raise ValidationError('闭店终态、历史授权与处置审批记录不可删除')
+
+
+class ClosureImmutableRecordManager(DirectoryManager.from_queryset(ClosureImmutableRecordQuerySet)):
+    pass
+
+
+class StoreClosureFinalization(DirectoryModel):
+    """Immutable terminal record that the store was finally settled and stopped.
+
+    One store has at most one finalization.  The row is the durable control-db
+    evidence watched by the middleware write barrier to distinguish a closed
+    store from an ordinary manually disabled store.
+    """
+
+    objects = ClosureImmutableRecordManager()
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    store = models.OneToOneField(Store, on_delete=models.PROTECT, related_name='closure_finalization')
+    notice = models.ForeignKey(
+        StoreClosureNotice, on_delete=models.PROTECT, related_name='finalizations',
+    )
+    finalized_at = models.DateTimeField()
+    clock_source = models.CharField(max_length=64)
+    clock_identity = models.CharField(max_length=80)
+    snapshot_sha256 = models.CharField(max_length=64)
+    snapshot = models.JSONField(default=dict)
+    client_request_id = models.CharField(max_length=64)
+    request_fingerprint = models.CharField(max_length=64)
+    actor = models.ForeignKey(PlatformAccount, on_delete=models.PROTECT, related_name='+')
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['store', 'finalized_at', 'id']
+        constraints = [
+            models.CheckConstraint(condition=~models.Q(client_request_id=''),
+                                   name='closure_finalization_request_id_present'),
+            models.CheckConstraint(condition=~models.Q(reason=''),
+                                   name='closure_finalization_reason_present'),
+            models.CheckConstraint(condition=~models.Q(snapshot_sha256='')
+                                   & ~models.Q(clock_source='') & ~models.Q(clock_identity=''),
+                                   name='closure_finalization_evidence_present'),
+        ]
+
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        if not self._state.adding:
+            raise ValidationError('闭店最终结清记录不可修改')
+        if self.notice.store_id != self.store_id:
+            raise ValidationError('闭店最终结清记录门店或公示不一致')
+        if not self.reason or not self.client_request_id:
+            raise ValidationError('闭店最终结清记录缺少原因或请求编号')
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        raise ValidationError('闭店最终结清记录不可删除')
+
+
+class StoreClosureHistoryAccessGrant(DirectoryModel):
+    """Immutable post-window platform grant to serve one person's closure records.
+
+    Saved in the control database only.  The target store account is referenced
+    by numeric id and type, never by a cross-database foreign key.
+    """
+
+    class GrantKind(models.TextChoices):
+        POST_WINDOW_QUERY = 'POST_WINDOW_QUERY', '自助期限届满后授权查阅'
+
+    class TargetAccountType(models.TextChoices):
+        BOSS = 'BOSS', '老板'
+        PROVIDER = 'PROVIDER', '陪玩'
+
+    objects = ClosureImmutableRecordManager()
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name='closure_history_grants')
+    grant_kind = models.CharField(
+        max_length=24, choices=GrantKind.choices, default=GrantKind.POST_WINDOW_QUERY,
+    )
+    target_account_id = models.PositiveBigIntegerField()
+    target_account_type = models.CharField(max_length=12, choices=TargetAccountType.choices)
+    reason = models.CharField(max_length=500)
+    identity_verified_note = models.CharField(max_length=500)
+    expires_at = models.DateTimeField()
+    created_by = models.ForeignKey(PlatformAccount, on_delete=models.PROTECT, related_name='+')
+    client_request_id = models.CharField(max_length=64, unique=True)
+    request_fingerprint = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['store', '-created_at', 'id']
+        indexes = [
+            models.Index(fields=['store', 'target_account_id'], name='closure_grant_target_idx'),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(grant_kind='POST_WINDOW_QUERY'),
+                                   name='closure_grant_kind_valid'),
+            models.CheckConstraint(condition=models.Q(target_account_type__in=['BOSS', 'PROVIDER']),
+                                   name='closure_grant_target_type_valid'),
+            models.CheckConstraint(condition=~models.Q(client_request_id='')
+                                   & ~models.Q(reason='') & ~models.Q(identity_verified_note=''),
+                                   name='closure_grant_evidence_present'),
+        ]
+
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        if not self._state.adding:
+            raise ValidationError('闭店历史授权记录不可修改')
+        if not self.reason or not self.identity_verified_note or not self.client_request_id:
+            raise ValidationError('闭店历史授权记录缺少原因、身份核验说明或请求编号')
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        raise ValidationError('闭店历史授权记录不可删除')
+
+
+class StoreClosureDisposalApproval(DirectoryModel):
+    """Immutable approval evidence for post-window retention/disposal review.
+
+    This record only stores the approval and retention/retention-obligation
+    checks.  It never physically deletes any business ledger or voucher rows.
+    """
+
+    objects = ClosureImmutableRecordManager()
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name='closure_disposal_approvals')
+    reason = models.CharField(max_length=500)
+    approval_note = models.CharField(max_length=1000)
+    proof_sha256 = models.CharField(max_length=64)
+    no_open_disputes_confirmed = models.BooleanField()
+    retention_check_note = models.CharField(max_length=1000)
+    finalized_at = models.DateTimeField()
+    approved_at = models.DateTimeField()
+    created_by = models.ForeignKey(PlatformAccount, on_delete=models.PROTECT, related_name='+')
+    client_request_id = models.CharField(max_length=64, unique=True)
+    request_fingerprint = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['store', '-approved_at', 'id']
+        constraints = [
+            models.CheckConstraint(condition=models.Q(no_open_disputes_confirmed=True),
+                                   name='closure_disposal_disputes_confirmed'),
+            models.CheckConstraint(condition=~models.Q(client_request_id='')
+                                   & ~models.Q(reason='') & ~models.Q(approval_note='')
+                                   & ~models.Q(retention_check_note='') & ~models.Q(proof_sha256=''),
+                                   name='closure_disposal_evidence_present'),
+        ]
+
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        if not self._state.adding:
+            raise ValidationError('闭店到期处置审批记录不可修改')
+        if not self.reason or not self.approval_note or not self.retention_check_note \
+                or not self.proof_sha256 or not self.client_request_id:
+            raise ValidationError('闭店到期处置审批记录缺少证据或请求编号')
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        raise ValidationError('闭店到期处置审批记录不可删除')
+
+
 class H5ContractFactQuerySet(DirectoryQuerySet):
     def update(self, **kwargs):
         from django.core.exceptions import ValidationError

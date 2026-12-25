@@ -25,6 +25,11 @@ class ClosureError(DomainError, ValueError):
     status = 400
     code = 'CLOSURE_VALIDATION_ERROR'
 
+    def __init__(self, message, status=None, code=None, data=None):
+        super().__init__(message, status, code)
+        if data is not None:
+            self.data = data
+
 
 class ClosureClockUnavailable(ClosureError):
     def __init__(self, message='控制库时钟不可用，闭店状态未确认'):

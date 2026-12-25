@@ -63,7 +63,11 @@ def error_from(exc):
     四处完全一样，收成这一个。要求的异常属性：`status`（HTTP 状态码）、`code`
     （业务码）——`common.errors.DomainError` 的子类天然满足。
     """
-    return error_response(exc.status, exc.code, str(exc))
+    extra = {}
+    data = getattr(exc, 'data', None)
+    if data is not None:
+        extra['data'] = data
+    return error_response(exc.status, exc.code, str(exc), **extra)
 
 
 def fail(message, status=400, *, code):

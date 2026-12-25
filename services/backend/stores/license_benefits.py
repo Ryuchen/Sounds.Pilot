@@ -117,8 +117,7 @@ def require_promotion_configuration():
         raise PermissionDenied('门店授权暂不支持启用新的促销或领券活动')
 
 
-def require_achievement_configuration(*, account=None):
-    """Gate new achievement configuration, not earned history or statistics."""
+def _require_feature_configuration(feature, message, *, account=None):
     store = current_store()
     if store is not None and account is not None:
         from .setup_access import is_setup_admin
@@ -126,22 +125,23 @@ def require_achievement_configuration(*, account=None):
             # A store may configure its catalogue before license activation.
             # The normal tier decision applies once it opens.
             return
-    outcome, _ = check_new_benefits('ACHIEVEMENTS_RANKINGS')
+    outcome, _ = check_new_benefits(feature)
     if outcome == 'UNKNOWN':
         raise LicenseDecisionUnavailable()
     if outcome != 'ALLOW':
-        raise PermissionDenied('门店授权暂不支持配置成就，请联系平台')
+        raise PermissionDenied(message)
+
+
+def require_achievement_configuration(*, account=None):
+    """Gate new achievement configuration, not earned history or statistics."""
+    _require_feature_configuration('ACHIEVEMENTS_RANKINGS', '门店授权暂不支持配置成就，请联系平台', account=account)
 
 
 def require_checkin_configuration(*, account=None):
     """Gate active check-in configuration, never redemption of an earned card."""
-    store = current_store()
-    if store is not None and account is not None:
-        from .setup_access import is_setup_admin
-        if is_setup_admin(store, account):
-            return
-    outcome, _ = check_new_benefits('CHECKIN')
-    if outcome == 'UNKNOWN':
-        raise LicenseDecisionUnavailable()
-    if outcome != 'ALLOW':
-        raise PermissionDenied('门店授权暂不支持修改签到规则，请联系平台')
+    _require_feature_configuration('CHECKIN', '门店授权暂不支持修改签到规则，请联系平台', account=account)
+
+
+def require_vip_growth_configuration(*, account=None):
+    """Gate new VIP growth configuration, not existing grants or member terms."""
+    _require_feature_configuration('VIP_GROWTH', '门店授权暂不支持修改会员成长配置，请联系平台', account=account)

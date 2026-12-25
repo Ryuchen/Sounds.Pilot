@@ -62,6 +62,7 @@ export type ParticipationSegment = {
   is_service_transfer: boolean
   entry_image_url?: string
   completion_image_url?: string
+  completion_image_version?: string
   can_upload_completion?: boolean
   segment_report_available?: boolean
   segment_report?: SegmentReport | null

@@ -353,7 +353,7 @@ class MainOrderWaiverTest(WaiverFixture, APITestCase):
             self.assert_refund_conflict(self.client.post(order_path, same_key, format='json'))
             response = self.client.post(order_path, ordinary, format='json')
             self.assertEqual((response.status_code, response.data['code'], response.data['errorCode'], response.data['msg']),
-                             (200, 200, 'REFUND_NOT_ALLOWED', '订单当前没有可退余额'))
+                             (400, 400, 'REFUND_NOT_ALLOWED', '订单当前没有可退余额'))
             self.assertEqual(self.client.post(case_path + 'resolve/', resolution, format='json').status_code, 400)
             self.assert_single_posted_waiver(order, body, pending, posted)
 

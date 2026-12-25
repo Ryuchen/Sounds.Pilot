@@ -12,6 +12,7 @@ import {
   parseStoreCardTier,
   parseStoreCardTierList,
   requestId,
+  storeStorageKey,
   type StoreCardPerk,
   type StoreCardTier,
 } from "@pilot/shared"
@@ -26,11 +27,20 @@ import {
   defaultPerkTemplateFormRow,
   parsePositiveIntegerText,
   parseServiceIdsText,
-  perkTemplatesToFormRows,
-  serviceIdsToText,
   validatePerkTemplateFormRows,
-  type PerkTemplateFormRow,
 } from "@/lib/store-card-perks"
+import {
+  readPerkRequestIds,
+  writePerkRequestIds,
+  type PerkRequestIdStorage,
+} from "@/lib/store-card-perk-request-ids"
+import {
+  blankStoreCardTierForm as blankTierForm,
+  isStoreCardTierVersionConflict,
+  resolveTierVersionRefresh,
+  storeCardTierFormFromRow as formFromTier,
+  type StoreCardTierFormState,
+} from "@/lib/store-card-tier-conflict"
 import { Feedback, FormSection, PageHeader, Status } from "@/components/business"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -53,32 +63,10 @@ const REVIEW_LABELS: Record<string, string> = {
 
 const SELECT_CLASS = "h-10 rounded-md border bg-background px-3 text-sm"
 
-type TierFormState = {
-  productId: number | null
-  expectedVersion: number
-  name: string
-  openingFen: string
-  minimumRenewalFen: string
-  principalCeilingFen: string
-  priceRate: string
-  serviceIds: string
-  rows: PerkTemplateFormRow[]
-}
+type TierFormState = StoreCardTierFormState
 
-function blankTierForm(): TierFormState {
-  return {
-    productId: null, expectedVersion: 0, name: "", openingFen: "", minimumRenewalFen: "",
-    principalCeilingFen: "", priceRate: "95", serviceIds: "", rows: [{ ...defaultPerkTemplateFormRow(), key: "perk-1" }],
-  }
-}
-
-function formFromTier(tier: StoreCardTier): TierFormState {
-  return {
-    productId: tier.id, expectedVersion: tier.version, name: tier.name,
-    openingFen: String(tier.opening_fen), minimumRenewalFen: String(tier.minimum_renewal_fen),
-    principalCeilingFen: String(tier.principal_ceiling_fen), priceRate: String(tier.price_rate),
-    serviceIds: serviceIdsToText(tier.eligible_service_ids), rows: perkTemplatesToFormRows(tier.promised_perks),
-  }
+function perkRequestIdStorage(): PerkRequestIdStorage | null {
+  return typeof sessionStorage === "undefined" ? null : sessionStorage
 }
 
 function extractPerksPayload(data: unknown): StoreCardPerk[] {
@@ -123,9 +111,21 @@ export default function StoreCardPerksPage() {
   const [extendReason, setExtendReason] = useState("")
   const [perkBusy, setPerkBusy] = useState(false)
 
-  const requestIdsRef = useRef(new Map<string, string>())
+  const requestIdsKey = storeStorageKey(
+    `pilot:fronted:admin:store-card-perk-request-ids:v1:${user?.id ?? "anonymous"}`,
+  )
+  const requestIdsRef = useRef<Map<string, string> | null>(null)
+  // 刷新页面后同一 (动作, 权益) 的未核对请求仍复用原 client_request_id，后端重放不重复核销。
+  const perkRequestIds = () => {
+    const current = requestIdsRef.current ?? readPerkRequestIds(perkRequestIdStorage(), requestIdsKey)
+    requestIdsRef.current = current
+    return current
+  }
+  useEffect(() => {
+    requestIdsRef.current = readPerkRequestIds(perkRequestIdStorage(), requestIdsKey)
+  }, [requestIdsKey])
 
-  const loadTiers = useCallback(async (selectFirst: boolean) => {
+  const loadTiers = useCallback(async (selectFirst: boolean): Promise<StoreCardTier[] | null> => {
     setTierLoading(true)
     try {
       const result = await request<unknown>({ url: "/store-card-funding/tiers/" })
@@ -136,12 +136,28 @@ export default function StoreCardPerksPage() {
         const first = rows.at(0)
         if (first) setTierForm((prev) => (prev.productId === null && prev.name === "" ? formFromTier(first) : prev))
       }
+      return rows
     } catch (error) {
       setTierError(apiErrorMessage(error))
+      return null
     } finally {
       setTierLoading(false)
     }
   }, [])
+
+  const refreshAfterVersionConflict = useCallback(async () => {
+    const rows = await loadTiers(false)
+    if (!rows) return
+    const resolved = resolveTierVersionRefresh(rows, tierForm)
+    setTierForm(resolved.form)
+    if (resolved.found) {
+      setTierError(null)
+      setTierNotice("卡档已被他人更新，已回填服务端最新版本；你未保存的输入已被覆盖，请核对后重新保存。")
+    } else {
+      setTierNotice(null)
+      setTierError("卡档已被他人更新或已删除，请重新选择卡档后再保存。")
+    }
+  }, [loadTiers, tierForm])
 
   useEffect(() => {
     if (!canReadTier) return
@@ -213,8 +229,12 @@ export default function StoreCardPerksPage() {
       setTierError(null)
       setTierNotice(`卡档「${saved.name}」草稿已保存为第 ${saved.version} 版，当前审核状态：${REVIEW_LABELS[saved.review] ?? saved.review}。修改草稿需重新经平台审核后方可启用。`)
     } catch (error) {
-      setTierError(apiErrorMessage(error))
-      if (error instanceof ApiError && error.status === 409) void loadTiers(false)
+      if (isStoreCardTierVersionConflict(error)) {
+        await refreshAfterVersionConflict()
+      } else {
+        setTierError(apiErrorMessage(error))
+        if (error instanceof ApiError && error.status === 409) void loadTiers(false)
+      }
     } finally {
       setTierBusy(false)
     }
@@ -235,7 +255,11 @@ export default function StoreCardPerksPage() {
       setTierError(null)
       setTierNotice(`卡档已${updated.enabled ? "启用" : "停用"}。`)
     } catch (error) {
-      setTierError(apiErrorMessage(error))
+      if (isStoreCardTierVersionConflict(error)) {
+        await refreshAfterVersionConflict()
+      } else {
+        setTierError(apiErrorMessage(error))
+      }
     } finally {
       setTierBusy(false)
     }
@@ -256,7 +280,8 @@ export default function StoreCardPerksPage() {
     const selected = perks.find((row) => row.id === selectedPerkId)
     if (!selected) return
     const signatureKey = `${action}:${selected.id}`
-    const clientRequestId = requestIdsRef.current.get(signatureKey) ?? requestId(`perk-${action}`)
+    const requestIds = perkRequestIds()
+    const clientRequestId = requestIds.get(signatureKey) ?? requestId(`perk-${action}`)
     const built = action === "redeem"
       ? buildPerkRedeemPayload({
         quantityText: redeemQty, pendingQuantity: selected.claimed_quantity - selected.redeemed_quantity,
@@ -271,7 +296,8 @@ export default function StoreCardPerksPage() {
       setPerkNotice(null)
       return
     }
-    requestIdsRef.current.set(signatureKey, clientRequestId)
+    requestIds.set(signatureKey, clientRequestId)
+    writePerkRequestIds(perkRequestIdStorage(), requestIdsKey, requestIds)
     setPerkBusy(true)
     try {
       const response = await request<unknown>({
@@ -281,7 +307,8 @@ export default function StoreCardPerksPage() {
       })
       const updated = parseStoreCardPerk(response.data)
       const replayed = typeof response === "object" && response !== null && "replayed" in response && response.replayed === true
-      requestIdsRef.current.delete(signatureKey)
+      requestIds.delete(signatureKey)
+      writePerkRequestIds(perkRequestIdStorage(), requestIdsKey, requestIds)
       setPerkNotice(replayed ? `已核对原请求，未重复写入（流水 #${updated.event_id ?? updated.id}）。` : (action === "redeem" ? "承诺权益核销已完成。" : "承诺权益申请期限已顺延。"))
       setPerkError(null)
       if (action === "redeem") setRedeemNote("")

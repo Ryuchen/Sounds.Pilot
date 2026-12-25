@@ -16,6 +16,18 @@ export function useResource<T>(
   const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [previousDependencies, setPreviousDependencies] = useState(dependencies);
+  // Adjusting state during render drops data that belongs to the previous scope before
+  // it can be committed; an explicit reload keeps showing the current data.
+  if (
+    previousDependencies.length !== dependencies.length ||
+    previousDependencies.some((value, index) => !Object.is(value, dependencies[index]))
+  ) {
+    setPreviousDependencies(dependencies);
+    setData(undefined);
+    setError(null);
+    setLoading(true);
+  }
   const reload = useCallback(async () => {
     const current = ++sequence.current;
     setLoading(true);

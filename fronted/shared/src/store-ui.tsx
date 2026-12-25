@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, createApiClient } from "./client.ts";
 import { clearSession, useSession, type Role } from "./session.ts";
-import { adoptLegacyStoreStorage, canonicalizeStoreUrl, getStoreSlug, hostStoreBrandName, hostStoreSlug, isAdminEntry, registerStoreCurrency, storeBrandLogo, switchStore, validStoreSlug } from "./store.ts";
+import { adoptLegacyStoreStorage, bindResolvedHostStore, canonicalizeStoreUrl, getStoreSlug, hostStoreBrandName, hostStoreSlug, isAdminEntry, registerStoreCurrency, storeBrandLogo, switchStore, validStoreSlug } from "./store.ts";
 import type { H5Entitlement, H5Branding } from "./saas";
 import {
   disabledStoreAnnouncement,
@@ -53,7 +53,7 @@ const neutralAdminStore: StoreInfo = {
   boss_url: "", provider_url: "", admin_url: "/", can_manage_stores: false,
 };
 function applyStoreFavicon(store: Pick<StoreInfo, "slug" | "logo_url">) {
-  const href = storeBrandLogo(store, import.meta.env.BASE_URL);
+  const href = storeBrandLogo(store, import.meta.env?.BASE_URL ?? "/");
   let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
   if (!link) {
     link = document.createElement("link");
@@ -134,14 +134,18 @@ export function StoreGate({ role, children }: { role: Role; children: ReactNode 
   }, []);
   useEffect(() => {
     const controller = new AbortController();
+    const hostname = location.hostname || location.host || "";
+    // A platform domain the bundled table cannot know is resolved by the backend from the Host header.
+    const dynamicEntry = role !== "admin" && slug === "" && hostStoreSlug(hostname) === "";
     function fail(message: string, kind: StoreEntryIssueKind = "UNAVAILABLE") {
       setStore(null);
       setFailure({ scope, attempt: retry, message, kind, checkedAt: new Date() });
       const entryStatus = kind === "DISABLED" ? "门店已停用" : kind === "NOT_OPEN" ? "门店暂未开放" : "暂时无法进入门店";
       const title = `${entryStatus} · ${entryNames[role]}`;
-      const brandName = role === "admin" ? undefined : hostStoreBrandName(location.hostname);
+      const brandName = role === "admin" ? undefined : hostStoreBrandName(hostname);
       document.title = brandName ? `${brandName} · ${title}` : title;
-      if (kind !== "UNAVAILABLE" && role !== "admin" && hostStoreSlug(location.hostname) === slug) applyStoreFavicon({ slug });
+      const boundSlug = hostStoreSlug(hostname);
+      if (kind !== "UNAVAILABLE" && role !== "admin" && boundSlug && boundSlug === getStoreSlug()) applyStoreFavicon({ slug: boundSlug });
     }
     if (neutralAdmin) {
       setStore(null);
@@ -151,7 +155,7 @@ export function StoreGate({ role, children }: { role: Role; children: ReactNode 
       applyStoreFavicon(neutralAdminStore);
       return;
     }
-    if (!validStoreSlug(slug)) { fail("门店入口无效，请联系门店获取正确链接"); return; }
+    if (!dynamicEntry && !validStoreSlug(slug)) { fail("门店入口无效，请联系门店获取正确链接"); return; }
     try { canonicalizeStoreUrl(); adoptLegacyStoreStorage(); }
     catch { fail("无法保存门店状态或恢复原交易请求，请检查浏览器存储后重试"); return; }
     const timeout = role === "admin" ? undefined : window.setTimeout(() => {
@@ -161,7 +165,11 @@ export function StoreGate({ role, children }: { role: Role; children: ReactNode 
     void createApiClient(role).get<StoreInfo>("/stores/current/", undefined, { signal: controller.signal, public: !session.token })
       .then((value) => {
         if (controller.signal.aborted) return;
-        if (!value || value.slug !== slug) { fail("门店信息与当前入口不一致，请核对门店链接"); return; }
+        if (!value || !validStoreSlug(value.slug) || (!dynamicEntry && value.slug !== slug)) {
+          fail("门店信息与当前入口不一致，请核对门店链接");
+          return;
+        }
+        if (dynamicEntry) bindResolvedHostStore(hostname, value.slug);
         const configuringAdmin = role === "admin" && isAdminEntry() && !!session.token && value.status === "CONFIGURING";
         const issueKind = storeEntryStatusIssueKind(value);
         if (!configuringAdmin && issueKind !== null) {
@@ -173,7 +181,7 @@ export function StoreGate({ role, children }: { role: Role; children: ReactNode 
           fail(message, issueKind);
           return;
         }
-        registerStoreCurrency(slug, value.currency_name);
+        registerStoreCurrency(value.slug, value.currency_name);
         setFailure(null);
         setStore(value);
         document.title = `${value.name} · ${entryNames[role]}`;

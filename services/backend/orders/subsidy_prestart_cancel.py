@@ -95,11 +95,11 @@ def verify_native_cancellation(refund):
                                                        for item in coupons)
             or order.status != Order.Status.CANCELLED or order.payment_status != Order.PaymentStatus.REFUNDED
             or subsidy_postings(order).exists()):
-        raise RefundError('安全箱原取消凭证待核对', code='REFUND_LEDGER_INCOMPLETE')
+        raise RefundError('安全箱原取消凭证待核对', code='REFUND_RECEIPT_REVIEW')
     row = OrderPreciseSubsidyEntitlement.objects.filter(share__subsidy__order=order).select_related(
         'share__subsidy', 'share__assignment', 'payment__wallet', 'entry__segment__attribution').first()
     if not row:
-        raise RefundError('安全箱原精确应付待核对', code='REFUND_LEDGER_INCOMPLETE')
+        raise RefundError('安全箱原精确应付待核对', code='REFUND_RECEIPT_REVIEW')
     share, payment, entry = row.share, row.payment, row.entry
     if (facts.get('precise_entitlement_id') != row.pk or facts.get('subsidy_id') != share.subsidy_id
             or facts.get('coupon_id') != share.subsidy.coupon_id_snapshot
@@ -120,4 +120,4 @@ def verify_native_cancellation(refund):
             or order.transactions.filter(tx_type='PAY').count() != 1
             or not UserCoupon.objects.filter(pk=share.subsidy.coupon_id_snapshot,
                 account_id=order.customer_account_id, business_cycle=order.business_cycle).exists()):
-        raise RefundError('安全箱原取消凭证待核对', code='REFUND_LEDGER_INCOMPLETE')
+        raise RefundError('安全箱原取消凭证待核对', code='REFUND_RECEIPT_REVIEW')

@@ -10,9 +10,22 @@ const LOCAL_STORE_HOSTS: Record<string, string> = {
 const ADMIN_HOSTS = new Set(["admin.esports.club", "admin.pilot.localhost"]);
 const storeBrandNames: Partial<Record<string, string>> = { shenglang: "声浪电竞", xinan: "兴安电竞" };
 const ADMIN_STORE_KEY = "pilot:fronted:admin:active-store:v1";
+/** Stores the backend resolved for platform domains that are not in the bundled tables. */
+const resolvedHostStoreSlugs = new Map<string, string>();
 /** 去掉端口和结尾的点，返回小写主机名；未知门店判断一律基于这个值。 */
 function hostNameOnly(host: string): string {
-  return (host.split(":")[0] ?? "").toLowerCase().replace(/\.$/, "");
+  const value = host.trim().toLowerCase();
+  // An IPv6 literal keeps its brackets; splitting on ":" would truncate it to "[".
+  const bracketed = /^\[([0-9a-f:.]+)\](?::\d+)?$/.exec(value);
+  if (bracketed) return `[${bracketed[1]}]`;
+  return (value.split(":")[0] ?? "").replace(/\.$/, "");
+}
+/** 只取端口；IPv6 字面量的端口在右括号之后。 */
+function hostPort(host: string): string {
+  const value = host.trim().toLowerCase();
+  const bracketed = /^\[[0-9a-f:.]+\](?::(\d+))?$/.exec(value);
+  if (bracketed) return bracketed[1] ?? "";
+  return value.split(":")[1] ?? "";
 }
 
 /** 只在表里确实登记过该主机时才返回门店标识，未登记一律 undefined。 */
@@ -20,11 +33,17 @@ function lookupHost(table: Record<string, string>, hostname: string): string | u
   return Object.hasOwn(table, hostname) ? table[hostname] : undefined;
 }
 
+/** 平台域名命名空间：其中未登记的域名仍属于本平台，只是门店待解析。 */
+function isPlatformStoreHost(hostname: string): boolean {
+  return hostname === "esports.club" || hostname.endsWith(".esports.club") ||
+    hostname === "pilot.localhost" || hostname.endsWith(".pilot.localhost");
+}
+
 /** The platform console chooses its tenant only after account authentication. */
 export function isAdminEntry(): boolean {
   if (typeof location === "undefined") return false;
   const hostname = hostNameOnly(location.hostname || location.host || "");
-  const port = location.port || (location.host || "").split(":")[1] || "";
+  const port = location.port || hostPort(location.host || "");
   return ADMIN_HOSTS.has(hostname) ||
     (["localhost", "127.0.0.1", "[::1]"].includes(hostname) && port === "14103");
 }
@@ -46,10 +65,23 @@ export function hostStoreSlug(host: string): string | undefined {
   const hostname = hostNameOnly(host);
   const bound = lookupHost(STORE_HOSTS, hostname) ?? lookupHost(LOCAL_STORE_HOSTS, hostname);
   if (bound !== undefined) return bound;
+  const resolved = resolvedHostStoreSlugs.get(hostname);
+  if (resolved !== undefined) return resolved;
   // An unknown tenant domain must never fall back to the default business DB.
-  if (hostname === "esports.club" || hostname.endsWith(".esports.club") ||
-      hostname === "pilot.localhost" || hostname.endsWith(".pilot.localhost")) return "";
+  if (isPlatformStoreHost(hostname)) return "";
   return undefined;
+}
+/**
+ * Records the store the backend resolved from the Host header for a platform domain
+ * the bundled tables cannot know. Deployed bindings are never overridden.
+ */
+export function bindResolvedHostStore(host: string, slug: string): boolean {
+  const hostname = hostNameOnly(host);
+  if (!validStoreSlug(slug)) return false;
+  if (lookupHost(STORE_HOSTS, hostname) !== undefined || lookupHost(LOCAL_STORE_HOSTS, hostname) !== undefined) return false;
+  if (!isPlatformStoreHost(hostname)) return false;
+  resolvedHostStoreSlugs.set(hostname, slug);
+  return true;
 }
 export function hostStoreBrandName(host: string): string | undefined {
   const slug = hostStoreSlug(host);
@@ -165,10 +197,11 @@ export function adoptLegacyStoreStorage(): void {
 /** SVG masters stay in source control; rendered brand slots use transparent PNGs. */
 export function storeBrandLogo(store: { slug: string; logo_url?: string }, baseUrl: string): string {
   if (store.logo_url) return store.logo_url;
-  const filename = !store.slug || store.slug === "platform"
-    ? "platform.png"
+  // Only the two bundled stores own a brand asset; any other store must not borrow one.
+  const filename = store.slug === DEFAULT_STORE_SLUG
+    ? "brand.svg"
     : store.slug === "xinan"
       ? "xinan.png"
-      : "brand.svg";
+      : "platform.png";
   return `${baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`}${filename}`;
 }

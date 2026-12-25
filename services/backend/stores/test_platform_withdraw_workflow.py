@@ -539,15 +539,19 @@ class PlatformWithdrawalWorkflowTest(TestCase):
             self.assertEqual(Transaction.objects.filter(tx_type='WITHDRAW_TAX', amount=1000).count(), 1)
             self.assertEqual(WithdrawalPlatformEvent.objects.filter(withdrawal_id=pk, action='paid').count(), 1)
 
-    def test_owner_can_cancel_after_claim_but_before_store_review(self):
+    def test_owner_cannot_cancel_after_claim_but_before_store_review(self):
         pk = self.apply()
         self.assertEqual(self.s.post(f'/api/admin/withdrawals/{pk}/claim/').data['code'], 0)
+        with store_context(self.second):
+            before = get_wallet(account=self.account)
+            balance_before, frozen_before = before.balance, before.frozen_amount
         result = self.p.post(f'/api/wallet/withdraw/{pk}/cancel/', {'client_request_id':'cancel-1'}, format='json')
-        self.assertEqual(result.data['code'], 0, result.data)
+        self.assertEqual(result.status_code, 409, result.data)
+        self.assertEqual(result.data['code'], 409, result.data)
         with store_context(self.second):
             row = WithdrawRequest.objects.get(pk=pk); wallet = get_wallet(account=self.account)
-            self.assertEqual((row.status, wallet.balance, wallet.frozen_amount, row.transaction.status), ('CANCELLED', 100000, 0, 'FAILED'))
-        self.assertEqual(self.s.post(f'/api/admin/withdrawals/{pk}/approve/', {}).status_code, 409)
+            self.assertEqual((row.status, wallet.balance, wallet.frozen_amount), ('PENDING', balance_before, frozen_before))
+            self.assertIsNotNone(row.claimed_by_account_id)
 
     def test_unknown_payment_cannot_be_rejected_without_unpaid_confirmation(self):
         pk = self.apply(); self.initial(pk)

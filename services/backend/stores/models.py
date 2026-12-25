@@ -924,6 +924,20 @@ class StoreClosureEventManager(DirectoryManager.from_queryset(StoreClosureImmuta
     pass
 
 
+class StoreClosureWithdrawalQuerySet(DirectoryQuerySet):
+    def update(self, **kwargs):
+        from django.core.exceptions import ValidationError
+        raise ValidationError('闭店公示撤回记录不可修改，请追加后续事实')
+
+    def delete(self):
+        from django.core.exceptions import ValidationError
+        raise ValidationError('闭店公示撤回记录不可删除')
+
+
+class StoreClosureWithdrawalManager(DirectoryManager.from_queryset(StoreClosureWithdrawalQuerySet)):
+    pass
+
+
 class StoreClosureNotice(DirectoryModel):
     """Immutable SA02 application and original 30-day notice terms."""
 
@@ -1014,6 +1028,53 @@ class StoreClosureEvent(DirectoryModel):
     def delete(self, *args, **kwargs):
         from django.core.exceptions import ValidationError
         raise ValidationError('闭店到期事件不可删除')
+
+
+class StoreClosureWithdrawal(DirectoryModel):
+    """Immutable append-only withdrawal of a closure notice inside its notice period.
+
+    One store keeps exactly one notice row; a withdrawal only appends the later
+    fact and never resets or rewrites the original application.
+    """
+
+    objects = StoreClosureWithdrawalManager()
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    notice = models.OneToOneField(StoreClosureNotice, on_delete=models.PROTECT, related_name='withdrawal')
+    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name='closure_withdrawals')
+    reason = models.CharField(max_length=500)
+    actor = models.ForeignKey(PlatformAccount, on_delete=models.PROTECT, related_name='+')
+    occurred_at = models.DateTimeField()
+    client_request_id = models.CharField(max_length=64)
+    request_fingerprint = models.CharField(max_length=64)
+    clock_source = models.CharField(max_length=64)
+    clock_identity = models.CharField(max_length=80)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['store', 'occurred_at', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['store', 'client_request_id'],
+                                    name='closure_withdrawal_store_request_unique'),
+            models.CheckConstraint(condition=~models.Q(client_request_id=''),
+                                   name='closure_withdrawal_request_id_present'),
+            models.CheckConstraint(condition=~models.Q(reason=''),
+                                   name='closure_withdrawal_reason_present'),
+        ]
+
+    def save(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        if not self._state.adding:
+            raise ValidationError('闭店公示撤回记录不可修改')
+        if self.notice.store_id != self.store_id:
+            raise ValidationError('闭店公示撤回记录门店无效')
+        if not self.client_request_id or not self.reason:
+            raise ValidationError('闭店公示撤回记录缺少请求编号或原因')
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        raise ValidationError('闭店公示撤回记录不可删除')
 
 
 class H5ContractFactQuerySet(DirectoryQuerySet):

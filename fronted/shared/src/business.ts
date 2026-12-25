@@ -903,6 +903,12 @@ export async function mutateAndReload<T>({
       };
 }
 
+/** 每个待传文件在本次重试周期内固定的请求号；缺省时每次调用各生成一个。 */
+export type ReportImageRequestIdResolver = (
+  file: File,
+  index: number,
+) => string;
+
 export async function uploadProviderReportImages({
   reportId,
   kind,
@@ -910,6 +916,7 @@ export async function uploadProviderReportImages({
   existingCount = 0,
   reload,
   isCurrent = () => true,
+  requestIdForFile,
 }: {
   reportId: number;
   kind: "ENTRY" | "COMPLETION" | "RESULT";
@@ -917,6 +924,7 @@ export async function uploadProviderReportImages({
   existingCount?: number;
   reload: () => Promise<unknown>;
   isCurrent?: () => boolean;
+  requestIdForFile?: ReportImageRequestIdResolver;
 }) {
   const limit = kind === "RESULT" ? Math.max(0, 9 - existingCount) : 1;
   let uploaded = 0;
@@ -925,7 +933,7 @@ export async function uploadProviderReportImages({
     reload,
     isCurrent,
     mutate: async () => {
-      for (const file of files.slice(0, limit)) {
+      for (const [index, file] of files.slice(0, limit).entries()) {
         if (!isCurrent()) throw sessionChangedError();
         const form = new FormData();
         form.append("kind", kind);
@@ -933,7 +941,8 @@ export async function uploadProviderReportImages({
         if (kind === "RESULT")
           form.append(
             "client_request_id",
-            `report-image-${randomUuid()}`,
+            requestIdForFile?.(file, index) ??
+              `report-image-${randomUuid()}`,
           );
         await createApiClient("provider").upload(
           `/wallet/reports/${reportId}/images/`,

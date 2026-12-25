@@ -11,7 +11,7 @@ import {
 } from "@/components/business"
 import { request } from "@/api/request"
 import { useAdminAuth } from "@/lib/auth"
-import { couponAmountPayload } from "@/lib/coupon-amounts"
+import { couponAmountFields, couponAmountPayload } from "@/lib/coupon-amounts"
 import { parseRuleCoinAmount, pilotCoinToAmount } from "@/lib/format"
 import { bossTypeNumberError, SourceFormSection } from "./CatalogFormControls"
 import { ResourceEditorField } from "./ResourceEditorField"
@@ -261,7 +261,15 @@ export function ResourceEditor({
                       <ResourceEditorField
                         key={field.key}
                         spec={spec}
-                        field={field}
+                        field={
+                          spec.resource === "coupons" &&
+                          couponAmountFields.some((key) => key === field.key)
+                            ? {
+                                ...field,
+                                step: 0.1,
+                              }
+                            : field
+                        }
                         initial={initial}
                         form={form}
                         setForm={setForm}

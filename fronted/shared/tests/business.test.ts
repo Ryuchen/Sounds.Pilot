@@ -1500,3 +1500,86 @@ test("chat storage failure reports unsaved and cannot destroy a newer pending in
   });
   assert.equal(readChatPending("provider")?.id, "new-intent");
 });
+
+test("retrying a partly failed result batch reuses each file's original request id", async () => {
+  login();
+  const sent: (string | null)[] = [];
+  let attempt = 0;
+  globalThis.fetch = (async (_url, options) => {
+    sent.push(String((options!.body as FormData).get("client_request_id")));
+    attempt++;
+    if (attempt === 2) throw new TypeError("upload result lost");
+    return ok({ id: attempt });
+  }) as typeof fetch;
+  const files = [
+    new File(["a"], "a.png"),
+    new File(["b"], "b.png"),
+    new File(["c"], "c.png"),
+  ];
+  const requestIdForFile = (file: File) => `report-image-${file.name}`;
+  const first = await uploadProviderReportImages({
+    reportId: 4,
+    kind: "RESULT",
+    files,
+    reload: async () => {},
+    requestIdForFile,
+  });
+  assert.equal(first.uploaded, 1);
+  assert.ok(first.error);
+  const second = await uploadProviderReportImages({
+    reportId: 4,
+    kind: "RESULT",
+    files,
+    reload: async () => {},
+    requestIdForFile,
+  });
+  assert.equal(second.uploaded, 3);
+  assert.deepEqual(sent, [
+    "report-image-a.png",
+    "report-image-b.png",
+    "report-image-a.png",
+    "report-image-b.png",
+    "report-image-c.png",
+  ]);
+});
+
+test("entry and completion uploads never carry a request id and keep the one-file limit", async () => {
+  login();
+  const sent: (string | null)[] = [];
+  globalThis.fetch = (async (_url, options) => {
+    sent.push((options!.body as FormData).get("client_request_id") as string | null);
+    return ok({ id: 1 });
+  }) as typeof fetch;
+  for (const kind of ["ENTRY", "COMPLETION"] as const) {
+    const outcome = await uploadProviderReportImages({
+      reportId: 4,
+      kind,
+      files: [new File(["a"], "a.png"), new File(["b"], "b.png")],
+      reload: async () => {},
+      requestIdForFile: () => "unused",
+    });
+    assert.equal(outcome.uploaded, 1);
+    assert.equal(outcome.skipped, 1);
+  }
+  assert.deepEqual(sent, [null, null]);
+});
+
+test("result uploads still stop at the remaining nine-image allowance", async () => {
+  login();
+  const sent: string[] = [];
+  globalThis.fetch = (async (_url, options) => {
+    sent.push(String((options!.body as FormData).get("client_request_id")));
+    return ok({ id: 1 });
+  }) as typeof fetch;
+  const outcome = await uploadProviderReportImages({
+    reportId: 4,
+    kind: "RESULT",
+    existingCount: 8,
+    files: [new File(["a"], "a.png"), new File(["b"], "b.png")],
+    reload: async () => {},
+    requestIdForFile: (file, index) => `report-image-${index}-${file.name}`,
+  });
+  assert.equal(outcome.uploaded, 1);
+  assert.equal(outcome.skipped, 1);
+  assert.deepEqual(sent, ["report-image-0-a.png"]);
+});

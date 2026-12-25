@@ -9,7 +9,6 @@ import {
   BackLink,
   date,
   Info,
-  label,
   rows,
   State,
   Title,
@@ -18,6 +17,16 @@ import {
   useQuery,
   type Row,
 } from "../ui"
+
+export const couponStatusLabels: Record<string, string> = {
+  UNUSED: "待使用",
+  USED: "已使用",
+  EXPIRED: "已过期",
+  DISABLED: "已停用",
+}
+export function couponStatusLabel(status: string) {
+  return couponStatusLabels[status] || status
+}
 
 export function CouponsPage() {
   const query = useQuery(),
@@ -95,7 +104,7 @@ export function CouponsPage() {
       <State {...load} empty={!visible.length}>
         <div className="boss-grid">
           {visible.map((item) => (
-            <article className={"boss-coupon-card" + (tab === "mine" && ["USED", "EXPIRED", "DISABLED"].includes(item.status) ? " inactive" : "")} key={item.id}><div className="boss-coupon-benefit">{couponPresentation(item).benefitText}</div><div className="boss-coupon-body"><div className="boss-coupon-title"><h2>{item.name}</h2>{tab === "mine" && status !== "UNUSED" && <Badge variant="secondary">{label(item.status || status)}</Badge>}</div><p className="boss-coupon-threshold">{couponPresentation(item).thresholdText}</p><p className="boss-muted boss-coupon-validity"><Clock3 size={14} />{item.valid_to ? date(item.valid_to) : item.experience_kind === "DAILY_VALUE" ? "领取当日有效" : "永久有效"}</p><div className="boss-coupon-actions"><button type="button" className="boss-coupon-toggle" aria-expanded={expanded === item.id} aria-controls={"boss-coupon-details-" + item.id} onClick={() => setExpanded(value => value === item.id ? null : item.id)}>{expanded === item.id ? "收起说明" : "使用说明"}{expanded === item.id ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</button>
+            <article className={"boss-coupon-card" + (tab === "mine" && ["USED", "EXPIRED", "DISABLED"].includes(item.status) ? " inactive" : "")} key={item.id}><div className="boss-coupon-benefit">{couponPresentation(item).benefitText}</div><div className="boss-coupon-body"><div className="boss-coupon-title"><h2>{item.name}</h2>{tab === "mine" && status !== "UNUSED" && <Badge variant="secondary">{couponStatusLabel(item.status || status)}</Badge>}</div><p className="boss-coupon-threshold">{couponPresentation(item).thresholdText}</p><p className="boss-muted boss-coupon-validity"><Clock3 size={14} />{item.valid_to ? date(item.valid_to) : item.experience_kind === "DAILY_VALUE" ? "领取当日有效" : "永久有效"}</p><div className="boss-coupon-actions"><button type="button" className="boss-coupon-toggle" aria-expanded={expanded === item.id} aria-controls={"boss-coupon-details-" + item.id} onClick={() => setExpanded(value => value === item.id ? null : item.id)}>{expanded === item.id ? "收起说明" : "使用说明"}{expanded === item.id ? <ChevronUp size={16} /> : <ChevronDown size={16} />}</button>
               {tab === "mine" ? status === "UNUSED" ? (
                 <Button variant="outline"
                   disabled={

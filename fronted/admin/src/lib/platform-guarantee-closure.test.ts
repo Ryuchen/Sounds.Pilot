@@ -4,11 +4,13 @@ import test from "node:test"
 import {
   createClosureExpiryIntent,
   createClosureStartIntent,
+  createClosureWithdrawIntent,
   createContractIntent,
   createGuaranteeEventIntent,
   parseClosureExpiryResult,
   parseClosureStartResult,
   parseClosureSummary,
+  parseClosureWithdrawResult,
   parseContractResult,
   parseGuaranteeEventResult,
   parseGuaranteeSummary,
@@ -98,6 +100,24 @@ function expiry(overrides: Record<string, unknown> = {}) {
     occurred_at: earliestAt, client_request_id: "closure-expiry-1", clock_source: "MYSQL_CONTROL",
     clock_identity: "mysql:default", created_at: earliestAt, ...overrides,
   }
+}
+const withdrawalId = "623e4567-e89b-42d3-a456-426614174000"
+const withdrawnAt = "2026-11-11T04:00:00+00:00"
+function withdrawal(overrides: Record<string, unknown> = {}) {
+  return {
+    id: withdrawalId, notice_id: noticeId, store_slug: "shenglang", reason: "经营方撤回闭店申请",
+    actor, occurred_at: withdrawnAt, client_request_id: "closure-withdraw-1", clock_source: "MYSQL_CONTROL",
+    clock_identity: "mysql:default", created_at: withdrawnAt, ...overrides,
+  }
+}
+function withdrawnSummary(overrides: Record<string, unknown> = {}) {
+  return parseClosureSummary({
+    status: "WITHDRAWN", notice: notice({ status: "WITHDRAWN" }), expiry_event: null,
+    withdrawal: withdrawal(), new_activity_allowed: true, store_status: "ACTIVE", ...overrides,
+  }, { storeSlug: "shenglang" })
+}
+function withdrawIntent() {
+  return createClosureWithdrawIntent(context, "经营方撤回闭店申请", "closure-withdraw-1") as Extract<PlatformWriteIntent, { operation: "closure-withdraw" }>
 }
 function closureSummary(status: "NOT_STARTED" | "NOTICE_ACTIVE" | "SETTLEMENT_PENDING" = "NOTICE_ACTIVE"): ClosureSummary {
   if (status === "NOT_STARTED") return parseClosureSummary({ status, notice: null, expiry_event: null, new_activity_allowed: true, store_status: "ACTIVE" }, { storeSlug: "shenglang" })
@@ -237,7 +257,7 @@ void test("闭店发起与到期回执不推造停用、退款或重复事件", 
 })
 
 void test("四类恢复记录绑定门店 ID/slug、平台账号和会话，损坏记录阻止新写入", () => {
-  for (const value of [contractIntent(), eventIntent(), startIntent(), expiryIntent()]) {
+  for (const value of [contractIntent(), eventIntent(), startIntent(), expiryIntent(), withdrawIntent()]) {
     const raw = JSON.stringify(value)
     assert.deepEqual(parsePlatformWriteIntent(raw, context), value)
     assert.throws(() => parsePlatformWriteIntent(raw, { ...context, storeId: 3 }), /已阻止新写入/)
@@ -341,4 +361,80 @@ void test("页面状态区分加载、首次失败、刷新旧快照过期和就
   assert.equal(platformSnapshotMode({ hasSnapshot: false, loading: false, error: "读取失败" }), "error")
   assert.equal(platformSnapshotMode({ hasSnapshot: true, loading: false, error: "刷新失败" }), "stale")
   assert.equal(platformSnapshotMode({ hasSnapshot: true, loading: false, error: "" }), "ready")
+})
+
+void test("已撤回摘要保留原公示、追加撤回凭证并恢复新增业务", () => {
+  const summary = withdrawnSummary()
+  assert.equal(summary.status, "WITHDRAWN")
+  assert.equal(summary.new_activity_allowed, true)
+  assert.equal(summary.expiry_event, null)
+  assert.equal(summary.notice?.status, "WITHDRAWN")
+  assert.equal(summary.notice?.started_at, startedAt)
+  assert.equal(summary.notice?.earliest_settlement_at, earliestAt)
+  assert.equal(summary.withdrawal?.notice_id, noticeId)
+  assert.equal(summary.withdrawal?.reason, "经营方撤回闭店申请")
+  assert.equal(summary.withdrawal?.actor.username, actor.username)
+  // 未撤回与旧响应（无 withdrawal 字段）保持原解析结果。
+  assert.equal(closureSummary("NOTICE_ACTIVE").withdrawal, null)
+  assert.equal(closureSummary("NOT_STARTED").withdrawal, null)
+})
+
+void test("撤回摘要必须与原公示、公示期和新增业务门禁一致", () => {
+  for (const value of [
+    { status: "WITHDRAWN", notice: notice({ status: "WITHDRAWN" }), expiry_event: null, withdrawal: null, new_activity_allowed: true, store_status: "ACTIVE" },
+    { status: "WITHDRAWN", notice: notice({ status: "WITHDRAWN" }), expiry_event: null, withdrawal: withdrawal(), new_activity_allowed: false, store_status: "ACTIVE" },
+    { status: "WITHDRAWN", notice: notice({ status: "WITHDRAWN" }), expiry_event: expiry(), withdrawal: withdrawal(), new_activity_allowed: true, store_status: "ACTIVE" },
+    { status: "WITHDRAWN", notice: notice({ status: "NOTICE_ACTIVE" }), expiry_event: null, withdrawal: withdrawal(), new_activity_allowed: true, store_status: "ACTIVE" },
+    { status: "WITHDRAWN", notice: notice({ status: "WITHDRAWN" }), expiry_event: null, withdrawal: withdrawal({ notice_id: expiryId }), new_activity_allowed: true, store_status: "ACTIVE" },
+    { status: "WITHDRAWN", notice: notice({ status: "WITHDRAWN" }), expiry_event: null, withdrawal: withdrawal({ occurred_at: "2026-10-01T04:00:00+00:00" }), new_activity_allowed: true, store_status: "ACTIVE" },
+    { status: "WITHDRAWN", notice: notice({ status: "WITHDRAWN" }), expiry_event: null, withdrawal: withdrawal({ occurred_at: earliestAt }), new_activity_allowed: true, store_status: "ACTIVE" },
+    { status: "WITHDRAWN", notice: notice({ status: "WITHDRAWN" }), expiry_event: null, withdrawal: withdrawal({ store_slug: "xinan" }), new_activity_allowed: true, store_status: "ACTIVE" },
+    { status: "WITHDRAWN", notice: notice({ status: "WITHDRAWN" }), expiry_event: null, withdrawal: withdrawal({ reason: "" }), new_activity_allowed: true, store_status: "ACTIVE" },
+    { status: "NOTICE_ACTIVE", notice: notice(), expiry_event: null, withdrawal: withdrawal(), new_activity_allowed: false, store_status: "ACTIVE" },
+    { status: "NOT_STARTED", notice: null, expiry_event: null, withdrawal: withdrawal(), new_activity_allowed: true, store_status: "ACTIVE" },
+  ]) assert.throws(() => parseClosureSummary(value, { storeSlug: "shenglang" }), /闭店|撤回|公示|发起/)
+})
+
+void test("撤回请求写前保存原请求号，回执严格匹配同号同内容", () => {
+  const value = withdrawIntent()
+  assert.deepEqual(value.payload, { reason: "经营方撤回闭店申请", client_request_id: "closure-withdraw-1" })
+  assert.deepEqual(parsePlatformWriteIntent(JSON.stringify(value), context), value)
+  assert.throws(() => createClosureWithdrawIntent(context, "  ", "closure-withdraw-1"), /撤回原因/)
+  assert.throws(() => createClosureWithdrawIntent(context, "x".repeat(501), "closure-withdraw-1"), /撤回原因/)
+  const receipt = parseClosureWithdrawResult({
+    ...withdrawal(), status: "WITHDRAWN", store_status: "ACTIVE", outcome: "CREATED", replayed: false, already_withdrawn: false,
+  }, value)
+  assert.equal(receipt.status, "WITHDRAWN")
+  assert.equal(receipt.outcome, "CREATED")
+  assert.equal(receipt.already_withdrawn, false)
+  assert.throws(() => parseClosureWithdrawResult({
+    ...withdrawal({ reason: "其他撤回原因" }), status: "WITHDRAWN", store_status: "ACTIVE", outcome: "CREATED", replayed: false, already_withdrawn: false,
+  }, value), /原请求/)
+  assert.throws(() => parseClosureWithdrawResult({
+    ...withdrawal(), status: "WITHDRAWN", store_status: "ACTIVE", outcome: "EXISTING", replayed: true, already_withdrawn: false,
+  }, value), /标记/)
+  const existing = parseClosureWithdrawResult({
+    ...withdrawal({ client_request_id: "closure-withdraw-other", reason: "其他已存在原因" }),
+    status: "WITHDRAWN", store_status: "ACTIVE", outcome: "EXISTING", replayed: false, already_withdrawn: true,
+  }, value)
+  assert.equal(existing.already_withdrawn, true)
+  assert.throws(() => parseClosureWithdrawResult({
+    ...withdrawal(), status: "SETTLEMENT_PENDING", store_status: "ACTIVE", outcome: "CREATED", replayed: false, already_withdrawn: false,
+  }, value), /撤回回执/)
+})
+
+void test("撤回恢复区分未找到、已有其他撤回、原因冲突和已撤回后不再重放发起", async () => {
+  const found = await recoverPlatformWrite(withdrawIntent(), { guarantee: unusedGuarantee, closure: async () => withdrawnSummary() })
+  assert.equal(found.status, "FOUND")
+  const missing = await recoverPlatformWrite(withdrawIntent(), { guarantee: unusedGuarantee, closure: async () => closureSummary("NOTICE_ACTIVE") })
+  assert.equal(missing.status, "NOT_FOUND")
+  const other = await recoverPlatformWrite(createClosureWithdrawIntent(context, "另一份撤回", "closure-withdraw-other"), { guarantee: unusedGuarantee, closure: async () => withdrawnSummary() })
+  assert.equal(other.status, "ALREADY_EXISTS")
+  const conflict = await recoverPlatformWrite(createClosureWithdrawIntent(context, "原因不同", "closure-withdraw-1"), { guarantee: unusedGuarantee, closure: async () => withdrawnSummary() })
+  assert.equal(conflict.status, "CONFLICT")
+  const noNotice = await recoverPlatformWrite(withdrawIntent(), { guarantee: unusedGuarantee, closure: async () => closureSummary("NOT_STARTED") })
+  assert.equal(noNotice.status, "CONFLICT")
+  const revived = await recoverPlatformWrite(startIntent(), { guarantee: unusedGuarantee, closure: async () => withdrawnSummary() })
+  assert.equal(revived.status, "CONFLICT")
+  assert.match(revived.message || "", /已撤回/)
 })

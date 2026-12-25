@@ -256,6 +256,18 @@ class StoreUpdateSerializer(serializers.ModelSerializer):
             from .dynamic_database import store_connection_ready
             if not store_connection_ready(self.instance):
                 raise serializers.ValidationError('门店数据库未配置，不能营业')
+        # 闭店规则：存在未撤回的闭店公示时，通用状态编辑不得绕过闭店流程。
+        # 只在状态实际变化时拦截，避免误伤仅改名称等顺带提交原状态的表单。
+        if value != self.instance.status and value in (Store.Status.ACTIVE, Store.Status.DISABLED):
+            from .closure import closure_guard
+            if not closure_guard(self.instance)['new_activity_allowed']:
+                if value == Store.Status.ACTIVE:
+                    raise serializers.ValidationError(
+                        '门店已有未撤回的闭店公示；请先办理闭店公示撤回，或按闭店流程处理'
+                    )
+                raise serializers.ValidationError(
+                    '门店已有未撤回的闭店公示；闭店须走公示与结清流程，通用状态编辑不能替代闭店终态'
+                )
         return value
 
     def validate(self, attrs):

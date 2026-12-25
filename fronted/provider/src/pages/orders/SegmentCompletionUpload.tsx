@@ -35,6 +35,9 @@ export function SegmentCompletionUpload({
   const [pendingOriginalUrl, setPendingOriginalUrl] = useState<string | null>(
     null,
   )
+  const [pendingOriginalVersion, setPendingOriginalVersion] = useState<{
+    value: string | undefined
+  } | null>(null)
   const guardView = useViewGuard()
   const runningRef = useRef(false)
   const tokenRef = useRef(0)
@@ -55,6 +58,7 @@ export function SegmentCompletionUpload({
     reloadFailed: boolean,
     active: () => boolean,
     originalUrl: string,
+    originalVersion: string | undefined,
   ) {
     if (!uncertain(cause)) {
       setNotice(message(cause))
@@ -82,7 +86,7 @@ export function SegmentCompletionUpload({
     }
     if (!active()) return
     const decision = decideSegmentCompletionRecovery(
-      originalUrl,
+      originalVersion,
       freshSegment,
     )
     if (decision.outcome === "applied") {
@@ -95,6 +99,7 @@ export function SegmentCompletionUpload({
       )
       setNoticeError(false)
       setPendingOriginalUrl(null)
+      setPendingOriginalVersion(null)
       setRecovery(null)
       setStaleMarker(reloadFailed ? originalUrl : null)
       return
@@ -129,6 +134,11 @@ export function SegmentCompletionUpload({
     const active = () => current() && tokenRef.current === token
     const originalUrl = pendingOriginalUrl ?? signature
     if (pendingOriginalUrl === null) setPendingOriginalUrl(signature)
+    const originalVersion = pendingOriginalVersion
+      ? pendingOriginalVersion.value
+      : segment.completion_image_version
+    if (pendingOriginalVersion === null)
+      setPendingOriginalVersion({ value: segment.completion_image_version })
     runningRef.current = true
     setBusy(true)
     setNotice("")
@@ -158,6 +168,7 @@ export function SegmentCompletionUpload({
           Boolean(outcome.reloadError),
           active,
           originalUrl,
+          originalVersion,
         )
         return
       }
@@ -165,6 +176,7 @@ export function SegmentCompletionUpload({
       setRequestKey("")
       setInputVersion((value) => value + 1)
       setPendingOriginalUrl(null)
+      setPendingOriginalVersion(null)
       setRecovery(null)
       if (outcome.reloadError) {
         setStaleMarker(originalUrl)
@@ -176,7 +188,7 @@ export function SegmentCompletionUpload({
       setNoticeError(false)
     } catch (cause) {
       if (!active() || isSessionChangedError(cause)) return
-      await handleFailure(cause, false, active, originalUrl)
+      await handleFailure(cause, false, active, originalUrl, originalVersion)
     } finally {
       runningRef.current = false
       if (active()) setBusy(false)
@@ -189,6 +201,9 @@ export function SegmentCompletionUpload({
     const token = ++tokenRef.current
     const active = () => current() && tokenRef.current === token
     const originalUrl = pendingOriginalUrl ?? signature
+    const originalVersion = pendingOriginalVersion
+      ? pendingOriginalVersion.value
+      : segment.completion_image_version
     runningRef.current = true
     setBusy(true)
     setRecovery((previous) =>
@@ -217,7 +232,7 @@ export function SegmentCompletionUpload({
         (row) => row.id === segmentId,
       )
       const decision = decideSegmentCompletionRecovery(
-        originalUrl,
+        originalVersion,
         freshSegment,
       )
       if (decision.outcome === "applied") {
@@ -226,6 +241,7 @@ export function SegmentCompletionUpload({
         setInputVersion((value) => value + 1)
         setStaleMarker(originalUrl)
         setPendingOriginalUrl(null)
+        setPendingOriginalVersion(null)
         setRecovery(null)
         setNotice(decision.message)
         setNoticeError(false)
@@ -270,6 +286,7 @@ export function SegmentCompletionUpload({
           setRecovery(null)
           setStaleMarker(null)
           setPendingOriginalUrl(null)
+          setPendingOriginalVersion(null)
         }}
       />
       <div className="flex flex-wrap gap-2">

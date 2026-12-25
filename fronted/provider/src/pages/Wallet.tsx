@@ -676,7 +676,7 @@ export function WalletPage() {
                         <p className="text-xs text-muted-foreground">
                           {date(row.paid_at || row.created_at)}
                         </p>
-                        {row.can_cancel && !pending.some(item => item.kind === "cancel" && item.rowId === row.id) && <Button type="button" variant="outline" disabled={busy || data.loading}
+                        {row.can_cancel && !row.processing && !pending.some(item => item.kind === "cancel" && item.rowId === row.id) && <Button type="button" variant="outline" disabled={busy || data.loading}
                           onClick={() => { setIssue(""); setCancelWithdrawal(row.id) }}>取消申请</Button>}
                       </div>
                     ))}

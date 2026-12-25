@@ -7,11 +7,13 @@ import {
   CLOSURE_REASON_CATEGORIES,
   createClosureExpiryIntent,
   createClosureStartIntent,
+  createClosureWithdrawIntent,
   createContractIntent,
   createGuaranteeEventIntent,
   parseClosureExpiryResult,
   parseClosureStartResult,
   parseClosureSummary,
+  parseClosureWithdrawResult,
   parseContractResult,
   parseGuaranteeEventResult,
   parseGuaranteeSummary,
@@ -25,6 +27,7 @@ import {
   type ClosureExpiryResult,
   type ClosureStartResult,
   type ClosureSummary,
+  type ClosureWithdrawResult,
   type GuaranteeContract,
   type GuaranteeEvent,
   type GuaranteeSummary,
@@ -55,6 +58,7 @@ const operationLabels: Record<PlatformWriteIntent["operation"], string> = {
   "guarantee-event": "登记线下收退凭证",
   "closure-start": "发起闭店公示",
   "closure-expiry": "确认公示到期",
+  "closure-withdraw": "撤回闭店公示",
 }
 type StoreTarget = Pick<PlatformStore, "id" | "slug" | "name"> & { status: string }
 
@@ -73,6 +77,9 @@ async function sendWrite(intent: PlatformWriteIntent): Promise<PlatformWriteResu
   }
   if (intent.operation === "closure-start") {
     return parseClosureStartResult(await platformRequest<unknown>(`store-management/${intent.storeId}/closure`, { method: "POST", data: intent.payload }))
+  }
+  if (intent.operation === "closure-withdraw") {
+    return parseClosureWithdrawResult(await platformRequest<unknown>(`store-management/${intent.storeId}/closure/withdraw`, { method: "POST", data: intent.payload }), intent)
   }
   return parseClosureExpiryResult(await platformRequest<unknown>(`store-management/${intent.storeId}/closure/confirm-expiry`, { method: "POST", data: intent.payload }), intent)
 }
@@ -118,7 +125,7 @@ function PlatformGuaranteeClosureContent({ store, profile, sessionId, onClose }:
   const [guaranteeDenied, setGuaranteeDenied] = useState(false)
   const [closureDenied, setClosureDenied] = useState(false)
   const [tab, setTab] = useState<"guarantee" | "closure" | "returns">(access.guaranteeView ? "guarantee" : "closure")
-  const [editor, setEditor] = useState<"contract" | "event" | "closure-start" | "closure-expiry" | null>(null)
+  const [editor, setEditor] = useState<"contract" | "event" | "closure-start" | "closure-expiry" | "closure-withdraw" | null>(null)
   const [compensates, setCompensates] = useState<GuaranteeEvent | null>(null)
 
   const guarantee = useResource<GuaranteeSummary | null>(
@@ -149,7 +156,7 @@ function PlatformGuaranteeClosureContent({ store, profile, sessionId, onClose }:
     sessionStorage.removeItem(storageKey); setPending(null); setRecoveryNotFound(false); setRecoveryMessage("")
   }
   async function reloadFor(operation: PlatformWriteIntent["operation"]) {
-    if (operation === "closure-start" || operation === "closure-expiry") await closure.reload()
+    if (operation === "closure-start" || operation === "closure-expiry" || operation === "closure-withdraw") await closure.reload()
     else await guarantee.reload()
   }
   async function runIntent(intent: PlatformWriteIntent, recovering = false) {
@@ -162,7 +169,10 @@ function PlatformGuaranteeClosureContent({ store, profile, sessionId, onClose }:
       else if (intent.operation === "guarantee-event") toast.success("线下凭证已登记；channel_status=NOT_REQUESTED，未发起或确认支付渠道结果")
       else if (intent.operation === "closure-start") {
         const receipt = result as ClosureStartResult
-        toast.success(receipt.outcome === "EXISTING" ? "已有闭店公示，本次未创建或重置倒计时" : "闭店 30 天公示已登记，原倒计时不可撤回或重置")
+        toast.success(receipt.outcome === "EXISTING" ? "已有闭店公示，本次未创建或重置倒计时" : "闭店 30 天公示已登记；公示期内未确认到期前可撤回")
+      } else if (intent.operation === "closure-withdraw") {
+        const receipt = result as ClosureWithdrawResult
+        toast.success(receipt.outcome === "EXISTING" ? "该公示已有撤回记录，本次未新增撤回凭证" : "闭店公示已撤回；门店新增业务门禁已恢复，原公示记录保留")
       } else {
         const receipt = result as ClosureExpiryResult
         toast.success(receipt.outcome === "EXISTING" ? "原公示已有到期确认，本次未新增事件" : "已确认进入待结清；门店未因此自动停用，未执行余额返还")
@@ -190,15 +200,16 @@ function PlatformGuaranteeClosureContent({ store, profile, sessionId, onClose }:
       if ((cause as { status?: number })?.status === 403) setWriteDenied(true)
     } finally { setBusy(false) }
   }
-  function openEditor(kind: "contract" | "event" | "closure-start" | "closure-expiry", original: GuaranteeEvent | null = null) {
+  function openEditor(kind: "contract" | "event" | "closure-start" | "closure-expiry" | "closure-withdraw", original: GuaranteeEvent | null = null) {
     if (writeBlocked || writeDenied) return
     setActionError(""); setCompensates(original); setEditor(kind)
   }
+  const withdrawEligible = closureData?.status === "NOTICE_ACTIVE" && closureData.store_status === "ACTIVE"
 
   return <div className="space-y-4 p-6">
     {recoveryError && <Feedback message={recoveryError} />}
     {writeDenied && <Feedback message="服务端已拒绝当前平台权限，旧页面中的写入能力已清除。请等待授权刷新或重新进入。" />}
-    {pending && <section role="alert" className="space-y-3 rounded-xl border border-amber-500/50 bg-amber-500/5 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-semibold">{operationLabels[pending.operation]}结果待核</h3><p className="mt-1 break-all font-mono text-xs">{pending.client_request_id}</p><p className="mt-1 text-xs text-muted-foreground">{pending.storeSlug} · 门店 ID {pending.storeId}</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => void recover()} disabled={busy || !pendingReadAllowed}>只读恢复原请求</Button>{recoveryNotFound && <Button onClick={() => void runIntent(pending, true)} disabled={busy || !pendingWriteAllowed || (pending.operation === "closure-expiry" && closureData?.status !== "SETTLEMENT_PENDING")}>原号原内容重试</Button>}</div></div>{recoveryMessage && <p className="text-sm text-muted-foreground">{recoveryMessage}</p>}{pending.operation === "contract" && <p className="text-xs text-muted-foreground">合同 PUT 不接收请求编号；本地编号仅用于保存和恢复流程，版本匹配也必须复核平台审计。</p>}</section>}
+    {pending && <section role="alert" className="space-y-3 rounded-xl border border-amber-500/50 bg-amber-500/5 p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-semibold">{operationLabels[pending.operation]}结果待核</h3><p className="mt-1 break-all font-mono text-xs">{pending.client_request_id}</p><p className="mt-1 text-xs text-muted-foreground">{pending.storeSlug} · 门店 ID {pending.storeId}</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => void recover()} disabled={busy || !pendingReadAllowed}>只读恢复原请求</Button>{recoveryNotFound && <Button onClick={() => void runIntent(pending, true)} disabled={busy || !pendingWriteAllowed || (pending.operation === "closure-expiry" && closureData?.status !== "SETTLEMENT_PENDING") || (pending.operation === "closure-withdraw" && !withdrawEligible)}>原号原内容重试</Button>}</div></div>{recoveryMessage && <p className="text-sm text-muted-foreground">{recoveryMessage}</p>}{pending.operation === "contract" && <p className="text-xs text-muted-foreground">合同 PUT 不接收请求编号；本地编号仅用于保存和恢复流程，版本匹配也必须复核平台审计。</p>}</section>}
     <Feedback message={actionError} />
     <Tabs value={tab} onValueChange={value => setTab(value as "guarantee" | "closure" | "returns")}><TabsList>{access.guaranteeView && <TabsTrigger value="guarantee">保证金合同与收退</TabsTrigger>}{access.closureView && <TabsTrigger value="closure">闭店 30 天公示</TabsTrigger>}{access.closureView && <TabsTrigger value="returns">余额返还</TabsTrigger>}</TabsList></Tabs>
     {tab === "guarantee" && access.guaranteeView && <section className="space-y-4">
@@ -209,7 +220,7 @@ function PlatformGuaranteeClosureContent({ store, profile, sessionId, onClose }:
       {guaranteeMode === "loading" ? <p role="status" className="rounded-lg bg-muted/20 p-6 text-sm text-muted-foreground">正在读取本店保证金合同与事件…</p> : guaranteeMode === "error" ? <p className="rounded-lg bg-muted/20 p-6 text-sm text-muted-foreground">保证金尚未读取，金额保持待核，不显示为零。</p> : guarantee.data ? <GuaranteeView summary={guarantee.data} canRecord={canRecord && guaranteeMode === "ready" && !writeBlocked} onCompensate={event => openEditor("event", event)} /> : null}
     </section>}
     {tab === "closure" && access.closureView && <section className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-semibold">闭店公示与到期证据</h3><p className="text-xs text-muted-foreground">闭店公示不可撤回；待结清不等于已停用、已退款或最终结清。</p></div><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void closure.reload()} disabled={closure.loading || busy}>刷新闭店状态</Button>{canManageClosure && closureData?.status === "NOT_STARTED" && <Button size="sm" variant="destructive" onClick={() => openEditor("closure-start")} disabled={writeBlocked || closureData.store_status !== "ACTIVE" || closureMode !== "ready"}>发起 30 天闭店公示</Button>}{canManageClosure && closureData?.notice && !closureData.expiry_event && <Button size="sm" onClick={() => openEditor("closure-expiry")} disabled={writeBlocked || closureData.status !== "SETTLEMENT_PENDING" || closureMode !== "ready"}>{closureData.status === "NOTICE_ACTIVE" ? "公示期满后确认" : "确认公示已到期"}</Button>}</div></div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-semibold">闭店公示与到期证据</h3><p className="text-xs text-muted-foreground">公示期内未确认到期前可凭原因撤回；已确认到期进入待结清后不可撤回。待结清不等于已停用、已退款或最终结清。</p></div><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void closure.reload()} disabled={closure.loading || busy}>刷新闭店状态</Button>{canManageClosure && closureData?.status === "NOT_STARTED" && <Button size="sm" variant="destructive" onClick={() => openEditor("closure-start")} disabled={writeBlocked || closureData.store_status !== "ACTIVE" || closureMode !== "ready"}>发起 30 天闭店公示</Button>}{canManageClosure && withdrawEligible && <Button size="sm" variant="outline" onClick={() => openEditor("closure-withdraw")} disabled={writeBlocked || closureMode !== "ready"}>撤回闭店公示</Button>}{canManageClosure && closureData?.notice && !closureData.expiry_event && closureData.status !== "WITHDRAWN" && <Button size="sm" onClick={() => openEditor("closure-expiry")} disabled={writeBlocked || closureData.status !== "SETTLEMENT_PENDING" || closureMode !== "ready"}>{closureData.status === "NOTICE_ACTIVE" ? "公示期满后确认" : "确认公示已到期"}</Button>}</div></div>
       {!access.closureManage && <ReadOnlyNotice canEdit={false} subject="闭店公示和到期证据" />}
       <ReadErrorNotice error={closure.error?.message} retry={() => void closure.reload()} hasSnapshot={!!closure.data} />
       {closureMode === "stale" && <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">当前闭店状态为旧快照，到期资格可能已经变化，操作已暂停。</p>}
@@ -222,6 +233,7 @@ function PlatformGuaranteeClosureContent({ store, profile, sessionId, onClose }:
     {editor === "event" && contract && <EventEditor context={context} contract={contract} original={compensates} onClose={() => { setEditor(null); setCompensates(null) }} onSubmit={runIntent} />}
     {editor === "closure-start" && <ClosureStartEditor context={context} onClose={() => setEditor(null)} onSubmit={runIntent} />}
     {editor === "closure-expiry" && closureData?.notice && <ClosureExpiryEditor context={context} notice={closureData.notice} onClose={() => setEditor(null)} onSubmit={runIntent} />}
+    {editor === "closure-withdraw" && <ClosureWithdrawEditor context={context} onClose={() => setEditor(null)} onSubmit={runIntent} />}
   </div>
 }
 
@@ -236,8 +248,10 @@ function GuaranteeView({ summary, canRecord, onCompensate }: { summary: Guarante
     <div className="overflow-x-auto"><table className="w-full min-w-[1080px] text-left text-sm"><caption className="sr-only">线下收退事件，channel_status 均为 NOT_REQUESTED</caption><thead><tr className="border-b text-xs text-muted-foreground"><th className="p-2">业务键 / 方向</th><th>金额</th><th>发生时间</th><th>凭证摘要与安全引用</th><th>合同版本 / 登记人</th><th>渠道状态</th><th className="text-right">补偿</th></tr></thead><tbody>{summary.events.map(event => { const compensated = summary.events.some(row => row.compensates_event_id === event.id); return <tr key={event.id} className="border-b last:border-0"><td className="p-2"><span className="font-mono text-xs">{event.business_key}</span><p>{event.direction === "RECEIPT" ? "线下缴纳" : "线下退还"}{event.compensates_event_id ? " · 补偿事件" : ""}</p></td><td>{money(event.amount_fen)}</td><td>{formatDateTime(event.occurred_at)}</td><td className="max-w-64 break-all text-xs"><span title={event.evidence_sha256}>{event.evidence_sha256.slice(0, 12)}…</span><p>{event.evidence_ref}</p></td><td>v{event.contract_version}<p className="text-xs">{event.created_by.nickname || event.created_by.username}</p></td><td><Badge variant="outline">NOT_REQUESTED</Badge></td><td className="text-right">{canRecord && !compensated ? <Button size="sm" variant="outline" onClick={() => onCompensate(event)}>登记补偿</Button> : compensated ? <span className="text-xs text-muted-foreground">已有补偿</span> : null}</td></tr> })}{!summary.events.length && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">暂无收退事件。</td></tr>}</tbody></table></div></>
 }
 function ClosureView({ data }: { data: ClosureSummary }) {
-  const notice = data.notice, expiry = data.expiry_event
-  return <><div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/20 p-4"><Status value={data.status} label={data.status === "NOT_STARTED" ? "未发起" : data.status === "NOTICE_ACTIVE" ? "30 天公示中" : data.status === "SETTLEMENT_PENDING" ? "待结清" : "证据／时钟待核"} tone={data.status === "SETTLEMENT_PENDING" ? "warning" : data.status === "NOTICE_ACTIVE" ? "primary" : "muted"} /><StoreStatusBadge value={data.store_status} /><span className="text-xs text-muted-foreground">待结清不覆盖门店实际状态，不代表已停用或已退款。</span></div>{notice ? <div className="space-y-4 rounded-lg border p-4"><div><strong>{reasonLabels[notice.reason_category]}</strong><p className="mt-2 whitespace-pre-wrap break-words text-sm">{notice.reason}</p></div><dl className="grid gap-3 text-xs md:grid-cols-2"><div><dt className="text-muted-foreground">公示开始</dt><dd>{formatDateTime(notice.started_at)}</dd></div><div><dt className="text-muted-foreground">最早结清时点</dt><dd>{formatDateTime(notice.earliest_settlement_at)}</dd></div><div><dt className="text-muted-foreground">政策与天数</dt><dd>{notice.notice_policy_version} · {notice.notice_days} 天</dd></div><div><dt className="text-muted-foreground">申请人</dt><dd>{notice.applicant.nickname || notice.applicant.username}</dd></div><div><dt className="text-muted-foreground">请求编号</dt><dd className="break-all font-mono">{notice.client_request_id}</dd></div><div><dt className="text-muted-foreground">控制库时钟</dt><dd className="break-all">{notice.clock_source} · {notice.clock_identity}</dd></div></dl></div> : <p role="status" className="rounded-lg bg-muted/20 p-6 text-center text-sm text-muted-foreground">尚未发起闭店公示。</p>}{expiry && <div className="rounded-lg border p-4 text-sm"><strong>公示到期确认事件</strong><p className="mt-2 whitespace-pre-wrap">{expiry.reason}</p><dl className="mt-3 grid gap-2 text-xs md:grid-cols-2"><div><dt className="text-muted-foreground">确认时点</dt><dd>{formatDateTime(expiry.occurred_at)}</dd></div><div><dt className="text-muted-foreground">确认人</dt><dd>{expiry.actor.nickname || expiry.actor.username}</dd></div><div><dt className="text-muted-foreground">请求编号</dt><dd className="break-all font-mono">{expiry.client_request_id}</dd></div><div><dt className="text-muted-foreground">时钟证据</dt><dd className="break-all">{expiry.clock_source} · {expiry.clock_identity}</dd></div></dl></div>}<p className="text-xs text-muted-foreground">本页不提供闭店撤回或最终停用入口；逐户余额返还在独立页签办理。新增业务入口的闭店守卫覆盖范围仍需统一联调。</p></>
+  const notice = data.notice, expiry = data.expiry_event, withdrawal = data.withdrawal
+  const statusLabel = data.status === "NOT_STARTED" ? "未发起" : data.status === "NOTICE_ACTIVE" ? "30 天公示中" : data.status === "SETTLEMENT_PENDING" ? "待结清" : data.status === "WITHDRAWN" ? "已撤回" : "证据／时钟待核"
+  const statusTone = data.status === "SETTLEMENT_PENDING" ? "warning" : data.status === "NOTICE_ACTIVE" ? "primary" : "muted"
+  return <><div className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/20 p-4"><Status value={data.status} label={statusLabel} tone={statusTone} /><StoreStatusBadge value={data.store_status} /><span className="text-xs text-muted-foreground">待结清不覆盖门店实际状态，不代表已停用或已退款。</span></div>{notice ? <div className="space-y-4 rounded-lg border p-4"><div><strong>{reasonLabels[notice.reason_category]}</strong><p className="mt-2 whitespace-pre-wrap break-words text-sm">{notice.reason}</p></div><dl className="grid gap-3 text-xs md:grid-cols-2"><div><dt className="text-muted-foreground">公示开始</dt><dd>{formatDateTime(notice.started_at)}</dd></div><div><dt className="text-muted-foreground">最早结清时点</dt><dd>{formatDateTime(notice.earliest_settlement_at)}</dd></div><div><dt className="text-muted-foreground">政策与天数</dt><dd>{notice.notice_policy_version} · {notice.notice_days} 天</dd></div><div><dt className="text-muted-foreground">申请人</dt><dd>{notice.applicant.nickname || notice.applicant.username}</dd></div><div><dt className="text-muted-foreground">请求编号</dt><dd className="break-all font-mono">{notice.client_request_id}</dd></div><div><dt className="text-muted-foreground">控制库时钟</dt><dd className="break-all">{notice.clock_source} · {notice.clock_identity}</dd></div></dl></div> : <p role="status" className="rounded-lg bg-muted/20 p-6 text-center text-sm text-muted-foreground">尚未发起闭店公示。</p>}{expiry && <div className="rounded-lg border p-4 text-sm"><strong>公示到期确认事件</strong><p className="mt-2 whitespace-pre-wrap">{expiry.reason}</p><dl className="mt-3 grid gap-2 text-xs md:grid-cols-2"><div><dt className="text-muted-foreground">确认时点</dt><dd>{formatDateTime(expiry.occurred_at)}</dd></div><div><dt className="text-muted-foreground">确认人</dt><dd>{expiry.actor.nickname || expiry.actor.username}</dd></div><div><dt className="text-muted-foreground">请求编号</dt><dd className="break-all font-mono">{expiry.client_request_id}</dd></div><div><dt className="text-muted-foreground">时钟证据</dt><dd className="break-all">{expiry.clock_source} · {expiry.clock_identity}</dd></div></dl></div>}{withdrawal && <div className="rounded-lg border p-4 text-sm"><strong>闭店公示撤回凭证</strong><p className="mt-2 whitespace-pre-wrap break-words">{withdrawal.reason}</p><dl className="mt-3 grid gap-2 text-xs md:grid-cols-2"><div><dt className="text-muted-foreground">撤回时点</dt><dd>{formatDateTime(withdrawal.occurred_at)}</dd></div><div><dt className="text-muted-foreground">撤回人</dt><dd>{withdrawal.actor.nickname || withdrawal.actor.username}</dd></div><div><dt className="text-muted-foreground">请求编号</dt><dd className="break-all font-mono">{withdrawal.client_request_id}</dd></div><div><dt className="text-muted-foreground">时钟证据</dt><dd className="break-all">{withdrawal.clock_source} · {withdrawal.clock_identity}</dd></div></dl><p className="mt-3 text-xs text-muted-foreground">撤回只追加后续事实：原公示记录保留，公开公告不再展示，门店新增业务门禁已恢复；门店实际状态仍以门店状态为准。</p></div>}<p className="text-xs text-muted-foreground">本页不提供最终停用入口；逐户余额返还在独立页签办理。新增业务入口的闭店守卫覆盖范围仍需统一联调。</p></>
 }
 
 type EditorProps = { context: PlatformWriteContext; onClose: () => void; onSubmit: (intent: PlatformWriteIntent, recovering?: boolean) => Promise<void> }
@@ -261,7 +275,11 @@ function EventEditor({ context, original, onClose, onSubmit }: EditorProps & { c
 }
 function ClosureStartEditor({ context, onClose, onSubmit }: EditorProps) {
   const [category, setCategory] = useState<(typeof CLOSURE_REASON_CATEGORIES)[number]>("OPERATOR_REQUEST"), [reason, setReason] = useState(""), [reviewed, setReviewed] = useState(false)
-  return <MutationDialog title="发起不可撤回的 30 天闭店公示" description="公示一旦登记不可撤回或用重复申请重置倒计时。待结清不等于门店已停用或余额已返还。" onClose={onClose} submitText="确认发起闭店公示" submitVariant="destructive" confirmDiscard disabled={!reviewed || !reason.trim()} onSubmit={async () => { const intent = createClosureStartIntent(context, { reasonCategory: category, reason }, randomUuid()); try { await onSubmit(intent) } catch (cause) { editorCatch(cause, onClose); throw cause } }}><label className="space-y-2 text-sm"><span>原因类别</span><select className="h-10 w-full rounded-md border bg-background px-3" value={category} onChange={event => setCategory(event.target.value as (typeof CLOSURE_REASON_CATEGORIES)[number])}>{CLOSURE_REASON_CATEGORIES.map(value => <option key={value} value={value}>{reasonLabels[value]}</option>)}</select></label><label className="space-y-2 text-sm"><span>内部闭店原因（最多 500 字）</span><Textarea value={reason} onChange={event => setReason(event.target.value)} maxLength={500} /></label><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} className="mt-1 size-4 accent-primary" />明确确认发起不可撤回的 30 天公示；本操作不执行最终结清或逐户退款</label></MutationDialog>
+  return <MutationDialog title="发起 30 天闭店公示" description="公示一旦登记不能用重复申请重置倒计时。待结清不等于门店已停用或余额已返还。" onClose={onClose} submitText="确认发起闭店公示" submitVariant="destructive" confirmDiscard disabled={!reviewed || !reason.trim()} onSubmit={async () => { const intent = createClosureStartIntent(context, { reasonCategory: category, reason }, randomUuid()); try { await onSubmit(intent) } catch (cause) { editorCatch(cause, onClose); throw cause } }}><label className="space-y-2 text-sm"><span>原因类别</span><select className="h-10 w-full rounded-md border bg-background px-3" value={category} onChange={event => setCategory(event.target.value as (typeof CLOSURE_REASON_CATEGORIES)[number])}>{CLOSURE_REASON_CATEGORIES.map(value => <option key={value} value={value}>{reasonLabels[value]}</option>)}</select></label><label className="space-y-2 text-sm"><span>内部闭店原因（最多 500 字）</span><Textarea value={reason} onChange={event => setReason(event.target.value)} maxLength={500} /></label><p className="rounded-lg bg-muted/20 p-3 text-xs text-muted-foreground">发起后 30 天公示期内将停止本店新增服务单、预约、充值等新增业务（履约与售后不受影响）；仅在公示期内未确认到期前可撤回，已确认到期进入待结清后不可撤回。</p><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} className="mt-1 size-4 accent-primary" />明确确认发起 30 天公示并停止本店新增业务；本操作不执行最终结清或逐户退款</label></MutationDialog>
+}
+function ClosureWithdrawEditor({ context, onClose, onSubmit }: EditorProps) {
+  const [reason, setReason] = useState(""), [reviewed, setReviewed] = useState(false)
+  return <MutationDialog title="撤回闭店公示" description="撤回只追加不可修改的撤回凭证：原公示记录保留，公开公告不再展示，门店新增业务门禁立即恢复。仅公示期内未确认到期前可撤回。" onClose={onClose} submitText="确认撤回闭店公示" confirmDiscard disabled={!reviewed || !reason.trim()} onSubmit={async () => { const intent = createClosureWithdrawIntent(context, reason, randomUuid()); try { await onSubmit(intent) } catch (cause) { editorCatch(cause, onClose); throw cause } }}><label className="space-y-2 text-sm"><span>撤回原因（最多 500 字）</span><Textarea value={reason} onChange={event => setReason(event.target.value)} maxLength={500} /></label><label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} className="mt-1 size-4 accent-primary" />已核对门店仍在营业且公示期未届满；撤回后本店恢复新增业务，不执行最终结清或逐户退款</label></MutationDialog>
 }
 function ClosureExpiryEditor({ context, notice, onClose, onSubmit }: EditorProps & { notice: NonNullable<ClosureSummary["notice"]> }) {
   const [reason, setReason] = useState(""), [reviewed, setReviewed] = useState(false)

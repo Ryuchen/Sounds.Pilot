@@ -40,7 +40,14 @@ export {
 } from "./reservations"
 
 export const providerLimit = (service: Row | null | undefined) =>
-  Number(service?.billing_provider_count) === 2 ? 2 : 1
+  Number(
+    service?.fulfillment_provider_count ?? service?.billing_provider_count
+  ) === 2
+    ? 2
+    : 1
+export const isServiceConsult = (service: Row | null | undefined) =>
+  !!service?.is_addon ||
+  (service?.purchase_mode === "CONSULT" && providerLimit(service) !== 2)
 export const providerIds = (value: string | null) => [
   ...new Set(
     String(value || "")
@@ -290,9 +297,7 @@ export function ServicePage() {
     return { service, provider }
   }, [id, providerId, couponId, session.revision])
   const service = load.data?.service,
-    consult =
-      service?.is_addon ||
-      (service?.purchase_mode === "CONSULT" && providerLimit(service) !== 2)
+    consult = isServiceConsult(service)
   const variants = rows(service?.variants).length
       ? rows(service?.variants)
       : service

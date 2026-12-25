@@ -46,9 +46,9 @@ from orders.refunds import RefundError, build_refund_plan
 from orders.kook_dispatch import enqueue_kook_dispatch
 from orders.dispatching import dispatch_preview, enqueue_wecom_dispatch, queue_dispatch
 from users.models import EscortProfile, EscortSchedule
-from wallet.models import ProviderReport, Transaction
+from wallet.models import IdempotencyKey, ProviderReport, Transaction
 from wallet.services import WalletAddressingError, claim_fund_write, get_wallet, peek_fund_write
-from wallet.receipts import fund_success, recover_fund_result
+from wallet.receipts import fingerprint_for, fund_success, recover_fund_result
 from common.api_envelope import error_response, error_from_status
 from .mixins import EnvelopeViewSetMixin
 from .permissions import get_account_permissions
@@ -970,6 +970,24 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         requested_handoff = request.data.get("prestart_handoff") is True
         requested_native = request.data.get("native_wallet_transfer") is True
         original_id = request.data.get("client_request_id")
+        legacy_transfer_scope = 'admin.transfer.legacy'
+
+        def replay_legacy_transfer():
+            if not request_key__transfer_penalties(original_id):
+                return None
+            receipt = IdempotencyKey.objects.filter(
+                account=request.account, request_id=original_id, scope=legacy_transfer_scope,
+            ).first()
+            if receipt is None or receipt.response is None:
+                return None
+            if receipt.request_fingerprint != fingerprint_for(request.path, request.data):
+                return error_response(409, "REQUEST_ID_CONFLICT", "交易编号已用于其他操作，请核对原交易记录")
+            current_transfer_staff(request.account)
+            return Response(receipt.response)
+
+        original_legacy = replay_legacy_transfer()
+        if original_legacy is not None:
+            return original_legacy
         original_transfer = replay_ordinary(order, request) or replay_penalty(order, request)
         if original_transfer is not None:
             return original_transfer
@@ -1589,10 +1607,18 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     if not request_key__transfer_penalties(original_id):
                         raise IllegalTransitionError("普通主退后转单须提供原操作编号")
                     receipt_scope = ordinary_transfer_scope
-                if native_transfer or precise_penalty or ordinary_request:
-                    penalty_operator = current_transfer_staff(request.account)
+                legacy_request_id = not (native_transfer or precise_penalty or ordinary_request) and bool(
+                    request_key__transfer_penalties(original_id)
+                )
+                if not (native_transfer or precise_penalty or ordinary_request) and original_id not in (None, "") and not legacy_request_id:
+                    raise IllegalTransitionError("转单请求编号无效")
+                if native_transfer or precise_penalty or ordinary_request or legacy_request_id:
+                    if not legacy_request_id:
+                        penalty_operator = current_transfer_staff(request.account)
                     allowed, duplicate = claim_fund_write(
-                        account=request.account, request_id=original_id, scope=receipt_scope
+                        account=request.account,
+                        request_id=original_id,
+                        scope=legacy_transfer_scope if legacy_request_id else receipt_scope,
                     )
                     if not allowed:
                         raise TransferPenaltyConflict(duplicate)
@@ -2004,12 +2030,18 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                             "penalties": penalty_receipts,
                         }
                     return fund_success(request, receipt_scope, data=data, msg="转单成功")
+                if legacy_request_id:
+                    data = dict(self.get_serializer(order).data)
+                    return fund_success(request, legacy_transfer_scope, data=data, msg="转单成功")
         except TransferPenaltyUnitChanged as exc:
             return error_response(409, "WALLET_UNIT_CHANGED", str(exc))
         except TransferPenaltyConflict as exc:
             original_transfer = replay_ordinary(order, request) or replay_penalty(order, request)
             if original_transfer is not None:
                 return original_transfer
+            original_legacy = replay_legacy_transfer()
+            if original_legacy is not None:
+                return original_legacy
             return error_response(409, "REQUEST_ID_CONFLICT", str(exc))
         except WalletBookWritePaused:
             original_transfer = replay_ordinary(order, request) or replay_penalty(order, request)
@@ -3114,8 +3146,10 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             if exc.code in ("GRAB_ROUND_REVIEW", "GRAB_CANCEL_REVIEW_PENDING", "REFUND_RECEIPT_REVIEW"):
                 return error_response(409, exc.code, str(exc))
             conflict = exc.code in ("REFUND_PLAN_CHANGED", "REFUND_REQUEST_CONFLICT")
+            # 明确未执行就被拒绝的业务错误必须给 4xx：HTTP 200 的错误外壳会被前端
+            # 当成「结果不明」，保留待核对记录并锁死后续退款。
             return error_response(
-                       409 if conflict else 200,
+                       409 if conflict else 400,
                        exc.code,
                        str(exc),
                        data=exc.data,

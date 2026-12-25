@@ -34,6 +34,33 @@ test("双陪小时原席实退按摘要单位展示明细、累计和余款", ()
   }
 })
 
+test("真实后端摘要带顶层单位，百分位原路入账不会把已退金额放大 10 倍", () => {
+  for (const [units, factor] of [[10, 1], [100, 10]] as const) {
+    const result = bossRefundLabels({
+      ...cancelledRefundedOrder,
+      coin_units_per_coin: units,
+      amount: 40000 * factor,
+      refund_summary: {
+        original_amount: 40000 * factor,
+        amount: 500 * factor,
+        remaining_amount: 35000 * factor,
+        refund_count: 1,
+        coin_units_per_coin: units,
+        records: [{
+          id: 21,
+          amount: 500 * factor,
+          wallet_credit: { amount: 5000, coin_units_per_coin: 100 },
+        }],
+      },
+    })
+    assert.equal(result.card, "已退 50 浪花")
+    assert.equal(result.total, "50 浪花")
+    assert.equal(result.remaining, "3,500 浪花")
+    assert.equal(result.heroSummary, "已退 50 浪花 · 退款后保留 3,500 浪花")
+    assert.equal(result.records[0]?.amountLabel, "50 浪花")
+  }
+})
+
 test("已核实的零额保留为 0", () => {
   assert.deepEqual(labels(hourlyOrder, {
     coin_units_per_coin: 10,

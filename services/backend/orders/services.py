@@ -1446,7 +1446,7 @@ def refund_to_customer(order, reason='订单退款', *, trace_id=None, operator=
         try:
             verify_replay(existing)
         except DjangoValidationError as exc:
-            raise RefundError('推荐佣金退款凭据不一致，请先核对', code='REFUND_LEDGER_INCOMPLETE') from exc
+            raise RefundError('推荐佣金退款凭据不一致，请先核对', code='REFUND_RECEIPT_REVIEW') from exc
         order._refund_replayed = True
         return existing
     reject_pending_waiver_refund(order)

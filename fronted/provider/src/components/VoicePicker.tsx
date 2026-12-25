@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { api, message, requestId, useViewGuard } from "@/lib/provider"
+import { shouldClearPendingOnSelection } from "@/lib/voice-pending"
 import { Button } from "@pilot/shared/ui/button"
 import { PrivateAudio, storeStorageKey, useSession } from "@pilot/shared"
 
@@ -78,6 +79,8 @@ export function VoicePicker({ value, onChange, onBusyChange, disabled = false }:
   // 用渲染期算出的 selected，父组件随后传入新值后 selected 自然恢复一致。
   function changeSelection(id: number | null) {
     setDropped(selected === null ? value : null)
+    // 改选了一条可用录音即视为放弃核对原上传：清掉待核对记录，确认按钮随之恢复。
+    if (pending && shouldClearPendingOnSelection(id, rows)) clearPending(pending)
     onChange(id)
   }
   function clearPending(id: string) {
@@ -126,7 +129,7 @@ export function VoicePicker({ value, onChange, onBusyChange, disabled = false }:
       if (!current()) return
       // Keep the key even for validation failures: a previous attempt with
       // this key may still be in flight and commit after a retry is rejected.
-      setError(`${message(cause)}，请核对上传结果；若原文件无效，可重新选择音频重试。`)
+      setError(`${message(cause)}，请核对上传结果；若原文件无效，可重新选择音频重试，或从列表改选已有录音。`)
     }
     finally { if (current()) setLoading(false) }
   }

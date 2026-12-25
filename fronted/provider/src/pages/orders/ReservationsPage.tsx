@@ -12,7 +12,7 @@ import {
   type ReservationRequestSnapshot,
 } from "@pilot/shared"
 import { ArrowLeft, CalendarClock, ChevronRight } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Badge } from "@pilot/shared/ui/badge"
 import { Button } from "@pilot/shared/ui/button"
@@ -28,6 +28,12 @@ import {
   Status,
 } from "@/components/provider-ui"
 import { api, date, useLoad, useRefresh, useViewGuard } from "@/lib/provider"
+import {
+  appendReservationPage,
+  mergeReservationPages,
+  reservationCursorKey,
+  type ReservationPageSnapshot,
+} from "@/lib/reservation-pages"
 import { isReservationRequestBlocked } from "./order-helpers"
 import type { Reservation, ReservationCursor } from "./order-types"
 
@@ -42,7 +48,6 @@ export function ReservationsPage() {
     id || "create",
   )
   const [cursor, setCursor] = useState<ReservationCursor | null>(null)
-  const [rowsState] = useState<Reservation[]>([])
   const [action, setAction] = useState("")
   const [reason, setReason] = useState("")
   const [busy, setBusy] = useState(false)
@@ -53,11 +58,15 @@ export function ReservationsPage() {
         ? readReservationRequest(localStorage, requestKey)
         : { intent: null, error: "" },
     )
+  // 预约列表按游标累计：读取到新页后并入已读页快照，同一游标重读只替换该页，
+  // 回到第一页（cursor 为空）时重新从第一页开始。累计结果随读取结果一起返回。
+  const pagesRef = useRef<ReservationPageSnapshot<Reservation>[]>([])
   const data = useLoad(async () => {
     if (id) {
       return {
         detail: await api<Reservation>(`/orders/reservations/${id}/`),
         page: null,
+        rows: [] as Reservation[],
       }
     }
     const page = await api<{
@@ -66,7 +75,15 @@ export function ReservationsPage() {
     }>(
       `/orders/reservations/?role=provider&cursor=1&page_size=20${cursor ? `&before_time=${encodeURIComponent(cursor.start_time)}&before_id=${cursor.id}` : ""}`,
     )
-    return { detail: null, page }
+    const snapshot: ReservationPageSnapshot<Reservation> = {
+      key: reservationCursorKey(cursor),
+      items: page.items,
+    }
+    const pages = cursor
+      ? appendReservationPage(pagesRef.current, snapshot)
+      : [snapshot]
+    pagesRef.current = pages
+    return { detail: null, page, rows: mergeReservationPages(pages) }
   }, [id, cursor])
 
   // 原请求按预约读取：与 requestKey 绑定保存，key 变了渲染期直接回落，不需要 effect 回写。
@@ -85,27 +102,7 @@ export function ReservationsPage() {
     setRequestSnapshotState(value)
   }
 
-  // 预约列表按读取到的分页快照合并：快照换了就在渲染期按 cursor 重新累计，不需要 effect 回写。
-  const reservationPage = data.data?.page
-  const [mergedRows] = useState<{ base: object; items: Reservation[] } | null>(
-    null,
-  )
-  const reservationRows = useMemo(() => {
-    if (!reservationPage) return rowsState
-    if (mergedRows && mergedRows.base === reservationPage) {
-      return mergedRows.items
-    }
-    return cursor
-      ? [
-          ...new Map(
-            [...rowsState, ...reservationPage.items].map((row) => [
-              row.id,
-              row,
-            ]),
-          ).values(),
-        ]
-      : reservationPage.items
-  }, [reservationPage, mergedRows, cursor, rowsState])
+  const reservationRows = data.data?.rows ?? []
 
   useRefresh(async () => {
     if (!busy) {

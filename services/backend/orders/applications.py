@@ -118,18 +118,42 @@ def public_order(order):
     check_application_intake(order)
 
 
-def check_application_intake(order):
-    """Check order state and direct payment evidence without entering an assignment scope."""
+def _direct_payment_evidence_pending(order):
     from .direct_payment_models import DirectPaymentIntent
     from .direct_payment_quote import quote_matches_intent
     intent = DirectPaymentIntent.objects.filter(order=order).first()
-    if intent and (intent.status != DirectPaymentIntent.Status.PAID or not quote_matches_intent(intent, order)):
-        raise ApplicationError('支付证据待核对，订单暂停报名')
-    if (order.status != Order.Status.PENDING or order.dispatch_route != Order.DispatchRoute.PUBLIC or not order.requires_boss_selection
+    return bool(intent and (intent.status != DirectPaymentIntent.Status.PAID or not quote_matches_intent(intent, order)))
+
+
+def _registration_closed(order):
+    return bool(order.status != Order.Status.PENDING or order.dispatch_route != Order.DispatchRoute.PUBLIC or not order.requires_boss_selection
         or order.provider_id or order.provider_account_id or order.source_order_id
         or order.payment_status != Order.PaymentStatus.PAID
         or order.is_gift_snapshot
-        or (order.auto_cancel_at and order.auto_cancel_at <= timezone.now())):
+        or (order.auto_cancel_at and order.auto_cancel_at <= timezone.now()))
+
+
+def application_intake_open(order):
+    """Single source for the intake guard and the read-only registration flag."""
+    return not _direct_payment_evidence_pending(order) and not _registration_closed(order)
+
+
+def application_registration_ended(order):
+    """Read-only counterpart of check_application_intake.
+
+    List views call this once per order and pass the result into
+    `application_data`, so the direct payment lookup must not repeat per row.
+    """
+    if order is None:
+        return False
+    return not application_intake_open(order)
+
+
+def check_application_intake(order):
+    """Check order state and direct payment evidence without entering an assignment scope."""
+    if _direct_payment_evidence_pending(order):
+        raise ApplicationError('支付证据待核对，订单暂停报名')
+    if _registration_closed(order):
         raise ApplicationError('订单已结束报名，请刷新订单')
 
 def eligible(order, account, *, visibility=True, profile=None, active_count=None, club_rules_enabled=None, visibility_delay=None, capacity_limit=None,
@@ -174,7 +198,7 @@ def member_data(account,order=None, *, profiles=None):
             'pass_tier': profile.active_pass_tier if profile else '',
             'avatar_url': account.avatar_url or ''}
 
-def application_data(row,order=None, *, profiles=None, request=None, recordings_required=None, voice_urls=None):
+def application_data(row,order=None, *, profiles=None, request=None, recordings_required=None, voice_urls=None, registration_ended=None):
     members = [member_data(row.applicant,order,profiles=profiles)] + ([member_data(row.partner,order,profiles=profiles)] if row.partner_id else [])
     voices = None
     unavailable = set()
@@ -205,8 +229,11 @@ def application_data(row,order=None, *, profiles=None, request=None, recordings_
         audio_ready = complete.issubset(voice_owners) and not bool(complete & unavailable)
     else:
         audio_ready = True
+    if registration_ended is None:
+        registration_ended = application_registration_ended(order or row.order)
     return {'id': row.pk, 'team_size': len(members), 'members': members,
             'partner_confirmed': row.partner_confirmed, 'status': row.status,
+            'registration_ended': registration_ended,
             'my_recording_submitted': bool(voices is not None and getattr(request, 'account', None)
                 and request.account.pk in voices),
             'my_recording_unavailable': bool(getattr(request, 'account', None) and request.account.pk in unavailable),
@@ -296,8 +323,9 @@ def selected_audition_applications_data(order, request):
             .select_related('applicant__escort_profile__level', 'partner__escort_profile__level')
             .prefetch_related('voices__recording'))
     result = []
+    registration_ended = application_registration_ended(order) if rows else False
     for row in rows:
-        data = application_data(row, order, request=request)
+        data = application_data(row, order, request=request, registration_ended=registration_ended)
         if any(member.get('recording') for member in data['members']):
             result.append(data)
     return result
@@ -359,9 +387,11 @@ def applications_data(order, request, *, validate_readiness=False):
             from common.private_media import pending_application_voice_urls
             voice_urls = pending_application_voice_urls(request, all_voices)
     rows = []
+    registration_ended = application_registration_ended(order) if applications else False
     for application in applications:
         data = application_data(application, order, profiles=profiles, request=request,
-                                voice_urls=voice_urls, recordings_required=recordings_required)
+                                voice_urls=voice_urls, recordings_required=recordings_required,
+                                registration_ended=registration_ended)
         if validate_readiness and data['ready']:
             members = [application.applicant] + ([application.partner] if application.partner_id else [])
             for member, member_details in zip(members, data['members']):
@@ -386,7 +416,9 @@ def my_applications_data(order, request):
             latest[row.applicant_id] = row
     rows = [row for row in latest.values() if request.account.pk in (row.applicant_id, row.partner_id)]
     rows.sort(key=lambda row: (row.status != 'PENDING', row.created_at, row.pk))
-    return [dict(application_data(row,order,request=request), is_partner=row.partner_id == request.account.pk) for row in rows]
+    registration_ended = application_registration_ended(order) if rows else False
+    return [dict(application_data(row, order, request=request, registration_ended=registration_ended),
+                 is_partner=row.partner_id == request.account.pk) for row in rows]
 
 def response_order(order, request, msg):
     from .serializers import OrderSerializer
@@ -565,8 +597,10 @@ class MyApplicationListView(APIView):
                 public_order(rows[0].order)
             except ApplicationError as exc:
                 return error_from_status(409, str(exc))
+        registration_ended = application_registration_ended(rows[0].order) if rows else False
         return Response({'code': 0, 'data': {'applications': [
-            dict(application_data(row, row.order, request=request), is_partner=row.partner_id == request.account.pk)
+            dict(application_data(row, row.order, request=request, registration_ended=registration_ended),
+                 is_partner=row.partner_id == request.account.pk)
             for row in rows
         ]}})
 

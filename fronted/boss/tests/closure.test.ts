@@ -69,16 +69,13 @@ function html(state: StoreClosureState, storeName = "声浪电竞") {
   }))
 }
 
-test("NOT_STARTED is exact, concise and neutral without alarms or fake actions", () => {
+test("NOT_STARTED stays an exact public contract and renders no card at all", () => {
   const parsed = parseStoreClosure(notStarted)
   assert.equal(parsed.status, "NOT_STARTED")
   assert.equal(parsed.announcementVisible, false)
   const markup = html(ready(notStarted))
-  assert.match(markup, /未公示/)
-  assert.match(markup, /当前未发布闭店公示/)
-  assert.doesNotMatch(markup, /role="alert"/)
-  assert.doesNotMatch(markup, /倒计时|取消闭店|确认结清|申请退款|余额返还入口/)
-  assert.doesNotMatch(markup, /<a\s/)
+  assert.equal(markup, "")
+  assert.doesNotMatch(markup, /闭店公告|未公示|当前未发布闭店公示|role="alert"/)
 })
 
 test("NOTICE_ACTIVE uses snake_case public fields and the actual earliest settlement time", () => {
@@ -108,9 +105,10 @@ test("UNKNOWN evidence, unavailable and review responses stay pending and never 
     status: "UNKNOWN", announcement_visible: false, clock_status: "EVIDENCE_REVIEW",
   })
   assert.equal(evidence.clockStatus, "EVIDENCE_REVIEW")
-  assert.match(html(ready({
+  // 后端明确返回不可见时不渲染任何卡片，也不显示“未公示”。
+  assert.equal(html(ready({
     status: "UNKNOWN", announcement_visible: false, clock_status: "EVIDENCE_REVIEW",
-  })), /不能按未公示处理/)
+  })), "")
   for (const clockStatus of ["UNAVAILABLE", "REVIEW"]) {
     const raw = payload({ status: "UNKNOWN", clock_status: clockStatus, announcement: unknownText })
     const markup = html(ready(raw))
@@ -235,9 +233,8 @@ test("public closure transport checks store identity and sends no authentication
 
 test("loading, empty, first failures and 401/403/404 are explicit rather than NOT_STARTED", () => {
   const initial = beginStoreClosureLoad(emptyStoreClosureState(scope), scope)
-  const loading = html(initial)
-  assert.match(loading, /正在读取当前门店闭店公告/)
-  assert.match(loading, /disabled=""/)
+  // 首次加载尚无数据时不渲染骨架卡，避免每次导航闪现闭店卡片。
+  assert.equal(html(initial), "")
   const empty = completeStoreClosureLoad(initial, scope, null)
   assert.match(html(empty), /闭店公告暂未提供可核对信息/)
   assert.doesNotMatch(html(empty), /当前未发布闭店公示/)
@@ -289,7 +286,7 @@ test("closure card reads on mount, refresh and session/store changes without str
   const location = fixture.location!
   const originalFetch = globalThis.fetch
   let closureStatus = 200
-  let closureData: unknown = notStarted
+  let closureData: unknown = active
   let holdClosure = false
   let waiting: Array<() => void> = []
   let closureReads = 0
@@ -352,16 +349,15 @@ test("closure card reads on mount, refresh and session/store changes without str
       createElement(StoreGate, { role: "boss" }, createElement(StoreClosureCard)),
     ))
     assert.ok(closureReads > 0, "mount must actually read the closure announcement")
-    assert.match(mount.container.textContent, /未公示/)
+    assert.match(mount.container.textContent, /闭店公示中/)
     assert.doesNotMatch(mount.container.textContent, /状态待核/)
 
     holdClosure = true
-    closureData = active
     const beforeRefresh = closureReads
     await clickRefresh()
     assert.equal(closureReads, beforeRefresh + 1)
     assert.match(mount.container.textContent, /正在刷新/)
-    assert.match(mount.container.textContent, /未公示/)
+    assert.match(mount.container.textContent, /闭店公示中/)
     const releaseRefresh = waiting.shift()
     assert.ok(releaseRefresh)
     await act(async () => {
@@ -379,27 +375,28 @@ test("closure card reads on mount, refresh and session/store changes without str
 
     closureStatus = 200
     holdClosure = true
-    closureData = active
+    closureData = notStarted
     await clickRefresh()
     assert.equal(waiting.length, 1)
-    closureData = notStarted
+    closureData = active
     await act(async () => {
       loginBoss(102, "boss-tok-2")
     })
     await fixture.flush(3)
     assert.ok(waiting.length >= 2, "login change must read the new session scope")
-    assert.match(mount.container.textContent, /正在读取当前门店闭店公告/)
+    // 新作用域首次加载尚无数据：不渲染骨架卡，也不沿用旧作用域的公示。
+    assert.equal(mount.container.textContent.includes("闭店公告"), false)
     await act(async () => {
       waiting.shift()?.()
     })
     await fixture.flush(3)
-    assert.match(mount.container.textContent, /正在读取当前门店闭店公告/)
+    assert.equal(mount.container.textContent.includes("闭店公告"), false)
     assert.doesNotMatch(mount.container.textContent, /闭店公示中/)
     await act(async () => {
       for (const release of waiting.splice(0)) release()
     })
     await fixture.flush(3)
-    assert.match(mount.container.textContent, /未公示/)
+    assert.match(mount.container.textContent, /闭店公示中/)
     assert.equal(waiting.length, 0, "old session responses must be released before switching stores")
     holdClosure = false
 
@@ -417,8 +414,8 @@ test("closure card reads on mount, refresh and session/store changes without str
     ))
     assert.ok(closureReads > beforeSwitch, "store switch must read the new store closure")
     assert.match(mount.container.textContent, /兴安电竞/)
-    assert.match(mount.container.textContent, /未公示/)
-    assert.doesNotMatch(mount.container.textContent, /闭店公示中/)
+    assert.match(mount.container.textContent, /闭店公示中/)
+    assert.doesNotMatch(mount.container.textContent, /声浪电竞/)
   } finally {
     globalThis.fetch = originalFetch
     await fixture.teardown()

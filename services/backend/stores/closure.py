@@ -11,7 +11,9 @@ from common.api_envelope import error_response
 from common.canonical_json import digest
 from common.errors import DomainError
 from .closure_clock import CLOCK_SOURCE, ControlClockEvidence, read_control_clock
-from .models import PlatformAuditEvent, Store, StoreClosureEvent, StoreClosureNotice
+from .models import (
+    PlatformAuditEvent, Store, StoreClosureEvent, StoreClosureNotice, StoreClosureWithdrawal,
+)
 from .platform_permissions import platform_may
 
 NOTICE_POLICY_VERSION = 'SA02_NOTICE_30D_V1'
@@ -140,18 +142,45 @@ def notice_summary(notice, status):
     }
 
 
+def withdrawal_summary(withdrawal):
+    return {
+        'id': str(withdrawal.pk), 'notice_id': str(withdrawal.notice_id),
+        'store_slug': withdrawal.store.slug, 'reason': withdrawal.reason,
+        'actor': _actor_data(withdrawal.actor), 'occurred_at': withdrawal.occurred_at.isoformat(),
+        'client_request_id': withdrawal.client_request_id, 'clock_source': withdrawal.clock_source,
+        'clock_identity': withdrawal.clock_identity, 'created_at': withdrawal.created_at.isoformat(),
+    }
+
+
+def _withdrawal(notice, *, lock=False):
+    rows = StoreClosureWithdrawal.objects.filter(notice=notice)
+    if lock:
+        rows = rows.select_for_update()
+    return rows.select_related('store', 'actor').first()
+
+
 def read_platform_closure(store):
     notice = StoreClosureNotice.objects.filter(store=store).select_related('store', 'applicant').first()
     if notice is None:
         return {
-            'status': 'NOT_STARTED', 'notice': None, 'expiry_event': None,
+            'status': 'NOT_STARTED', 'notice': None, 'expiry_event': None, 'withdrawal': None,
             'new_activity_allowed': True, 'store_status': store.status,
         }
     event = _expiry(notice)
+    withdrawal = _withdrawal(notice)
+    if withdrawal is not None:
+        # A durable withdrawal is the current fact; it never consults the public
+        # clock and never rewrites the original notice row.
+        return {
+            'status': 'WITHDRAWN', 'notice': notice_summary(notice, 'WITHDRAWN'),
+            'expiry_event': event_summary(event) if event else None,
+            'withdrawal': withdrawal_summary(withdrawal),
+            'new_activity_allowed': True, 'store_status': store.status,
+        }
     status = _state_at(notice, _sample_clock().instant, event)
     return {
         'status': status, 'notice': notice_summary(notice, status),
-        'expiry_event': event_summary(event) if event else None,
+        'expiry_event': event_summary(event) if event else None, 'withdrawal': None,
         'new_activity_allowed': False, 'store_status': store.status,
     }
 
@@ -172,6 +201,13 @@ def initiate_closure(actor, *, store_id, reason_category, reason, client_request
             'store', 'applicant',
         ).first()
         if notice is not None:
+            if _withdrawal(notice, lock=True) is not None:
+                # One store keeps exactly one notice row; a withdrawn notice must
+                # never be revived into a misleading active announcement.
+                raise ClosureError(
+                    '该门店闭店公示已撤回，不能再次发起；一店仅保留一条公示记录',
+                    409, 'CLOSURE_ALREADY_WITHDRAWN',
+                )
             if notice.client_request_id == client_request_id:
                 if not hmac.compare_digest(notice.request_fingerprint, fingerprint):
                     raise ClosureError('请求编号已用于其他闭店申请内容', 409, 'REQUEST_ID_CONFLICT')
@@ -251,9 +287,61 @@ def confirm_expiry(actor, *, store_id, reason, client_request_id):
         return event, 'CREATED'
 
 
+def withdraw_closure(actor, *, store_id, reason, client_request_id):
+    """Append the immutable withdrawal of a notice that is still inside its notice period."""
+    client_request_id = _request_id(client_request_id)
+    reason = _reason(reason)
+    fingerprint = _fingerprint(store_id, 'NOTICE_WITHDRAWN', reason=reason)
+    with transaction.atomic(using='default'):
+        store = _locked_store(store_id)
+        _authorize(actor, 'closure:manage', store)
+        notice = StoreClosureNotice.objects.select_for_update().filter(store=store).select_related(
+            'store', 'applicant',
+        ).first()
+        if notice is None:
+            raise ClosureError('门店尚未发起闭店公示', 409, 'CLOSURE_NOT_STARTED')
+        existing = _withdrawal(notice, lock=True)
+        if existing is not None:
+            if existing.client_request_id == client_request_id:
+                if not hmac.compare_digest(existing.request_fingerprint, fingerprint):
+                    raise ClosureError('请求编号已用于其他撤回内容', 409, 'REQUEST_ID_CONFLICT')
+                return existing, 'REPLAY'
+            return existing, 'EXISTING'
+        if store.status != Store.Status.ACTIVE:
+            raise ClosureError('仅营业中门店可撤回闭店公示', 409, 'STORE_CLOSURE_STATE_INVALID')
+        event = _expiry(notice, lock=True)
+        if event is not None:
+            raise ClosureError('公示到期已确认，不能撤回闭店公示', 409, 'CLOSURE_EXPIRY_CONFIRMED')
+        clock = _sample_clock()
+        status = _state_at(notice, clock.instant, event)
+        if status == 'EVIDENCE_REVIEW':
+            raise ClosureError('闭店公示原始证据需核对', 409, 'CLOSURE_EVIDENCE_REVIEW')
+        if status == 'CLOCK_REVIEW':
+            raise ClosureError('控制库时钟早于公示启动时点', 409, 'CLOSURE_CLOCK_REVIEW')
+        if status != 'NOTICE_ACTIVE':
+            raise ClosureError('30 天公示期已届满，不能撤回闭店公示', 409, 'CLOSURE_NOTICE_EXPIRED')
+        withdrawal = StoreClosureWithdrawal.objects.create(
+            store=store, notice=notice, reason=reason, actor=actor, occurred_at=clock.instant,
+            client_request_id=client_request_id, request_fingerprint=fingerprint,
+            clock_source=clock.source, clock_identity=clock.identity,
+        )
+        PlatformAuditEvent.objects.create(
+            account=actor, action='closure.notice_withdrawn', target_store_slug=store.slug,
+            target_type='closure_withdrawal', target_id=str(withdrawal.pk),
+            detail={
+                'notice_id': str(notice.pk), 'reason': reason,
+                'client_request_id': client_request_id, 'started_at': notice.started_at.isoformat(),
+                'earliest_settlement_at': notice.earliest_settlement_at.isoformat(),
+                'occurred_at': clock.instant.isoformat(), 'clock_source': clock.source,
+                'clock_identity': clock.identity, 'result': 'WITHDRAWN',
+            },
+        )
+        return withdrawal, 'CREATED'
+
+
 def closure_guard(store):
     """Query-only guard; general non-order entry points remain separately unwired."""
-    recorded = StoreClosureNotice.objects.filter(store=store).exists()
+    recorded = StoreClosureNotice.objects.filter(store=store, withdrawal__isnull=True).exists()
     return {
         'closure_recorded': recorded,
         'new_activity_allowed': not recorded,
@@ -277,9 +365,10 @@ def assert_new_activity_allowed(store):
 def closure_refusal_response(store):
     """Translate the query-only guard to a stable create-view response.
 
-    Any existing notice fails closed without consulting the public clock, so an
-    UNKNOWN public projection is still restricted. A missing/unreadable control
-    store is a 503 rather than permission to create a paid order.
+    Any notice that has not been withdrawn fails closed without consulting the
+    public clock, so an UNKNOWN public projection is still restricted. A
+    missing/unreadable control store is a 503 rather than permission to create a
+    paid order.
     """
     from django.db import DatabaseError, InterfaceError
     try:
@@ -308,6 +397,10 @@ def public_announcement(store):
         }
     notice = StoreClosureNotice.objects.filter(store=store).first()
     if notice is None:
+        return {'status': 'NOT_STARTED', 'announcement_visible': False}
+    if StoreClosureWithdrawal.objects.filter(notice=notice).exists():
+        # A withdrawn notice no longer restricts new activity and must not be
+        # published as a live announcement.
         return {'status': 'NOT_STARTED', 'announcement_visible': False}
     event = _expiry(notice)
     if not _notice_valid(notice) or not _event_valid(event, notice):

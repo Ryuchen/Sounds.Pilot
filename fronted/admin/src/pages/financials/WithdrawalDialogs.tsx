@@ -18,6 +18,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { PAYEE_METHOD } from "@/lib/dict"
 import { rmb as financialRmb } from "@/lib/payroll"
+import { isReviewOutcomeUnknown } from "@/lib/review-outcome"
 import { displayCoin } from "./FinancialShared"
 
 export function claimState(row: Row) {
@@ -279,7 +280,7 @@ export function WithdrawalActionDialog({
           onUpdated(result.data)
           toast.success("提现申请已更新")
         } catch (cause) {
-          setUnknown(true)
+          setUnknown(isReviewOutcomeUnknown(cause))
           throw cause
         }
       }}

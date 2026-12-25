@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import { useNavigate } from "react-router"
+import { Navigate, useNavigate } from "react-router"
 import { ArrowLeft, ArrowRight, CalendarCheck, Headphones, LockKeyhole, MessageCircle, ShieldCheck, Smartphone, UserRoundPlus, WalletCards } from "lucide-react"
 import { AccountLoginError, AccountLoginField, AccountLoginLayout, getSession, isWechatBrowser, persistSession, storeBrandLogo, useCurrentStore, useH5Auth, useSession } from "@pilot/shared"
 import { Button } from "@pilot/shared/ui/button"
@@ -119,7 +119,6 @@ export default function LoginPage() {
   const next = query.get("next") || "/home"
   const nextPath = next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/login") ? next : "/home"
   const alreadySignedIn = !!session.token && !verifyPhone
-  if (alreadySignedIn) void navigate(nextPath, { replace: true })
   useEffect(() => {
     if (!challenge) return
     if (cooldown <= 0) return
@@ -264,6 +263,7 @@ export default function LoginPage() {
     finally { setBusy(false) }
   }
 
+  if (alreadySignedIn) return <Navigate to={nextPath} replace />
   if (verifyPhone) return <LegacyLoginPage />
 
   return <><AccountLoginLayout

@@ -6,7 +6,7 @@ import {
   mutateAndReload,
   uploadProviderReportImages,
 } from "@pilot/shared"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 import { Check, CheckCircle2, ChevronDown, FileCheck2, ImagePlus, Plus, RefreshCw, Undo2 } from "lucide-react"
 import { Button } from "@pilot/shared/ui/button"
@@ -34,6 +34,7 @@ import {
   message,
   uncertain,
   useViewGuard,
+  requestId,
 } from "@/lib/provider"
 import {
   getFocusedOrderReportEntryNotice,
@@ -111,6 +112,10 @@ export function ReportsPage() {
   const setWithdrawTarget = (report: Report | null) => setWithdrawState(report && { key: focusKey, report })
   const setDeleteTarget = (target: { report: Report; image: number } | null) => setDeleteState(target && { key: focusKey, ...target })
   const setBusy = (value: boolean) => setBusyKey(value ? focusKey : "")
+  // 同一张待传截图在重试时沿用原请求号：后端按请求号与文件指纹幂等重放，不会重复建图。
+  const imageRequestIds = useRef(new Map<string, string>())
+  const reportImageKey = (reportId: number, file: File) =>
+    `${reportId}|${file.name}|${file.size}|${file.lastModified}`
 
   // 提示跟随定位：订单或报单切换后不再显示上一处的操作结果。
   const notice = noticeState.key === focusKey ? noticeState.text : ""
@@ -208,8 +213,23 @@ export function ReportsPage() {
         existingCount: row.result_image_urls.length,
         reload: data.reload,
         isCurrent: currentView,
+        requestIdForFile:
+          kind === "RESULT"
+            ? (file) => {
+                const key = reportImageKey(row.id, file)
+                const existing = imageRequestIds.current.get(key)
+                if (existing) return existing
+                const created = requestId("report-image")
+                imageRequestIds.current.set(key, created)
+                return created
+              }
+            : undefined,
       })
       if (outcome.stale) return
+      // 整批确认上传后不再重放：同一文件再次选择时按新请求号上传。
+      if (!outcome.error)
+        for (const file of files)
+          imageRequestIds.current.delete(reportImageKey(row.id, file))
       setNotice(
         outcome.error
           ? `已确认上传 ${outcome.uploaded} 张；${uncertain(outcome.error) ? "当前图片结果未确认，请核对截图，后续图片未上传。" : message(outcome.error)}`

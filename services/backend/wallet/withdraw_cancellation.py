@@ -49,6 +49,9 @@ class WithdrawCancelView(APIView):
                 return error_from_status(409, '历史提现须由工作人员核实付款状态后处理')
             if row.status != WithdrawRequest.Status.PENDING:
                 return error_from_status(409, '已进入审核或已处理，请联系工作人员核实')
+            # 初审认领后只能由工作人员核实未付再取消，本人取消须在写入资金前拦下。
+            if row.claimed_by_account_id:
+                return error_from_status(409, '提现已由客服认领初审，请由工作人员核实未付后取消')
             wallet = get_wallet(account_id=row.account_id, user_id=row.user_id, for_update=True, create=False)
             allowed, reason = claim_fund_write(account=request.account, request_id=key,
                 scope='withdraw.cancel', fingerprint=str(row.pk))

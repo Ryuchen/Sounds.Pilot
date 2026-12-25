@@ -58,8 +58,8 @@ def verified_report_snapshot(order, account_id, provider_id, *, allow_finalized=
         from .points_main_order_waiver import maturing_waiver_candidates
         hourly_early = False
         if order.refund_records.exists():
-            from .early_completion_hours import early_points_return_applied
-            hourly_early = early_points_return_applied(order)
+            from .early_completion_hours import early_hourly_return_applied
+            hourly_early = early_hourly_return_applied(order)
         if order.refund_records.exists() and not hourly_early and not maturing_waiver_candidates(order).exists():
             from rest_framework.exceptions import ValidationError
             from .models import PointsNegotiationPosting

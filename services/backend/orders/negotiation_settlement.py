@@ -131,6 +131,18 @@ def report_allowed(order, report, *, terms=None):
                 completion = posted_return(order)
                 if not completion or not completion[1]['refund_amount']:
                     raise SettlementError('提前完成退款凭证待核对')
+                from .points_service_payment import needs_integrated_processing
+                if needs_integrated_processing(order):
+                    from .points_funding_plan import PointsFundingPlanError
+                    from .points_report import verified_report_snapshot
+                    try:
+                        snapshot = verified_report_snapshot(order, report.provider_account_id, report.provider_id)
+                    except PointsFundingPlanError as exc:
+                        raise SettlementError('积分提前完成报单或收益快照待核对') from exc
+                    return (report.order_id == order.pk and report._state.db == order._state.db
+                            and report.amount == snapshot.incoming_basis
+                            and report.commission_rate == snapshot.commission_rate
+                            and report.provider_account_id == snapshot.segment.provider_account_id)
                 assignment = completion[0].assignment
                 return (report.provider_account_id, report.provider_id, report.amount) == (
                     assignment.provider_account_id, assignment.provider_id, assignment.settlement_base)
@@ -264,6 +276,11 @@ def report_income(report, *, display_only=False):
     return _report_income(report, display_only=display_only)
 
 
+def _early_points_hourly(order):
+    from .early_completion_hours import early_hourly_return_mode
+    return early_hourly_return_mode(order) == 'LEGACY_POINTS'
+
+
 def _report_income(report, *, display_only=False, terms=None):
     if not report.order_id:
         return False, None
@@ -277,11 +294,22 @@ def _report_income(report, *, display_only=False, terms=None):
             return True, None
     from .points_service_payment import display_has_points, needs_integrated_processing
     points_order = display_has_points(order) if display_only else needs_integrated_processing(order)
-    if points_order and order.refund_records.exists():
+    if points_order and (order.refund_records.exists() or _early_points_hourly(order)):
         from .points_funding_plan import PointsFundingPlanError
         from .points_report import verified_report_snapshot
         from .models import PointsNegotiationPosting
         verified = terms.snapshot if terms and terms.matches(order, report) else None
+        if _early_points_hourly(order):
+            from .early_completion_hours import early_hourly_return_mode, retained_provider_income
+            from .settlement import SettlementError
+            try:
+                snapshot = verified or verified_report_snapshot(order, report.provider_account_id, report.provider_id)
+                mode = early_hourly_return_mode(order)
+                if mode != 'LEGACY_POINTS':
+                    raise SettlementError('提前完成积分小时单凭证待核对')
+                return True, retained_provider_income(order, report.provider_account_id)
+            except (PointsFundingPlanError, SettlementError):
+                return False, None
         try:
             with transaction.atomic():
                 snapshot = verified or verified_report_snapshot(order, report.provider_account_id, report.provider_id)

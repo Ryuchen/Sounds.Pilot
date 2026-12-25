@@ -158,8 +158,8 @@ def plan_verified_order(order_id, *, allow_finalized=False):
         raise PointsFundingPlanError('积分部分免单的原支付与实退凭证待核对') from exc
     hourly_early = False
     if order and order.refund_records.exists():
-        from .early_completion_hours import early_points_return_applied
-        hourly_early = early_points_return_applied(order)
+        from .early_completion_hours import early_hourly_return_applied
+        hourly_early = early_hourly_return_applied(order)
     if (not order or order.status not in (Order.Status.GRABBED, Order.Status.IN_SERVICE, Order.Status.COMPLETED)
             or (order.payment_status != Order.PaymentStatus.PAID and not maturing_waiver and not hourly_early)
             or (order.settled_at and not allow_finalized)):

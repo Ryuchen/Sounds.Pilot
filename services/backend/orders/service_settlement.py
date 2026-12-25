@@ -180,8 +180,13 @@ def verify_legacy_service_reports(order, clock, *, require_approved, provider_id
 
 def settle_due_service_shares(order, *, operator=None, operator_account=None, trace_id=None):
     from .points_service_payment import needs_integrated_processing
-    if needs_integrated_processing(order):
+    from .early_completion_hours import early_hourly_return_mode, all_paid_addons_refunded
+    mode = early_hourly_return_mode(order)
+    if needs_integrated_processing(order) and mode != 'LEGACY_POINTS':
         raise SettlementError('积分订单收益结算尚未开放，请联系客服核对')
+    if (mode and order.addon_intents.filter(payment__isnull=False).exists()
+            and not all_paid_addons_refunded(order)):
+        raise SettlementError('提前完成小时单存在未退款加购，须先核对加购结算')
     from stores.db import transaction
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError('服务收益结算必须在门店业务事务内执行')
@@ -347,6 +352,7 @@ def settle_due_service_shares(order, *, operator=None, operator_account=None, tr
     if total != order.amount:
         raise SettlementError('订单分账与实付不一致，请先核对')
     round_return_split = None
+    points_hourly_early = False
     if completion_return and not precision and not dual_refund:
         if card_order or waiver or units != LEGACY_COIN_UNITS:
             raise SettlementError('原单提前完成退差仅支持十分位旧单，店卡或免单混合请先核对')
@@ -366,11 +372,17 @@ def settle_due_service_shares(order, *, operator=None, operator_account=None, tr
         elif order.price_unit_snapshot in HOURLY_UNITS:
             from .early_completion_hours import posted_return
             posted = posted_return(order)
-            if not posted or posted[0].mode != 'LEGACY':
+            if not posted or posted[0].mode not in ('LEGACY', 'LEGACY_POINTS'):
                 raise SettlementError('原小时单提前完成退差记录待核对，暂不能自动结算')
             original, return_state = posted
+            points_hourly_early = posted[0].mode == 'LEGACY_POINTS'
             net_amount = return_state['retained_amount']
-            if not (0 <= net_amount < order.amount):
+            if posted[0].mode == 'LEGACY_POINTS':
+                deal = (order.original_amount - order.boss_discount - order.promo_discount
+                        - order.coupon_discount)
+                if not (0 <= net_amount < deal):
+                    raise SettlementError('按小时提前完成退差后净额无效，请先核对')
+            elif not (0 <= net_amount < order.amount):
                 raise SettlementError('按小时提前完成退差后净额无效，请先核对')
             if (not payments or original.payment.pk != payments[0].pk
                     or original.payment.coin_units_per_coin != units or len(rows) != 1
@@ -379,6 +391,22 @@ def settle_due_service_shares(order, *, operator=None, operator_account=None, tr
         else:
             raise SettlementError('原单提前完成退差的计价单位待核对')
         round_return_split = compute_split(net_amount, order.commission_rate)
+        if order.addon_intents.filter(payment__isnull=False).exists():
+            from .addon_main_deduction import deductions_at
+            addon_deductions = deductions_at(order)
+            if any(account != original.assignment.provider_account_id for account in addon_deductions):
+                raise SettlementError('按小时提前完成退差后的加购扣减归属待核对')
+            addon_deduction = addon_deductions.get(original.assignment.provider_account_id, 0)
+            if addon_deduction > round_return_split.provider_income:
+                raise SettlementError('按小时提前完成退差后的加购扣减超额')
+            if addon_deduction:
+                from .settlement import OrderSplit
+                round_return_split = OrderSplit(
+                    round_return_split.commission_rate,
+                    round_return_split.provider_income - addon_deduction,
+                    round_return_split.inviter_commission,
+                    round_return_split.shop_income + addon_deduction,
+                    round_return_split.funding_required)
         retained_income[original.assignment.provider_account_id] = round_return_split.provider_income
     reports = {report.provider_id: report for report in funds.reports}
     if precision is None:
@@ -414,7 +442,9 @@ def settle_due_service_shares(order, *, operator=None, operator_account=None, tr
             continue
         if settlement_wait_reason(order, report, account_id=account_id, open_cases=open_cases, now=now):
             continue
-        if (report.payout_amount != amount or (report.provider_account_id and account_id != report.provider_account_id)
+        expected_report_amount = posted_amount if points_hourly_early else amount
+        if (report.payout_amount != expected_report_amount
+                or (report.provider_account_id and account_id != report.provider_account_id)
                 or missing_report_evidence(report)):
             raise SettlementError('陪玩报单金额或履约凭证待核对')
         if any(tx.wallet.user_id == user_id for tx in incomes):

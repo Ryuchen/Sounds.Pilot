@@ -288,8 +288,8 @@ def _points_shares(order, coverage, assignments, segments, *, early_completion=F
             or (order.refund_records.exists() and not early_completion)):
         raise ValueError('积分付款和成交基数不一致')
     if early_completion:
-        from .early_completion_hours import early_points_return_applied
-        if not early_points_return_applied(order):
+        from .early_completion_hours import early_hourly_return_applied
+        if not early_hourly_return_applied(order):
             raise ValueError('提前完成积分退款凭证待核对')
     else:
         validate_payment_assets(order, None, receipt.deal_units)

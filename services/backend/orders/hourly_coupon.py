@@ -1,4 +1,11 @@
-"""Payment-time snapshot of a single-provider hourly reservation threshold coupon."""
+"""Payment-time snapshot of a single-provider hourly reservation threshold coupon.
+
+A single-provider hourly threshold coupon reuses the existing
+``SharedHourlyCouponPayment`` ledger row as its immutable payment-time snapshot.
+One payment has at most one such row (OneToOne primary key), and single- and
+double-provider hourly coupons are mutually exclusive by order mode. Ordinary
+coupon payments never read or write this table, so there is no side effect.
+"""
 from django.core import signing
 from rest_framework.exceptions import ValidationError
 

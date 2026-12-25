@@ -128,7 +128,8 @@ def _common_hourly_order(order):
 
 
 def _precise_basis(order, *, agreement=None, returned=0):
-    if order.funding_terms is not None or order.coupon_discount:
+    if (order.funding_terms is not None or order.coupon_discount
+            or order.addon_intents.filter(payment__isnull=False).exists()):
         raise SettlementError('当前小时单缺少可核对的原协议，或超出提前完成范围')
     reservation, assignment, stint = _common_hourly_order(order)
     if not 0 < order.amount == order.original_amount:
@@ -691,22 +692,23 @@ def _refund_effects(baseline, data, *, addons=None):
 
 
 def _verify_addon_evidence(order, entries):
-    from .early_completion_addons import verify_payment_refund
-    from .models import OrderAddonPayment
+    from .addon_main_deduction import deductions_at
+    from .addon_main_segment_deduction import verified_deductions
+    from .early_completion_addons import verify_addon_refund
+
+    if not isinstance(entries, list) or not entries:
+        raise SettlementError('提前完成加购退款凭证异常')
+    seen = set()
     for entry in entries:
-        if not isinstance(entry, dict) or type(entry.get('payment_id')) is not int:
-            raise SettlementError('提前完成加购退款凭证异常')
-        payment = OrderAddonPayment.objects.filter(
-            pk=entry['payment_id'], intent__order=order).select_related('intent', 'buyer_transaction').first()
-        if not payment:
-            raise SettlementError('提前完成加购退款付款凭证缺失')
-        rows = list(payment.allocations.select_related('lot').order_by('pk'))
-        try:
-            ok = verify_payment_refund(payment, rows)
-        except ValidationError as exc:
-            raise SettlementError('提前完成加购退款流水待核对') from exc
-        if not ok:
-            raise SettlementError('提前完成加购退款凭证缺失')
+        refund = verify_addon_refund(order, entry)
+        if refund.payment_id in seen:
+            raise SettlementError('提前完成加购退款凭证重复')
+        seen.add(refund.payment_id)
+    try:
+        deductions_at(order)
+        verified_deductions(order)
+    except ValidationError as exc:
+        raise SettlementError('提前完成加购主单待结扣减待核对') from exc
 
 
 def verify_applied(order, agreement, *, require_completed=True):
@@ -827,6 +829,30 @@ def verify_applied(order, agreement, *, require_completed=True):
     return baseline, data
 
 
+def retained_provider_income(order, account_id):
+    from .addon_main_deduction import deductions_at
+
+    agreement = EarlyCompletionHours.objects.filter(order=order, applied_at__isnull=False).select_related(
+        'refund__customer_transaction').first()
+    if not agreement:
+        raise SettlementError('原小时单提前完成及实际退差流水待核对')
+    baseline, state = verify_applied(order, agreement)
+    if baseline.assignment.provider_account_id != account_id:
+        raise SettlementError('原小时单陪玩收益归属待核对')
+    rate = baseline.assignment.commission_rate
+    retained = state['retained_amount']
+    income = compute_provider_income(retained, commission_rate=rate) if rate else 0
+    if order.addon_intents.filter(payment__isnull=False).exists():
+        deductions = deductions_at(order)
+        if any(account != account_id for account in deductions):
+            raise SettlementError('原小时单加购扣减归属待核对')
+        deduction = deductions.get(account_id, 0)
+        if deduction > income:
+            raise SettlementError('原小时单加购扣减超过陪玩收益')
+        income -= deduction
+    return income
+
+
 def posted_return(order):
     """Use only the applied receipt, with its original principal and cash event."""
     agreement = EarlyCompletionHours.objects.filter(order=order, applied_at__isnull=False).select_related(
@@ -841,7 +867,8 @@ def verify_legacy_hourly_credits(order, *, payment=None):
     if not posted:
         raise SettlementError('原小时单提前完成及实际退差流水待核对')
     original, state = posted
-    if (original.mode != 'LEGACY' or original.payment.coin_units_per_coin != LEGACY_COIN_UNITS
+    if (original.mode not in ('LEGACY', 'LEGACY_POINTS')
+            or original.payment.coin_units_per_coin != LEGACY_COIN_UNITS
             or state.get('coin_units_per_coin') != LEGACY_COIN_UNITS):
         raise SettlementError('原小时单旧十分位提前完成凭证待核对')
     if payment is not None and (
@@ -859,6 +886,19 @@ def verify_legacy_hourly_credits(order, *, payment=None):
     if (original.payment.created_at > settled or refund.customer_transaction.created_at > settled):
         raise SettlementError('原付款或实际退差流水时点晚于结算')
     split = compute_split(state['retained_amount'], order.commission_rate)
+    if order.addon_intents.filter(payment__isnull=False).exists():
+        from .addon_main_deduction import deductions_at
+        deductions = deductions_at(order)
+        if any(account != original.assignment.provider_account_id for account in deductions):
+            raise SettlementError('原小时单加购扣减归属待核对')
+        deduction = deductions.get(original.assignment.provider_account_id, 0)
+        if deduction > split.provider_income:
+            raise SettlementError('原小时单加购扣减超过陪玩收益')
+        if deduction:
+            from .settlement import OrderSplit
+            split = OrderSplit(split.commission_rate, split.provider_income - deduction,
+                               split.inviter_commission, split.shop_income + deduction,
+                               split.funding_required)
     seen = {}
     for tx in order.transactions.filter(tx_type__in=[Transaction.TxType.INCOME,
             Transaction.TxType.SHOP_INCOME]).select_related('wallet__user'):
@@ -877,15 +917,23 @@ def verify_legacy_hourly_credits(order, *, payment=None):
         raise SettlementError('原小时单缺少或重复实际收益流水')
 
 
-def early_points_return_applied(order):
+def early_hourly_return_mode(order):
     agreement = EarlyCompletionHours.objects.filter(order=order, applied_at__isnull=False).first()
     if not agreement:
-        return False
+        return None
     try:
         baseline, _ = verify_applied(order, agreement, require_completed=False)
     except (SettlementError, ValidationError):
-        return False
-    return baseline.mode == 'LEGACY_POINTS'
+        return None
+    return baseline.mode
+
+
+def early_hourly_return_applied(order):
+    return early_hourly_return_mode(order) is not None
+
+
+def early_points_return_applied(order):
+    return early_hourly_return_mode(order) == 'LEGACY_POINTS'
 
 
 def has_posted_return(order):
@@ -896,6 +944,19 @@ def has_posted_return(order):
         if snapshot.get('applied_addons'):
             return True
     return False
+
+
+def all_paid_addons_refunded(order):
+    from .models import OrderAddonPayment
+    payments = list(OrderAddonPayment.objects.filter(intent__order=order).select_related('intent'))
+    if not payments:
+        return False
+    for payment in payments:
+        refunds = list(payment.refund_records.all())
+        if (not refunds or sum(row.amount for row in refunds) != payment.intent.amount
+                or any(row.refunded_amount != row.amount for row in payment.allocations.all())):
+            return False
+    return True
 
 
 def is_hourly_refund(refund):
@@ -1076,9 +1137,16 @@ def apply_locked(order, *, operator, actor):
             transaction.on_commit(lambda: notify_wallet_update(credit.wallet), robust=True)
     addon_evidence = []
     if current:
+        if baseline.mode not in ('LEGACY', 'LEGACY_POINTS'):
+            raise SettlementError('当前小时单类型不支持加购组合提前完成')
         from .early_completion_addons import execute_locked
+        rate = baseline.assignment.commission_rate
+        retained_main_provider = (compute_provider_income(data['retained_amount'], commission_rate=rate)
+                                  if rate else 0)
         try:
-            addon_evidence = execute_locked(order, current, operator=operator, operator_account=actor)
+            addon_evidence = execute_locked(
+                order, current, agreement=agreement, operator=operator, operator_account=actor,
+                retained_main_provider=retained_main_provider)
         except ValidationError as exc:
             raise SettlementError('选中加购退款凭证待核对') from exc
         if refund is not None:
@@ -1120,6 +1188,9 @@ def _replay_confirmation(order, actor, cycle, actual, receipt, fingerprint):
 class HoursConfirmationInput(serializers.Serializer):
     actual_seconds = serializers.IntegerField(min_value=1, max_value=2147483647)
     client_request_id = serializers.CharField(max_length=64)
+
+
+class HoursComboConfirmationInput(HoursConfirmationInput):
     selected_addon_payment_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1), required=False, allow_empty=True)
 
@@ -1146,19 +1217,14 @@ class EarlyCompletionHoursView(APIView):
     def post(self, request, order_id):
         order = get_object_or_404(_visible_orders(request).select_for_update(), pk=order_id)
         actor = request.account
-        allowed = {'actual_seconds', 'client_request_id', 'selected_addon_payment_ids'}
-        raw_selected = request.data.get('selected_addon_payment_ids', []) if isinstance(request.data, dict) else []
+        serializer = HoursComboConfirmationInput(data=request.data)
         if (not isinstance(request.data, dict)
-                or not {'actual_seconds', 'client_request_id'} <= set(request.data) <= allowed
-                or type(request.data['actual_seconds']) is not int
-                or not isinstance(raw_selected, list)
-                or any(type(value) is not int or isinstance(value, bool) or value <= 0 for value in raw_selected)
-                or len(set(raw_selected)) != len(raw_selected)):
+                or not {'actual_seconds', 'client_request_id'} <= set(request.data) <= set(serializer.fields)
+                or type(request.data['actual_seconds']) is not int):
             raise ValidationError('请提交实际服务的整数秒数、请求编号及有效的选中加购清单')
-        serializer = HoursConfirmationInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         actual = serializer.validated_data['actual_seconds']
-        selected_ids = sorted(raw_selected)
+        selected_ids = sorted(serializer.validated_data.get('selected_addon_payment_ids', []))
         key = normalize_request_id(serializer.validated_data['client_request_id'])
         if key.startswith(DERIVED_KEY_PREFIX):
             raise ValidationError('请求编号不可使用服务端保留前缀')

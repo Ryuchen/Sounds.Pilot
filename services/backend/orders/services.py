@@ -1326,7 +1326,9 @@ def _approve_order_report(report_id, *, operator, operator_account, lifecycle=No
         )
     report.status = ProviderReport.Status.APPROVED
     report.commission_rate = snapshot.commission_rate if snapshot else own_share.commission_rate if own_share else order.commission_rate
-    if points_order and order.refund_records.exists() and not maturing_waiver:
+    from .early_completion_hours import early_hourly_return_mode
+    if points_order and (order.refund_records.exists()
+                         or early_hourly_return_mode(order) == 'LEGACY_POINTS') and not maturing_waiver:
         from .negotiation_settlement import _report_income
         negotiated, retained = _report_income(report, terms=terms)
         if not negotiated or retained is None:

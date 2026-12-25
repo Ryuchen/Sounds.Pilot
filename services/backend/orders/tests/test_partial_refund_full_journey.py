@@ -352,6 +352,52 @@ class PartialRefundFullJourneyTest(APITestCase):
         self.assertEqual(dashboard['income_review'], {'order_count': 1, 'provider_count': 1, 'unidentified_count': 0})
         self.assertEqual(dashboard['rank']['amount'][0]['value'], 7494)
 
+    def test_settled_referral_refund_stays_blocked_until_store_funding_is_verified(self):
+        # 已发推荐佣金不追回（D43、D193、D195），退款对应的佣金份额须先有核实的
+        # 门店到账补资；试算与执行在同一业务码下拒绝，且不产生任何账务副作用。
+        self.boss.inviter = self.provider
+        self.boss.inviter_commission_rate = 50
+        self.boss.save(update_fields=['inviter', 'inviter_commission_rate'])
+        self.login(self.admin)
+        self.ok(self.client.post('/api/admin/wallets/recharge/', {
+            'account_id': self.accounts[self.boss.pk].pk, 'amount': 20000, 'gift_amount': 0,
+            'trade_no': 'unfunded-referral-receipt', 'proof_image': screenshot(),
+            'client_request_id': 'unfunded-referral-recharge',
+        }, format='multipart'))
+        self.login(self.boss)
+        created = self.ok(self.client.post('/api/orders/create/', {
+            'service_id': self.service.pk, 'provider_id': self.accounts[self.provider.pk].pk,
+            'support_contact_id': self.card.pk, 'client_request_id': 'unfunded-referral-order',
+        }))
+        order = Order.objects.get(pk=created['id'])
+        self.assertEqual((order.provider_income, order.inviter_commission), (8000, 1000))
+        self.login(self.provider)
+        self.ok(self.client.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart'))
+        self.ok(self.client.post(f'/api/orders/orders/{order.pk}/complete/', {'completion_image': screenshot()}, format='multipart'))
+        report = ProviderReport.objects.get(order=order, provider=self.provider)
+        self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/images/', {'kind': 'RESULT', 'image': screenshot()}, format='multipart'))
+        self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/'))
+        self.login(self.admin)
+        self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
+        with settlement_time(timezone.now() + timedelta(hours=73)):
+            process_order(order.pk)
+        self.assertEqual(Wallet.objects.get(user=self.provider).balance, 9000)
+        self.login(self.admin)
+        preview = self.client.get(f'/api/admin/orders/{order.pk}/refund-preview/', {'refund_amount': 2506})
+        self.assertEqual(preview.status_code, 400, preview.data)
+        self.assertEqual(preview.data['errorCode'], 'REFUND_REFERRAL_STORE_FUNDING_REQUIRED')
+        response = self.client.post(f'/api/admin/orders/{order.pk}/refund/', {
+            'refund_amount': 2506, 'reason': '未补资的推荐佣金部分退款',
+            'client_request_id': 'unfunded-referral-refund', 'plan_token': 'unusable',
+        }, format='json')
+        self.assertEqual(response.data['errorCode'], 'REFUND_REFERRAL_STORE_FUNDING_REQUIRED', response.data)
+        self.assertFalse(OrderRefund.objects.filter(order=order).exists())
+        order.refresh_from_db()
+        self.assertEqual(order.payment_status, 'PAID')
+        self.assertEqual(Wallet.objects.get(user=self.provider).balance, 9000)
+        self.assertFalse(Transaction.objects.filter(order=order, reversal_of__isnull=False).exists())
+        self.assertFalse(Message.objects.filter(related_order_id=order.pk, title='订单部分退款').exists())
+
     def test_legacy_manual_report_is_included_in_wallet_and_workbench_income(self):
         # Existing historical unlinked report: approval and wallet reads use the
         # same real paths as staff and provider, without synthesizing ledger rows.

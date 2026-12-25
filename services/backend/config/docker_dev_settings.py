@@ -30,6 +30,8 @@ import users.sms_transport  # noqa: E402
 users.sms_transport.send_verification_code = local_sms.send_local_sms
 
 ORDER_PLATFORM_SERVICE_FEE_ENABLED = True
+PAYROLL_REFUND_ACCOUNTING_ENABLED = True
+PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED = True
 
 STORE_FIRST_OPEN_ENABLED = True
 PROVIDER_LIFECYCLE_INTEGRATION_ENABLED = True

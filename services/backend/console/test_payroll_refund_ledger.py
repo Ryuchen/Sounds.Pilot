@@ -65,9 +65,16 @@ class PayrollRefundLedgerTest(TestCase):
         self.f.plan.save(update_fields=['dispatch_day_bps', 'dispatch_night_bps'])
         self.f.assign(self.f.original_text)
         boss = make_user()
-        self.order = make_order(boss, amount=15000, customer_account=get_or_create_account_for_legacy_user(boss),
+        boss_account = get_or_create_account_for_legacy_user(boss)
+        self.order = make_order(boss, amount=15000, customer_account=boss_account,
                                 payment_status=Order.PaymentStatus.PAID)
+        wallet = get_wallet(user=boss, account=boss_account)
+        wallet.balance = 15000
+        wallet.save(update_fields=['balance'])
+        pay_tx = Transaction.objects.create(wallet=wallet, order=self.order, tx_type='PAY',
+                                            amount=-15000, balance_before=15000, balance_after=0)
         Order.objects.filter(pk=self.order.pk).update(created_at=self.f.original_time)
+        Transaction.objects.filter(pk=pay_tx.pk).update(created_at=self.f.original_time)
         event = OrderStatusLog.objects.create(order=self.order, action='CREATE', operator_account=self.f.worker)
         OrderStatusLog.objects.filter(pk=event.pk).update(created_at=self.f.original_time)
         response = self.f.client.post('/api/admin/salary-activities/', {'kind': 'DISPATCH',
@@ -89,9 +96,18 @@ class PayrollRefundLedgerTest(TestCase):
             self.assertEqual(attach_refund_deductions(run, self.f.worker.pk), plan)
         return plan
 
+    def _refund(self, amount, reason):
+        wallet = get_wallet(user_id=self.order.customer_id, account_id=self.order.customer_account_id)
+        before = wallet.balance
+        tx = Transaction.objects.create(wallet=wallet, order=self.order, tx_type='REFUND',
+                                        amount=amount, balance_before=before, balance_after=before + amount)
+        wallet.balance = before + amount
+        wallet.save(update_fields=['balance'])
+        return OrderRefund.objects.create(order=self.order, amount=amount, reason=reason, customer_transaction=tx)
+
     def test_each_refund_is_traced_and_deduction_carries_until_paid(self):
-        first = OrderRefund.objects.create(order=self.order, amount=5000, reason='退款一')
-        second = OrderRefund.objects.create(order=self.order, amount=10000, reason='退款二')
+        first = self._refund(5000, '退款一')
+        second = self._refund(10000, '退款二')
         rows = capture_confirmed_refunds(self.original_run.pk, self.f.worker.pk)
         self.assertEqual([(row.refund_id, row.amount_fen) for row in rows], [(first.pk, 50), (second.pk, 100)])
         capture_confirmed_refunds(self.original_run.pk, self.f.worker.pk)
@@ -110,13 +126,13 @@ class PayrollRefundLedgerTest(TestCase):
 
     def test_post_confirmation_refunds_are_rounded_cumulatively(self):
         # Original confirmed day commission is rounded on the whole 15000-fen bucket.
-        first = OrderRefund.objects.create(order=self.order, amount=49, reason='小额退款一')
-        second = OrderRefund.objects.create(order=self.order, amount=51, reason='小额退款二')
+        first = self._refund(49, '小额退款一')
+        second = self._refund(51, '小额退款二')
         rows = capture_confirmed_refunds(self.original_run.pk, self.f.worker.pk)
         self.assertEqual([(row.refund_id, row.amount_fen) for row in rows], [(first.pk, 0), (second.pk, 1)])
 
     def test_offline_separation_closeout_forgives_remaining_and_later_old_refund_commission(self):
-        OrderRefund.objects.create(order=self.order, amount=10000, reason='退款一')
+        self._refund(10000, '退款一')
         capture_confirmed_refunds(self.original_run.pk, self.f.worker.pk)
         plan = self._internal_confirm(self.f.current, 50)
         self.assertEqual((plan['net_fen'], plan['carry_fen']), (0, 50))
@@ -131,7 +147,7 @@ class PayrollRefundLedgerTest(TestCase):
         settlement = record_offline_separation_settlement(**kwargs)
         self.assertEqual(record_offline_separation_settlement(**kwargs).pk, settlement.pk)
         self.assertEqual(list(PayrollRefundWriteOff.objects.values_list('amount_fen', flat=True)), [50])
-        OrderRefund.objects.create(order=self.order, amount=5000, reason='离职后核实的旧单退款')
+        self._refund(5000, '离职后核实的旧单退款')
         capture_confirmed_refunds(self.original_run.pk, self.f.worker.pk)
         self.assertEqual(sum(PayrollRefundWriteOff.objects.values_list('amount_fen', flat=True)), 100)
         next_month = (self.f.current.replace(day=28) + timedelta(days=4)).replace(day=1)
@@ -177,7 +193,7 @@ class PayrollRefundLedgerTest(TestCase):
 
     def test_refund_after_final_confirmation_must_be_accounted_before_closeout(self):
         self._internal_confirm(self.f.current, 200)
-        OrderRefund.objects.create(order=self.order, amount=10000, reason='最终工资确认后退款')
+        self._refund(10000, '最终工资确认后退款')
         self.f.worker.is_active = False
         self.f.worker.save(update_fields=['is_active'])
         operator_user = make_console_user(['salary:confirm'])
@@ -238,7 +254,9 @@ class PayrollActualRefundIntegrationTest(TestCase):
         self.assertEqual([(row.refund_id, row.amount_fen) for row in rows], [(receipt.refund_id, 10)])
         next_month = (salary.current.replace(day=28) + timedelta(days=4)).replace(day=1)
         plan = preview_refund_deductions(salary.worker.pk, next_month, 100)
-        self.assertEqual((plan['deducted_fen'], plan['net_fen'], plan['carry_fen']), (100, 0, 410))
+        self.assertEqual((plan['deducted_fen'], plan['net_fen'], plan['carry_fen']), (100, 0, 10))
+        self.assertEqual([(item['kind'], item['amount_fen'], item['waived_fen']) for item in plan['entries']],
+                         [('PERFORMANCE', 100, 400)])
         self.assertEqual(PayrollRefundPerformanceAdjustment.objects.count(), 0)
         original_events = monthly_payment_refund_events(salary.original)
         current_events = monthly_payment_refund_events(salary.current)
@@ -261,14 +279,21 @@ class PayrollActualRefundIntegrationTest(TestCase):
         self.assertEqual(PayrollRun.objects.get(pk=current_run.pk).snapshot['lines'][0]['performance_fen'], 500)
         with transaction.atomic():
             combined = preview_refund_deductions(salary.worker.pk, next_month, 100)
-            self.assertEqual((combined['deducted_fen'], combined['net_fen'], combined['carry_fen']), (100, 0, 410))
-            self.assertEqual([item['kind'] for item in combined['entries']], ['COMMISSION', 'PERFORMANCE'])
+            self.assertEqual((combined['deducted_fen'], combined['net_fen'], combined['carry_fen']), (100, 0, 10))
+            self.assertEqual([item['kind'] for item in combined['entries']], ['PERFORMANCE'])
             next_run = PayrollRun.objects.create(month=next_month, confirmed_by=salary.worker, fingerprint='b' * 64,
                 snapshot={'lines': [{'account': salary.worker.pk, 'total_fen': combined['net_fen'],
                                      'refund_deduction_plan': combined}]})
             attach_refund_deductions(next_run, salary.worker.pk)
             attach_refund_deductions(next_run, salary.worker.pk)
-        self.assertEqual(PayrollRefundPerformanceApplication.objects.get().amount_fen, 90)
+        self.assertEqual(PayrollRefundPerformanceApplication.objects.get().amount_fen, 100)
+        self.assertEqual(PayrollRefundApplication.objects.count(), 0)
+        after_next = (next_month.replace(day=28) + timedelta(days=4)).replace(day=1)
+        after_plan = preview_refund_deductions(salary.worker.pk, after_next, 100)
+        self.assertEqual((after_plan['deducted_fen'], after_plan['net_fen'], after_plan['carry_fen']), (10, 90, 0))
+        self.assertEqual([(item['kind'], item['amount_fen']) for item in after_plan['entries']], [('COMMISSION', 10)])
+        self.assertEqual(PayrollRun.objects.get(pk=run.pk).fingerprint, run.fingerprint)
+        self.assertEqual(PayrollRun.objects.get(pk=current_run.pk).fingerprint, current_run.fingerprint)
 
     @override_settings(PAYROLL_REFUND_ACCOUNTING_ENABLED=True)
     def test_internal_payroll_preview_and_confirm_apply_real_refund_and_carry(self):

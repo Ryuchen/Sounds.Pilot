@@ -41,7 +41,7 @@ def require_isolated(test):
 
 
 class LifecycleCompetition:
-    def blocked_action(self, operation, *, change_membership=False):
+    def blocked_action(self, operation, *, change_membership=False, bump_cycle=True):
         entered = Event()
         actual = provider_lifecycle.lock_provider_operation
 
@@ -80,8 +80,10 @@ class LifecycleCompetition:
                     EscortProfile.objects.select_for_update(nowait=True).get(pk=self.profile.pk)
                     Wallet.objects.select_for_update(nowait=True).get(pk=self.wallet.pk)
                     if change_membership:
-                        ClubAccount.objects.filter(pk=self.account.pk).update(
-                            license_membership_active=False, business_cycle=F('business_cycle')+1)
+                        changes = {'license_membership_active': False}
+                        if bump_cycle:
+                            changes['business_cycle'] = F('business_cycle') + 1
+                        ClubAccount.objects.filter(pk=self.account.pk).update(**changes)
                 return future.result(timeout=30)
 
 
@@ -112,18 +114,20 @@ class DepositAndTopupLifecycleMySQLTest(LifecycleCompetition, TransactionTestCas
             self.assertFalse(DepositPaymentSnapshot.objects.filter(account=self.account).exists())
             self.assertFalse(Transaction.objects.filter(wallet=self.wallet).exists())
 
-    def test_cash_topup_continues_after_member_change_without_wallet_credit(self):
+    def test_cash_topup_rejects_after_membership_and_cycle_change(self):
         data = {'amount':1000, 'reason':'隔离线下收款核对', 'reference':'life-cash-001',
                 'client_request_id':'life-cash-topup'}
+        with store_context(self.second):
+            tx_before = Transaction.objects.filter(wallet=self.wallet).count()
         result = self.blocked_action(lambda:self.client.post(self.url, data, format='json'), change_membership=True)
-        self.assertEqual(result.data['code'], 0, result.data)
+        self.assertEqual(result.status_code, 409)
         repeated = self.client.post(self.url, data, format='json')
         self.assertEqual(repeated.status_code, 409)
         with store_context(self.second):
+            self.assertEqual(CashDepositTopup.objects.filter(account=self.account).count(), 0)
             self.profile.refresh_from_db(); self.wallet.refresh_from_db()
-            self.assertEqual((self.profile.deposit_paid, self.wallet.balance), (21000, 1234))
-            row = CashDepositTopup.objects.get(account=self.account)
-            self.assertEqual((row.amount, row.platform_transaction.amount), (1000, 1000))
+            self.assertEqual((self.profile.deposit_paid, self.wallet.balance), (20000, 1234))
+            self.assertEqual(Transaction.objects.filter(wallet=self.wallet).count(), tx_before)
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires two isolated MySQL stores')
@@ -145,9 +149,22 @@ class DepositRefundLifecycleMySQLTest(LifecycleCompetition, TransactionTestCase)
 
     def test_existing_refund_waits_then_posts_after_member_change(self):
         data = {'amount':1000, 'reason':'隔离退还押金', 'client_request_id':'life-deposit-refund'}
-        result = self.blocked_action(lambda:self.client.post(self.url, data, format='json'), change_membership=True)
+        result = self.blocked_action(lambda:self.client.post(self.url, data, format='json'),
+                                     change_membership=True, bump_cycle=False)
         self.assertEqual(result.data['code'], 0, result.data)
         with store_context(self.second):
             self.profile.refresh_from_db(); self.wallet.refresh_from_db()
             self.assertEqual((self.profile.deposit_paid, self.wallet.balance), (2000, 2800))
             self.assertEqual(Transaction.objects.filter(wallet=self.wallet, tx_type='DEPOSIT', amount=1000).count(), 1)
+
+    def test_existing_refund_rejects_after_cycle_change_without_posting(self):
+        data = {'amount':1000, 'reason':'隔离退还押金', 'client_request_id':'life-deposit-refund-cycle'}
+        with store_context(self.second):
+            before = (self.profile.deposit_paid, self.wallet.balance, Transaction.objects.filter(wallet=self.wallet, tx_type='DEPOSIT').count())
+        result = self.blocked_action(lambda:self.client.post(self.url, data, format='json'), change_membership=True)
+        self.assertEqual(result.data.get('code'), 409, result.data)
+        self.assertEqual(result.data.get('errorCode'), 'DEPOSIT_REFUND_REFUSED')
+        with store_context(self.second):
+            self.profile.refresh_from_db(); self.wallet.refresh_from_db()
+            self.assertEqual((self.profile.deposit_paid, self.wallet.balance), before[:2])
+            self.assertEqual(Transaction.objects.filter(wallet=self.wallet, tx_type='DEPOSIT').count(), before[2])

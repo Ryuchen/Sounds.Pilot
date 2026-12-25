@@ -31,6 +31,10 @@ from wallet.store_card_history import read_store_card_history
 from wallet.store_card_issuance import StoreCardIssuancePolicy
 from wallet.store_card_models import BossCard, PrepaidCardProduct
 from wallet.store_card_perk_views import StoreCardPerkExtendView, StoreCardPerkRedeemView, StoreCardPerkStaffListView
+from wallet.store_card_refund_views import (
+    StoreCardRefundDetailView, StoreCardRefundListView, StoreCardRefundPaymentView,
+    StoreCardRefundPrepareView, StoreCardRefundReleaseView,
+)
 from wallet.store_card_tier_views import StoreCardTierEnableView, StoreCardTierListView
 from common.api_envelope import NoStoreCacheMixin
 
@@ -292,4 +296,11 @@ urlpatterns = [
     path('perks/', StoreCardPerkStaffListView.as_view(), name='store-card-perk-list'),
     path('perks/<int:perk_id>/redeem/', StoreCardPerkRedeemView.as_view(), name='store-card-perk-redeem'),
     path('perks/<int:perk_id>/extend/', StoreCardPerkExtendView.as_view(), name='store-card-perk-extend'),
+    path('card-refunds/', StoreCardRefundListView.as_view(), name='store-card-refund-list'),
+    path('card-refunds/prepare/', StoreCardRefundPrepareView.as_view(), name='store-card-refund-prepare'),
+    path('card-refunds/<uuid:case_id>/', StoreCardRefundDetailView.as_view(), name='store-card-refund-detail'),
+    path('card-refunds/<uuid:case_id>/record-payment/', StoreCardRefundPaymentView.as_view(),
+         name='store-card-refund-payment'),
+    path('card-refunds/<uuid:case_id>/release/', StoreCardRefundReleaseView.as_view(),
+         name='store-card-refund-release'),
 ]

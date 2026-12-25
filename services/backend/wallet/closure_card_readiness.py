@@ -7,6 +7,7 @@ from wallet.money import COIN_HUNDREDTHS, COIN_HUNDREDTHS_PER_FEN
 from wallet.store_card_bank import StoreCardBankEntry, _purchase_facts
 from wallet.store_card_cash_proof import StoreCardCashProof, _same_facts
 from wallet.store_card_models import BossCard, StoreCardReceipt, StoreReceiptClaim
+from wallet.store_card_refund_models import StoreCardRefundCase, verify_refund_case_evidence
 
 
 def _matches_posted_receipt(card, receipt, credit, slug):
@@ -38,7 +39,7 @@ def _matches_posted_receipt(card, receipt, credit, slug):
     )
 
 
-def _card_facts(card, slug):
+def _card_facts(card, slug, refund_case=None, refund_invalid=False):
     receipts = card.receipts.all()
     credits = []
     for receipt in receipts:
@@ -67,11 +68,14 @@ def _card_facts(card, slug):
         })
 
     terms = card.opening_terms()
-    reasons = ['PC04']
+    paid = refund_case is not None and verify_refund_case_evidence(refund_case, card, slug)
+    reasons = [] if paid else ['PC04']
     if opening is None or len(confirmed) != len(receipts):
         reasons.append('CARD_LEDGER_REVIEW')
     if reversal_review:
         reasons.append('CARD_BANK_REVERSAL_REVIEW')
+    if refund_invalid:
+        reasons.append('CARD_REFUND_REVIEW')
     return {
         'reference': f'store_card:{card.pk}',
         'card_status': card.status,
@@ -81,9 +85,9 @@ def _card_facts(card, slug):
             'eligible_service_ids': sorted(terms.eligible_service_ids), 'credit_id': opening.pk if opening else None,
         },
         'confirmed_credits': confirmed,
-        'refund_status': 'REVIEW_REQUIRED',
-        'fee_fen': None,
-        'refund_fen': None,
+        'refund_status': 'PAID' if paid else 'REVIEW_REQUIRED',
+        'fee_fen': refund_case.fee_fen if paid else None,
+        'refund_fen': refund_case.refund_fen if paid else None,
         'review_reasons': reasons,
     }
 
@@ -102,9 +106,19 @@ def read_closure_store_card_facts():
     ).annotate(has_card_claim=Exists(claim)).order_by('pk').prefetch_related(Prefetch(
         'credit__cash_proof__bank_entry__reversals', queryset=reversals, to_attr='closure_reversals',
     ))
-    cards = BossCard.objects.order_by('pk').prefetch_related(Prefetch('receipts', queryset=receipts))
+    refund_cases = StoreCardRefundCase.objects.order_by('pk')
+    cards = BossCard.objects.order_by('pk').prefetch_related(
+        Prefetch('receipts', queryset=receipts),
+        Prefetch('refund_cases', queryset=refund_cases, to_attr='closure_refund_cases'),
+    )
+    rows = []
+    for card in cards:
+        paid_cases = [case for case in card.closure_refund_cases if case.status == 'PAID']
+        refund_case = paid_cases[-1] if paid_cases else None
+        refund_invalid = bool(paid_cases) and not verify_refund_case_evidence(refund_case, card, store.slug)
+        rows.append(_card_facts(card, store.slug, refund_case=refund_case, refund_invalid=refund_invalid))
     return {
         'store_slug': store.slug,
         'coin_units_per_coin': COIN_HUNDREDTHS,
-        'cards': [_card_facts(card, store.slug) for card in cards],
+        'cards': rows,
     }

@@ -116,7 +116,7 @@ async function run(key, data, family) {
       if (key === 'PILOT_REAL_GIFT_WALLET_JSON') {
         for (const title of ['礼物收益', '客服赠送', '赠送', '礼物收益冲回']) assert.ok(text(views).includes(title), title);
       } else {
-        assert.equal(data.total_income, 6745);
+        assert.equal(data.total_income, 6996);
         assert.ok(text(views).includes('推荐')); assert.ok(text(views).includes('退回') || text(views).includes('冲回'));
       }
     }

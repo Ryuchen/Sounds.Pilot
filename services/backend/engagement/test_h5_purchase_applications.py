@@ -253,19 +253,26 @@ class H5AnnualPurchaseApplicationAPITests(H5ModulesAPITestCase):
                 body = self.payload(writer, 'qa-h5-authority-change-' + change)
                 claims = AccessToken(writer.defaults['HTTP_AUTHORIZATION'].removeprefix('Bearer '))
 
+                def apply_change(kind=change):
+                    if kind == 'permission':
+                        actor = ClubAccount.objects.get(pk=claims['account_id'])
+                        actor.admin_membership.roles.update(permissions=list(READER))
+                    else:
+                        account = ClubAccount.objects.get(pk=claims['account_id'])
+                        ClubAccount.objects.filter(pk=account.pk).update(business_cycle=account.business_cycle + 1)
+
                 def change_authority(store_slug, *, lock=False):
                     locked = select_store(store_slug, lock=lock)
                     if lock:
-                        actor = ClubAccount.objects.get(pk=claims['account_id'])
-                        if change == 'permission':
-                            actor.admin_membership.roles.update(permissions=list(READER))
-                        else:
-                            ClubAccount.objects.filter(pk=actor.pk).update(business_cycle=actor.business_cycle + 1)
+                        apply_change()
                     return locked
 
                 with patch.object(h5_contracts, 'platform_store', side_effect=change_authority):
                     denied = self.submit(writer, body)
                 self.assertEqual(denied.status_code, 403)
+                # 共享内存 SQLite 下锁内注入的变更随被拒事务一并回滚；事务外重放同一变更，
+                # 模拟独立事务已提交的权限撤销或周期变化，验证常规重试仍被拒绝。
+                apply_change()
                 self.assertEqual(self.submit(writer, body).status_code, 403)
                 self.assertEqual(self.receipt(writer, body['client_request_id'])['status'], 'NOT_FOUND')
         self.assertFalse(StoreH5PurchaseApplication.objects.exists())

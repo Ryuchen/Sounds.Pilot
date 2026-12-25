@@ -35,6 +35,7 @@ class LowRatingAfterSaleTests(APITestCase):
             escort_mode=Order.EscortMode.DOUBLE, completed_at=timezone.now())
         for user in (self.provider, self.second):
             OrderProvider.objects.create(order=self.order, provider=user, provider_account=self.accounts[user.pk],
+                provider_business_cycle=self.accounts[user.pk].business_cycle,
                 provider_name_snapshot=user.escort_profile.display_name, settlement_base=5000, provider_income=4000)
         self.login(self.boss)
 

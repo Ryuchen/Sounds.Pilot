@@ -64,11 +64,30 @@ const serviceTerms = [
   "experience_kind",
   "allows_discount_coupons",
 ]
-const fixedRounds = (service: Row) =>
+export const fixedRounds = (service: Row) =>
   !!service.experience_kind ||
   service.gameplay_kind === "ROULETTE" ||
   (providerLimit(service) === 2 &&
     ["小时", "时", "hour"].includes(service.price_unit))
+export const checkoutProviderFields = (ids: number[], limit: number) =>
+  ids.length
+    ? limit === 2
+      ? { provider_ids: ids }
+      : { provider_id: ids[0] }
+    : {}
+export const expectedServiceTerms = (current: Row, unitPrice: number): Row => {
+  const expectedService: Row = {
+    name: current.name,
+    price_unit: current.price_unit,
+    service_type: current.service_type,
+    game_category: current.game_category,
+    billing_provider_count: Number(current.billing_provider_count),
+    unit_price: unitPrice,
+  }
+  for (const key of serviceTerms)
+    if (current[key] !== undefined) expectedService[key] = current[key]
+  return expectedService
+}
 const validTimeout = (value: unknown) =>
   Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 1440
 function checkoutScopeKey() {
@@ -252,10 +271,7 @@ export function CheckoutPage() {
       }
       if (service?.service_type === "COMPANION")
         result.provider_gender = form.gender
-      if (ids.length) {
-        if (limit === 2) result.provider_ids = ids
-        else result.provider_id = ids[0]
-      }
+      if (ids.length) Object.assign(result, checkoutProviderFields(ids, limit))
       const selectedDiscount = discountOptions.find((option) => option.key === discountKey)
       if (discountState === "ready" && selectedDiscount) result.discount_selection_token = selectedDiscount.selection_token
       else if (discountState !== "ready" && Number(form.coupon)) result.user_coupon_id = Number(form.coupon)
@@ -585,16 +601,7 @@ export function CheckoutPage() {
       fields.some((key) => latest[key] !== quote[key])
     )
       throw new Error("价格或优惠已变化，请刷新报价后重新确认")
-    const expectedService: Row = {
-      name: current.name,
-      price_unit: current.price_unit,
-      service_type: current.service_type,
-      game_category: current.game_category,
-      billing_provider_count: providerLimit(current),
-      unit_price: unitPrice,
-    }
-    for (const key of serviceTerms)
-      if (current[key] !== undefined) expectedService[key] = current[key]
+    const expectedService = expectedServiceTerms(current, unitPrice)
     const arrangement = ids.length
       ? `已指定 ${load.data.providers.map((item) => formatProviderName(item.nickname, store.provider_name_prefix)).join("、")}`
       : form.dispatch === "STAFF"

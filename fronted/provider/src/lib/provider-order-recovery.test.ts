@@ -596,10 +596,21 @@ void test("segment evidence recovery distinguishes applied, retry, and blocked s
       "",
       makeSegment({
         completion_image_url: "https://media/new.png",
+        completion_image_version: "v2",
         can_upload_completion: true,
       }),
     ).outcome,
     "applied",
+  )
+  assert.equal(
+    decideSegmentCompletionRecovery(
+      "",
+      makeSegment({
+        completion_image_version: "",
+        can_upload_completion: true,
+      }),
+    ).outcome,
+    "retry",
   )
   assert.equal(
     decideSegmentCompletionRecovery(
@@ -611,7 +622,10 @@ void test("segment evidence recovery distinguishes applied, retry, and blocked s
   assert.equal(
     decideSegmentCompletionRecovery(
       "",
-      makeSegment({ can_upload_completion: false }),
+      makeSegment({
+        completion_image_version: "",
+        can_upload_completion: false,
+      }),
     ).outcome,
     "blocked",
   )
@@ -1165,5 +1179,93 @@ void test("focused report entry notice removes redundant record guidance only fo
       hasExistingReport: true,
     }),
     "",
+  )
+})
+
+void test("segment completion recovery ignores the changing signed image url", () => {
+  const original = makeSegment({
+    completion_image_url: "https://media/private/ticket-a/",
+    completion_image_version: "v1",
+    can_upload_completion: true,
+  })
+  // 替换失败后重读：同一张旧图，签名串已换，版本未变。
+  assert.equal(
+    decideSegmentCompletionRecovery(
+      original.completion_image_version,
+      makeSegment({
+        completion_image_url: "https://media/private/ticket-b/",
+        completion_image_version: "v1",
+        can_upload_completion: true,
+      }),
+    ).outcome,
+    "retry",
+  )
+  // 真正换图成功：版本变化。
+  assert.equal(
+    decideSegmentCompletionRecovery(
+      original.completion_image_version,
+      makeSegment({
+        completion_image_url: "https://media/private/ticket-c/",
+        completion_image_version: "v2",
+        can_upload_completion: true,
+      }),
+    ).outcome,
+    "applied",
+  )
+  // 图片被清空不能当作本次上传已保存。
+  assert.equal(
+    decideSegmentCompletionRecovery(
+      "v1",
+      makeSegment({
+        completion_image_version: "",
+        can_upload_completion: true,
+      }),
+    ).outcome,
+    "retry",
+  )
+  // 不可再上传且版本未变，仍按原分支拦截。
+  assert.equal(
+    decideSegmentCompletionRecovery(
+      "v1",
+      makeSegment({
+        completion_image_url: "https://media/private/ticket-d/",
+        completion_image_version: "v1",
+        can_upload_completion: false,
+      }),
+    ).outcome,
+    "blocked",
+  )
+  // 老缓存或夹具缺少版本字段时保守重试，不凭签名链接判成功。
+  assert.equal(
+    decideSegmentCompletionRecovery(
+      "v1",
+      makeSegment({
+        completion_image_url: "https://media/private/ticket-e/",
+        can_upload_completion: true,
+      }),
+    ).outcome,
+    "retry",
+  )
+  assert.equal(
+    decideSegmentCompletionRecovery(
+      undefined,
+      makeSegment({
+        completion_image_url: "https://media/private/ticket-f/",
+        completion_image_version: "v1",
+        can_upload_completion: true,
+      }),
+    ).outcome,
+    "retry",
+  )
+  assert.equal(
+    decideSegmentCompletionRecovery(
+      undefined,
+      makeSegment({ can_upload_completion: true }),
+    ).outcome,
+    "retry",
+  )
+  assert.equal(
+    decideSegmentCompletionRecovery("v1", undefined).outcome,
+    "blocked",
   )
 })

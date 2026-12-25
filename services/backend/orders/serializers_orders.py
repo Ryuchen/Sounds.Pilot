@@ -1,3 +1,4 @@
+import hashlib
 from datetime import timedelta
 
 from rest_framework import serializers
@@ -861,6 +862,12 @@ class OrderSerializer(EntityNumberModelSerializer):
                 "is_service_transfer": row.is_service_transfer,
                 "entry_image_url": private_media_url(request, row.entry_image) if row.entry_image else "",
                 "completion_image_url": private_media_url(request, row.completion_image)
+                if row.completion_image
+                else "",
+                # 签名链接每次读取都会变，替换图片必须靠稳定的存储名摘要判定。
+                "completion_image_version": hashlib.sha256(
+                    row.completion_image.name.encode("utf-8")
+                ).hexdigest()[:32]
                 if row.completion_image
                 else "",
                 "can_upload_completion": bool(

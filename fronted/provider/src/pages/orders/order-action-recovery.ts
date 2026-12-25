@@ -51,11 +51,16 @@ export function isOrderActionAllowed(
     return Boolean(
       application &&
         application.status === "PENDING" &&
+        !application.registration_ended &&
         application.is_partner &&
         !application.partner_confirmed,
     )
   if (kind === "withdraw")
-    return Boolean(application && application.status === "PENDING")
+    return Boolean(
+      application &&
+        application.status === "PENDING" &&
+        !application.registration_ended,
+    )
   if (kind === "grab") {
     if (!hasAction(order, "GRAB")) return false
     if (
@@ -280,14 +285,18 @@ export function decideOrderActionRecovery(
 }
 
 export function decideSegmentCompletionRecovery(
-  originalImageUrl: string,
+  originalVersion: string | undefined,
   freshSegment: ParticipationSegment | undefined,
 ): RecoveryDecision {
   if (!freshSegment)
     return blocked("本人履约记录已变化，请重新读取订单核对。")
+  // 签名链接每次读取都会变，只有稳定的图片版本能证明本次上传已落库。
+  const freshVersion = freshSegment.completion_image_version
   if (
-    freshSegment.completion_image_url &&
-    freshSegment.completion_image_url !== originalImageUrl
+    typeof originalVersion === "string" &&
+    typeof freshVersion === "string" &&
+    freshVersion !== "" &&
+    freshVersion !== originalVersion
   )
     return applied("已重新读取订单，本次结单截图已保存。")
   if (!freshSegment.can_upload_completion)

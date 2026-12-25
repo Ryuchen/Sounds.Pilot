@@ -274,7 +274,7 @@ export function ProviderOrderCard({
                     报名详情
                   </Link>
                 </Button>
-                {row.is_partner && !row.partner_confirmed && (
+                {!row.registration_ended && row.is_partner && !row.partner_confirmed && (
                   <Button
                     className="h-11"
                     disabled={busy}
@@ -283,14 +283,16 @@ export function ProviderOrderCard({
                     确认组队
                   </Button>
                 )}
-                <Button
-                  className="h-11"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => onOpenAction("withdraw", order, row)}
-                >
-                  撤回报名
-                </Button>
+                {!row.registration_ended && (
+                  <Button
+                    className="h-11"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => onOpenAction("withdraw", order, row)}
+                  >
+                    撤回报名
+                  </Button>
+                )}
               </div>
             </div>
           ))

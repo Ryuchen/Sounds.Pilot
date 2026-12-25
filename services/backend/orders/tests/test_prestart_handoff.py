@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
 
 from club_accounts.services import get_or_create_account_for_legacy_user
-from orders.models import Order, OrderPrestartHandoff, OrderProvider
+from orders.models import Order, OrderPrestartHandoff, OrderProvider, Reservation
 from orders.reservation_services import find_conflicting_reservations
 from orders.tests import test_release_flow as flow
 from orders.tests import test_game_commission_payment as game_fixture
@@ -246,6 +246,101 @@ class PrestartHandoffTest(APITransactionTestCase):
         self.assertFalse(find_conflicting_reservations(self.accounts[self.provider.pk], start, start+timedelta(hours=1)).exists())
         self.assertTrue(find_conflicting_reservations(self.accounts[new.pk], start, start+timedelta(hours=1)).filter(pk=booking_id).exists())
         self.assertEqual(Order.objects.get(pk=order_id).status, 'GRABBED')
+
+    def cross_midnight_booking(self, provider, start, end, key):
+        self.login(self.boss)
+        booking = self.ok(self.client.post('/api/orders/reservations/', {
+            'service_id': self.service.pk, 'provider_account_id': self.accounts[provider.pk].pk,
+            'start_time': start.isoformat(), 'end_time': end.isoformat(),
+        }, format='json'))
+        self.login(provider)
+        self.ok(self.client.post(f"/api/orders/reservations/{booking['id']}/confirm/", {}, format='json'))
+        self.login(self.boss)
+        quote = self.ok(self.client.get(f"/api/orders/reservations/{booking['id']}/quote/"))
+        order = self.ok(self.client.post(f"/api/orders/reservations/{booking['id']}/convert/", {
+            'client_request_id': key, 'expected_amount': quote['amount'],
+            'expected_service': quote['service'],
+        }, format='json'))['order']
+        return booking['id'], order['id']
+
+    def cross_midnight_window(self):
+        now = timezone.now()
+        midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = midnight - timedelta(minutes=30)
+        if start <= now:
+            midnight += timedelta(days=1)
+            start = midnight - timedelta(minutes=30)
+        return start, start + timedelta(minutes=120), midnight
+
+    def test_cross_midnight_reservation_handoff_conflict_keeps_original_then_moves_lock(self):
+        new = self.replacement()
+        self.ok(self.recharge())
+        start, end, midnight = self.cross_midnight_window()
+        booking_id, order_id = self.cross_midnight_booking(self.provider, start, end, 'crossday-reservation-a')
+        competing_start, competing_end = midnight + timedelta(minutes=30), midnight + timedelta(hours=2)
+        self.login(self.boss)
+        competing = self.ok(self.client.post('/api/orders/reservations/', {'service_id': self.service.pk,
+            'provider_account_id': self.accounts[new.pk].pk, 'start_time': competing_start.isoformat(),
+            'end_time': competing_end.isoformat()}, format='json'))
+        before = (Order.objects.get(pk=order_id).provider_account_id,
+                  Wallet.objects.get(account=self.accounts[self.boss.pk]).balance,
+                  Transaction.objects.filter(order_id=order_id).count())
+        denied = self.transfer(order_id, self.provider, new)
+        self.assertIn('原预约时段', denied.data['msg'])
+        order = Order.objects.get(pk=order_id)
+        self.assertEqual(order.provider_account_id, before[0])
+        self.assertEqual(order.status, 'GRABBED')
+        self.assertFalse(OrderPrestartHandoff.objects.filter(order_id=order_id).exists())
+        self.assertEqual(Wallet.objects.get(account=self.accounts[self.boss.pk]).balance, before[1])
+        self.assertEqual(Transaction.objects.filter(order_id=order_id).count(), before[2])
+        booking = Reservation.objects.get(pk=booking_id)
+        self.assertEqual((booking.status, booking.start_time, booking.end_time, booking.provider_account_id),
+                         ('CONVERTED', start, end, self.accounts[self.provider.pk].pk))
+        self.assertTrue(find_conflicting_reservations(self.accounts[new.pk], start, end).filter(pk=competing['id']).exists())
+
+        self.login(self.boss)
+        self.ok(self.client.post(f"/api/orders/reservations/{competing['id']}/cancel/", {}, format='json'))
+        self.ok(self.transfer(order_id, self.provider, new))
+        order.refresh_from_db()
+        original = OrderProvider.objects.get(order_id=order_id, provider_account=self.accounts[self.provider.pk])
+        incoming = OrderProvider.objects.get(order_id=order_id, provider_account=self.accounts[new.pk])
+        self.assertIsNotNone(original.released_at)
+        self.assertEqual((original.settlement_base, original.provider_income), (0, 0))
+        self.assertEqual((order.provider_account_id, order.status), (self.accounts[new.pk].pk, 'GRABBED'))
+        booking.refresh_from_db()
+        self.assertEqual((booking.status, booking.start_time, booking.end_time), ('CONVERTED', start, end))
+        self.assertEqual(booking.provider_account_id, self.accounts[self.provider.pk].pk)
+        self.assertFalse(find_conflicting_reservations(self.accounts[self.provider.pk], start, end).exists())
+        self.assertTrue(find_conflicting_reservations(self.accounts[new.pk], start, end).filter(pk=booking_id).exists())
+
+        self.login(self.boss)
+        overlap = self.client.post('/api/orders/reservations/', {'service_id': self.service.pk,
+            'provider_account_id': self.accounts[new.pk].pk, 'start_time': (midnight + timedelta(minutes=60)).isoformat(),
+            'end_time': (midnight + timedelta(hours=2)).isoformat()}, format='json')
+        self.assertNotEqual(overlap.data['code'], 0, overlap.data)
+        boundary = self.ok(self.client.post('/api/orders/reservations/', {'service_id': self.service.pk,
+            'provider_account_id': self.accounts[new.pk].pk, 'start_time': end.isoformat(),
+            'end_time': (end + timedelta(hours=1)).isoformat()}, format='json'))
+        self.assertIn('id', boundary)
+
+    def test_cross_midnight_handoff_refund_releases_original_slot_once(self):
+        new = self.replacement()
+        self.ok(self.recharge())
+        start, end, _ = self.cross_midnight_window()
+        _, order_id = self.cross_midnight_booking(self.provider, start, end, 'crossday-refund-a')
+        balance_before = Wallet.objects.get(account=self.accounts[self.boss.pk]).balance
+        self.ok(self.transfer(order_id, self.provider, new))
+        self.login(self.admin)
+        preview = self.ok(self.client.get(f'/api/admin/orders/{order_id}/refund-preview/'))
+        self.ok(self.client.post(f'/api/admin/orders/{order_id}/refund/', {
+            'reason': '跨夜预约取消', 'plan_token': preview['plan_token'],
+            'client_request_id': 'crossday-refund-once'}, format='json'))
+        order = Order.objects.get(pk=order_id)
+        self.assertEqual((order.status, order.payment_status), ('CANCELLED', 'REFUNDED'))
+        self.assertEqual(Transaction.objects.filter(order_id=order_id, tx_type='REFUND').count(), 1)
+        self.assertEqual(Wallet.objects.get(account=self.accounts[self.boss.pk]).balance, balance_before + order.amount)
+        self.assertFalse(find_conflicting_reservations(self.accounts[self.provider.pk], start, end).exists())
+        self.assertFalse(find_conflicting_reservations(self.accounts[new.pk], start, end).exists())
 
     def test_future_appointment_can_move_to_provider_at_capacity(self):
         from orders.services import count_capacity_orders

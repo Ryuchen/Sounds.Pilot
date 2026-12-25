@@ -44,6 +44,7 @@ import { useAdminAuth } from "@/lib/auth"
 import { buildNavigation, type NavigationDomain } from "@/lib/navigation"
 import { canReadStoreOrderExportAudit } from "@/lib/order-export-audit"
 import { canUseStoreCardFunding } from "@/lib/store-card-funding"
+import { canUseStoreCardPerksPage } from "@/lib/store-card-perks"
 import { operationPages } from "@/lib/operation-navigation"
 import LoginPage from "@/pages/DualLogin"
 import PlatformHome from "@/pages/PlatformConsole"
@@ -97,6 +98,7 @@ import RoiPage from "@/pages/Roi"
 import H5PagesPage from "@/pages/H5Pages"
 import OrderExportAuditPage from "@/pages/OrderExportAudit"
 import StoreCardFundingPage from "@/pages/StoreCardFunding"
+import StoreCardPerksPage from "@/pages/StoreCardPerks"
 import PendingReviews from "@/components/PendingReviews"
 import Notifications from "@/components/Notifications"
 import { Toaster } from "@/components/ui/sonner"
@@ -154,6 +156,7 @@ const pages: Record<string, ComponentType> = {
   "operating-roi": RoiPage,
   "order-export-audit": OrderExportAuditPage,
   "store-card-funding": StoreCardFundingPage,
+  "store-card-perks": StoreCardPerksPage,
   ...Object.fromEntries(
     Object.entries(resourceSpecs).map(([path, spec]) => [
       path,
@@ -225,6 +228,8 @@ function AdminApplication() {
       ? false
       : path === "store-card-funding"
       ? canUseStoreCardFunding(auth.user)
+      : path === "store-card-perks"
+      ? canUseStoreCardPerksPage(auth.user)
       : path === "order-export-audit"
       ? canReadStoreOrderExportAudit(auth.user)
       : path === "stores"

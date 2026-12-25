@@ -243,6 +243,7 @@ export const navigationDomains: DomainDefinition[] = [
           { path: "transactions", title: "资金流水", keywords: ["流水记录", "收支", "账务"] },
           { path: "withdrawals", title: "提现审核", keywords: ["打款", "结款", "收款账户"] },
           { path: "store-card-funding", title: "店存卡收款", keywords: ["店存卡", "银行流水", "开卡", "续充", "核证", "冲正"] },
+          { path: "store-card-perks", title: "店存卡承诺权益", keywords: ["店存卡", "承诺权益", "赠陪", "预约名额", "核销", "顺延", "卡档"] },
           { path: "payment-fee", title: "微信支付费率", keywords: ["微信支付", "商户费率", "手续费"] },
         ],
       },

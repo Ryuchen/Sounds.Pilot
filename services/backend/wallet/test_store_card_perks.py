@@ -383,3 +383,70 @@ class StoreCardPerkLifecycleTest(StoreCardIssuanceFixtures, TestCase):
                 self.assertIsNone(row.notified_at)
                 self.assertEqual(row.expires_at, row.available_at + timedelta(days=row.claim_window_days))
             self.assertEqual(StoreCardPerkEvent.objects.filter(action='NOTIFY').count(), 0)
+
+    def test_tier_http_endpoints_save_draft_review_enable_cycle(self):
+        from stores.models import PlatformAccount, PlatformRoleGrant
+        base = {
+            'name': 'HTTP 承诺权益卡档', 'opening_fen': OPENING_FEN, 'minimum_renewal_fen': 100,
+            'principal_ceiling_fen': 900_000, 'price_rate': 95, 'eligible_service_ids': [11],
+            'promised_perks': PERKS,
+        }
+        with store_context(self.store):
+            editor = self.staff_with_perk_permission()
+            role = AdminRole.objects.create(code='perk_dict_editor', name='卡档编辑', permissions=['dictionary:edit'])
+            editor.admin_membership.roles.add(role)
+        editor_client = self.client_for(editor, host='admin.esports.club')
+        saved = editor_client.post('/api/admin/store-card-funding/tiers/', {
+            'configuration': base, 'expected_version': 0,
+        }, format='json')
+        self.assertEqual(saved.status_code, 200, saved.data)
+        tier = saved.data['data']
+        self.assertEqual(tier['review'], 'PENDING')
+        self.assertEqual(tier['promised_perks'][0]['claim_window_days'], 180)
+        self.assertEqual(tier['promised_perks'][1]['claim_window_days'], 90)
+
+        listed = editor_client.get('/api/admin/store-card-funding/tiers/')
+        self.assertEqual(listed.status_code, 200)
+        self.assertTrue(any(row['id'] == tier['id'] for row in listed.data['data']['results']))
+
+        # Cannot enable before platform review approval.
+        early_enable = editor_client.post(f'/api/admin/store-card-funding/tiers/{tier["id"]}/enable/', {
+            'enabled': True, 'expected_version': tier['version'],
+        }, format='json')
+        self.assertEqual(early_enable.status_code, 400)
+
+        # Staff without dictionary:edit cannot save draft.
+        with store_context(self.store):
+            from stores.tests_foundation import admin
+            plain = admin('perk-no-edit-staff', super_admin=False)
+            plain.admin_membership.roles.clear()
+            plain.admin_membership.roles.add(AdminRole.objects.create(
+                code='only_perk_role', name='仅交付', permissions=['engagement:fulfill']))
+        denied = self.client_for(plain, host='admin.esports.club').post(
+            '/api/admin/store-card-funding/tiers/', {'configuration': base, 'expected_version': 0}, format='json')
+        self.assertEqual(denied.status_code, 403, denied.data)
+
+        # Platform role without stores:manage cannot review.
+        finance_account = PlatformAccount(username='card-tier-finance', phone='13800007777', is_phone_verified=True)
+        finance_account.set_password('platform-password')
+        finance_account.save()
+        PlatformRoleGrant.objects.create(account=finance_account, role='FINANCE', scope_slug='*')
+        from stores.platform_auth import issue_tokens
+        finance_client = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION=f"Bearer {issue_tokens(finance_account, 'SMS', finance_account.phone)[0]}")
+        self.assertEqual(finance_client.post(
+            f'/api/admin/platform/store-management/{self.store.pk}/store-card-tiers/review',
+            {'tier_id': tier['id'], 'expected_version': tier['version'], 'decision': 'APPROVED', 'reason': '审核承诺权益卡档'},
+            format='json').status_code, 403)
+
+        reviewed = self.platform_client().post(
+            f'/api/admin/platform/store-management/{self.store.pk}/store-card-tiers/review',
+            {'tier_id': tier['id'], 'expected_version': tier['version'], 'decision': 'APPROVED', 'reason': '核对承诺权益条款无误'},
+            format='json')
+        self.assertEqual(reviewed.status_code, 200, reviewed.data)
+        self.assertEqual(reviewed.data['data']['review'], 'APPROVED')
+
+        enabled = editor_client.post(f'/api/admin/store-card-funding/tiers/{tier["id"]}/enable/', {
+            'enabled': True, 'expected_version': reviewed.data['data']['version'],
+        }, format='json')
+        self.assertEqual(enabled.status_code, 200, enabled.data)
+        self.assertTrue(enabled.data['data']['enabled'])

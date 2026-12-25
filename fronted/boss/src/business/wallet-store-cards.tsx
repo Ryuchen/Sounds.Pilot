@@ -14,6 +14,7 @@ import {
   type StoreCardDetail,
 } from "./wallet-store-card-rules"
 import "./wallet-store-cards.css"
+import { StoreCardPerks } from "./wallet-store-card-perks"
 
 const cardsPath = "/wallet/store-cards/"
 
@@ -43,6 +44,7 @@ function StoreCardDetails({ cardId }: { cardId: number }) {
           <span>{storeCardPaymentKind(payment.kind)}</span><strong>{storeCardCashAmount(payment.received_fen)}</strong>
         </li>)}
       </ul> : <p>暂无可查证的购买或续充记录。</p>}
+      <StoreCardPerks cardId={cardId} />
     </>}
   </State>
 }

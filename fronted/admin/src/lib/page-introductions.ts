@@ -1,6 +1,7 @@
 /** Page purposes, based on PRD 01/04/06/12–16/34 and the existing frontend scope.
  * Describe the task; never imply that an unconnected operation has succeeded. */
 export const pageIntroductions: Record<string, { title: string; description: string }> = {
+  "store-card-perks": { title: "店存卡承诺权益", description: "配置卡面赠礼、预约名额和赠陪权益模板，按权限核对卡内承诺权益并办理独立核销与期限顺延。" },
   workspace: { title: "我的工作台", description: "查看当前身份可处理的任务，进入本店订单、人员和经营配置。" },
   dashboard: { title: "运营工作台", description: "查看本店待办、订单与经营数据，按当前快照跟进需要处理的业务。" },
   modules: { title: "模块与品牌", description: "核对老板端 H5 授权与品牌草稿。品牌定制仅影响老板端展示，交易规则不变。" },

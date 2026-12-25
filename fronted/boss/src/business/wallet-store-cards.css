@@ -42,3 +42,15 @@
 @media (max-width: 767px) {
   .boss-wallet-aside > .boss-store-cards { padding: 16px; }
 }
+
+.boss-store-card-perks { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.boss-store-card-perk-list { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
+.boss-store-card-perk-item { border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.boss-store-card-perk-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.boss-store-card-perk-head strong { font-size: 13px; }
+.boss-store-card-perk-meta { margin: 4px 0 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
+.boss-store-card-perk-claim { margin-top: 8px; font-size: 12px; }
+.boss-store-card-perk-claim > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.boss-store-card-perk-claim input { width: 76px; min-height: 40px; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; background: transparent; }
+.boss-store-card-perk-error { margin: 6px 0; color: var(--destructive, #dc2626); font-size: 12px; }
+.boss-store-card-perk-notice { margin: 6px 0; font-size: 12px; line-height: 1.5; }

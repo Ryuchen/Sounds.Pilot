@@ -33,6 +33,18 @@ def upload(color='red'):
     return SimpleUploadedFile('picture.png', content.getvalue(), content_type='image/png')
 
 
+def upload_gif():
+    content = BytesIO()
+    Image.new('RGB', (4, 4), 'red').save(content, 'GIF')
+    return content.getvalue()
+
+
+def upload_jpeg():
+    content = BytesIO()
+    Image.new('RGB', (4, 4), 'red').save(content, 'JPEG')
+    return content.getvalue()
+
+
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], ORIGINAL_ATTRIBUTION_ENABLED=False)
 class RoomMessageImageTests(APITransactionTestCase):
     def setUp(self):
@@ -87,6 +99,13 @@ class RoomMessageImageTests(APITransactionTestCase):
             large = SimpleUploadedFile('large.png', b'x' * (5 * 1024 * 1024 + 1), content_type='image/png')
             self.assertEqual(self.boss_client.post(self.url, {'image': large, 'client_request_id': 'large'},
                                                    format='multipart').status_code, 400)
+            gif_as_png = SimpleUploadedFile('fake.gif', upload_gif(), content_type='image/png')
+            self.assertEqual(self.boss_client.post(self.url, {'image': gif_as_png, 'client_request_id': 'gif'},
+                                                   format='multipart').status_code, 400)
+            truncated = SimpleUploadedFile('truncated.jpg', upload_jpeg()[:-1], content_type='image/jpeg')
+            self.assertEqual(self.boss_client.post(self.url, {'image': truncated, 'client_request_id': 'truncated'},
+                                                   format='multipart').status_code, 400)
+            self.assertFalse(OrderRoomMessage.objects.exists())
             self.assertEqual(self.send(self.other_client, 'not-member').status_code, 404)
             with patch('orders.room_message_images.OrderRoomMessageImage.save', side_effect=RuntimeError('save failed')):
                 with self.assertRaises(RuntimeError):
@@ -202,12 +221,16 @@ class RoomMessageImagesStoresTest(APITransactionTestCase):
     def test_same_identifiers_do_not_share_attachment_or_ticket(self):
         with TemporaryDirectory(prefix='pilot-room-images-stores-') as media, override_settings(MEDIA_ROOT=media):
             rows = []
+            from django.db.models import Max
+            max_a = Order.objects.using('default').aggregate(Max('pk'))['pk__max'] or 0
+            max_b = Order.objects.using('store_b').aggregate(Max('pk'))['pk__max'] or 0
+            shared_pk = max(max_a, max_b) + 1000
             for store, host in ((resolve_store(), 'sl.esports.club'), (xinan_store(), 'xa.esports.club')):
                 with store_context(store):
                     boss, player = make_user(), make_provider(deposit_mode='EARNINGS')
                     account, player_account = [get_or_create_account_for_legacy_user(u) for u in (boss, player)]
                     order = make_order(boss, service=make_service(room_enabled=True), customer_account=account,
-                                       payment_status='PAID')
+                                       payment_status='PAID', pk=shared_pk)
                     def assign(row):
                         row.provider, row.provider_account = player, player_account
                         OrderProvider.objects.create(order=row, provider=player, provider_account=player_account)

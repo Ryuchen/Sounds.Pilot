@@ -1,5 +1,7 @@
 from datetime import timedelta
+from unittest import skipUnless
 
+from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITransactionTestCase
@@ -101,6 +103,7 @@ class PrestartHandoffTest(APITransactionTestCase):
         self.assertEqual(OrderPrestartHandoff.objects.filter(order=order).order_by('pk').first().old_snapshot['commission_rate'], 20)
         self.assertEqual(Transaction.objects.filter(order=order).count(), before[3])
 
+    @skipUnless(connection.vendor == 'mysql', '陪玩声明须使用真实 MySQL 生命周期锁')
     @override_settings(PRESTART_HANDOFF_NOTICE_RECOVERY_ENABLED=True, PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True)
     def test_precise_reassignment_preserves_payment_and_pays_only_the_final_confirmed_seat(self):
         self.exercise_precise_prestart_handoff()

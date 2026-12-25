@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
-from rest_framework.test import APITestCase
+from rest_framework.test import APITransactionTestCase
 
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
@@ -16,7 +16,7 @@ from wallet.services import get_wallet
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, GRAB_SINGLE_WINDOW_ENABLED=True,
                    GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
-class NativeBossFlowTest(APITestCase):
+class NativeBossFlowTest(APITransactionTestCase):
     def setUp(self):
         from console.grab_config import save_grab_window
         from engagement.services import config as membership_config
@@ -60,7 +60,7 @@ class NativeBossFlowTest(APITestCase):
         self.assertEqual(Order.objects.filter(customer_account=self.account).count(), 1)
         cancelled = self.client.post(f'/api/orders/orders/{order_id}/cancel/', {'reason': '变更计划'}, format='json')
         self.assertEqual(cancelled.data['code'], 0, cancelled.data)
-        self.assertEqual(cancelled.data['msg'], '订单已取消，款项已退回浪花余额')
+        self.assertEqual(cancelled.data['msg'], '订单已取消，资金及权益已按规则退回')
         self.wallet.refresh_from_db()
         self.assertEqual(self.wallet.balance, 10000)
         detail = self.client.get(f'/api/orders/orders/{order_id}/').data['data']

@@ -1,5 +1,7 @@
 """A public team application remains selectable when staff assignment is unsupported."""
 from datetime import timedelta
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from django.test import override_settings
 from django.utils import timezone
@@ -13,9 +15,20 @@ from wallet.models import Transaction
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
-                   CELERY_TASK_ALWAYS_EAGER=False)
+                   CELERY_TASK_ALWAYS_EAGER=False, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
+                   GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_TEAM_WINDOW_ENABLED=True,
+                   GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
 class PublicTeamStaffAssignmentTest(APITransactionTestCase):
     def test_public_team_cannot_be_staff_assigned_and_boss_can_still_select(self):
+        from console.grab_config import save_grab_window
+        from engagement.models import PointFundingLot
+        from engagement.services import config as membership_config
+        from users.test_voice_recordings import audio_file
+        membership_config()
+        save_grab_window(30, 0, lambda *args: None)
+        media = TemporaryDirectory(prefix='pilot-public-team-staff-')
+        self.addCleanup(media.cleanup)
+        self.enterContext(override_settings(MEDIA_ROOT=media.name))
         boss = make_user()
         providers = [make_provider(display_name=name, deposit_mode='EARNINGS', pass_tier='BLACK',
                                    pass_expires_at=timezone.now() + timedelta(days=7))
@@ -28,7 +41,8 @@ class PublicTeamStaffAssignmentTest(APITransactionTestCase):
             accounts[user.pk] = account
         staff.admin_membership.account = accounts[staff.pk]
         staff.admin_membership.save(update_fields=['account'])
-        service = make_service(price=10000, billing_provider_count=2, commission_rate=20)
+        service = make_service(price=10000, billing_provider_count=2, fulfillment_provider_count=2,
+                               purchase_mode='CONSULT', commission_rate=20)
         for user in providers:
             user.escort_profile.account = accounts[user.pk]
             user.escort_profile.save(update_fields=['account'])
@@ -36,6 +50,8 @@ class PublicTeamStaffAssignmentTest(APITransactionTestCase):
         wallet = make_wallet(boss, balance=50000)
         wallet.account = accounts[boss.pk]
         wallet.save(update_fields=['account'])
+        PointFundingLot.objects.create(account=accounts[boss.pk], source_key='public-team-staff-principal',
+                                       kind=PointFundingLot.Kind.PREPAID, remaining=50000)
 
         def login(user):
             self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(accounts[user.pk])[0])
@@ -51,23 +67,29 @@ class PublicTeamStaffAssignmentTest(APITransactionTestCase):
             'client_request_id': 'public-team-staff-assign-check'}, format='json'))
         order = Order.objects.get(pk=data['id'])
         Order.objects.filter(pk=order.pk).update(pool_entered_at=timezone.now() - timedelta(hours=1))
+        recordings = []
+        for index, user in enumerate(providers[:2]):
+            login(user)
+            recordings.append(ok(self.client.post('/api/users/recordings/', {
+                'audio': audio_file(), 'title': f'队伍试音{index}', 'client_request_id': uuid4().hex,
+            }, format='multipart'))['id'])
         login(providers[0])
         ok(self.client.post(f'/api/orders/orders/{order.pk}/grab/', {'team_size': 2,
-            'partner_id': accounts[providers[1].pk].pk}, format='json'))
+            'partner_id': accounts[providers[1].pk].pk, 'recording_id': recordings[0]}, format='json'))
         application = OrderApplication.objects.get(order=order, applicant=accounts[providers[0].pk])
         login(providers[1])
         ok(self.client.post(f'/api/orders/orders/{order.pk}/applications/{application.pk}/action/',
-                            {'action': 'CONFIRM_TEAM'}, format='json'))
+                            {'action': 'CONFIRM_TEAM', 'recording_id': recordings[1]}, format='json'))
 
         login(staff)
         assigned = self.client.post(f'/api/admin/orders/{order.pk}/assign/',
             {'provider_ids': [accounts[p.pk].pk for p in providers]}, format='json')
-        self.assertEqual(assigned.data['code'], 400, assigned.data)
-        self.assertIn('仅客服待派双陪订单', assigned.data['msg'])
+        self.assertEqual(assigned.data['code'], 409, assigned.data)
+        self.assertIn('抢单池', assigned.data['msg'])
         for endpoint in (f'/api/admin/orders/{order.pk}/assign/', f'/api/orders/orders/{order.pk}/assign/'):
             single = self.client.post(endpoint, {'provider_id': accounts[providers[0].pk].pk}, format='json')
-            self.assertEqual(single.data['code'], 400, single.data)
-            self.assertIn('双陪', single.data['msg'])
+            self.assertEqual(single.data['code'], 409, single.data)
+            self.assertIn('抢单池', single.data['msg'])
         application.refresh_from_db()
         order.refresh_from_db()
         self.assertEqual((order.status, application.status), ('PENDING', 'PENDING'))

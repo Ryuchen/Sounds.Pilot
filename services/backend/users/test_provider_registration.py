@@ -294,6 +294,15 @@ class ProviderRegistrationTests(APITestCase):
         from rest_framework.exceptions import ValidationError
         with self.assertRaises(ValidationError):
             validate_picture(too_large)
+        jpeg = BytesIO()
+        Image.new('RGB', (64, 40), '#a2b5cc').save(jpeg, 'JPEG')
+        truncated = SimpleUploadedFile('truncated.jpg', jpeg.getvalue()[:-1], content_type='image/jpeg')
+        with self.assertRaises(ValidationError):
+            validate_picture(truncated)
+        gif = BytesIO()
+        Image.new('RGB', (64, 40), '#a2b5cc').save(gif, 'GIF')
+        with self.assertRaises(ValidationError):
+            validate_picture(SimpleUploadedFile('fake.png', gif.getvalue(), content_type='image/png'))
         for data in (bad_identity, missing, corrupt):
             response = self.client.post(self.url,data,format='multipart')
             self.assertEqual(response.status_code,400)

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import re
+import warnings
 from datetime import UTC, date
 from uuid import uuid4
 
@@ -83,13 +84,20 @@ def validate_picture(upload):
     if upload.size > 5 * 1024 * 1024:
         raise serializers.ValidationError('每张照片不能超过5MB')
     try:
-        picture = Image.open(upload)
-        suffix = {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}.get(picture.format)
-        if not suffix or picture.width * picture.height > 30_000_000:
-            raise ValueError
-        picture.verify()
         upload.seek(0)
-    except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError):
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(upload) as picture:
+                suffix = {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}.get(picture.format)
+                if not suffix or picture.width * picture.height > 30_000_000:
+                    raise ValueError
+                picture.verify()
+            upload.seek(0)
+            with Image.open(upload) as picture:
+                picture.load()
+        upload.seek(0)
+    except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError,
+            Image.DecompressionBombWarning):
         raise serializers.ValidationError('请上传有效的JPG、PNG或WebP照片') from None
     upload.name = uuid4().hex + suffix
     return upload

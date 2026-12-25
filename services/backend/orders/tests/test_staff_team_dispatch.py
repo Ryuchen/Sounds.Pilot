@@ -25,11 +25,16 @@ def screenshot():
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
-                   REQUIRE_ORDER_EVIDENCE_IMAGES=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+                   REQUIRE_ORDER_EVIDENCE_IMAGES=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
+                   GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_SINGLE_WINDOW_ENABLED=True,
+                   GRAB_TEAM_WINDOW_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True,
+                   PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
 class StaffTeamDispatchTest(APITestCase):
     def setUp(self):
+        from console.grab_config import save_grab_window
         from engagement.services import config as membership_config
         membership_config()
+        save_grab_window(30, 0, lambda *args: None)
         self.media = TemporaryDirectory()
         self.addCleanup(self.media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=self.media.name))
@@ -44,7 +49,9 @@ class StaffTeamDispatchTest(APITestCase):
             EscortProfile.objects.filter(user=user).update(account=self.accounts[user.pk])
         self.service = make_service(price=5001, billing_provider_count=2, fulfillment_provider_count=2,
                                     commission_override=True, commission_type='FIXED', commission_fixed=1001)
-        make_wallet(self.boss, balance=100000)
+        wallet = make_wallet(self.boss, balance=100000)
+        wallet.account = self.accounts[self.boss.pk]
+        wallet.save(update_fields=['account'])
         for name in ('_schedule_auto_cancel', 'notify_order_update'):
             patcher = patch('orders.views.' + name)
             patcher.start()
@@ -59,6 +66,11 @@ class StaffTeamDispatchTest(APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
 
     def create(self):
+        from engagement.models import PointFundingLot
+        PointFundingLot.objects.get_or_create(
+            account=self.accounts[self.boss.pk], source_key='staff-team-principal',
+            defaults={'kind': PointFundingLot.Kind.PREPAID, 'remaining': 100000},
+        )
         self.auth(self.boss)
         response = self.client.post('/api/orders/create/', {
             'service_id': self.service.pk, 'dispatch_route': 'STAFF', 'client_request_id': 'staff-team',

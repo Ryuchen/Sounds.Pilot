@@ -4,6 +4,7 @@
 """
 
 import uuid
+import warnings
 from PIL import Image, UnidentifiedImageError
 from club_accounts.models import ClubAccount, WechatIdentity
 from club_accounts.permissions import IsClubAccountAuthenticated, resolve_club_account
@@ -82,12 +83,19 @@ def _validate_avatar(avatar):
     if avatar.size > 5 * 1024 * 1024:
         raise ValueError("头像不能超过 5MB")
     try:
-        picture = Image.open(avatar)
-        extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}.get(picture.format)
-        if not extension or picture.width * picture.height > 20_000_000:
-            raise ValueError("请使用不超过 2000 万像素的 JPG、PNG 或 WebP 头像")
-        picture.verify()
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        avatar.seek(0)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(avatar) as picture:
+                extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}.get(picture.format)
+                if not extension or picture.width * picture.height > 20_000_000:
+                    raise ValueError("请使用不超过 2000 万像素的 JPG、PNG 或 WebP 头像")
+                picture.verify()
+            avatar.seek(0)
+            with Image.open(avatar) as picture:
+                picture.load()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError,
+            Image.DecompressionBombWarning) as exc:
         raise ValueError("头像图片内容无效") from exc
     avatar.seek(0)
     avatar.name = f"{uuid.uuid4().hex}.{extension}"

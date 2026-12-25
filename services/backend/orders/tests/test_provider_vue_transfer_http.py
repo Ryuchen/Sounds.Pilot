@@ -31,13 +31,16 @@ class ProviderVueTransferHTTPTest(LiveServerTestCase):
         root = fronted_root('provider')
         if not root or not shutil.which('node'):
             self.skipTest('Requires the current React source and Node')
-        teammate, incoming = make_provider(display_name='留队陪玩'), make_provider(display_name='转入陪玩')
+        teammate, incoming = (make_provider(display_name='留队陪玩', deposit_mode='EARNINGS'),
+                              make_provider(display_name='转入陪玩', deposit_mode='EARNINGS'))
         for user in (teammate, incoming):
             self.accounts[user.pk] = get_or_create_account_for_legacy_user(user)
             user.escort_profile.account = self.accounts[user.pk]
             user.escort_profile.save(update_fields=['account'])
         self.service.billing_provider_count = 2
-        self.service.save(update_fields=['billing_provider_count'])
+        self.service.fulfillment_provider_count = 2
+        self.service.purchase_mode = 'CONSULT'
+        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count', 'purchase_mode'])
         self.ok(self.recharge())
         self.login(self.boss)
         order = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk,

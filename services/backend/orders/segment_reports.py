@@ -3,7 +3,6 @@ import hashlib
 from datetime import timedelta
 
 from django.conf import settings
-from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from rest_framework import serializers
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -343,9 +342,9 @@ class SegmentReportActionView(APIView):
             if action in ('upload', 'delete', 'submit') and report.status not in ('DRAFT','REJECTED'):
                 return error_from_status(409, '当前报单不可修改，请刷新核对')
             if action == 'upload':
-                try:
-                    image = serializers.ImageField().run_validation(request.FILES.get('image'))
-                except (serializers.ValidationError, DjangoValidationError):
+                from chat.images import chat_image_error
+                image = request.FILES.get('image')
+                if not image or chat_image_error(image):
                     return error_from_status(400, '请上传有效战绩截图')
                 if report.draft_images.filter(active=True).count() >= 9:
                     return error_from_status(400, '战绩截图最多上传 9 张')

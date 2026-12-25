@@ -243,16 +243,20 @@ def read_orders(account_id, account_type, params):
 
 
 def read_cards(account_id, account_type, params):
+    from django.db.models import Prefetch
     from wallet.models import BossCard, StoreCardReceipt, StoreCardRefundCase
 
     if account_type != ClubAccount.AccountType.BOSS:
         raise ClosureError('仅老板本人可查询店存卡历史', 403, 'CLOSURE_HISTORY_ROLE_FORBIDDEN')
-    rows = BossCard.objects.filter(boss_id=account_id).order_by('pk')
+    rows = BossCard.objects.filter(boss_id=account_id).prefetch_related(
+        Prefetch('receipts', queryset=StoreCardReceipt.objects.order_by('pk')),
+        Prefetch('refund_cases', queryset=StoreCardRefundCase.objects.order_by('pk')),
+    ).order_by('pk')
     rows, meta = _page(rows, params)
     cards = []
     for card in rows:
-        receipts = StoreCardReceipt.objects.filter(card_id=card.pk).order_by('pk')
-        cases = StoreCardRefundCase.objects.filter(card_id=card.pk).order_by('pk')
+        receipts = card.receipts.all()
+        cases = card.refund_cases.all()
         cards.append({
             'card_id': card.pk,
             'status': card.status,

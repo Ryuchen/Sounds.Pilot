@@ -1,9 +1,12 @@
 """SA02-b final settlement stop, closed entrypoints, 90-day history and disposal evidence."""
 from datetime import datetime, timedelta, timezone as datetime_timezone
+import re
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import connections
 from django.test import TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.request import Request
@@ -619,6 +622,42 @@ class ClosureFinalizeHistoryTests(TransactionTestCase):
             ))
             ClubAccountAuthentication().authenticate(normal)
             self.assertEqual(normal.account.pk, boss.pk)
+
+    def test_me_cards_query_count_does_not_grow_with_card_count(self):
+        store = self.first
+        boss = self.clear_store(store)
+        self.assertEqual(self.finalize(store).status_code, 201)
+        self._seed_history_data(store, boss)
+        token, client, _ = self.sms_session(store, boss)
+        client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+        alias = store.database_alias
+
+        def card_query_counts():
+            with CaptureQueriesContext(connections[alias]) as context:
+                response = client.get('/api/closure-history/me/cards?page_size=50')
+            self.assertEqual(response.status_code, 200, response.content)
+            sqls = [row['sql'].lower() for row in context.captured_queries]
+            return response, (
+                sum(bool(re.search(r'\bwallet_bosscard\b', sql)) for sql in sqls),
+                sum(bool(re.search(r'\bwallet_bosscardreceipt\b', sql)) for sql in sqls),
+                sum(bool(re.search(r'\bwallet_storecardrefundcase\b', sql)) for sql in sqls),
+            )
+
+        one_response, one_counts = card_query_counts()
+        self.assertEqual(len(one_response.data['data']['items']), 1)
+        with store_context(store):
+            product = PrepaidCardProduct.objects.first()
+            for _ in range(4):
+                BossCard.objects.create(
+                    boss=boss, product=product, status=BossCard.Status.CLOSED,
+                    principal_hundredths=0, opening_version=1, opening_price_rate=100,
+                    opening_service_ids=[11],
+                )
+        many_response, many_counts = card_query_counts()
+        self.assertEqual(len(many_response.data['data']['items']), 5)
+        self.assertEqual(many_counts, one_counts)
+        self.assertLessEqual(many_counts[1], 1)
+        self.assertLessEqual(many_counts[2], 1)
 
     def test_session_enforces_bound_otp_second_factor(self):
         store = self.first

@@ -61,11 +61,14 @@ def error_from(exc):
         return _response({'code': error.status, 'errorCode': error.code, 'msg': str(error)}, error.status)
 
     四处完全一样，收成这一个。要求的异常属性：`status`（HTTP 状态码）、`code`
-    （业务码）——`common.errors.DomainError` 的子类天然满足。
+    （业务码）——`common.errors.DomainError` 的子类天然满足。只有显式声明
+    `expose_error_data = True` 且携带非空 dict `data` 的领域异常（当前限定闭店
+    `ClosureError` 体系）才透出 `data`，其他异常的响应体保持三键契约不变。
     """
     extra = {}
     data = getattr(exc, 'data', None)
-    if data is not None:
+    if (getattr(exc, 'expose_error_data', False) is True
+            and isinstance(data, dict) and data):
         extra['data'] = data
     return error_response(exc.status, exc.code, str(exc), **extra)
 

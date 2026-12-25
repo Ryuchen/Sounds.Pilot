@@ -24,6 +24,7 @@ _REQUEST_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,63}')
 class ClosureError(DomainError, ValueError):
     status = 400
     code = 'CLOSURE_VALIDATION_ERROR'
+    expose_error_data = True
 
     def __init__(self, message, status=None, code=None, data=None):
         super().__init__(message, status, code)

@@ -1,5 +1,5 @@
 """Disabled stores expose only the two exact public read endpoints."""
-from datetime import datetime, timezone as datetime_timezone
+from datetime import datetime, timedelta, timezone as datetime_timezone
 from unittest.mock import patch
 
 from django.db import DatabaseError
@@ -170,17 +170,18 @@ class DisabledPublicAccessTests(TestCase):
             datetime(2026, 11, 1, 4, 0, tzinfo=datetime_timezone.utc),
             CLOCK_SOURCE, 'sqlite-test:disabled-public',
         )
-        with patch('stores.closure.read_control_clock', return_value=clock):
-            started = self.platform.post(
-                f'/api/admin/platform/store-management/{self.second.pk}/closure',
-                {
-                    'reason_category': 'OPERATOR_REQUEST', 'reason': secret_reason,
-                    'client_request_id': 'disabled-public-secret-request',
-                }, format='json',
-            )
-        self.assertEqual(started.status_code, 201, started.content)
-        self.assertTrue(StoreClosureNotice.objects.filter(store=self.second).exists())
         self.disable_second_store()
+        # 通用状态编辑已禁止在存在未撤回公示时停用门店，因此这里按历史遗留数据
+        # 直接登记公示行，只验证停用公告不读取旧公示与控制时钟。
+        StoreClosureNotice.objects.create(
+            store=self.second, reason_category='OPERATOR_REQUEST', reason=secret_reason,
+            applicant=self.actor, started_at=clock.instant,
+            notice_policy_version='SA02_NOTICE_30D_V1', notice_days=30,
+            earliest_settlement_at=clock.instant + timedelta(days=30),
+            client_request_id='disabled-public-secret-request',
+            request_fingerprint='0' * 64, clock_source=clock.source, clock_identity=clock.identity,
+        )
+        self.assertTrue(StoreClosureNotice.objects.filter(store=self.second).exists())
 
         with patch('stores.closure._sample_clock', side_effect=AssertionError('停用公告不得读取控制时钟')), \
              patch('stores.closure.StoreClosureNotice.objects.filter',

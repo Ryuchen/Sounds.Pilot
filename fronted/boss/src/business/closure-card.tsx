@@ -9,7 +9,6 @@ import { useEffect, useState } from "react"
 import { AlertCircle, Megaphone, RefreshCw } from "lucide-react"
 import { Badge } from "@pilot/shared/ui/badge"
 import { Button } from "@pilot/shared/ui/button"
-import { Skeleton } from "@pilot/shared/ui"
 import {
   beginStoreClosureLoad,
   completeStoreClosureLoad,
@@ -47,24 +46,13 @@ export function StoreClosureCardView({
       {state.loading ? "读取中" : "刷新"}
     </Button>
   )
+  // 后端明确返回不可见（未公示或证据待核且不可见）时不渲染任何卡片；
+  // 首次加载尚无数据同样不渲染，避免每次页面导航闪现闭店骨架卡。
   if (
-    data?.status === "NOT_STARTED" &&
-    presentation &&
-    !state.loading &&
-    !state.stale &&
-    !state.error
+    (!data && state.loading) ||
+    (data && !data.announcementVisible && !state.stale && !state.error)
   ) {
-    return (
-      <section
-        className="boss-closure-card boss-closure-card-compact"
-        data-status={data.status}
-        data-stale="false"
-      >
-        <h2><Megaphone size={14} aria-hidden="true" />闭店公告</h2>
-        <p>{storeName} · {presentation.label} · {presentation.description}</p>
-        {refreshButton}
-      </section>
-    )
+    return null
   }
   return (
     <section className="boss-panel boss-detail-section boss-guarantee-card boss-closure-card">
@@ -76,13 +64,6 @@ export function StoreClosureCardView({
         {refreshButton}
       </div>
       <p className="mt-3 text-xs leading-5 text-muted-foreground">{storeName} · 本店闭店公示</p>
-      {state.loading && !data && (
-        <div className="mt-4 space-y-3" aria-busy="true" aria-label="正在读取闭店公告">
-          <Skeleton className="h-4 w-3/4" />
-          <Skeleton className="h-16 w-full" />
-          <p role="status" className="text-sm text-muted-foreground">正在读取当前门店闭店公告，尚未采用任何状态。</p>
-        </div>
-      )}
       {!state.loading && !data && state.error && (
         <div className="boss-feedback error mt-4" role="alert">
           <AlertCircle size={18} />

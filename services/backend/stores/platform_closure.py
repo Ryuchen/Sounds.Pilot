@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 from common.api_envelope import error_from, json_response
 from .closure import (
     ClosureError, confirm_expiry, event_summary, initiate_closure,
-    public_announcement, read_platform_closure,
+    public_announcement, read_platform_closure, withdraw_closure, withdrawal_summary,
 )
 from .context import current_store
 from .hosts import is_admin_host
@@ -92,6 +92,30 @@ class PlatformStoreClosureExpiryView(PlatformClosureBase):
                     **event_summary(event), 'status': 'SETTLEMENT_PENDING',
                     'store_status': store.status, 'outcome': outcome,
                     'replayed': outcome == 'REPLAY', 'already_confirmed': outcome == 'EXISTING',
+                },
+            }, 201 if outcome == 'CREATED' else 200)
+        except ClosureError as error:
+            return error_from(error)
+        except (DatabaseError, InterfaceError):
+            return _unavailable()
+
+
+class PlatformStoreClosureWithdrawView(PlatformClosureBase):
+    def post(self, request, pk):
+        try:
+            store = self.authorized_store(request, pk, 'closure:manage')
+            if not isinstance(request.data, Mapping) or set(request.data) != {'reason', 'client_request_id'}:
+                raise ClosureError('请填写撤回原因和请求编号')
+            withdrawal, outcome = withdraw_closure(
+                request.platform_account, store_id=store.pk, reason=request.data['reason'],
+                client_request_id=request.data['client_request_id'],
+            )
+            return json_response({
+                'code': 0, 'msg': '闭店公示已撤回；门店新增业务门禁已恢复，原公示记录保留',
+                'data': {
+                    **withdrawal_summary(withdrawal), 'status': 'WITHDRAWN',
+                    'store_status': store.status, 'outcome': outcome,
+                    'replayed': outcome == 'REPLAY', 'already_withdrawn': outcome == 'EXISTING',
                 },
             }, 201 if outcome == 'CREATED' else 200)
         except ClosureError as error:

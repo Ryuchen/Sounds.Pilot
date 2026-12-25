@@ -109,14 +109,13 @@ test("UNKNOWN and HTTP 403/404/503 never infer DISABLED or NOT_STARTED", () => {
     announcement_visible: false,
     clock_status: "EVIDENCE_REVIEW",
   })
-  for (const state of [
-    unknown,
-    ...[403, 404, 503].map(status => failStoreClosureLoad(
-      initial,
-      scope,
-      Object.assign(new Error("fixture transport failure"), { status }),
-    )),
-  ]) {
+  // 后端明确返回不可见时不渲染任何卡片，也不会显示“未公示”。
+  assert.equal(html(unknown), "")
+  for (const state of [403, 404, 503].map(status => failStoreClosureLoad(
+    initial,
+    scope,
+    Object.assign(new Error("fixture transport failure"), { status }),
+  ))) {
     const markup = html(state)
     assert.doesNotMatch(markup, /data-status="DISABLED"|门店已停用|data-status="NOT_STARTED"|当前未发布闭店公示/)
     assert.match(markup, /状态待核/)

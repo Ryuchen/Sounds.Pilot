@@ -285,8 +285,8 @@ function BossApp() {
         </header>
         <ContentTag id={path === "/login" ? undefined : "main-content"} tabIndex={-1} className="boss-content" data-page={location.pathname.split("/")[1]} key={session?.revision || 0}>
           <ActionFeedback />
-          <BossModuleNotice />
-          <StoreClosureCard />
+          {path !== "/login" && <BossModuleNotice />}
+          {location.pathname !== "/login" && <StoreClosureCard />}
           <Routes>
             <Route path="/" element={<Navigate to="/home" replace />} />
             <Route path="/login" element={<LoginPage />} />
@@ -366,14 +366,14 @@ function BossApp() {
             />
           </Routes>
         </ContentTag>
-        <nav className="boss-bottom-nav" aria-label="手机端导航">
+        {path !== "/login" && <nav className="boss-bottom-nav" aria-label="手机端导航">
           {navigation.map((item) => (
               <Link key={item.path} to={item.path} aria-current={section === item.path ? (path === item.path ? "page" : "location") : undefined} aria-label={`${item.title}${section === item.path ? "，当前栏目" : ""}`} className={section === item.path ? "active" : ""}>
                 <span className="boss-bottom-nav-icon"><item.icon size={20} strokeWidth={section === item.path ? 2.3 : 1.9} /></span>
                 <span>{item.title}</span>
               </Link>
             ))}
-        </nav>
+        </nav>}
       </div>
       <Toaster richColors position="top-center" />
     </div>

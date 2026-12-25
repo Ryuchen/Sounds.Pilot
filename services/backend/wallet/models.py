@@ -1369,3 +1369,7 @@ from .store_card_perk_models import StoreCardPerk, StoreCardPerkEvent  # noqa: E
 from .store_card_bank import StoreCardBankEntry, StoreCardPurchaseOrder  # noqa: E402,F401
 from .store_card_payment import StoreCardOrderPayment, StoreCardOrderReturn  # noqa: E402,F401
 from .store_card_refund_models import StoreCardRefundCase, StoreCardRefundEvent  # noqa: E402,F401
+from .closure_asset_models import (  # noqa: E402,F401
+    StoreClosureAssetDisposal, StoreClosureBenefitGrantDisposal,
+    StoreClosurePayrollConfirmation, StoreClosureRightsConfirmation,
+)

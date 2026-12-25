@@ -15,12 +15,18 @@ from common.canonical_json import digest
 
 from console.models import AdminAuditLog
 from console.payroll_calculation import fingerprint, verified_payroll_run_lines
-from console.payroll_models import PayrollRun, PayrollSeparationSettlement
+from console.payroll_models import (
+    PayrollRun, PayrollSeparationSettlement, SalaryActivity, SalaryAssignment,
+)
 from engagement.models import MemberBenefitGrant, MemberTag, PointFundingLot, PointLedger, RewardClaim, RewardItem
 from orders.models import AfterSale, Order, OrderContinuation, OrderProvider, Reservation
 from wallet.models import (
-    IncomeHold, ProviderReport, RechargeGiftApproval, WithdrawRequest,
+    BossCard, IncomeHold, ProviderReport, RechargeGiftApproval, StoreCardRefundCase,
+    StoreClosureBenefitGrantDisposal, StoreClosurePayrollConfirmation,
+    StoreClosureRightsConfirmation, WithdrawRequest,
 )
+from wallet.closure_asset_models import benefit_grant_fingerprint
+from wallet.store_card_refund_models import verify_refund_case_evidence
 from wallet.money import LEGACY_COIN_UNITS
 from wallet.refund_deposit_models import RefundDepositDeficit, RefundDepositRecoveryPermit
 from wallet.wechat_recharge_models import WeChatRechargeIntent
@@ -183,36 +189,49 @@ def _read_orders(store):
     return len(order_ids), facts, blockers, 'VERIFIED'
 
 
-def _read_other_rights(store):
+def other_rights_concrete(store):
+    """Return current concrete OTHER_RIGHTS facts and blockers without a confirmation."""
     from wallet.wechat_recharge import RechargeIntentConflict
     from wallet.wechat_recharge_closure import verified_closure_refund
     from wallet.wechat_recharge_external_refunds import external_refund_completed
     from wallet.wechat_recharge_termination import verified_channel_closure
-    from .models import StoreClosureNotice
+    from .models import StoreClosureNotice, StoreGuaranteeContract
+    from .guarantee import GuaranteeError, contract_summary, public_status
     from .platform_pass_repayment_read import reconciliation_snapshot
 
-    # MemberBenefitGrant has a claim time but no fulfillment/consumption state.
-    # Read safe facts for change detection without turning an empty table into 0.
-    rows = list(
-        MemberBenefitGrant.objects.using(store.database_alias)
-        .order_by('pk')
-        .values_list('pk', 'kind', 'quantity')
-    )
-    facts = [
-        {'id': pk, 'type': 'member_benefit_grant', 'kind': kind, 'quantity': quantity}
-        for pk, kind, quantity in rows
-    ]
+    alias = store.database_alias
+    facts, blockers = [], []
+    failed = False
+    grants = list(MemberBenefitGrant.objects.using(alias).order_by('pk'))
+    disposals = {
+        row.grant_id: row
+        for row in StoreClosureBenefitGrantDisposal.objects.using(alias).all()
+    }
+    for grant in grants:
+        disposal = disposals.get(grant.pk)
+        disposed = bool(
+            disposal is not None and disposal.action == 'WRITE_OFF'
+            and disposal.grant_snapshot_sha256 == benefit_grant_fingerprint(grant)
+        )
+        facts.append({
+            'id': grant.pk, 'type': 'member_benefit_grant', 'kind': grant.kind,
+            'quantity': grant.quantity,
+            'disposition': 'DISPOSED' if disposed else 'UNSETTLED',
+        })
+        if not disposed:
+            blockers.append(_record_blocker(
+                'MEMBER_BENEFIT_GRANT_UNSETTLED', 'member_benefit_grant', grant.pk,
+            ))
     exposed = (Q(last_submit_at__isnull=False) | Q(payment_expires_at__isnull=False) | ~Q(prepay_id='')
                | ~Q(notify_url='') | ~Q(channel_close_evidence='') | ~Q(refund_observation='')
                | Q(refund_transaction_id__isnull=False))
     needs_verification = (Q(channel_closed_at__isnull=True) | ~Q(channel_close_evidence='')
                           | ~Q(refund_observation='') | Q(refund_transaction_id__isnull=False))
-    orders = WeChatRechargeIntent.objects.using(store.database_alias).filter(
+    orders = WeChatRechargeIntent.objects.using(alias).filter(
         Q(channel_receipt__isnull=False, channel_receipt__recharge__isnull=True)
         | (Q(channel_receipt__isnull=True) & exposed & needs_verification)
     ).select_related('channel_receipt__closure_refund').order_by('pk')
     notice = StoreClosureNotice.objects.filter(store_id=store.pk).first()
-    blockers = [_store_blocker(store, 'OTHER_RIGHTS_UNVERIFIABLE', 'other_rights')]
     # One read puts a payment racing its callback on exactly one side.
     for order in orders:
         receipt = getattr(order, 'channel_receipt', None)
@@ -235,6 +254,7 @@ def _read_other_rights(store):
     try:
         repayment = reconciliation_snapshot(store)
     except (DatabaseError, InterfaceError):
+        failed = True
         facts.append({'type': resource, 'status': 'READ_FAILED'})
         blockers.append(_store_blocker(store, 'PASS_REFUND_REPAYMENT_READ_FAILED', resource))
     else:
@@ -253,9 +273,77 @@ def _read_other_rights(store):
                 'remaining_coin_hundredths': remaining,
             })
             blockers.append(_record_blocker(f'PASS_REFUND_REPAYMENT_{status}', resource, pk))
-    return (
-        None, facts, blockers, 'UNVERIFIABLE',
-    )
+    contract = StoreGuaranteeContract.objects.filter(store_id=store.pk).first()
+    if contract is not None:
+        try:
+            summary = contract_summary(contract)
+            public = public_status(store)
+        except GuaranteeError:
+            facts.append({
+                'id': str(contract.pk), 'type': 'store_guarantee_contract', 'status': 'REVIEW',
+            })
+            blockers.append(_record_blocker(
+                'GUARANTEE_REFUND_PENDING', 'store_guarantee_contract', contract.pk,
+            ))
+        else:
+            facts.append({
+                'id': str(contract.pk), 'type': 'store_guarantee_contract',
+                'status': summary['status'], 'public_status': public['status'],
+                'amount_due_fen': summary['amount_due_fen'],
+                'net_received_fen': summary['net_received_fen'],
+            })
+            if summary['net_received_fen'] != 0 or public['status'] == 'PENDING_REVIEW':
+                blockers.append(_record_blocker(
+                    'GUARANTEE_REFUND_PENDING', 'store_guarantee_contract', contract.pk,
+                ))
+    cards = list(BossCard.objects.using(alias).order_by('pk'))
+    cases = list(StoreCardRefundCase.objects.using(alias).select_related('card').order_by('pk'))
+    cases_by_card = {}
+    for case in cases:
+        cases_by_card.setdefault(case.card_id, []).append(case)
+        facts.append({
+            'id': str(case.pk), 'type': 'store_card_refund_case',
+            'card_id': case.card_id, 'status': case.status,
+        })
+        if case.status == 'FROZEN':
+            blockers.append(_record_blocker(
+                'STORE_CARD_REFUND_PENDING', 'store_card_refund_case', case.pk,
+            ))
+    for card in cards:
+        facts.append({
+            'id': card.pk, 'type': 'store_card', 'status': card.status,
+            'principal_hundredths': card.principal_hundredths,
+        })
+        if card.principal_hundredths > 0 or card.status == BossCard.Status.FROZEN:
+            blockers.append(_record_blocker('STORE_CARD_REFUND_PENDING', 'store_card', card.pk))
+        for case in cases_by_card.get(card.pk, []):
+            if case.status == 'PAID' and not verify_refund_case_evidence(case, card, store.slug):
+                blockers.append(_record_blocker(
+                    'STORE_CARD_REFUND_PENDING', 'store_card_refund_case', case.pk,
+                ))
+    return facts, blockers, failed
+
+
+def _read_other_rights(store):
+    facts, concrete_blockers, failed = other_rights_concrete(store)
+    alias = store.database_alias
+    confirmation = StoreClosureRightsConfirmation.objects.using(alias).order_by(
+        '-confirmed_at', '-id',
+    ).first()
+    if confirmation is None:
+        blockers = [_store_blocker(store, 'OTHER_RIGHTS_UNVERIFIABLE', 'other_rights')]
+        blockers.extend(concrete_blockers)
+        return None, facts, blockers, 'UNVERIFIABLE'
+    facts.append({
+        'id': str(confirmation.pk), 'type': 'closure_rights_confirmation',
+        'confirmed_at': confirmation.confirmed_at.isoformat(),
+        'proof_sha256': confirmation.proof_sha256,
+    })
+    if failed:
+        return None, facts, concrete_blockers, 'UNVERIFIABLE'
+    if concrete_blockers:
+        return len(concrete_blockers), facts, concrete_blockers, 'VERIFIED'
+    return 0, facts, [], 'CLEAR'
 
 
 def _verified_payroll_run_amounts(run):
@@ -308,34 +396,209 @@ def _payroll_separation_audits(alias, separations):
     return verified
 
 
+_MISSING = object()
+
+
+def _payroll_iso(value):
+    return value.isoformat() if value is not None else None
+
+
+def payroll_activity_fingerprint(activity):
+    """Hash the mutable wage facts of one salary activity after payroll coverage."""
+    order = getattr(activity, 'order', None) if activity.order_id else None
+    recharge = getattr(activity, 'recharge', None) if activity.recharge_id else None
+    recharge_tx = getattr(recharge, 'recharge_tx', None) if recharge is not None else None
+    aftersale = getattr(activity, 'aftersale', None) if activity.aftersale_id else None
+    return digest({
+        'version': 1,
+        'id': activity.pk,
+        'account_id': activity.account_id,
+        'kind': activity.kind,
+        'source_key': activity.source_key,
+        'client_request_id': activity.client_request_id,
+        'request_fingerprint': activity.request_fingerprint,
+        'is_void': activity.is_void,
+        'order_id': activity.order_id,
+        'order': None if order is None else {
+            'id': order.pk, 'amount': order.amount, 'status': order.status,
+            'payment_status': order.payment_status,
+            'settled_at': _payroll_iso(order.settled_at),
+        },
+        'recharge_id': activity.recharge_id,
+        'recharge': None if recharge is None else {
+            'id': recharge.pk, 'amount': recharge.amount, 'gift_amount': recharge.gift_amount,
+            'recharge_tx_id': recharge.recharge_tx_id,
+            'recharge_tx': None if recharge_tx is None else {
+                'id': recharge_tx.pk, 'amount': recharge_tx.amount, 'status': recharge_tx.status,
+            },
+        },
+        'aftersale_id': activity.aftersale_id,
+        'aftersale': None if aftersale is None else {
+            'id': aftersale.pk, 'status': aftersale.status,
+            'resolved_at': _payroll_iso(aftersale.resolved_at),
+        },
+        'source_snapshot': activity.source_snapshot,
+        'performed_at': _payroll_iso(activity.performed_at),
+        'recognition_month': _payroll_iso(activity.recognition_month),
+        'reason': activity.reason,
+        'created_by_id': activity.created_by_id,
+        'created_at': _payroll_iso(activity.created_at),
+    }, ascii_safe=False)
+
+
+def _payroll_activity_rows(store):
+    return list(
+        SalaryActivity.objects.using(store.database_alias)
+        .select_related('order', 'recharge__recharge_tx', 'aftersale').order_by('pk')
+    )
+
+
+def payroll_activity_fingerprints(store, *, activities=None):
+    rows = _payroll_activity_rows(store) if activities is None else activities
+    return {str(row.pk): payroll_activity_fingerprint(row) for row in rows}
+
+
+def _valid_activity_fingerprints(value):
+    return bool(
+        isinstance(value, dict)
+        and all(
+            isinstance(key, str) and key.isdigit() and key.isascii()
+            and isinstance(digest_value, str) and len(digest_value) == 64
+            and all(char in '0123456789abcdef' for char in digest_value)
+            for key, digest_value in value.items()
+        )
+    )
+
+
+def payroll_outstanding(store, *, confirmed_fingerprints=_MISSING):
+    """Return payroll facts and every current concrete unsettled payroll blocker."""
+    alias = store.database_alias
+    facts, blockers = [], []
+    runs = list(PayrollRun.objects.using(alias).order_by('pk'))
+    covered_months = set()
+    covered_activity_ids = set()
+    for run in runs:
+        facts.append({
+            'id': run.pk, 'type': 'payroll_run', 'month': run.month.isoformat(),
+            'fingerprint': run.fingerprint,
+        })
+        covered_months.add(run.month)
+        snapshot = run.snapshot
+        if isinstance(snapshot, dict) and isinstance(snapshot.get('activity_ids'), list):
+            covered_activity_ids.update(
+                item for item in snapshot['activity_ids'] if type(item) is int
+            )
+    assignments = list(
+        SalaryAssignment.objects.using(alias).order_by('pk').values_list('pk', 'month', 'account_id')
+    )
+    for pk, month, account_id in assignments:
+        if month not in covered_months:
+            facts.append({
+                'id': pk, 'type': 'salary_assignment', 'account_id': account_id,
+                'month': month.isoformat(), 'status': 'UNCONFIRMED',
+            })
+            blockers.append(_record_blocker(
+                'PAYROLL_ASSIGNMENT_UNCONFIRMED', 'salary_assignment', pk,
+            ))
+    activity_rows = _payroll_activity_rows(store)
+    activities_by_id = {row.pk: row for row in activity_rows}
+    current_fingerprints = {
+        row.pk: payroll_activity_fingerprint(row) for row in activity_rows
+    }
+    stored = None
+    if confirmed_fingerprints is not _MISSING:
+        if _valid_activity_fingerprints(confirmed_fingerprints):
+            stored = confirmed_fingerprints
+        else:
+            blockers.append(_store_blocker(store, 'PAYROLL_ACTIVITY_UNVERIFIABLE', 'salary_activity'))
+            stored = {}
+    changed_ids = set()
+    if stored is not None:
+        for key, stored_fingerprint in stored.items():
+            pk = int(key)
+            if current_fingerprints.get(pk) != stored_fingerprint:
+                changed_ids.add(pk)
+                row = activities_by_id.get(pk)
+                facts.append({
+                    'id': pk, 'type': 'salary_activity',
+                    'account_id': row.account_id if row is not None else None,
+                    'kind': row.kind if row is not None else None,
+                    'status': 'CHANGED',
+                })
+                blockers.append(_record_blocker('PAYROLL_ACTIVITY_CHANGED', 'salary_activity', pk))
+    for row in activity_rows:
+        if row.pk in changed_ids:
+            continue
+        if stored is not None and str(row.pk) in stored:
+            if not row.is_void and row.pk not in covered_activity_ids:
+                facts.append({
+                    'id': row.pk, 'type': 'salary_activity', 'account_id': row.account_id,
+                    'kind': row.kind, 'status': 'UNSETTLED',
+                })
+                blockers.append(_record_blocker(
+                    'PAYROLL_ACTIVITY_UNSETTLED', 'salary_activity', row.pk,
+                ))
+            continue
+        if row.is_void:
+            continue
+        if row.pk not in covered_activity_ids:
+            facts.append({
+                'id': row.pk, 'type': 'salary_activity', 'account_id': row.account_id,
+                'kind': row.kind, 'status': 'UNSETTLED',
+            })
+            blockers.append(_record_blocker(
+                'PAYROLL_ACTIVITY_UNSETTLED', 'salary_activity', row.pk,
+            ))
+        elif stored is not None:
+            facts.append({
+                'id': row.pk, 'type': 'salary_activity', 'account_id': row.account_id,
+                'kind': row.kind, 'status': 'CHANGED',
+            })
+            blockers.append(_record_blocker('PAYROLL_ACTIVITY_CHANGED', 'salary_activity', row.pk))
+    separations = list(
+        PayrollSeparationSettlement.objects.using(alias).prefetch_related('final_run').order_by('pk')
+    )
+    audits = _payroll_separation_audits(alias, separations)
+    for row in separations:
+        fact = {
+            'id': row.pk, 'type': 'payroll_separation', 'final_run_id': row.final_run_id,
+            'account_id': row.account_id, 'receipt_state': 'REVIEW',
+        }
+        if row.pk in audits:
+            fact.update(
+                receipt_state='VERIFIED', audit_id=audits[row.pk], settled_fen=row.settled_fen,
+                reference_sha256=fingerprint(row.reference),
+            )
+        else:
+            blockers.append(_record_blocker(
+                'PAYROLL_SEPARATION_RECEIPT_REVIEW', 'payroll_separation', row.pk,
+            ))
+        facts.append(fact)
+    return facts, blockers
+
+
 def _read_payroll(store):
     alias = store.database_alias
-    rows = list(
-        PayrollRun.objects.using(alias)
-        .order_by('pk')
-        .values_list('pk', 'month', 'fingerprint')
+    confirmation = StoreClosurePayrollConfirmation.objects.using(alias).order_by(
+        '-confirmed_at', '-id',
+    ).first()
+    if confirmation is None:
+        facts, concrete_blockers = payroll_outstanding(store)
+        blockers = [_store_blocker(store, 'PAYROLL_UNVERIFIABLE', 'payroll')]
+        blockers.extend(concrete_blockers)
+        return None, facts, blockers, 'UNVERIFIABLE'
+    snapshot = confirmation.snapshot_before if isinstance(confirmation.snapshot_before, dict) else {}
+    facts, concrete_blockers = payroll_outstanding(
+        store, confirmed_fingerprints=snapshot.get('activity_fingerprints'),
     )
-    facts = [
-        {
-            'id': pk, 'type': 'payroll_run', 'month': month.isoformat(),
-            'fingerprint': run_fingerprint,
-        }
-        for pk, month, run_fingerprint in rows
-    ]
-    separations = list(PayrollSeparationSettlement.objects.using(alias).prefetch_related('final_run').order_by('pk'))
-    audits = _payroll_separation_audits(alias, separations)
-    blockers = [_store_blocker(store, 'PAYROLL_UNVERIFIABLE', 'payroll')]
-    for row in separations:
-        fact = {'id': row.pk, 'type': 'payroll_separation', 'final_run_id': row.final_run_id,
-                'account_id': row.account_id, 'receipt_state': 'REVIEW'}
-        if row.pk in audits:
-            fact.update(receipt_state='VERIFIED', audit_id=audits[row.pk], settled_fen=row.settled_fen,
-                        reference_sha256=fingerprint(row.reference))
-        else:
-            blockers.append(_record_blocker('PAYROLL_SEPARATION_RECEIPT_REVIEW', 'payroll_separation', row.pk))
-        facts.append(fact)
-    # Store-wide payouts remain unknown after verifying these employee and run receipts.
-    return None, facts, blockers, 'UNVERIFIABLE'
+    facts.append({
+        'id': str(confirmation.pk), 'type': 'closure_payroll_confirmation',
+        'confirmed_at': confirmation.confirmed_at.isoformat(),
+        'proof_sha256': confirmation.proof_sha256,
+    })
+    if concrete_blockers:
+        return len(concrete_blockers), facts, concrete_blockers, 'VERIFIED'
+    return 0, facts, [], 'CLEAR'
 
 
 def _read_recovery_permits(store):

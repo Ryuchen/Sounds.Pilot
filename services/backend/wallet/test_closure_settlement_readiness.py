@@ -67,8 +67,10 @@ class ClosureSettlementReadinessTests(TransactionTestCase):
                 receipt_key=hashlib.sha256(trade_no.casefold().encode()).hexdigest(),
                 proof_image='recharges/readiness-proof.jpg',
                 bonus_snapshot={
-                    'amount': amount, 'gift_amount': gift, 'remaining': amount,
-                    'matches': [], 'version': '0' * 64, 'points_rule': 'VIP_AT_PAYMENT',
+                    'amount': amount, 'gift_amount': gift, 'remaining': 0 if gift else amount,
+                    'matches': ([{'id': 1, 'amount': amount, 'gift_amount': gift,
+                                  'count': 1, 'gift_total': gift}] if gift else []),
+                    'version': '0' * 64, 'points_rule': 'VIP_AT_PAYMENT',
                 },
             )
             before = wallet.balance

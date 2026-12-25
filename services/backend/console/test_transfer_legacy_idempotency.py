@@ -14,7 +14,9 @@ class LegacyTransferIdempotencyTest(TransferFundingFixture):
         self.enterContext(override_settings(
             DEFAULT_PRINCIPAL_SEGMENTS_ENABLED=False,
             DEFAULT_PRINCIPAL_SERVICE_FUNDING_ENABLED=False,
-            ORDINARY_SERVICE_FUNDING_ENABLED=False,
+            ORDINARY_SERVICE_FUNDING_ENABLED=True,
+            PLATFORM_IDENTITY_ENABLED=True,
+            PLATFORM_PASS_REPAYMENT_ENABLED=True,
             ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
         ))
 

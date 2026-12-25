@@ -529,6 +529,62 @@ class ClosureAssetDisposalTests(TransactionTestCase):
         self.assertIn('PAYROLL_ACTIVITY_UNSETTLED', self.codes(reblocked))
         self.assertEqual(self.confirm_payroll(store, 'asset-payroll-refused-2').status_code, 409)
 
+    def test_payroll_confirmation_reblocks_modified_covered_activity_and_recovers(self):
+        store = self.first
+        with store_context(store):
+            staff = ClubAccount.objects.create_account(
+                id=810060, username='asset-payroll-change-staff', account_type='STAFF',
+                account_no='PILOT810060', nickname='隔离工资变更员工',
+            )
+            activity = SalaryActivity.objects.create(
+                kind='EXAM', account=staff, source_key='asset-payroll-change-1',
+                performed_at=timezone.now(), reason='已确认工资活动', created_by=staff,
+                source_snapshot={'late_compensation': {'amount_fen': 5000}, 'note': 'original'},
+            )
+            PayrollRun.objects.create(
+                month=date(2026, 12, 1), fingerprint='d' * 64, confirmed_by=staff,
+                snapshot={'month': '2026-12', 'can_confirm': True, 'lines': [],
+                          'activity_ids': [activity.pk]},
+            )
+        self.enter_settlement(store)
+        confirmed = self.confirm_payroll(store, 'asset-payroll-change-confirm')
+        self.assertEqual(confirmed.status_code, 201, confirmed.content)
+        with store_context(store):
+            stored = StoreClosurePayrollConfirmation.objects.get(pk=confirmed.data['data']['id'])
+            fingerprints = stored.snapshot_before['activity_fingerprints']
+            self.assertEqual(set(fingerprints), {str(activity.pk)})
+            self.assertRegex(fingerprints[str(activity.pk)], r'^[0-9a-f]{64}$')
+        cleared = self.obligations(store)
+        counts = {row['code']: row['count'] for row in cleared['metrics']}
+        self.assertEqual(counts['PAYROLL'], 0)
+        self.assertNotIn('PAYROLL_UNVERIFIABLE', self.codes(cleared))
+
+        with store_context(store):
+            SalaryActivity.objects.filter(pk=activity.pk).update(
+                source_snapshot={'late_compensation': {'amount_fen': 9000}, 'note': 'original'},
+            )
+        amount_changed = self.obligations(store)
+        counts = {row['code']: row['count'] for row in amount_changed['metrics']}
+        self.assertGreater(counts['PAYROLL'], 0)
+        self.assertIn('PAYROLL_ACTIVITY_CHANGED', self.codes(amount_changed))
+
+        with store_context(store):
+            SalaryActivity.objects.filter(pk=activity.pk).update(
+                source_snapshot={'late_compensation': {'amount_fen': 5000}, 'note': 'original'},
+                is_void=True,
+            )
+        state_changed = self.obligations(store)
+        counts = {row['code']: row['count'] for row in state_changed['metrics']}
+        self.assertGreater(counts['PAYROLL'], 0)
+        self.assertIn('PAYROLL_ACTIVITY_CHANGED', self.codes(state_changed))
+
+        with store_context(store):
+            SalaryActivity.objects.filter(pk=activity.pk).update(is_void=False)
+        restored = self.obligations(store)
+        counts = {row['code']: row['count'] for row in restored['metrics']}
+        self.assertEqual(counts['PAYROLL'], 0)
+        self.assertNotIn('PAYROLL_UNVERIFIABLE', self.codes(restored))
+
     def test_rights_confirmation_requires_cleared_items_and_reblocks_new_grant(self):
         store = self.first
         with store_context(store):

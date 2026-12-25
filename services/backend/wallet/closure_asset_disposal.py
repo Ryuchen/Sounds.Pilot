@@ -650,6 +650,10 @@ def _write_confirmation(actor, store, *, model, blocker_reader, label, reason, p
             'checked_at': clock.instant.isoformat(),
             'fact_count': len(facts),
         }
+        if label == 'payroll':
+            from stores.closure_obligations import payroll_activity_fingerprints
+
+            snapshot['activity_fingerprints'] = payroll_activity_fingerprints(store)
         row = model.objects.create(
             id=row_id, client_request_id=request_id, request_fingerprint=fingerprint,
             platform_actor_id=actor.pk, confirmed_at=clock.instant,
@@ -661,6 +665,10 @@ def _write_confirmation(actor, store, *, model, blocker_reader, label, reason, p
                 'checked_at': clock.instant.isoformat(),
                 'fact_count': snapshot['fact_count'],
                 'confirmed': True,
+                **(
+                    {'activity_fingerprints': snapshot['activity_fingerprints']}
+                    if label == 'payroll' else {}
+                ),
             },
         )
         PlatformAuditEvent.objects.create(

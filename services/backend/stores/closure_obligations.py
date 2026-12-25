@@ -396,7 +396,81 @@ def _payroll_separation_audits(alias, separations):
     return verified
 
 
-def payroll_outstanding(store):
+_MISSING = object()
+
+
+def _payroll_iso(value):
+    return value.isoformat() if value is not None else None
+
+
+def payroll_activity_fingerprint(activity):
+    """Hash the mutable wage facts of one salary activity after payroll coverage."""
+    order = getattr(activity, 'order', None) if activity.order_id else None
+    recharge = getattr(activity, 'recharge', None) if activity.recharge_id else None
+    recharge_tx = getattr(recharge, 'recharge_tx', None) if recharge is not None else None
+    aftersale = getattr(activity, 'aftersale', None) if activity.aftersale_id else None
+    return digest({
+        'version': 1,
+        'id': activity.pk,
+        'account_id': activity.account_id,
+        'kind': activity.kind,
+        'source_key': activity.source_key,
+        'client_request_id': activity.client_request_id,
+        'request_fingerprint': activity.request_fingerprint,
+        'is_void': activity.is_void,
+        'order_id': activity.order_id,
+        'order': None if order is None else {
+            'id': order.pk, 'amount': order.amount, 'status': order.status,
+            'payment_status': order.payment_status,
+            'settled_at': _payroll_iso(order.settled_at),
+        },
+        'recharge_id': activity.recharge_id,
+        'recharge': None if recharge is None else {
+            'id': recharge.pk, 'amount': recharge.amount, 'gift_amount': recharge.gift_amount,
+            'recharge_tx_id': recharge.recharge_tx_id,
+            'recharge_tx': None if recharge_tx is None else {
+                'id': recharge_tx.pk, 'amount': recharge_tx.amount, 'status': recharge_tx.status,
+            },
+        },
+        'aftersale_id': activity.aftersale_id,
+        'aftersale': None if aftersale is None else {
+            'id': aftersale.pk, 'status': aftersale.status,
+            'resolved_at': _payroll_iso(aftersale.resolved_at),
+        },
+        'source_snapshot': activity.source_snapshot,
+        'performed_at': _payroll_iso(activity.performed_at),
+        'recognition_month': _payroll_iso(activity.recognition_month),
+        'reason': activity.reason,
+        'created_by_id': activity.created_by_id,
+        'created_at': _payroll_iso(activity.created_at),
+    }, ascii_safe=False)
+
+
+def _payroll_activity_rows(store):
+    return list(
+        SalaryActivity.objects.using(store.database_alias)
+        .select_related('order', 'recharge__recharge_tx', 'aftersale').order_by('pk')
+    )
+
+
+def payroll_activity_fingerprints(store, *, activities=None):
+    rows = _payroll_activity_rows(store) if activities is None else activities
+    return {str(row.pk): payroll_activity_fingerprint(row) for row in rows}
+
+
+def _valid_activity_fingerprints(value):
+    return bool(
+        isinstance(value, dict)
+        and all(
+            isinstance(key, str) and key.isdigit() and key.isascii()
+            and isinstance(digest_value, str) and len(digest_value) == 64
+            and all(char in '0123456789abcdef' for char in digest_value)
+            for key, digest_value in value.items()
+        )
+    )
+
+
+def payroll_outstanding(store, *, confirmed_fingerprints=_MISSING):
     """Return payroll facts and every current concrete unsettled payroll blocker."""
     alias = store.database_alias
     facts, blockers = [], []
@@ -426,19 +500,61 @@ def payroll_outstanding(store):
             blockers.append(_record_blocker(
                 'PAYROLL_ASSIGNMENT_UNCONFIRMED', 'salary_assignment', pk,
             ))
-    activities = list(
-        SalaryActivity.objects.using(alias).filter(is_void=False).order_by('pk')
-        .values_list('pk', 'account_id', 'kind')
-    )
-    for pk, account_id, kind in activities:
-        if pk not in covered_activity_ids:
+    activity_rows = _payroll_activity_rows(store)
+    activities_by_id = {row.pk: row for row in activity_rows}
+    current_fingerprints = {
+        row.pk: payroll_activity_fingerprint(row) for row in activity_rows
+    }
+    stored = None
+    if confirmed_fingerprints is not _MISSING:
+        if _valid_activity_fingerprints(confirmed_fingerprints):
+            stored = confirmed_fingerprints
+        else:
+            blockers.append(_store_blocker(store, 'PAYROLL_ACTIVITY_UNVERIFIABLE', 'salary_activity'))
+            stored = {}
+    changed_ids = set()
+    if stored is not None:
+        for key, stored_fingerprint in stored.items():
+            pk = int(key)
+            if current_fingerprints.get(pk) != stored_fingerprint:
+                changed_ids.add(pk)
+                row = activities_by_id.get(pk)
+                facts.append({
+                    'id': pk, 'type': 'salary_activity',
+                    'account_id': row.account_id if row is not None else None,
+                    'kind': row.kind if row is not None else None,
+                    'status': 'CHANGED',
+                })
+                blockers.append(_record_blocker('PAYROLL_ACTIVITY_CHANGED', 'salary_activity', pk))
+    for row in activity_rows:
+        if row.pk in changed_ids:
+            continue
+        if stored is not None and str(row.pk) in stored:
+            if not row.is_void and row.pk not in covered_activity_ids:
+                facts.append({
+                    'id': row.pk, 'type': 'salary_activity', 'account_id': row.account_id,
+                    'kind': row.kind, 'status': 'UNSETTLED',
+                })
+                blockers.append(_record_blocker(
+                    'PAYROLL_ACTIVITY_UNSETTLED', 'salary_activity', row.pk,
+                ))
+            continue
+        if row.is_void:
+            continue
+        if row.pk not in covered_activity_ids:
             facts.append({
-                'id': pk, 'type': 'salary_activity', 'account_id': account_id,
-                'kind': kind, 'status': 'UNSETTLED',
+                'id': row.pk, 'type': 'salary_activity', 'account_id': row.account_id,
+                'kind': row.kind, 'status': 'UNSETTLED',
             })
             blockers.append(_record_blocker(
-                'PAYROLL_ACTIVITY_UNSETTLED', 'salary_activity', pk,
+                'PAYROLL_ACTIVITY_UNSETTLED', 'salary_activity', row.pk,
             ))
+        elif stored is not None:
+            facts.append({
+                'id': row.pk, 'type': 'salary_activity', 'account_id': row.account_id,
+                'kind': row.kind, 'status': 'CHANGED',
+            })
+            blockers.append(_record_blocker('PAYROLL_ACTIVITY_CHANGED', 'salary_activity', row.pk))
     separations = list(
         PayrollSeparationSettlement.objects.using(alias).prefetch_related('final_run').order_by('pk')
     )
@@ -462,15 +578,19 @@ def payroll_outstanding(store):
 
 
 def _read_payroll(store):
-    facts, concrete_blockers = payroll_outstanding(store)
     alias = store.database_alias
     confirmation = StoreClosurePayrollConfirmation.objects.using(alias).order_by(
         '-confirmed_at', '-id',
     ).first()
     if confirmation is None:
+        facts, concrete_blockers = payroll_outstanding(store)
         blockers = [_store_blocker(store, 'PAYROLL_UNVERIFIABLE', 'payroll')]
         blockers.extend(concrete_blockers)
         return None, facts, blockers, 'UNVERIFIABLE'
+    snapshot = confirmation.snapshot_before if isinstance(confirmation.snapshot_before, dict) else {}
+    facts, concrete_blockers = payroll_outstanding(
+        store, confirmed_fingerprints=snapshot.get('activity_fingerprints'),
+    )
     facts.append({
         'id': str(confirmation.pk), 'type': 'closure_payroll_confirmation',
         'confirmed_at': confirmation.confirmed_at.isoformat(),

@@ -533,6 +533,7 @@ class TierViewSet(WalletBookReadViewSetMixin, ModelViewSet):
             self._recalculation_locked_accounts = lock_all_boss_wallets()
         self._lock_vip_config()
         _confirm_vip_editor(request.account)
+        _require_feature('VIP_GROWTH', '门店授权暂不支持修改会员成长配置，请联系平台')
         return super().create(request, *args, **kwargs)
 
     @api_lock_conflict
@@ -564,6 +565,7 @@ class TierViewSet(WalletBookReadViewSetMixin, ModelViewSet):
         self._lock_vip_config()
         self._lock_tier_types(request, kwargs.get('pk'))
         _confirm_vip_editor(request.account)
+        _require_feature('VIP_GROWTH', '门店授权暂不支持修改会员成长配置，请联系平台')
         return super().update(request, *args, **kwargs)
 
     @api_lock_conflict
@@ -756,6 +758,7 @@ class TierViewSet(WalletBookReadViewSetMixin, ModelViewSet):
         accounts = lock_all_boss_wallets()
         self._lock_vip_config()
         _confirm_vip_editor(request.account)
+        _require_feature('VIP_GROWTH', '门店授权暂不支持修改会员成长配置，请联系平台')
         from .vip_reorder import apply
         result = apply(request.data.get('mapping'), request.data.get('recalculation_token'), request, accounts)
         from .notifier import notify_vip_config_changed
@@ -1056,6 +1059,8 @@ class OperationConfigView(APIView):
                 _confirm_vip_editor(request.account)
             serializer = ConfigSerializer(current, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
+            if serializer.validated_data.get('vip_enabled') is True:
+                _require_feature('VIP_GROWTH', '门店授权暂不支持开启会员成长配置，请联系平台')
             if not current.vip_enabled and serializer.validated_data.get('vip_enabled') is True:
                 if locked_accounts is None:
                     raise serializers.ValidationError('VIP 状态已变化，请重新核对')

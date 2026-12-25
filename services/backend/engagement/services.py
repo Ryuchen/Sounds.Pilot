@@ -1878,7 +1878,7 @@ def record_external_points(account, *, kind, source_id, day, units, operator, ob
     if not config().points_enabled:
         raise ValidationError('本店积分发放已暂停')
     from stores.license_benefits import LicenseDecisionUnavailable, check_new_benefits
-    admission, license_evidence = check_new_benefits('CHECKIN' if kind == 'KOOK_CHECKIN' else None)
+    admission, license_evidence = check_new_benefits('CHECKIN')
     if admission == 'UNKNOWN':
         raise LicenseDecisionUnavailable()
     if admission != 'ALLOW':

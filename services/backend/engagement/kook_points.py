@@ -153,7 +153,7 @@ def _accrue_versioned(binding, started_at, ended_at, rule, *, outcome, certifica
     from .kook_online_queue import lock_cursor, replay_waiting
     if not allowed_account(binding.account) or not binding.channel_id or binding.accounted_at != started_at:
         raise ValidationError('KOOK 在线片段的账号或连接状态无法核验')
-    decision, evidence = check_license_benefits()
+    decision, evidence = check_license_benefits('CHECKIN')
     from django.utils.dateparse import parse_datetime
     current = evidence.get('current') or {}
     effective = parse_datetime(current.get('effective_at', '')) if current else None
@@ -213,7 +213,7 @@ def _accrue_one(binding, now, *, outcome, certificate=None):
     if eligible and outcome == 'ALLOW':
         from django.utils.dateparse import parse_datetime
         from stores.license_benefits import check_license_benefits
-        outcome, evidence = check_license_benefits()
+        outcome, evidence = check_license_benefits('CHECKIN')
         current = evidence.get('current') or {}
         effective = parse_datetime(current.get('effective_at', '')) if current else None
         # A checkpoint spanning a new grant can include time from an expired
@@ -266,11 +266,11 @@ def _accrue_one(binding, now, *, outcome, certificate=None):
             if certificate is None:
                 # Releasing a group without a new observed segment uses the
                 # current certificate. Observed intervals carry their own proof.
-                final_outcome, award_evidence = check_new_benefits()
+                final_outcome, award_evidence = check_new_benefits('CHECKIN')
                 if 'business_certificate' in award_evidence:
                     award_certificate_facts = {'business_certificate': award_evidence['business_certificate']}
             else:
-                final_outcome, _ = check_license_benefits()
+                final_outcome, _ = check_license_benefits('CHECKIN')
             if final_outcome == 'ALLOW':
                 points_ledger = change_points(profile,(total-binding.awarded_points)*100,
                     f'KOOK_ONLINE_TOTAL:{binding.pk}:{total}','KOOK_ONLINE',
@@ -363,7 +363,7 @@ def _checkpoint(now=None, status='已连接，自动计分中', *, _provider_sna
     now=now or timezone.now()
     from stores.license_benefits import check_license_benefits
     from club_accounts.models import ClubAccount
-    license_outcome, _ = check_license_benefits()
+    license_outcome, _ = check_license_benefits('CHECKIN')
     outcome = license_outcome
     bindings = list(KookBinding.objects.select_for_update().filter(channel_id__gt='').select_related('account').order_by('id'))
     if _boss_snapshot is not None and {row.pk: (row.account_id, row.account.business_cycle) for row in bindings
@@ -566,7 +566,7 @@ def _process_event(event, now=None, *, _provider_snapshot=None, expected_revisio
         # Late events cannot move a checkpoint backwards or double-count.
         at=max(timestamp,binding.accounted_at or timestamp)
         from stores.license_benefits import check_license_benefits
-        _accrue(binding,at,outcome=check_license_benefits()[0])
+        _accrue(binding,at,outcome=check_license_benefits('CHECKIN')[0])
         if kind=='joined_channel':binding.channel_id=str(body['channel_id'])
         elif binding.channel_id==str(body['channel_id']):binding.channel_id=''
         binding.event_at=timestamp;binding.save()

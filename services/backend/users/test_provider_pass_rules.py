@@ -89,3 +89,37 @@ class ProviderPassRulesTests(APITestCase):
         self.assertFalse(IdempotencyKey.objects.filter(account=self.account, request_id='price-change').exists())
         accepted = self.client.post(self.url, {**payload, 'expected_daily_price': quote + 100}, format='json')
         self.assertEqual(accepted.data['code'], 0, accepted.data)
+
+    def test_license_denied_rejects_new_purchase_and_keeps_existing_pass(self):
+        first = self.buy()
+        self.assertEqual(first.data['code'], 0, first.data)
+        purchase = ProviderPassPurchase.objects.get(account=self.account)
+        evidence = {'status': 'EXPIRED', 'feature': 'PROVIDER_PASS', 'feature_mode': 'OFF'}
+        with override_settings(LICENSE_BENEFIT_ENFORCEMENT_ENABLED=True), \
+                patch('stores.license_benefits.check_license_benefits', return_value=('DENY', evidence)):
+            denied = self.buy('GOLD', 'license-denied')
+            self.assertEqual((denied.status_code, denied.data['code'], denied.data['errorCode']),
+                             (403, 403, 'PROVIDER_PASS_LICENSE_DENIED'))
+            snapshot = self.client.get(self.url).data['data']
+            self.assertEqual((snapshot['license_status'], snapshot['license_purchase_allowed']), ('DENY', False))
+            self.assertEqual(snapshot['active_tier'], 'BRONZE')
+            self.assertEqual([row['id'] for row in snapshot['history']], [purchase.pk])
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, 100000 - purchase.paid_amount)
+        self.assertEqual(ProviderPassPurchase.objects.filter(account=self.account).count(), 1)
+        self.profile.refresh_from_db()
+        self.assertEqual(self.profile.active_pass_tier, 'BRONZE')
+
+    def test_license_unavailable_rejects_new_purchase_with_retryable_service_code(self):
+        evidence = {'status': 'CONTROL_UNAVAILABLE', 'feature': 'PROVIDER_PASS', 'feature_mode': 'FULL'}
+        with override_settings(LICENSE_BENEFIT_ENFORCEMENT_ENABLED=True), \
+                patch('stores.license_benefits.check_license_benefits', return_value=('UNKNOWN', evidence)):
+            denied = self.buy('BRONZE', 'license-unavailable')
+            self.assertEqual((denied.status_code, denied.data['code'], denied.data['errorCode']),
+                             (503, 503, 'LICENSE_UNAVAILABLE'))
+            snapshot = self.client.get(self.url).data['data']
+            self.assertEqual((snapshot['license_status'], snapshot['license_purchase_allowed']), ('UNKNOWN', False))
+        self.assertFalse(ProviderPassPurchase.objects.filter(account=self.account).exists())
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, 100000)
+        self.assertFalse(Transaction.objects.filter(wallet=self.wallet).exists())

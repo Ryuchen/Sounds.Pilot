@@ -1254,6 +1254,65 @@ class LicenseConsumptionPointsTests(TestCase):
                 _issue_new_rewards(self.account, (tier.pk,))
             self.assertFalse(RewardClaim.objects.filter(event_key='license-vip-new-claim').exists())
 
+    def test_vip_growth_configuration_writes_require_full_license_and_keep_existing_benefits(self):
+        from console.models import AdminRole
+        from engagement.models import ClubOperationConfig, MemberBenefitGrant, VipTier
+        from orders.tests.factories import make_boss_type
+        with store_context(self.second):
+            self.license.tier = 'BASIC'
+            self.license.save(update_fields=['tier'])
+            tier = VipTier.objects.create(level=2, boss_type=make_boss_type(discount_rate=90),
+                                          recharge_threshold=100, monthly_discount=90)
+            grant = MemberBenefitGrant.objects.create(account=self.account, tier=tier,
+                event_key='vip-growth-existing-license', name='已发权益', kind='UPGRADE')
+            staff = admin('vip-growth-license-admin')
+            role = AdminRole.objects.get(code=f'foundation_{staff.pk}')
+            role.permissions = ['engagement:view', 'engagement:edit']
+            role.save(update_fields=['permissions'])
+            client = APIClient(HTTP_HOST='admin.esports.club',
+                HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(staff)[0])
+            tier_url = f'/api/admin/vip-tiers/{tier.pk}/'
+            self.assertEqual(client.get('/api/admin/vip-tiers/').status_code, 200)
+            self.assertEqual(client.get('/api/admin/club-config/').status_code, 200)
+            new_type = make_boss_type(name='未授权新增等级', discount_rate=85)
+            denied_create = client.post('/api/admin/vip-tiers/', {
+                'level': 3, 'boss_type': new_type.pk, 'recharge_threshold': 200}, format='json')
+            self.assertEqual(denied_create.status_code, 403, denied_create.data)
+            denied_update = client.patch(tier_url, {'monthly_discount': 80}, format='json')
+            self.assertEqual(denied_update.status_code, 403, denied_update.data)
+            ClubOperationConfig.objects.filter(pk=1).update(vip_enabled=False)
+            denied_enable = client.put('/api/admin/club-config/', {'vip_enabled': True}, format='json')
+            self.assertEqual(denied_enable.status_code, 403, denied_enable.data)
+            self.assertFalse(ClubOperationConfig.objects.get(pk=1).vip_enabled)
+            club_config = client.get('/api/admin/club-config/')
+            self.assertEqual((club_config.status_code, club_config.data['data']['vip_enabled']), (200, False))
+            tier.refresh_from_db()
+            self.assertEqual(tier.monthly_discount, 90)
+            self.assertTrue(MemberBenefitGrant.objects.filter(pk=grant.pk, account=self.account).exists())
+            with patch('stores.license_status.status_for_store', side_effect=DatabaseError('isolated outage')):
+                unavailable = client.patch(tier_url, {'monthly_discount': 75}, format='json')
+            self.assertEqual(unavailable.status_code, 503, unavailable.data)
+            self.assertIn('暂时无法核验', unavailable.data['msg'])
+            tier.refresh_from_db()
+            self.assertEqual(tier.monthly_discount, 90)
+            ClubOperationConfig.objects.filter(pk=1).update(vip_enabled=True)
+            disabled = client.put('/api/admin/club-config/', {'vip_enabled': False}, format='json')
+            self.assertEqual((disabled.status_code, disabled.data['code']), (200, 0), disabled.data)
+            self.assertFalse(ClubOperationConfig.objects.get(pk=1).vip_enabled)
+            ClubOperationConfig.objects.filter(pk=1).update(vip_enabled=True)
+
+        changed = self.platform.put('/api/admin/platform/license-tiers/BASIC/features/VIP_GROWTH',
+                                    {'mode': 'FULL'}, format='json')
+        self.assertEqual(changed.status_code, 200, changed.data)
+        with store_context(self.second):
+            allowed = client.patch(tier_url, {'monthly_discount': 80}, format='json')
+            self.assertEqual((allowed.status_code, allowed.data['code']), (200, 0), allowed.data)
+            tier.refresh_from_db()
+            self.assertEqual(tier.monthly_discount, 80)
+            enabled = client.put('/api/admin/club-config/', {'vip_enabled': True}, format='json')
+            self.assertEqual((enabled.status_code, enabled.data['code']), (200, 0), enabled.data)
+            self.assertTrue(MemberBenefitGrant.objects.filter(pk=grant.pk, account=self.account).exists())
+
     @override_settings(VIP_THRESHOLD_RECALC_ENABLED=True, VIP_TERMS_FREEZE_ENABLED=True,
                        VIP_MONTHLY_DECISIONS_ENABLED=True)
     def test_license_expiry_rolls_back_admin_vip_threshold_recalculation(self):
@@ -1265,7 +1324,8 @@ class LicenseConsumptionPointsTests(TestCase):
             token = VipThresholdChangeTest.token(self, 500)
             self.end_license_days_ago(8)
             response = VipThresholdChangeTest.change(self, 500, token)
-            self.assertEqual(response.status_code, 400, response.data)
+            self.assertEqual((response.status_code, response.data['msg']),
+                             (403, '门店授权暂不支持修改会员成长配置，请联系平台'))
             self.high.refresh_from_db()
             self.account.refresh_from_db()
             self.assertEqual((self.high.recharge_threshold, self.account.boss_type_id), (900, self.low.boss_type_id))

@@ -113,6 +113,51 @@ class KookPointsTests(TestCase):
         self.assertFalse(process_event(self.msg(),self.now));self.assertFalse(PointLedger.objects.exists())
     def test_manual_points_disabled_when_automatic_enabled(self):
         with self.assertRaises(ValidationError):record_external_points(self.account,kind='KOOK_ONLINE',source_id='x',day=timezone.localdate(),units=7200,operator=self.account)
+    def test_checkin_feature_not_full_blocks_online_points_until_full(self):
+        from engagement.models import KookOnlineRuleVersion
+        KookOnlineRuleVersion.objects.get_or_create(pk=0,defaults={'revision':0,'window_ms':7200000,'points':1})
+        binding=self.bind()
+        KookBinding.objects.filter(pk=binding.pk).update(
+            channel_id='voice',accounted_at=self.now,online_milliseconds=7190000)
+        mode={'CHECKIN':'READ_ONLY'}
+        def license_check(feature=None,**kwargs):
+            if feature=='CHECKIN':
+                outcome='ALLOW' if mode['CHECKIN']=='FULL' else 'DENY'
+                return outcome,{'status':'ACTIVE','feature':feature,'feature_mode':mode['CHECKIN']}
+            return 'ALLOW',{'status':'ACTIVE'}
+        with patch('stores.license_benefits.check_license_benefits',side_effect=license_check):
+            checkpoint(self.now+timedelta(seconds=10))
+            self.assertFalse(PointLedger.objects.filter(account=self.account,kind='KOOK_ONLINE').exists())
+            binding.refresh_from_db()
+            self.assertEqual((binding.online_milliseconds,binding.awarded_points), (7190000,0))
+            mode['CHECKIN']='FULL'
+            checkpoint(self.now+timedelta(seconds=20))
+        self.assertEqual(self.points(),100)
+        self.assertEqual(list(PointLedger.objects.filter(account=self.account,kind='KOOK_ONLINE')
+                              .values_list('amount',flat=True)),[100])
+    def test_manual_online_points_require_full_checkin_feature(self):
+        from stores.license_benefits import LicenseFeatureDenied
+        from engagement.models import KookOnlineRuleVersion
+        KookOnlineRuleVersion.objects.get_or_create(pk=0,defaults={'revision':0,'window_ms':7200000,'points':1})
+        self.cfg.enabled=False
+        self.cfg.save(update_fields=['enabled'])
+        end=timezone.now()-timedelta(seconds=1);start=end-timedelta(hours=2)
+        args=dict(account=self.account,kind='KOOK_ONLINE',source_id='manual-feature-check',
+            day=timezone.localtime(start).date(),units=7200,operator=self.account,
+            observed_start=start,observed_end=end)
+        def denied(feature=None,**kwargs):
+            if feature=='CHECKIN':
+                return 'DENY',{'status':'ACTIVE','feature':feature,'feature_mode':'READ_ONLY'}
+            return 'ALLOW',{'status':'ACTIVE'}
+        with patch('stores.license_benefits.check_license_benefits',side_effect=denied):
+            with self.assertRaisesMessage(LicenseFeatureDenied,'门店授权暂不允许发放新的积分'):
+                record_external_points(**args)
+            self.assertFalse(PointLedger.objects.exists())
+        def allowed(feature=None,**kwargs):
+            return 'ALLOW',{'status':'ACTIVE','feature':feature,'feature_mode':'FULL','current':{}}
+        with patch('stores.license_benefits.check_license_benefits',side_effect=allowed):
+            ledger=record_external_points(**args)
+        self.assertEqual((ledger.kind,ledger.amount),('KOOK_ONLINE',100))
     def test_provider_rewards_are_isolated_and_redeem_with_idempotency(self):
         provider=mapped(make_provider());MemberProfile.objects.create(account=provider,points_balance=4000000)
         reward=RewardItem.objects.create(code='provider-account',audience='PROVIDER',kind='SERVICE',name='账号补贴',point_cost=30000,is_active=True)

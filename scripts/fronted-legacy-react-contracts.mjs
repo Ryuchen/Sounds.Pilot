@@ -848,7 +848,7 @@ async function reservationOrigin(input) {
 
 async function reportCreation(input) {
   const client = login(input.token);
-  await client.post(`/orders/orders/${input.orderId}/reject/`, { reason: '隔离测试时间冲突' });
+  // 自行拒单接口已停用；调用方提供不可报单的待处理订单，验证报单拒绝与选择器重载。
   const rejected = await ui.mutateAndReload({ role: 'provider', mutate: () => client.post('/wallet/reports/', { order_id: input.orderId }),
     reload: () => client.get('/wallet/report-order-choices/') });
   assert.ok(rejected.error); assert.equal(rejected.error.code, 400);

@@ -56,8 +56,22 @@ const orderStates = [
   { value: "completed", label: orderStatusText("COMPLETED", "boss") },
   { value: "cancelled", label: orderStatusText("CANCELLED", "boss") },
 ]
+export function cancelErrorIsDefiniteRejection(error: any): boolean {
+  const status = typeof error?.status === "number" ? error.status
+    : typeof error?.code === "number" ? error.code : 0
+  return status === 400 || status === 403
+}
+export function abandonCancelIntent(scope: string): void {
+  storeIntent(scope, null)
+}
+export function clearRejectedCancelIntent(scope: string, originalId: string, error: any): boolean {
+  if (!cancelErrorIsDefiniteRejection(error) || readIntent(scope)?.id !== originalId) return false
+  abandonCancelIntent(scope)
+  return true
+}
 export function bossRefundLabels(order: Row) {
   const summary = order.refund_summary
+  const summaryUnits = summary?.coin_units_per_coin ?? order.coin_units_per_coin
   const { isUnconfirmed: paymentUnconfirmed, refundAmount, refundRemaining, refundRecords } = bossOrderPresentation(order)
   // The original-seat summary supplies explicit nulls even if the reservation origin is unavailable.
   const needsReview = order.escort_mode === "DOUBLE" &&
@@ -65,7 +79,7 @@ export function bossRefundLabels(order: Row) {
     summary?.amount === null && summary.remaining_amount === null &&
     refundRecords.some(record => record.amount === null && record.wallet_credit === null)
   const format = (amount: unknown, review = needsReview) =>
-    review && amount === null ? "待核对" : money(amount, summary?.coin_units_per_coin) + coinText(" 浪花")
+    review && amount === null ? "待核对" : money(amount, summaryUnits) + coinText(" 浪花")
   const refundVisible = order.payment_status === "REFUNDED" ||
     order.payment_status === "PARTIALLY_REFUNDED" || !!summary
   const verified = (amount: unknown) =>
@@ -311,6 +325,10 @@ export function OrderPage() {
             toast.success("订单已取消")
           }
           setOrderDialog(null)
+        } catch (error) {
+          if (clearRejectedCancelIntent(cancelScope, original.id, error))
+            toast.info("取消请求未被受理，已清除本地核对记录。")
+          throw error
         } finally {
           load.reload()
         }
@@ -800,6 +818,7 @@ export function OrderPage() {
           {orderDialog === "cancel" ? <>
             <Field label="取消原因（选填）" value={cancelIntent?.payload.reason ?? cancelReason} onChange={setCancelReason} multiline maxLength={255} disabled={busy || !!cancelIntent} placeholder="可填写取消原因" />
             {cancelIntent && <p role={cancelIntent.blocked ? "alert" : "status"}>{cancelIntent.blocked ? "原取消凭证无法读取，请联系订单客服核对。" : "退款结果待确认，将沿原取消请求核对。"}</p>}
+            {cancelIntent && <p className="boss-muted">仅清除本机待核对标记，不代表已退款，请先核对订单状态。</p>}
           </> : <>
             <p className="boss-muted">{order?.entity_no || order?.order_no}</p>
             {confirmedTerminationIds.length > 0 && <p className="boss-muted">{aftersaleTargets.length
@@ -820,6 +839,13 @@ export function OrderPage() {
           {actionError && <p role="alert" className="text-destructive">{actionError}</p>}
           {(load.loading || load.error) && <p role="status" className="boss-muted">{load.error ? "订单状态读取失败，请关闭弹窗后刷新状态。" : "正在核对最新订单状态…"}</p>}
           <DialogFooter>
+            {orderDialog === "cancel" && cancelIntent && <Button type="button" variant="ghost" disabled={busy} onClick={() => {
+              abandonCancelIntent(cancelScope)
+              setCancelReason("")
+              setOrderDialog(null)
+              load.reload()
+              toast.info("已清除本地核对记录，请按最新订单状态处理")
+            }}>放弃本地核对记录</Button>}
             <Button type="button" variant="outline" disabled={busy} onClick={() => setOrderDialog(null)}>{orderDialog === "cancel" ? "保留订单" : "取消"}</Button>
             <Button type="button" variant={orderDialog === "cancel" ? "destructive" : "default"} disabled={busy || load.loading || !!load.error || (orderDialog === "cancel" ? !canCancel || !!cancelIntent?.blocked || (!cancelIntent && order?.points_payment?.state === "REVIEW") : !canAftersale || !!aftersaleIntent?.blocked || (!aftersaleIntent && (needsAftersaleScopeReview || (confirmedTerminationIds.length > 0 && aftersaleTargets.length === 0))))} aria-busy={busy} onClick={orderDialog === "cancel" ? cancel : applyAftersale}>{busy ? "正在提交…" : orderDialog === "cancel" ? (cancelIntent ? "核对原取消" : "确认取消") : aftersaleIntent ? "核对原申请" : "提交问题"}</Button>
           </DialogFooter>

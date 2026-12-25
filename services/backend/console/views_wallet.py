@@ -544,6 +544,15 @@ class WalletViewSet(TransactionResponseMixin, WalletBookReadViewSetMixin, ReadOn
         phone = self.request.query_params.get("phone")
         if phone:
             qs = qs.filter(Q(account__phone__icontains=phone) | Q(account__isnull=True, user__phone__icontains=phone))
+        # 后台「账户状态」下拉只发送 1（正常）/ 0（停用），空值表示不过滤。
+        is_active = (self.request.query_params.get("is_active") or "").strip().lower()
+        if is_active:
+            if is_active in ("1", "true"):
+                qs = qs.filter(is_active=True)
+            elif is_active in ("0", "false"):
+                qs = qs.filter(is_active=False)
+            else:
+                raise ValidationError("账户状态无效")
         return qs
 
     @action(detail=True, methods=["post"])
@@ -1219,7 +1228,9 @@ class TransactionViewSet(WalletBookReadViewSetMixin, ReadOnlyModelViewSet):
             qs = qs.filter(
                 Q(tx_no__icontains=keyword)
                 | Q(wallet__account__username__icontains=keyword)
+                | Q(wallet__account__nickname__icontains=keyword)
                 | (Q(wallet__account__isnull=True) & Q(wallet__user__username__icontains=keyword))
+                | (Q(wallet__account__isnull=True) & Q(wallet__user__nickname__icontains=keyword))
             )
         return qs
 
@@ -1770,6 +1781,11 @@ class WithdrawRequestViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         payee_account = self.request.query_params.get("payee_account")
         if payee_account:
             qs = qs.filter(payee_account__icontains=payee_account)
+        payee_method = (self.request.query_params.get("payee_method") or "").strip().upper()
+        if payee_method:
+            if payee_method not in WithdrawRequest.PayeeMethod.values:
+                raise rest_serializers.ValidationError({"payee_method": "收款方式无效"})
+            qs = qs.filter(payee_method=payee_method)
         return qs
 
     @action(detail=True, methods=["post"])

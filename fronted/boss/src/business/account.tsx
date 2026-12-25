@@ -719,16 +719,33 @@ function WalletTransactionIcon({ type, positive }: { type: string; positive: boo
   return <span className={"boss-transaction-icon type-" + type.toLowerCase()}><Icon size={16} /></span>
 }
 
+export function walletOverviewSnapshot(data: Row | null | undefined): Row | null {
+  if (!data || data.balance == null) return null
+  const snapshot: Row = {
+    balance: data.balance,
+    frozen_amount: data.frozen_amount,
+    coin_units_per_coin: data.coin_units_per_coin,
+  }
+  for (const key of ["prepaid_balance", "gift_balance", "compensation_balance"])
+    if (data[key] !== undefined) snapshot[key] = data[key]
+  return snapshot
+}
+export function retainWalletOverview(previous: Row | null, current: Row | null | undefined): Row | null {
+  return walletOverviewSnapshot(current) ?? previous
+}
+
 export function WalletPage() {
   const query = useQuery(),
     session = useSession("boss"),
     filterNav = useRef<HTMLElement | null>(null),
     [filter, setFilter] = useState(query.get("tx_type") || ""),
     [page, setPage] = useState(1),
+    overviewLoad = useLoad(() => loadWalletInfo(), []),
     load = useLoad(
       () => loadWalletTransactions({ page, page_size: 20, tx_type: filter }),
       [filter, page]
-    )
+    ),
+    overview = retainWalletOverview(walletOverviewSnapshot(overviewLoad.data), load.data)
   // 数据读取完成后再把当前筛选按钮滚到可见位置
   const walletLoaded = !!load.data
   useEffect(() => {
@@ -748,19 +765,19 @@ export function WalletPage() {
         description="每一笔资金变动，都有记录可查"
       />
       <div className="boss-wallet-layout">
+        {overview && <Panel className="boss-wallet-balance">
+          <div className="boss-wallet-balance-main">
+            <div className="boss-wallet-available"><p>可用余额</p><strong>{money(overview.balance, overview.coin_units_per_coin)}<small>{coinUnit()}</small></strong></div>
+            <div className="boss-wallet-frozen"><div><span><LockKeyhole size={16} />冻结金额</span><strong>{money(overview.frozen_amount, overview.coin_units_per_coin)}<small>{coinUnit()}</small></strong></div><p>可用与冻结金额分别展示，资金变动以最新流水为准。</p></div>
+          </div>
+          <div className="boss-wallet-balance-parts" aria-label="余额构成">{[
+            { title: "预存", key: "prepaid_balance" },
+            { title: "赠送", key: "gift_balance" },
+            { title: "赔款", key: "compensation_balance" },
+          ].map(item => <div key={item.key}><span>{item.title}</span><strong>{overview[item.key] == null ? "—" : <>{money(overview[item.key], overview.coin_units_per_coin)}<small>{coinUnit()}</small></>}</strong></div>)}</div>
+        </Panel>}
         <State {...load} errorAction={page > 1 ? <Button variant="outline" onClick={() => setPage(value => value - 1)}>返回上一页</Button> : undefined}>
           {load.data && <>
-            <Panel className="boss-wallet-balance">
-              <div className="boss-wallet-balance-main">
-                <div className="boss-wallet-available"><p>可用余额</p><strong>{money(load.data.balance, load.data.coin_units_per_coin)}<small>{coinUnit()}</small></strong></div>
-                <div className="boss-wallet-frozen"><div><span><LockKeyhole size={16} />冻结金额</span><strong>{money(load.data.frozen_amount, load.data.coin_units_per_coin)}<small>{coinUnit()}</small></strong></div><p>可用与冻结金额分别展示，资金变动以最新流水为准。</p></div>
-              </div>
-              <div className="boss-wallet-balance-parts" aria-label="余额构成">{[
-                { title: "预存", key: "prepaid_balance" },
-                { title: "赠送", key: "gift_balance" },
-                { title: "赔款", key: "compensation_balance" },
-              ].map(item => <div key={item.key}><span>{item.title}</span><strong>{load.data[item.key] == null ? "—" : <>{money(load.data[item.key], load.data.coin_units_per_coin)}<small>{coinUnit()}</small></>}</strong></div>)}</div>
-            </Panel>
             <Panel className="boss-wallet-transactions">
               <div className="boss-wallet-transactions-header"><div className="boss-wallet-transactions-title"><div><h2>资金流水</h2><p>变动金额、业务备注与变动后余额</p></div><span>{load.data.total} 笔</span></div>
                 <nav ref={filterNav} className="boss-wallet-filters" aria-label="资金流水筛选"><div>{filters.map(item => <button type="button" key={item.value || "all"} aria-pressed={filter === item.value} aria-label={item.title} onClick={() => { setFilter(item.value); setPage(1) }}><span>{item.label}</span></button>)}</div></nav>
@@ -820,12 +837,10 @@ export function WalletPage() {
             </Panel>
           </>}
         </State>
-        {(session.token || load.data) && <aside className="boss-wallet-aside">
+        {(session.token || overview) && <aside className="boss-wallet-aside">
           {session.token && <WalletStoreCards key={`${getStoreSlug()}:${session.revision}`} />}
-          {load.data && <>
-            <WalletRecharge />
-            <Explanation title="钱包与流水说明" returnLabel="返回钱包">可用余额与冻结金额分开显示。每笔流水包含变动金额、业务备注、发生时间和变动后余额。微信付款结果待核对时，请查询原充值。</Explanation>
-          </>}
+          {session.token && <WalletRecharge />}
+          {(session.token || overview) && <Explanation title="钱包与流水说明" returnLabel="返回钱包">可用余额与冻结金额分开显示。每笔流水包含变动金额、业务备注、发生时间和变动后余额。微信付款结果待核对时，请查询原充值。</Explanation>}
         </aside>}
       </div>
     </>

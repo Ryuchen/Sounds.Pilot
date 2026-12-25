@@ -3,8 +3,13 @@ import { useNavigate } from "react-router"
 import { toast } from "sonner"
 import { Check, ChevronDown, LoaderCircle } from "@/components/ui/icons"
 import { StoreLogo } from "@/components/StoreLogo"
-import { isAdminEntry, persistSession, switchStore, useCurrentStore, useStoreDirectory, type StoreInfo } from "@pilot/shared"
-import { adminClient } from "@/api/request"
+import { clearSession, isAdminEntry, switchStore, useCurrentStore, useStoreDirectory, type StoreInfo } from "@pilot/shared"
+import {
+  adminStoreSwitchActionLabel,
+  adminStoreSwitchDescription,
+  applyAdminStoreSwitch,
+  planAdminStoreSwitch,
+} from "@/lib/admin-store-switch"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -19,25 +24,36 @@ export function AdminStoreSwitcher({ expanded = true }: { expanded?: boolean }) 
   const directory = useStoreDirectory(open && canManageStores)
   const others = directory.stores.filter(item => item.slug !== store.slug)
   const [switching, setSwitching] = useState(false)
+  const adminEntry = isAdminEntry()
 
   if (!canManageStores) return <div className={`admin-store-trigger flex min-h-11 w-full items-center gap-2 rounded-md ${expanded ? "px-3" : "justify-center px-0"}`} aria-label={`当前管理后台门店：${store.name}，仅当前门店`} title={store.name}>
     <StoreLogo store={store} className="size-8" />
     <span className={expanded ? "min-w-0 flex-1 truncate text-sm font-medium" : "sr-only"}>{store.name}</span>
   </div>
 
-  async function confirmSwitch() {
+  function confirmSwitch() {
     const target = pending
     if (!target || store.can_manage_stores !== true || switching) return
+    const plan = planAdminStoreSwitch(adminEntry, target)
+    const deps = {
+      clearSession,
+      navigate: (path: string, options?: { replace?: boolean }) => {
+        void navigate(path, options)
+      },
+      switchStore,
+    }
+    // 中立入口下服务端禁用端内切店，只能退出当前账号后用目标门店账号重新登录。
+    if (plan.kind === "relogin") {
+      applyAdminStoreSwitch(plan, deps)
+      setPending(null)
+      return
+    }
     setSwitching(true)
     try {
-      if (isAdminEntry()) {
-        const result = await adminClient.post("/stores/switch/", { store_slug: target.slug })
-        persistSession("admin", result)
-        void navigate("/dashboard")
-      } else switchStore(target.slug)
+      applyAdminStoreSwitch(plan, deps)
       toast.success(`已切换至${target.name}`)
-    } catch (cause: any) {
-      toast.error(cause?.message || "门店切换失败，请重试")
+    } catch (cause: unknown) {
+      toast.error(cause instanceof Error ? cause.message : "门店切换失败，请重试")
     } finally {
       setSwitching(false)
     }
@@ -72,8 +88,8 @@ export function AdminStoreSwitcher({ expanded = true }: { expanded?: boolean }) 
     </DropdownMenu>
     <AlertDialog open={pending !== null} onOpenChange={value => !value && setPending(null)}>
       <AlertDialogContent>
-        <AlertDialogHeader><AlertDialogTitle>切换至{pending?.name}？</AlertDialogTitle><AlertDialogDescription>切换后直接读取目标门店数据，不会携带当前门店的草稿或未确认请求。平台授权会在服务端再次核验。</AlertDialogDescription></AlertDialogHeader>
-        <AlertDialogFooter><AlertDialogCancel>留在{store.name}</AlertDialogCancel><AlertDialogAction disabled={switching} onClick={confirmSwitch}>{switching ? "正在切换…" : "确认切换"}</AlertDialogAction></AlertDialogFooter>
+        <AlertDialogHeader><AlertDialogTitle>{adminEntry ? `切换至${pending?.name}需重新登录` : `切换至${pending?.name}？`}</AlertDialogTitle><AlertDialogDescription>{adminStoreSwitchDescription(adminEntry, pending?.name || "目标门店")}</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>留在{store.name}</AlertDialogCancel><AlertDialogAction disabled={switching} onClick={confirmSwitch}>{switching && !adminEntry ? "正在切换…" : adminStoreSwitchActionLabel(adminEntry)}</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   </>

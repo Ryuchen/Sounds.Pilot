@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { reportPayoutDisplay, reportSettlementLabel } from "@/lib/reports"
+import { isReviewOutcomeUnknown } from "@/lib/review-outcome"
 import { displayCoin } from "./FinancialShared"
 
 export function ReportSettlement({
@@ -216,8 +217,8 @@ export function ReportActionDialog({
             action.kind === "approve" ? "审核已通过" : "报单已驳回",
           )
           void onReload()
-        } catch (cause: any) {
-          setUnknown(true)
+        } catch (cause: unknown) {
+          setUnknown(isReviewOutcomeUnknown(cause))
           throw cause
         }
       }}

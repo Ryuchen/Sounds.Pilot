@@ -972,6 +972,8 @@ function intentKey(scope: string) {
   return `pilot:store:${getStoreSlug()}:pilot:boss:web:intent:${session.user.id}:${scope}`
 }
 export function readIntent(scope: string): Intent | null {
+  // A guest has no credential of their own; a missing login is not a corrupt intent.
+  if (!getSession("boss")?.user?.id) return null
   try {
     const raw = localStorage.getItem(intentKey(scope))
     if (!raw) return null

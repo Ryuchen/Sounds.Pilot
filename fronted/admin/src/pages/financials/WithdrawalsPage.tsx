@@ -176,7 +176,7 @@ export function WithdrawalsPage() {
                         />
                         <Field
                           field={{
-                            key: "payee-method",
+                            key: "payee_method",
                             label: "收款方式",
                             type: "select",
                             options: Object.entries(PAYEE_METHOD).map(([key, item]) => [

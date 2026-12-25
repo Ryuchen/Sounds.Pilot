@@ -11,18 +11,35 @@ type FollowRequest = { following: boolean; client_request_id: string }
 type FollowView =
   | { kind: "loading" }
   | { kind: "ready"; follow: FollowStatus; issue: string }
-  | { kind: "error"; issue: string; pending: FollowRequest | null }
+  | { kind: "error"; issue: string; pending: FollowRequest | null; corrupt?: boolean }
 
-function readPending(key: string): FollowRequest | null {
+export class FollowPendingCorruptError extends Error {
+  constructor() {
+    super("本机保存的关注核对信息已损坏")
+  }
+}
+export function isFollowPendingCorrupt(error: unknown): boolean {
+  return error instanceof FollowPendingCorruptError
+}
+export function clearFollowPending(key: string): void {
+  sessionStorage.removeItem(key)
+}
+
+export function readFollowPending(key: string): FollowRequest | null {
   const raw = sessionStorage.getItem(key)
   if (!raw) return null
-  const pending = JSON.parse(raw)
-  const id = pending?.client_request_id
-  if (typeof pending?.following !== "boolean" || typeof id !== "string"
-      || !id.startsWith("follow-") || id.length > 64 || id.trim() !== id) {
-    throw new Error("关注请求无法核对")
+  let pending: unknown
+  try {
+    pending = JSON.parse(raw)
+  } catch {
+    throw new FollowPendingCorruptError()
   }
-  return { following: pending.following, client_request_id: id }
+  const id = (pending as FollowRequest | null)?.client_request_id
+  if (typeof (pending as FollowRequest | null)?.following !== "boolean" || typeof id !== "string"
+      || !id.startsWith("follow-") || id.length > 64 || id.trim() !== id) {
+    throw new FollowPendingCorruptError()
+  }
+  return { following: (pending as FollowRequest).following, client_request_id: id }
 }
 
 function checkedStatus(result: FollowStatus): FollowStatus {
@@ -65,7 +82,7 @@ function FollowControl({ storeSlug, loginId }: { storeSlug: string; loginId: str
     setView({ kind: "loading" })
 
     try {
-      pending = readPending(key)
+      pending = readFollowPending(key)
       if (pending && pending.client_request_id !== requested?.client_request_id) {
         setView({ kind: "error", issue: pendingMessage, pending })
         return
@@ -95,11 +112,15 @@ function FollowControl({ storeSlug, loginId }: { storeSlug: string; loginId: str
         clearSession("boss")
         return
       }
-      const readError = error instanceof ApiError ? error.message : "暂时无法核对本店关注状态，请重试。"
+      const corrupt = isFollowPendingCorrupt(error)
+      const readError = corrupt
+        ? "本机保存的关注核对信息已损坏，可清除后重新读取关注状态。"
+        : error instanceof ApiError ? error.message : "暂时无法核对本店关注状态，请重试。"
       setView({
         kind: "error",
         pending,
-        issue: issue || (pending ? pendingMessage : readError),
+        corrupt,
+        issue: issue || (corrupt ? readError : pending ? pendingMessage : readError),
       })
     } finally {
       if (inFlight.current === controller) inFlight.current = null
@@ -121,6 +142,15 @@ function FollowControl({ storeSlug, loginId }: { storeSlug: string; loginId: str
   }
   if (view.kind === "error") {
     const pending = view.pending
+    if (view.corrupt) {
+      return <FollowSummary issue={view.issue} action={
+        <Button type="button" variant="outline" className="h-11" onClick={() => {
+          clearFollowPending(key)
+          setView({ kind: "loading" })
+          void check()
+        }}>清除本地核对记录并重试</Button>
+      } />
+    }
     return <FollowSummary issue={view.issue} action={
       <Button type="button" variant="outline" className="h-11" onClick={() => void check(pending ?? undefined)}>
         {pending ? "核对原请求" : "重新读取"}

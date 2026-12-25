@@ -47,6 +47,11 @@ export class ApiError extends Error {
 }
 export const apiErrorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "操作未完成，请重试";
+/**
+ * Errors this module raised after clearing the session itself. The session-change guard
+ * exists to reject stale responses, so it must not mask a real 401 this module caused.
+ */
+const selfClearedErrors = new WeakSet<ApiError>();
 const refreshes = new Map<
   string,
   { revision: number; operation: Promise<string> }
@@ -89,16 +94,22 @@ export async function refreshSession(role: Role): Promise<string> {
     )
       throw sessionChangedError();
     if (!response.ok || body.code !== 0 || !body.data?.token) {
-      if (response.status === 401) clearSession(role);
-      throw new ApiError(
+      const error = new ApiError(
         body.msg || "登录状态暂时无法刷新，请稍后重试",
         response.status,
         body,
       );
+      if (response.status === 401) {
+        clearSession(role);
+        selfClearedErrors.add(error);
+      }
+      throw error;
     }
     if (neutralAdmin && body.data.store_slug !== store) {
       clearSession(role);
-      throw new ApiError("后台登录门店已变化，请重新登录", 401);
+      const error = new ApiError("后台登录门店已变化，请重新登录", 401);
+      selfClearedErrors.add(error);
+      throw error;
     }
     updateAccessToken(role, body.data.token, current.revision);
     return body.data.token as string;
@@ -165,6 +176,7 @@ export function createApiClient(role: Role) {
         throw sessionChangedError();
     };
     let response: Response;
+    let clearedHere = false;
     try {
       response = await send(current.token);
       assertSession();
@@ -176,9 +188,14 @@ export function createApiClient(role: Role) {
         assertSession();
         response = await send(token);
         assertSession();
-        if (response.status === 401) clearSession(role);
+        if (response.status === 401) {
+          clearSession(role);
+          clearedHere = true;
+        }
       }
     } catch (error) {
+      // A 401 this module produced already cleared the session; keep the real reason.
+      if (error instanceof ApiError && selfClearedErrors.has(error)) throw error;
       assertSession();
       if (
         error instanceof ApiError ||
@@ -193,7 +210,7 @@ export function createApiClient(role: Role) {
       );
     }
     const body = await decode(response);
-    assertSession();
+    if (!clearedHere) assertSession();
     if (!response.ok || (typeof body?.code === "number" && body.code !== 0)) {
       const message =
         response.status === 429

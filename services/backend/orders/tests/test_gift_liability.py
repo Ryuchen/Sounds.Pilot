@@ -190,6 +190,86 @@ class GiftLiabilityApiTests(GiftLiabilityFixture, APITestCase):
         self.assertEqual(approved.data['data']['status'], OrderGiftLiability.Status.RELEASED)
         self.assertEqual(approved.data['data']['release_reason'], '订单已取消/超时，未接单不扣人')
 
+    def test_performed_then_cancelled_still_charges_and_shortfall_applies(self):
+        order = self.make_gift_order(
+            self.provider, self.provider_account, self.boss, self.boss_account, status=Order.Status.GRABBED)
+        liability_id = self.register(order, client_request_id='perf-cancel-register').data['data']['id']
+        self.assertEqual(self.review(liability_id, client_request_id='perf-cancel-review').status_code, 200)
+        self.mark_performed(order)
+        Order.objects.filter(pk=order.pk).update(status=Order.Status.CANCELLED)
+        charged = self.charge(liability_id, client_request_id='perf-cancel-charge')
+        self.assertEqual(charged.status_code, 200, charged.data)
+        self.assertEqual(charged.data['data']['status'], OrderGiftLiability.Status.CHARGED)
+        self.assertTrue(charged.data['data']['charged'])
+        self.provider_wallet.refresh_from_db()
+        self.assertEqual(self.provider_wallet.balance, 2400)
+        self.assertEqual(Transaction.objects.filter(wallet=self.provider_wallet).count(), 1)
+        self.assertFalse(OrderGiftLiabilityEvent.objects.filter(
+            liability_id=liability_id, kind=OrderGiftLiabilityEvent.Kind.RELEASED).exists())
+
+        self.provider_wallet.balance = 1000
+        self.provider_wallet.save(update_fields=['balance'])
+        short_order = self.make_gift_order(
+            self.provider, self.provider_account, self.boss, self.boss_account, status=Order.Status.GRABBED)
+        short_id = self.register(short_order, client_request_id='perf-cancel-short-register').data['data']['id']
+        self.assertEqual(self.review(short_id, client_request_id='perf-cancel-short-review').status_code, 200)
+        self.mark_performed(short_order)
+        Order.objects.filter(pk=short_order.pk).update(status=Order.Status.CANCELLED)
+        short = self.charge(short_id, client_request_id='perf-cancel-short-charge')
+        self.assertEqual(short.status_code, 409, short.data)
+        self.assertEqual(short.data['errorCode'], 'GIFT_LIABILITY_SHORTFALL')
+        self.assertEqual(short.data['data']['liability']['status'], OrderGiftLiability.Status.APPROVED)
+        self.provider_wallet.refresh_from_db()
+        self.assertEqual(self.provider_wallet.balance, 1000)
+        self.assertEqual(Transaction.objects.filter(wallet=self.provider_wallet).count(), 1)
+        self.assertTrue(OrderGiftLiabilityEvent.objects.filter(
+            liability_id=short_id, kind=OrderGiftLiabilityEvent.Kind.SHORTFALL).exists())
+        self.assertFalse(OrderGiftLiabilityEvent.objects.filter(
+            liability_id=short_id, kind=OrderGiftLiabilityEvent.Kind.RELEASED).exists())
+        self.provider_wallet.balance = 5000
+        self.provider_wallet.save(update_fields=['balance'])
+        retried = self.charge(short_id, client_request_id='perf-cancel-short-charge')
+        self.assertEqual(retried.status_code, 200, retried.data)
+        self.assertEqual(retried.data['data']['status'], OrderGiftLiability.Status.CHARGED)
+        self.provider_wallet.refresh_from_db()
+        self.assertEqual(self.provider_wallet.balance, 2400)
+
+    def test_cancelled_after_performance_review_approves_normally(self):
+        order = self.make_gift_order(self.provider, self.provider_account, self.boss, self.boss_account)
+        liability_id = self.register(order, client_request_id='perf-cancel-approve-register').data['data']['id']
+        self.mark_performed(order)
+        Order.objects.filter(pk=order.pk).update(status=Order.Status.CANCELLED)
+        approved = self.review(liability_id, client_request_id='perf-cancel-approve-review')
+        self.assertEqual(approved.status_code, 200, approved.data)
+        self.assertEqual(approved.data['data']['status'], OrderGiftLiability.Status.APPROVED)
+        self.assertFalse(OrderGiftLiabilityEvent.objects.filter(
+            liability_id=liability_id, kind=OrderGiftLiabilityEvent.Kind.RELEASED).exists())
+        charge = self.charge(liability_id, client_request_id='perf-cancel-approve-charge')
+        self.assertEqual(charge.status_code, 200, charge.data)
+        self.assertEqual(charge.data['data']['status'], OrderGiftLiability.Status.CHARGED)
+
+    def test_cancelled_without_performance_releases_on_review_and_charge(self):
+        review_order = self.make_gift_order(self.provider, self.provider_account, self.boss, self.boss_account)
+        review_id = self.register(review_order, client_request_id='no-perf-review-register').data['data']['id']
+        Order.objects.filter(pk=review_order.pk).update(status=Order.Status.CANCELLED)
+        reviewed = self.review(review_id, client_request_id='no-perf-review-decision')
+        self.assertEqual(reviewed.status_code, 200, reviewed.data)
+        self.assertEqual(reviewed.data['data']['status'], OrderGiftLiability.Status.RELEASED)
+        self.assertEqual(reviewed.data['data']['release_reason'], '订单已取消/超时，未接单不扣人')
+
+        charge_order = self.make_gift_order(self.provider, self.provider_account, self.boss, self.boss_account)
+        charge_id = self.register(charge_order, client_request_id='no-perf-charge-register').data['data']['id']
+        self.assertEqual(self.review(charge_id, client_request_id='no-perf-charge-review').status_code, 200)
+        Order.objects.filter(pk=charge_order.pk).update(status=Order.Status.CANCELLED)
+        charged = self.charge(charge_id, client_request_id='no-perf-charge-execute')
+        self.assertEqual(charged.status_code, 200, charged.data)
+        self.assertEqual(charged.data['data']['status'], OrderGiftLiability.Status.RELEASED)
+        self.assertFalse(charged.data['data']['charged'])
+        self.assertEqual(charged.data['data']['release_reason'], '未接单/超时取消不扣人')
+        self.provider_wallet.refresh_from_db()
+        self.assertEqual(self.provider_wallet.balance, 5000)
+        self.assertEqual(Transaction.objects.filter(wallet=self.provider_wallet).count(), 0)
+
     def test_performed_charge_is_exact_and_idempotent(self):
         order = self.make_gift_order(
             self.provider, self.provider_account, self.boss, self.boss_account, status=Order.Status.GRABBED)

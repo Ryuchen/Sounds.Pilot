@@ -265,7 +265,7 @@ def review_gift_liability(*, actor, liability_id, decision, reason, client_reque
                       detail={'decision': 'REJECT', 'reason': reason, 'amount_hundredths': row.amount_hundredths})
         _audit(current, row, 'reject', client_request_id=client_request_id, reason=reason)
         return row
-    if order.status == Order.Status.CANCELLED:
+    if order.status == Order.Status.CANCELLED and not _has_performed(order, row.provider_account_id):
         release_reason = '订单已取消/超时，未接单不扣人'
         row.status = OrderGiftLiability.Status.RELEASED
         row.reviewer = current
@@ -305,7 +305,8 @@ def review_gift_liability(*, actor, liability_id, decision, reason, client_reque
 def _has_performed(order, provider_account_id):
     return bool(
         order.in_service_at is not None
-        and order.status in (Order.Status.GRABBED, Order.Status.IN_SERVICE, Order.Status.COMPLETED)
+        and order.status in (Order.Status.GRABBED, Order.Status.IN_SERVICE, Order.Status.COMPLETED,
+                             Order.Status.CANCELLED)
         and order.work_stints.filter(account_id=provider_account_id, started_at__isnull=False).exists())
 
 
@@ -352,10 +353,10 @@ def charge_gift_liability(*, actor, liability_id, client_request_id):
         raise GiftLiabilityConflict('赠单承担登记已驳回，不能扣收')
     if not _active_provider(row.provider_account_id, business_cycle=row.provider_business_cycle):
         raise GiftLiabilityConflict('责任陪玩或业务周期已变化，须核对后重新登记')
-    if order.status == Order.Status.CANCELLED:
-        return _release_unperformed(row, order, current, client_request_id=client_request_id,
-                                     reason='未接单/超时取消不扣人', detail={})
     if not _has_performed(order, row.provider_account_id):
+        if order.status == Order.Status.CANCELLED:
+            return _release_unperformed(row, order, current, client_request_id=client_request_id,
+                                         reason='未接单/超时取消不扣人', detail={})
         if order.status in (Order.Status.PENDING, Order.Status.GRABBED, Order.Status.IN_SERVICE):
             raise GiftLiabilityNotPerformed()
         return _release_unperformed(row, order, current, client_request_id=client_request_id,

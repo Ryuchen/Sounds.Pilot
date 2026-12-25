@@ -1,6 +1,10 @@
 from datetime import timedelta
+from io import BytesIO
+import random
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
+from PIL import Image
 from rest_framework.test import APITransactionTestCase
 
 from common import integration_gates
@@ -9,6 +13,21 @@ from orders.models import (OrderParticipationSegment, OrderSegmentReport,
 from orders.tests import test_prestart_handoff as fixture
 from orders.tests import test_release_flow as flow
 from wallet.models import Transaction
+
+
+def encoded_image(image_format='PNG'):
+    data = BytesIO()
+    Image.new('RGB', (3, 3), (19, 132, 140)).save(data, format=image_format)
+    return data.getvalue()
+
+
+def large_png():
+    data = BytesIO()
+    pixels = random.Random(21).randbytes(1400 * 1400 * 3)
+    Image.frombytes('RGB', (1400, 1400), pixels).save(data, format='PNG')
+    payload = data.getvalue()
+    assert len(payload) > 5 * 1024 * 1024
+    return payload
 
 
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
@@ -56,6 +75,33 @@ class SegmentReportsTest(APITransactionTestCase):
         self.login(self.admin)
         return self.client.post(f'/api/admin/orders/{order.pk}/segments/{segment.pk}/report-review/',
                                 {'action':action, 'version':version, **data}, format='json')
+
+    def test_upload_rejects_truncated_oversize_and_disguised_report_images(self):
+        from orders.models import OrderSegmentReportImage
+        order, replacement, old = self.prepare()
+        self.login(self.provider)
+        self.ok(self.act(order, old, 'open', 'upload-guard-open'))
+        report = OrderSegmentReport.objects.get(segment=old)
+        self.assertFalse(OrderSegmentReportImage.objects.filter(report=report).exists())
+        jpeg = encoded_image('JPEG')
+        cases = (
+            ('truncated-jpeg', jpeg[:-1], 'truncated.jpg', 'image/jpeg'),
+            ('oversize-png', large_png(), 'large.png', 'image/png'),
+            ('gif-disguised', encoded_image('GIF'), 'fake.png', 'image/png'),
+            ('bmp-disguised', encoded_image('BMP'), 'fake.jpg', 'image/jpeg'),
+        )
+        for name, content, filename, content_type in cases:
+            with self.subTest(case=name):
+                response = self.act(order, old, 'upload', f'guard-{name}',
+                    image=SimpleUploadedFile(filename, content, content_type=content_type))
+                self.assertEqual((response.status_code, response.data['code']), (400, 400), response.data)
+                self.assertFalse(OrderSegmentReportImage.objects.filter(report=report).exists())
+                report.refresh_from_db()
+                self.assertEqual((report.status, report.version), ('DRAFT', 0))
+        accepted = self.act(order, old, 'upload', 'guard-valid',
+            image=SimpleUploadedFile('valid.png', encoded_image('PNG'), content_type='image/png'))
+        self.assertEqual((accepted.status_code, accepted.data['code']), (200, 0), accepted.data)
+        self.assertEqual(OrderSegmentReportImage.objects.filter(report=report, active=True).count(), 1)
 
     @integration_gates.segment_transfer
     def test_reject_resubmit_keeps_prior_evidence_and_resets_freeze_start(self):

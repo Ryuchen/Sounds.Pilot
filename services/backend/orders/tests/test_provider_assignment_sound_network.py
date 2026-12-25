@@ -26,41 +26,53 @@ class ProviderAssignmentSoundNetworkTest(APITransactionTestCase):
                                        kind=PointFundingLot.Kind.PREPAID, remaining=balance)
 
     def test_quick_double_dispatch_notifies_boss_of_both_providers(self):
-        boss, staff = make_user(), make_console_user(['order:view', 'order:dispatch'])
+        from site_messages.models import Message
+        from wallet.models import Wallet
+        boss = make_user()
         providers = [make_provider(display_name='隔离陪玩甲', deposit_mode='EARNINGS'),
                      make_provider(display_name='隔离陪玩乙', deposit_mode='EARNINGS')]
-        accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, staff, *providers)]
-        for user, account in zip((boss, staff, *providers), accounts):
+        accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, *providers)]
+        for user, account in zip((boss, *providers), accounts):
             link_legacy_relations(user, account)
-        staff.admin_membership.account = accounts[1]; staff.admin_membership.save(update_fields=['account'])
-        for provider, account in zip(providers, accounts[2:]):
+        for provider, account in zip(providers, accounts[1:]):
             provider.escort_profile.account = account; provider.escort_profile.save(update_fields=['account'])
         self.fund_boss(boss, accounts[0], 100000)
         service = make_service(name='隔离双陪服务', price=10000, billing_provider_count=2,
                                fulfillment_provider_count=2, purchase_mode='CONSULT')
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(accounts[1])[0])
-        result = client.post('/api/admin/orders/dispatch/', {
-            'customer_id': accounts[0].pk, 'service_id': service.pk, 'escort_mode': 'DOUBLE',
-            'providers': [{'provider_id': account.pk} for account in accounts[2:]],
+        client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(accounts[0])[0])
+        payload = {
+            'service_id': service.pk, 'dispatch_mode': 'BOSS_SELECT',
+            'provider_ids': [account.pk for account in accounts[1:]],
             'client_request_id': 'quick-double-notice-real',
-        }, format='json').data
+        }
+        result = client.post('/api/orders/create/', payload, format='json').data
         self.assertEqual(result['code'], 0, result)
         order_id = result['data']['id']
-        client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(accounts[0])[0])
-        inbox = client.get('/api/messages/').data['data']['messages']
-        notices = [row for row in inbox if row['title'] == '已为你指派双陪' and row['related_order_id'] == order_id]
-        self.assertEqual(len(notices), 1)
-        self.assertIn('隔离陪玩甲', notices[0]['preview'])
-        self.assertIn('隔离陪玩乙', notices[0]['preview'])
         order = client.get(f'/api/orders/orders/{order_id}/').data['data']
-        self.assertEqual({row['nickname'] for row in order['participants']}, {'隔离陪玩甲', '隔离陪玩乙'})
-        for account in accounts[2:]:
+        self.assertEqual((order['status'], {row['nickname'] for row in order['participants']}),
+                         ('GRABBED', {'隔离陪玩甲', '隔离陪玩乙'}))
+        self.assertEqual(Wallet.objects.get(user=boss).balance, 100000 - order['amount'])
+        boss_notices = Message.objects.filter(
+            recipient_account=accounts[0], related_order_id=order_id, title='订单已安排')
+        self.assertEqual(boss_notices.count(), 1)
+        notice_ids = []
+        for account in accounts[1:]:
+            notices = Message.objects.filter(
+                recipient_account=account, related_order_id=order_id, title='老板指定你服务')
+            self.assertEqual(notices.count(), 1)
+            notice = notices.get()
+            self.assertEqual(notice.preview, '你收到一笔「隔离双陪服务」订单，请尽快开始服务')
+            notice_ids.append(notice.pk)
             client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
-            inbox = client.get('/api/messages/').data['data']['messages']
-            notice = next(row for row in inbox if row['related_order_id'] == order_id and row['title'] == '客服派单给你')
             cursor = client.get('/api/messages/assignment-alerts/', {'after': 0}).data['data']
-            self.assertEqual(cursor, {'latest_id': notice['id'], 'pending': True})
+            self.assertEqual(cursor, {'latest_id': notice.pk, 'pending': True})
+        self.assertEqual(len(set(notice_ids)), 2)
+        client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(accounts[0])[0])
+        replay = client.post('/api/orders/create/', payload, format='json').data
+        self.assertEqual(replay['errorCode'], 'FUND_ALREADY_PROCESSED', replay)
+        self.assertEqual(Message.objects.filter(related_order_id=order_id, title='订单已安排').count(), 1)
+        self.assertEqual(Message.objects.filter(related_order_id=order_id, title='老板指定你服务').count(), 2)
 
     def test_boss_direct_selection_alerts_each_assigned_provider_once(self):
         from site_messages.models import Message
@@ -125,8 +137,12 @@ class ProviderAssignmentSoundNetworkTest(APITransactionTestCase):
         auth(accounts[3])
         self.assertEqual(client.get('/api/messages/assignment-alerts/', {'after': 0}).data['data'], {'latest_id': 0, 'pending': False})
         auth(accounts[2])
-        result = client.post(f'/api/orders/orders/{order_id}/reject/', {'reason': '隔离验收'}, format='json').data
-        self.assertEqual(result['code'], 0, result)
+        rejected = client.post(f'/api/orders/orders/{order_id}/reject/', {'reason': '隔离验收'}, format='json')
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertEqual((rejected.data['code'], rejected.data['errorCode']), (400, 'ORDER_SELF_REJECTION_DISABLED'))
+        self.assertEqual(client.get(f'/api/orders/orders/{order_id}/').data['data']['status'], 'GRABBED')
+        self.assertEqual(client.get('/api/messages/assignment-alerts/', {'after': 0}).data['data']['pending'], True)
+        self.assertEqual(client.get(f"/api/messages/{cursor['latest_id']}/").data['code'], 0)
         self.assertFalse(client.get('/api/messages/assignment-alerts/', {'after': 0}).data['data']['pending'])
         auth(accounts[0])
         result = client.post('/api/orders/create/', {'service_id': service.pk, 'provider_id': accounts[2].pk,
@@ -135,5 +151,8 @@ class ProviderAssignmentSoundNetworkTest(APITransactionTestCase):
         auth(accounts[2])
         latest = client.get('/api/messages/assignment-alerts/', {'after': cursor['latest_id']}).data['data']
         self.assertTrue(latest['pending'])
+        self.assertGreater(latest['latest_id'], cursor['latest_id'])
         self.assertEqual(client.get(f"/api/messages/{latest['latest_id']}/").data['code'], 0)
         self.assertFalse(client.get('/api/messages/assignment-alerts/', {'after': cursor['latest_id']}).data['data']['pending'])
+        auth(accounts[3])
+        self.assertEqual(client.get('/api/messages/assignment-alerts/', {'after': 0}).data['data'], {'latest_id': 0, 'pending': False})

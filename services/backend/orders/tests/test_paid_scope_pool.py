@@ -33,6 +33,7 @@ class PaidScopePoolTest(APITransactionTestCase):
     create = fixture.GameCommissionPaymentTest.create
 
     def pool_order(self, **values):
+        values.setdefault('client_request_id', f'paid-scope-{uuid4()}')
         response = self.create(dispatch_mode='AUTO_GRAB', **values)
         self.assertEqual(response.data['code'], 0, response.data)
         order = Order.objects.get(pk=response.data['data']['id'])
@@ -92,9 +93,13 @@ class PaidScopePoolTest(APITransactionTestCase):
         self.assertEqual(result.data['code'], 0, result.data)
 
     def test_staff_assignment_respects_original_minimum(self):
+        from wallet.models import Transaction
         self.service.game_category = None; self.service.save(update_fields=['game_category'])
         level = EscortLevel.objects.create(name='原最低等级', commission_rate=20, sort_order=10)
+        low = EscortLevel.objects.create(name='较低等级', commission_rate=20, sort_order=5)
         self.service.required_level = level; self.service.save(update_fields=['required_level'])
+        self.providers[0].escort_profile.level = low; self.providers[0].escort_profile.save(update_fields=['level'])
+        self.providers[1].escort_profile.level = level; self.providers[1].escort_profile.save(update_fields=['level'])
         response = self.create(dispatch_route='STAFF')
         self.assertEqual(response.data['code'], 0, response.data)
         order = Order.objects.get(pk=response.data['data']['id'])
@@ -104,10 +109,27 @@ class PaidScopePoolTest(APITransactionTestCase):
         self.auth(admin)
         body = {'provider_id':self.accounts[0].pk}
         denied = self.client.post(f'/api/admin/orders/{order.pk}/assign/', body, format='json')
-        self.assertNotEqual(denied.data['code'], 0, denied.data)
-        self.providers[0].escort_profile.level = level; self.providers[0].escort_profile.save(update_fields=['level'])
-        accepted = self.client.post(f'/api/admin/orders/{order.pk}/assign/', body, format='json')
-        self.assertEqual(accepted.data['code'], 0, accepted.data)
+        self.assertEqual(denied.status_code, 409, denied.data)
+        self.assertEqual((denied.data['code'], denied.data['errorCode']), (409, 'CONFLICT'), denied.data)
+        self.assertEqual(denied.data['msg'], '客服安排的新单由抢单池自动分发，不能直接指定陪玩；已安排订单请使用改派或转单流程')
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.provider_id, order.provider_account_id), ('PENDING', None, None))
+        self.assertFalse(order.providers.exists())
+        self.wallet.refresh_from_db()
+        self.assertEqual(self.wallet.balance, 100000 - order.amount)
+        self.assertEqual(list(Transaction.objects.filter(order=order).values_list('tx_type', flat=True)), ['PAY'])
+
+        self.service.required_level = level; self.service.save(update_fields=['required_level'])
+        self.auth(self.boss_account)
+        pool_order = self.pool_order()
+        self.service.required_level = None; self.service.save(update_fields=['required_level'])
+        self.auth(self.accounts[0])
+        pool = self.client.get('/api/orders/orders/', {'status':'pending'}).data['data']
+        self.assertNotIn(pool_order.pk, [row['id'] for row in pool])
+        self.auth(self.accounts[1])
+        pool = self.client.get('/api/orders/orders/', {'status':'pending'}).data['data']
+        row = next(row for row in pool if row['id'] == pool_order.pk)
+        self.assertIn('GRAB', row['allowed_actions'])
 
     def test_application_and_selection_recheck_original_minimum(self):
         from orders.models import OrderApplication
@@ -184,6 +206,7 @@ class PaidScopeTeamAssignmentTest(APITransactionTestCase):
     assign = team_fixture.StaffTeamDispatchTest.assign
 
     def test_each_team_member_must_satisfy_original_minimum(self):
+        from wallet.models import Transaction
         self.service.price = 5000
         self.service.save(update_fields=['price'])
         required = EscortLevel.objects.create(name='团队原最低等级', commission_rate=20, sort_order=10)
@@ -193,9 +216,40 @@ class PaidScopeTeamAssignmentTest(APITransactionTestCase):
         self.providers[1].escort_profile.level = lower; self.providers[1].escort_profile.save(update_fields=['level'])
         order = self.create()
         self.service.required_level = None; self.service.save(update_fields=['required_level'])
-        self.assertNotEqual(self.assign(order).data['code'], 0)
+        balance_after_staff_order = 100000 - order.amount
+        denied = self.assign(order)
+        self.assertEqual(denied.status_code, 409, denied.data)
+        self.assertEqual((denied.data['code'], denied.data['errorCode']), (409, 'CONFLICT'), denied.data)
+        self.assertEqual(denied.data['msg'], '客服安排的新单由抢单池自动分发，不能直接指定陪玩；已安排订单请使用改派或转单流程')
+        order.refresh_from_db()
+        self.assertEqual(order.status, 'PENDING')
         self.assertFalse(order.providers.exists())
+        from wallet.models import Wallet
+        self.assertEqual(Wallet.objects.get(user=self.boss).balance, balance_after_staff_order)
+
+        self.auth(self.boss)
+        self.service.required_level = required; self.service.save(update_fields=['required_level'])
+        request_id = f'team-minimum-{uuid4()}'
+        payload = {
+            'service_id': self.service.pk, 'dispatch_mode': 'BOSS_SELECT',
+            'provider_ids': [self.accounts[p.pk].pk for p in self.providers[:2]],
+            'client_request_id': request_id,
+        }
+        rejected = self.client.post('/api/orders/create/', payload, format='json')
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertEqual(rejected.data['code'], 400, rejected.data)
+        self.assertEqual(rejected.data['msg'], '陪玩未开通对应端手游、难度或档位的接单资格')
+        self.assertEqual(Order.objects.count(), 1)
+        self.assertEqual(Wallet.objects.get(user=self.boss).balance, balance_after_staff_order)
+        self.assertEqual(Transaction.objects.filter(order=order).count(), 1)
+
         self.providers[1].escort_profile.level = required; self.providers[1].escort_profile.save(update_fields=['level'])
-        accepted = self.assign(order)
+        accepted = self.client.post('/api/orders/create/', {
+            **payload, 'client_request_id': f'team-minimum-{uuid4()}',
+        }, format='json')
         self.assertEqual(accepted.data['code'], 0, accepted.data)
-        self.assertEqual(order.providers.count(), 2)
+        created = Order.objects.get(pk=accepted.data['data']['id'])
+        self.assertTrue(created.requires_boss_selection)
+        self.assertEqual(set(created.providers.values_list('provider_account_id', flat=True)),
+                         {self.accounts[p.pk].pk for p in self.providers[:2]})
+        self.assertEqual(Wallet.objects.get(user=self.boss).balance, balance_after_staff_order - created.amount)

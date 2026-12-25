@@ -48,7 +48,8 @@ class WithdrawLifecycleMySQLTest(TransactionTestCase):
                 self.assertEqual(cursor.fetchone()[0], host)
         fixture.PlatformWithdrawalWorkflowTest.setUp(self)
 
-    def blocked_action(self, operation, *, change_membership=False, other_operation=None):
+    def blocked_action(self, operation, *, change_membership=False, bump_cycle=True,
+                       other_operation=None, patch_path='club_accounts.provider_lifecycle.lock_provider_operation'):
         entered = Event()
         actual = provider_lifecycle.lock_provider_operation
 
@@ -64,7 +65,7 @@ class WithdrawLifecycleMySQLTest(TransactionTestCase):
             finally:
                 close_old_connections()
 
-        with patch('club_accounts.provider_lifecycle.lock_provider_operation', side_effect=observe):
+        with patch(patch_path, side_effect=observe):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 with store_context(self.second), transaction.atomic():
                     provider_lifecycle.lock_provider_closure(self.account)
@@ -74,8 +75,10 @@ class WithdrawLifecycleMySQLTest(TransactionTestCase):
                     if other_operation:
                         other_operation()
                     if change_membership:
-                        ClubAccount.objects.filter(pk=self.account.pk).update(
-                            license_membership_active=False, business_cycle=F('business_cycle') + 1)
+                        changes = {'license_membership_active': False}
+                        if bump_cycle:
+                            changes['business_cycle'] = F('business_cycle') + 1
+                        ClubAccount.objects.filter(pk=self.account.pk).update(**changes)
                 return pending.result(timeout=30)
 
     def test_submit_waits_and_checks_account_again_other_store_continues(self):
@@ -103,44 +106,72 @@ class WithdrawLifecycleMySQLTest(TransactionTestCase):
             wallet.refresh_from_db()
             self.assertEqual((wallet.balance, wallet.frozen_amount), (80000, 20000))
 
-    def test_owner_cancel_waits_then_returns_frozen_amount_once(self):
+    def test_owner_cancel_rejects_after_cycle_change_and_keeps_freeze(self):
         pk = self.apply()
         data = {'client_request_id':'life-owner-cancel'}
         result = self.blocked_action(lambda: self.p.post(f'/api/wallet/withdraw/{pk}/cancel/', data, format='json'),
                                      change_membership=True)
-        self.assertEqual(result.data['code'], 0, result.data)
+        self.assertEqual(result.status_code, 409, result.data)
         with store_context(self.second):
             row = WithdrawRequest.objects.get(pk=pk)
             self.wallet.refresh_from_db()
-            self.assertEqual((row.status, self.wallet.balance, self.wallet.frozen_amount), ('CANCELLED', 100000, 0))
-            self.assertEqual(row.transaction.status, 'FAILED')
+            self.assertEqual((row.status, self.wallet.balance, self.wallet.frozen_amount), ('PENDING', 80000, 20000))
             self.assertEqual(Transaction.objects.filter(wallet=self.wallet, tx_type='WITHDRAW').count(), 1)
 
-    def test_staff_reject_continues_even_if_membership_changed(self):
+    def test_staff_reject_refuses_after_membership_change_and_keeps_freeze(self):
         pk = self.apply()
         claim = self.s.post(f'/api/admin/withdrawals/{pk}/claim/').data
         self.assertEqual(claim['code'], 0, claim)
         data = {'audit_remark':'隔离测试驳回', 'expected_claimed_at':claim['data']['claimed_at']}
         result = self.blocked_action(lambda: self.s.post(f'/api/admin/withdrawals/{pk}/reject/', data, format='json'),
-                                     change_membership=True)
-        self.assertEqual(result.data['code'], 0, result.data)
+                                     change_membership=True, bump_cycle=False,
+                                     patch_path='console.views_wallet.lock_provider_operation')
+        self.assertEqual(result.status_code, 409, result.data)
         with store_context(self.second):
             row = WithdrawRequest.objects.get(pk=pk)
             self.wallet.refresh_from_db()
-            self.assertEqual((row.status, self.wallet.balance, self.wallet.frozen_amount), ('REJECTED', 100000, 0))
-            self.assertEqual(row.transaction.status, 'FAILED')
+            self.assertEqual((row.status, self.wallet.balance, self.wallet.frozen_amount), ('PENDING', 80000, 20000))
             self.assertEqual(Transaction.objects.filter(wallet=self.wallet, tx_type='WITHDRAW').count(), 1)
 
-    def test_platform_payment_continues_even_if_membership_changed(self):
-        pk = self.apply(); self.initial(pk)
-        self.assertEqual(self.action(pk, 'approve', client_request_id='life-platform-approve').data['code'], 0)
-        data = {'client_request_id':'life-platform-paid', 'payout_reference':'LIFECYCLE-TEST',
-                'paid_at':timezone.now().isoformat()}
-        result = self.blocked_action(lambda: self.action(pk, 'paid', **data), change_membership=True)
-        self.assertEqual(result.data['code'], 0, result.data)
-        self.assertTrue(self.action(pk, 'paid', **data).data['data']['replayed'])
+    def test_staff_reject_refuses_after_cycle_change(self):
+        pk = self.apply()
+        claim = self.s.post(f'/api/admin/withdrawals/{pk}/claim/').data
+        self.assertEqual(claim['code'], 0, claim)
+        data = {'audit_remark':'隔离测试驳回', 'expected_claimed_at':claim['data']['claimed_at']}
+        result = self.blocked_action(lambda: self.s.post(f'/api/admin/withdrawals/{pk}/reject/', data, format='json'),
+                                     change_membership=True,
+                                     patch_path='console.views_wallet.lock_provider_operation')
+        self.assertEqual(result.status_code, 409, result.data)
         with store_context(self.second):
             row = WithdrawRequest.objects.get(pk=pk)
             self.wallet.refresh_from_db()
-            self.assertEqual((row.status, self.wallet.balance, self.wallet.frozen_amount), ('PAID', 80000, 0))
-            self.assertEqual(Transaction.objects.filter(wallet=self.wallet, tx_type='WITHDRAW', status='SUCCESS').count(), 1)
+            self.assertEqual((row.status, self.wallet.balance, self.wallet.frozen_amount), ('PENDING', 80000, 20000))
+
+    def test_platform_payment_refuses_after_membership_change(self):
+        pk = self.apply(); self.initial(pk)
+        self.assertEqual(self.action(pk, 'approve', client_request_id='life-platform-approve').data['code'], 0)
+        with store_context(self.second):
+            payout_fen = WithdrawRequest.objects.get(pk=pk).payout_fen
+        data = {'client_request_id':'life-platform-paid', 'payout_reference':'LIFECYCLE-TEST',
+                'paid_amount_fen': payout_fen, 'paid_at':timezone.now().isoformat()}
+        result = self.blocked_action(lambda: self.action(pk, 'paid', **data),
+                                     change_membership=True, bump_cycle=False)
+        self.assertEqual(result.status_code, 409, result.data)
+        with store_context(self.second):
+            row = WithdrawRequest.objects.get(pk=pk)
+            self.wallet.refresh_from_db()
+            self.assertEqual((row.status, self.wallet.balance, self.wallet.frozen_amount), ('PLATFORM_APPROVED', 80000, 20000))
+
+    def test_platform_payment_refuses_after_cycle_change(self):
+        pk = self.apply(); self.initial(pk)
+        self.assertEqual(self.action(pk, 'approve', client_request_id='life-platform-approve-cycle').data['code'], 0)
+        with store_context(self.second):
+            payout_fen = WithdrawRequest.objects.get(pk=pk).payout_fen
+        data = {'client_request_id':'life-platform-paid-cycle', 'payout_reference':'LIFECYCLE-CYCLE',
+                'paid_amount_fen': payout_fen, 'paid_at':timezone.now().isoformat()}
+        result = self.blocked_action(lambda: self.action(pk, 'paid', **data), change_membership=True)
+        self.assertEqual(result.status_code, 409, result.data)
+        with store_context(self.second):
+            row = WithdrawRequest.objects.get(pk=pk)
+            self.wallet.refresh_from_db()
+            self.assertEqual((row.status, self.wallet.balance, self.wallet.frozen_amount), ('PLATFORM_APPROVED', 80000, 20000))

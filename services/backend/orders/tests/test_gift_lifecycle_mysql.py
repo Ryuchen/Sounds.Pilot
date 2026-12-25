@@ -183,7 +183,7 @@ class GiftLifecycleMySQLTest(TransactionTestCase):
             self.assertFalse(Transaction.objects.filter(wallet=self.one['wallet']).exists())
             self.assertFalse(IdempotencyKey.objects.filter(account=self.one['boss']).exists())
 
-    def test_provider_inviter_is_also_serialized_before_new_referral_credit(self):
+    def test_provider_inviter_does_not_serialize_or_credit_referral_on_gift(self):
         with store_context(self.a):
             user = make_provider(display_name='隔离推荐陪玩')
             inviter = get_or_create_account_for_legacy_user(user)
@@ -191,10 +191,15 @@ class GiftLifecycleMySQLTest(TransactionTestCase):
             profile.account = inviter
             profile.save(update_fields=['account'])
             ClubAccount.objects.filter(pk=self.one['boss'].pk).update(inviter=inviter, inviter_commission_rate=10)
-        result = self.blocked_gift(inviter, lambda:self.one['client'].post(
-            '/api/orders/gifts/send/', self.single(self.one, 'inviter-lock-1'), format='json'),
-            check_wallet=self.one['wallet'])
+        inviter_pk = inviter.pk
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with store_context(self.a), transaction.atomic():
+                provider_lifecycle.lock_provider_closure(inviter)
+                future = pool.submit(self.one['client'].post, '/api/orders/gifts/send/',
+                                     self.single(self.one, 'inviter-lock-1'), format='json')
+                result = future.result(timeout=20)
         self.assertEqual(result.data['code'], 0, result.data)
         with store_context(self.a):
-            wallet = get_wallet(account=inviter)
-            self.assertEqual(Transaction.objects.filter(wallet=wallet, tx_type='INCOME', amount=42).count(), 1)
+            wallet = get_wallet(account_id=inviter_pk)
+            self.assertFalse(Transaction.objects.filter(wallet=wallet, tx_type='INCOME').exists())
+            self.assertEqual(Order.objects.filter(customer_account=self.one['boss']).count(), 1)

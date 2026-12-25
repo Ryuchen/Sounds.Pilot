@@ -19,7 +19,7 @@ from console.deposit_clearance import clearance_evidence
 from orders.models import Order, OrderRefund
 from orders.tests.factories import make_completed_order, make_console_user
 from wallet.income import PRIORITY_GIFT_FREEZE_REMARK
-from wallet.models import IncomeHold, RefundDepositIncomeApplication, Transaction, get_platform_wallet
+from wallet.models import IncomeAfterSaleClosureEvidence, IncomeHold, RefundDepositIncomeApplication, Transaction, get_platform_wallet
 from wallet import test_gift_income_clocks
 from wallet.test_gift_income_clocks import release_due_income as _sqlite_release_due_income
 from stores.context import current_store, resolve_store, store_context
@@ -31,24 +31,67 @@ from contextlib import contextmanager
 from dataclasses import replace
 
 
+def _shifted_evidence(evidence, delta_ns):
+    return {**evidence, 'before_ns': evidence['before_ns'] + delta_ns,
+            'after_ns': evidence['after_ns'] + delta_ns}
+
+
+class _SimulatedClockControl:
+    def __init__(self, target):
+        self.target = target
+        self.wall_offset = None
+        self.wall_offset_ns = 0
+
+    def anchor(self, real_utc):
+        if self.wall_offset is None:
+            self.wall_offset = self.target - real_utc
+            self.wall_offset_ns = (self.wall_offset // timedelta(microseconds=1)) * 1000
+
+    def advance(self, delta):
+        self.wall_offset += delta
+        self.wall_offset_ns += (delta // timedelta(microseconds=1)) * 1000
+
+
+_SIM_CLOCK_STACK = []
+
+
 @contextmanager
 def _simulated_db_clock(instant):
-    from wallet import settlement_clocks
+    from wallet import settlement_clocks, income_priority_evidence
     target = instant.astimezone(dt_timezone.utc)
-    orig_sample = settlement_clocks.sample
+    if _SIM_CLOCK_STACK and _SIM_CLOCK_STACK[-1].target == target:
+        yield _SIM_CLOCK_STACK[-1]
+        return
+    orig_clock_sample = getattr(settlement_clocks, '_pilot_unpatched_sample', settlement_clocks.sample)
+    orig_raw_sample = getattr(income_priority_evidence, '_pilot_unpatched_sample_raw', income_priority_evidence._sample)
+    control = _SimulatedClockControl(target)
 
-    def fake_sample(*, fresh=False):
-        real = orig_sample(fresh=True)
-        return replace(real, at=target)
+    def fake_clock_sample(*, fresh=False):
+        real = orig_clock_sample(fresh=True)
+        real_utc = real.at.astimezone(dt_timezone.utc)
+        control.anchor(real_utc)
+        return replace(real, at=real_utc + control.wall_offset,
+                       evidence=_shifted_evidence(real.evidence, control.wall_offset_ns))
 
-    with patch.object(settlement_clocks, 'sample', side_effect=fake_sample):
-        yield
+    def fake_raw_sample():
+        real_instant, driver, evidence = orig_raw_sample()
+        real_utc = real_instant.astimezone(dt_timezone.utc)
+        control.anchor(real_utc)
+        return real_utc + control.wall_offset, driver, _shifted_evidence(evidence, control.wall_offset_ns)
+
+    with patch.object(settlement_clocks, 'sample', side_effect=fake_clock_sample), \
+            patch('wallet.income_priority_evidence._sample', side_effect=fake_raw_sample):
+        _SIM_CLOCK_STACK.append(control)
+        try:
+            yield control
+        finally:
+            _SIM_CLOCK_STACK.pop()
 
 
 @contextmanager
 def _clock_patch(instant):
-    with _simulated_db_clock(instant), patch('django.utils.timezone.now', return_value=instant):
-        yield
+    with _simulated_db_clock(instant) as control, patch('django.utils.timezone.now', return_value=instant):
+        yield control
 
 
 def release_due_income(*, now=None, limit=500):
@@ -59,7 +102,8 @@ def release_due_income(*, now=None, limit=500):
     if now is None:
         return prod_release(limit=limit)
     with _simulated_db_clock(now):
-        return prod_release(now=settlement_clocks.sample(), limit=limit)
+        initial = replace(settlement_clocks.sample(), at=now.astimezone(dt_timezone.utc))
+        return prod_release(now=initial, limit=limit)
 
 
 @skipUnless(connection.vendor == 'sqlite', 'Uses SQLite trusted_test_clock fixture via priority helper')
@@ -232,25 +276,44 @@ class RefundIncomePriorityTest(TestCase):
         opened = self.clients[0].post(f'/api/orders/orders/{earlier.pk}/aftersale/', {
             'reason': '核对礼物', 'client_request_id': 'uncertain-case-open'}, format='json')
         self.assertEqual(opened.data['code'], 0, opened.data)
+        later = self.send('uncertain-case-later')
+        first = IncomeHold.objects.get(income_transaction__order=earlier)
+        second = IncomeHold.objects.get(income_transaction__order=later)
+        deficit = self.gap(2000)
         staff = make_console_user(['order:view', 'order:settle'])
         account = get_or_create_account_for_legacy_user(staff)
         staff.admin_membership.account = account
         staff.admin_membership.save(update_fields=['account'])
         admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
-        resolved = admin.post(f"/api/admin/aftersales/{opened.data['data']['id']}/resolve/",
-                              {'resolution': '已核实并完成'}, format='json')
-        self.assertEqual(resolved.data['code'], 0, resolved.data)
-        later = self.send('uncertain-case-later')
-        first = IncomeHold.objects.get(income_transaction__order=earlier)
-        second = IncomeHold.objects.get(income_transaction__order=later)
-        deficit = self.gap(2000)
-        current = max(first.release_at, second.release_at) + timedelta(minutes=1)
+        if connection.vendor == 'mysql':
+            lower_target = second.release_at - timedelta(seconds=30)
+            from wallet import income_priority_evidence
+            orig_observe = income_priority_evidence._observe
+            with _clock_patch(lower_target) as control:
+                def slow_observe(*args, **kwargs):
+                    control.advance(timedelta(seconds=60))
+                    return orig_observe(*args, **kwargs)
+                with patch('wallet.income_priority_evidence._observe', side_effect=slow_observe):
+                    resolved = admin.post(f"/api/admin/aftersales/{opened.data['data']['id']}/resolve/",
+                                          {'resolution': '已核实并完成'}, format='json')
+            self.assertEqual(resolved.data['code'], 0, resolved.data)
+            evidence = IncomeAfterSaleClosureEvidence.objects.filter(case_id=opened.data['data']['id']).first()
+            self.assertIsNotNone(evidence)
+            self.assertIsNotNone(evidence.upper_at)
+            self.assertLess(evidence.lower_at, second.release_at)
+            self.assertGreater(evidence.upper_at, second.release_at)
+        else:
+            resolved = admin.post(f"/api/admin/aftersales/{opened.data['data']['id']}/resolve/",
+                                  {'resolution': '已核实并完成'}, format='json')
+            self.assertEqual(resolved.data['code'], 0, resolved.data)
+        current = max(first.release_at, second.release_at) + timedelta(minutes=5)
         with self.assertLogs('wallet.income', level='WARNING'):
             self.assertEqual(release_due_income(now=current), 0)
         first.refresh_from_db(); second.refresh_from_db(); deficit.refresh_from_db()
         self.assertEqual((first.released_at, second.released_at, deficit.remaining), (None, None, 2000))
 
     @integration_gates.ordinary_settlement
+    @skipUnless(connection.vendor == 'mysql', 'Requires MySQL closure evidence model')
     def test_late_aftersale_closure_does_not_use_freeze_deadline_as_priority(self):
         from orders.tests.factories import make_provider
         from wallet.services import get_wallet
@@ -280,7 +343,7 @@ class RefundIncomePriorityTest(TestCase):
         staff.admin_membership.save(update_fields=['account'])
         admin = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
         current = max(first_hold.release_at, second_hold.release_at, other_hold.release_at) + timedelta(minutes=1)
-        with _clock_patch(current):
+        with _clock_patch(current - timedelta(seconds=10)):
             resolved = admin.post(f"/api/admin/aftersales/{opened.data['data']['id']}/resolve/",
                                   {'resolution': '已核实并完成'}, format='json')
             self.assertEqual(resolved.data['code'], 0, resolved.data)
@@ -314,13 +377,6 @@ class RefundIncomePriorityStoresTest(TestCase):
                 RefundIncomePriorityTest.setUp(self)
                 RefundIncomePriorityTest.test_due_gift_precedes_later_zero_clock_gift_and_clearance_accepts_queue(self)
 
-    @integration_gates.ordinary_settlement
-    def test_late_aftersale_does_not_starve_other_wallet_in_either_store(self):
-        for store in (resolve_store(), xinan_store()):
-            with self.subTest(store=store.slug), store_context(store):
-                RefundIncomePriorityTest.setUp(self)
-                RefundIncomePriorityTest.test_late_aftersale_closure_does_not_use_freeze_deadline_as_priority(self)
-
 
 @skipUnless(connection.vendor == 'mysql' and os.environ.get('DJANGO_SETTINGS_MODULE') ==
             'config.ordinary_followup_mysql_test_settings', 'requires the disposable MySQL runner')
@@ -335,6 +391,9 @@ class RefundIncomePriorityMySQLTest(TransactionTestCase):
 
     def test_late_aftersale_does_not_starve_other_wallet(self):
         RefundIncomePriorityTest.test_late_aftersale_closure_does_not_use_freeze_deadline_as_priority(self)
+
+    def test_unordered_aftersale_closure_stays_pending(self):
+        RefundIncomePriorityTest.test_unordered_aftersale_closure_stays_pending(self)
 
     def test_due_release_and_new_zero_clock_gift_race(self):
         self.configure(1, 1)
@@ -373,8 +432,28 @@ class RefundIncomePriorityMySQLTest(TransactionTestCase):
                 result = second.result(timeout=30)
             self.assertEqual(result['code'], 0, result)
             later_id = result['data']['id']
-            release_due_income(now=current)
+            release_due_income(now=current + timedelta(minutes=5))
             deficit.refresh_from_db()
             self.assertEqual(deficit.remaining, 0)
             self.assertEqual(list(RefundDepositIncomeApplication.objects.order_by('pk')
                 .values_list('source_transaction__order_id', flat=True)), [earlier.pk, later_id])
+
+
+@skipUnless(connection.vendor == 'mysql' and 'store_b' in settings.DATABASES
+            and os.environ.get('DJANGO_SETTINGS_MODULE') == 'config.ordinary_followup_mysql_test_settings',
+            'requires the disposable two-store MySQL runner')
+@override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
+                   REQUIRE_RECHARGE_PROOF=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
+                   CELERY_TASK_ALWAYS_EAGER=False, ALLOWED_HOSTS=['*'])
+class RefundIncomePriorityStoresMySQLTest(TransactionTestCase):
+    databases = {'default', 'store_b'}
+    send = test_gift_income_clocks.GiftIncomeClocksTest.send
+    configure = test_gift_income_clocks.GiftIncomeClocksTest.configure
+    gap = RefundIncomePriorityTest.gap
+
+    @integration_gates.ordinary_settlement
+    def test_late_aftersale_does_not_starve_other_wallet_in_either_store(self):
+        for store in (resolve_store(), xinan_store()):
+            with self.subTest(store=store.slug), store_context(store):
+                RefundIncomePriorityTest.setUp(self)
+                RefundIncomePriorityTest.test_late_aftersale_closure_does_not_use_freeze_deadline_as_priority(self)

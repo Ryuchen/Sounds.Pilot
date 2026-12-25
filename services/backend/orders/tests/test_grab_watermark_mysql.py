@@ -1,4 +1,5 @@
 """Cutoff seal tests against real APIs and a disposable two-store MySQL."""
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, get_ident
 from time import monotonic, sleep
@@ -18,6 +19,14 @@ from orders.tests import test_grab_single_flow as single_fixture
 from stores.context import store_context
 from stores.tests_hosts import xinan_store
 from wallet.test_deposit_lifecycle_mysql import require_isolated
+
+
+def _from_record_intent():
+    frame = sys._getframe(2)
+    while frame is not None and frame.f_code.co_filename.endswith('/mock.py'):
+        frame = frame.f_back
+    return (frame is not None and frame.f_code.co_name == 'record_intent'
+            and frame.f_code.co_filename.endswith('grab_receipt_probe.py'))
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires two isolated MySQL stores')
@@ -64,6 +73,8 @@ class GrabWatermarkMySQLTest(TransactionTestCase):
         from orders.grab_single_flow import resolve
         original, calls = grab_receipt_probe._db_clock, [0]
         def lost_ack():
+            if not _from_record_intent():
+                return original()
             calls[0] += 1
             if calls[0] == 2:
                 raise DatabaseError('test: original commit acknowledgement unavailable')
@@ -84,14 +95,20 @@ class GrabWatermarkMySQLTest(TransactionTestCase):
                 'watermark-pending', {}, single_flow=True, actor_snapshot=self.accounts[0])
             self.assertTrue(replay.replayed)
             self.assertEqual(replay.state, 'PENDING')
-            with self.assertRaisesMessage(ValueError, '已截止'):
-                grab_receipt_probe.record_intent(self.state.round_id, self.accounts[1].pk, 'SINGLE',
-                    'watermark-late', {}, single_flow=True, actor_snapshot=self.accounts[1])
             original_digest = mark.receipt_digest
             OrderGrabCutoffWatermark.objects.filter(pk=mark.pk).update(receipt_digest='0' * 64)
             self.assertEqual(resolve(self.order.pk), 'WAIT_WATERMARK_REVIEW')
             OrderGrabCutoffWatermark.objects.filter(pk=mark.pk).update(receipt_digest=original_digest)
             self.assertEqual(resolve(self.order.pk), 'WAIT_REVIEW')
+            late = grab_receipt_probe.record_intent(self.state.round_id, self.accounts[1].pk, 'SINGLE',
+                'watermark-late', {}, single_flow=True, actor_snapshot=self.accounts[1])
+            self.assertFalse(late.replayed)
+            self.assertEqual(late.state, 'BEFORE')
+            late_probe = OrderGrabReceiptProbe.objects.get(request_key='watermark-late')
+            self.assertEqual(late_probe.round_phase, 'PARKED')
+            self.assertEqual(late_probe.cutoff_at, self.state.round.total_deadline)
+            mark.refresh_from_db()
+            self.assertEqual((mark.receipt_count, mark.receipt_digest), (1, original_digest))
 
     def test_empty_first_round_parks_then_allows_later_candidate(self):
         from orders.grab_single_flow import resolve
@@ -129,6 +146,8 @@ class GrabWatermarkMySQLTest(TransactionTestCase):
         clock, request_thread, calls = grab_receipt_probe._db_clock, [None], [0]
 
         def hold_first_sample():
+            if not _from_record_intent():
+                return clock()
             result = clock()
             if get_ident() == request_thread[0]:
                 calls[0] += 1
@@ -194,6 +213,8 @@ class GrabWatermarkMySQLTest(TransactionTestCase):
         clock, first_thread, count = grab_receipt_probe._db_clock, [None], [0]
 
         def pause_first_ack():
+            if not _from_record_intent():
+                return clock()
             if get_ident() == first_thread[0]:
                 count[0] += 1
                 if count[0] == 2:

@@ -30,6 +30,7 @@ from wallet.store_card_funding import StoreCardCredit, credit_store_card_cash
 from wallet.store_card_history import read_store_card_history
 from wallet.store_card_issuance import StoreCardIssuancePolicy
 from wallet.store_card_models import BossCard, PrepaidCardProduct
+from wallet.store_card_perk_views import StoreCardPerkExtendView, StoreCardPerkRedeemView, StoreCardPerkStaffListView
 from common.api_envelope import NoStoreCacheMixin
 
 
@@ -285,4 +286,7 @@ urlpatterns = [
     path('bank-entries/verify/', StoreCardBankVerifyView.as_view(), name='store-card-bank-verify'),
     path('bank-entries/verify-reversal/', StoreCardBankReversalVerifyView.as_view(), name='store-card-bank-verify-reversal'),
     path('post/', StoreCardPostCreditView.as_view(), name='store-card-funding-post'),
+    path('perks/', StoreCardPerkStaffListView.as_view(), name='store-card-perk-list'),
+    path('perks/<int:perk_id>/redeem/', StoreCardPerkRedeemView.as_view(), name='store-card-perk-redeem'),
+    path('perks/<int:perk_id>/extend/', StoreCardPerkExtendView.as_view(), name='store-card-perk-extend'),
 ]

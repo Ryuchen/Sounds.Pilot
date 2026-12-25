@@ -113,7 +113,7 @@ class StoreCardIssuanceFixtures:
         return response.data['data']['id']
 
     def seed_opening(self, store, *, paid_fen=OPENING_FEN, verify=True, license_tier='BASIC', bank=False,
-                     boss_id=None, tier_id=None, price_rate=95):
+                     boss_id=None, tier_id=None, price_rate=95, configuration_extra=None):
         with store_context(store):
             clerk = admin('pc05-clerk', super_admin=True)
             clerk.admin_membership.roles.add(AdminRole.objects.create(
@@ -136,6 +136,7 @@ class StoreCardIssuanceFixtures:
                 'name': '单卡发卡隔离验收', 'opening_fen': OPENING_FEN, 'minimum_renewal_fen': 100,
                 'principal_ceiling_fen': 900_000, 'price_rate': price_rate, 'eligible_service_ids': [11],
             }
+            configuration.update(configuration_extra or {})
             if tier_id is None:
                 draft = save_store_card_draft(clerk, configuration=configuration)
             else:

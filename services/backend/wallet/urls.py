@@ -3,6 +3,7 @@ from .payees import WithdrawalAccountListView, WithdrawalAccountDetailView
 from .withdraw_cancellation import WithdrawCancelView
 from .deposit_applications import ProviderDepositApplicationView, ProviderDepositApplicationCancelView
 from .store_card_owner_views import StoreCardOwnerView
+from .store_card_perk_views import StoreCardPerkClaimView, StoreCardPerkListView
 from .wechat_recharge_views import (WeChatRechargeCheckoutView, WeChatRechargeStatusView,
                                     wechat_recharge_notification)
 from .views import (
@@ -25,6 +26,8 @@ urlpatterns = [
     path('info/', WalletInfoView.as_view()),
     path('store-cards/', StoreCardOwnerView.as_view(), name='wallet-store-cards'),
     path('store-cards/<int:card_id>/', StoreCardOwnerView.as_view(), name='wallet-store-card-detail'),
+    path('store-cards/<int:card_id>/perks/', StoreCardPerkListView.as_view(), name='wallet-store-card-perks'),
+    path('store-cards/<int:card_id>/perks/<int:perk_id>/claim/', StoreCardPerkClaimView.as_view(), name='wallet-store-card-perk-claim'),
     path('topup/', TopupView.as_view()),
     path('wechat-recharges/', WeChatRechargeCheckoutView.as_view()),
     path('wechat-recharges/<int:pk>/status/', WeChatRechargeStatusView.as_view()),

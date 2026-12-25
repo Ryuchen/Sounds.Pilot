@@ -150,12 +150,15 @@ def _write_credit(account, request_id, fingerprint, *, tier, card, proof, before
     if not claim_store_receipt(proof.trade_no, purpose=StoreReceiptClaim.Purpose.CARD):
         raise ValueError('原收款流水已登记，请核对原回执')
     request = IdempotencyKey.objects.get(account=account, request_id=request_id, scope=_SCOPE)
-    if card is None:
+    opening = card is None
+    if opening:
+        from wallet.store_card_perk_models import normalize_promised_perks
         terms = tier.opening_terms(module_enabled=True)
         card = BossCard.objects.create(
             boss_id=proof.boss_id, product=tier, status=BossCard.Status.ACTIVE, principal_hundredths=after,
             opening_version=terms.tier_version, opening_price_rate=terms.price_rate,
             opening_service_ids=sorted(terms.eligible_service_ids),
+            opening_perks=normalize_promised_perks(tier.promised_perks),
         )
     else:
         card.principal_hundredths = after
@@ -174,6 +177,11 @@ def _write_credit(account, request_id, fingerprint, *, tier, card, proof, before
     request.request_fingerprint = fingerprint
     request.response = {'credit_id': credit.pk}
     request.save(update_fields=['request_fingerprint', 'response'])
+    if opening:
+        from django.utils import timezone
+        from wallet.store_card_perks import create_opening_perks_for_card
+        create_opening_perks_for_card(card, now=timezone.now(), operator_id=account.pk,
+                                     operator_cycle=account.business_cycle)
     return credit
 
 

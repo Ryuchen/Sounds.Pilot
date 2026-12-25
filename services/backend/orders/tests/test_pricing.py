@@ -9,6 +9,7 @@
 
 from datetime import timedelta
 
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -201,18 +202,32 @@ class ResolveActivePromotionTest(APITestCase):
         self.assertEqual(resolve_active_promotion(service), high)
 
 
+@override_settings(GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
+                   GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
 class CreateOrderPricingTest(APITestCase):
     """C 端下单接口的计价明细落库与拆账。"""
 
     def setUp(self):
+        from club_accounts.services import get_or_create_account_for_legacy_user
+        from console.grab_config import save_grab_window
+        from engagement.models import PointFundingLot
         from engagement.services import config as membership_config
+        from orders.tests.factories import make_console_user
         membership_config()
+        save_grab_window(30, 0, lambda *args: None)
         self.customer = make_user()
+        customer_account = get_or_create_account_for_legacy_user(self.customer)
         make_wallet(self.customer, balance=1000000)
+        PointFundingLot.objects.create(account=customer_account, source_key='pricing-test-prepaid', remaining=1000000)
+        staff = make_console_user([])
+        self.staff_account = get_or_create_account_for_legacy_user(staff)
+        staff.admin_membership.account = self.staff_account
+        staff.admin_membership.save(update_fields=['account'])
         self.client.force_authenticate(self.customer)
 
     def _create(self, service, **data):
-        payload = {'service_id': service.id}
+        from uuid import uuid4
+        payload = {'service_id': service.id, 'client_request_id': uuid4().hex}
         payload.update(data)
         return self.client.post('/api/orders/create/', payload)
 
@@ -232,7 +247,7 @@ class CreateOrderPricingTest(APITestCase):
 
     def test_selected_support_contact_is_snapshotted_on_order(self):
         service = make_service(price=10000)
-        contact = SupportContactCard.objects.create(name='小安客服', is_active=True)
+        contact = SupportContactCard.objects.create(name='小安客服', is_active=True, staff_account=self.staff_account)
         res = self._create(service, support_contact_id=contact.id)
         self.assertEqual(res.data['code'], 0)
         order = Order.objects.get(id=res.data['data']['id'])
@@ -257,7 +272,7 @@ class CreateOrderPricingTest(APITestCase):
 
     def test_escort_level_commission_on_designated_provider(self):
         level = make_escort_level(commission_rate=10)
-        provider = make_provider()
+        provider = make_provider(deposit_paid=40000)
         profile = provider.escort_profile
         profile.level = level
         profile.save(update_fields=['level'])
@@ -284,8 +299,8 @@ class CreateOrderPricingTest(APITestCase):
         service = make_service(price=10000, commission_rate=20)
         res = self._create(service)
         order = Order.objects.get(id=res.data['data']['id'])
-        # 原价10000 → 老板九折 9000(boss_discount 1000) → 活动八折 7200(promo_discount 1800)
-        self.assertEqual(order.boss_discount, 1000)
-        self.assertEqual(order.promo_discount, 1800)
+        # D115 比例优惠互斥取实付最低合法组合：活动八折 8000 优于会员九折 9000，不累加折扣。
+        self.assertEqual(order.boss_discount, 0)
+        self.assertEqual(order.promo_discount, 2000)
         self.assertEqual(order.coupon_discount, 0)
-        self.assertEqual(order.amount, 7200)
+        self.assertEqual(order.amount, 8000)

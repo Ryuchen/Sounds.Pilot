@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 from rest_framework.exceptions import ValidationError
 
 from common.compliance import (
-    ANNOUNCEMENT_CONTENT, ANNOUNCEMENT_TITLE, BUILTIN_RULES_SHA256, BUILTIN_RULES_V1,
+    ANNOUNCEMENT_CONTENT, ANNOUNCEMENT_TITLE, BUILTIN_RULES_SHA256, BUILTIN_RULES_V1, CHAT_MESSAGE_TEXT,
     PROVIDER_FEED_TEXT, REQUIRED_CONTENT_FIELDS, USER_NICKNAME,
     ComplianceUnavailable, ComplianceViolation, actor_label_for_account, check_content,
     check_content_against_rules, current_rules, normalize_rules,
@@ -37,7 +37,7 @@ class ComplianceTextTests(TestCase):
                          {'SERVICE_RULES', 'SERVICE_DETAILS', 'GAMEPLAY_RULES', 'GAMEPLAY_DETAILS'})
         self.assertEqual({field for rule in BUILTIN_RULES_V1 if rule['enabled'] for field in rule['applies_to']},
                          REQUIRED_CONTENT_FIELDS)
-        self.assertFalse({USER_NICKNAME, ANNOUNCEMENT_TITLE, ANNOUNCEMENT_CONTENT} & REQUIRED_CONTENT_FIELDS)
+        self.assertFalse({USER_NICKNAME, ANNOUNCEMENT_TITLE, ANNOUNCEMENT_CONTENT, CHAT_MESSAGE_TEXT} & REQUIRED_CONTENT_FIELDS)
         self.assertEqual(rules_sha256(BUILTIN_RULES_V1), BUILTIN_RULES_SHA256)
         self.assertEqual(serialize_rules(BUILTIN_RULES_V1), serialize_rules(copy.deepcopy(BUILTIN_RULES_V1)))
 
@@ -57,6 +57,15 @@ class ComplianceTextTests(TestCase):
             check_content(ANNOUNCEMENT_CONTENT, '本店提供全网最低陪玩服务')
         self.assertEqual(blocked.exception.code, 'EXTREME_WORD_COMMON')
         self.assertEqual(check_content(ANNOUNCEMENT_CONTENT, '正常公告内容').matched_rule_codes, ())
+
+    def test_chat_message_field_reuses_service_text_rules_without_reserved_nicknames(self):
+        self.assertEqual(check_content(CHAT_MESSAGE_TEXT, '请问客服在吗，老板怎么称呼').matched_rule_codes, ())
+        with self.assertRaises(ComplianceViolation) as blocked:
+            check_content(CHAT_MESSAGE_TEXT, '最终解释权归本店')
+        self.assertEqual(blocked.exception.code, 'INTERPRETATION_001')
+        with self.assertRaises(ComplianceViolation) as blocked:
+            check_content(CHAT_MESSAGE_TEXT, '全网最低陪玩服务')
+        self.assertEqual(blocked.exception.code, 'EXTREME_WORD_COMMON')
 
     def test_rule_schema_rejects_unknown_duplicate_empty_illegal_and_excessive_values(self):
         base = copy.deepcopy(BUILTIN_RULES_V1[0])

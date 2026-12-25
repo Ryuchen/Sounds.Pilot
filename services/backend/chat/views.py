@@ -15,7 +15,7 @@ from .notifier import schedule_chat_message
 from .serializers import ChatMessageSerializer, ChatSessionSerializer, ChatReadSerializer
 from .read_state import mark_read_through
 from .sessions import account_chat_session, lock_chat_account
-from common.api_envelope import error_from_status
+from common.api_envelope import error_from_status, error_response
 
 MESSAGE_PAGE_SIZE = 50
 CLIENT_MESSAGE_ID = re.compile(r'^[a-zA-Z0-9_-]{8,64}$')
@@ -171,6 +171,18 @@ class ChatSendView(APIView):
                     return Response({'code': 0, 'data': ChatMessageSerializer(existing, context={'request': request}).data})
             if order_ref and order is None:
                 return error_from_status(404, '订单不存在或无权关联')
+            from common.compliance import (
+                CHAT_MESSAGE_TEXT, ComplianceUnavailable, ComplianceViolation,
+                check_content, record_content_receipt,
+            )
+            compliance_result = None
+            try:
+                if content:
+                    compliance_result = check_content(CHAT_MESSAGE_TEXT, content)
+            except ComplianceViolation as exc:
+                return error_response(400, 'CONTENT_COMPLIANCE_VIOLATION', exc.message)
+            except ComplianceUnavailable as exc:
+                return error_response(503, 'COMPLIANCE_RULES_UNAVAILABLE', str(exc.detail))
             if digest and order:
                 digest.update(b'\x00order:')
                 digest.update(str(order.pk).encode('ascii'))
@@ -192,6 +204,11 @@ class ChatSendView(APIView):
                 notification_recipient_id=request.account.pk,
                 notification_recipient_cycle=request.account.business_cycle,
             )
+            if compliance_result is not None:
+                record_content_receipt(
+                    'chat_message', message.pk, CHAT_MESSAGE_TEXT, compliance_result,
+                    actor_account=request.account,
+                )
             session.last_message = message.preview
             session.last_message_at = message.created_at
             session.unread_support += 1

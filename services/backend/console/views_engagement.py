@@ -39,7 +39,7 @@ from .serializers import (
 from site_messages.manual_push import campaign_result, existing_campaign, fingerprint, process_campaign, stage_campaign
 from site_messages.models import ManualMessageCampaign, ManualMessageRecipient, Message
 from stores.db import transaction
-from common.api_envelope import error_from_status
+from common.api_envelope import error_from_status, error_response
 
 
 User = get_user_model()
@@ -311,6 +311,18 @@ class ChatSessionViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                             "msg": "已发送",
                         }
                     )
+            from common.compliance import (
+                CHAT_MESSAGE_TEXT, ComplianceUnavailable, ComplianceViolation,
+                check_content, record_content_receipt,
+            )
+            compliance_result = None
+            try:
+                if content:
+                    compliance_result = check_content(CHAT_MESSAGE_TEXT, content)
+            except ComplianceViolation as exc:
+                return error_response(400, 'CONTENT_COMPLIANCE_VIOLATION', exc.message)
+            except ComplianceUnavailable as exc:
+                return error_response(503, 'COMPLIANCE_RULES_UNAVAILABLE', str(exc.detail))
             message = ChatMessage.objects.create(
                 session=session,
                 sender=request.legacy_user,
@@ -325,6 +337,11 @@ class ChatSessionViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 notification_recipient_id=owner_snapshot[0] if owner_snapshot else None,
                 notification_recipient_cycle=owner_snapshot[1] if owner_snapshot else None,
             )
+            if compliance_result is not None:
+                record_content_receipt(
+                    'chat_message', message.pk, CHAT_MESSAGE_TEXT, compliance_result,
+                    actor_account=request.account,
+                )
             session.last_message = message.preview
             session.last_message_at = message.created_at
             session.unread_user += 1

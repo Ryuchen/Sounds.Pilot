@@ -21,6 +21,8 @@ class ProviderVueRemoveOrderHTTPTest(LiveServerTestCase):
         root = fronted_root('provider')
         if not root:
             self.skipTest('requires current React source')
+        from engagement.services import config as membership_config
+        membership_config()
         boss, provider, staff = make_user(), make_provider(deposit_mode='EARNINGS'), make_console_user(['chat:view', 'chat:reply', 'order:view'])
         accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, provider, staff)]
         for user, account in zip((boss, provider, staff), accounts): link_legacy_relations(user, account)

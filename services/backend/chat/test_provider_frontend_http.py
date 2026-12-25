@@ -23,6 +23,8 @@ from stores.context import resolve_store, store_context
 class ProviderChatFrontendHTTPTest(LiveServerTestCase):
     def test_provider_order_context_reaches_staff(self):
         self.enterContext(store_context(resolve_store()))
+        from engagement.services import config as membership_config
+        membership_config()
         media = tempfile.TemporaryDirectory(prefix='pilot-provider-order-chat-')
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))

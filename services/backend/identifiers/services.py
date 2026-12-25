@@ -118,29 +118,30 @@ def insert_numbered(rows, key, **scope):
 
 
 def _flush_numbers(using):
-    from django.db.models import CharField, Exists, OuterRef, Value
-    from django.db.models.functions import Cast
-
     # 内层保存点可能回滚提前读取的编号，只为仍存在且未发号的业务行补号。
+    # 不用 Cast 字符串列与 entity_id 比较，避免 MySQL 表与连接 collation 不同时报 1267。
     batch = _pending.get()
     if not batch or not batch[1] or batch[0] is not transaction.get_connection(using):
         return
     pending = batch[1]
-    queries = []
-    for index, (model, objects) in enumerate(pending.items()):
-        issued = EntityNumber.objects.using(using).filter(entity_type=model._meta.label_lower,
-            entity_id=Cast(OuterRef('pk'), CharField(max_length=64)))
-        queries.append(model._base_manager.using(using).filter(~Exists(issued), pk__in=objects)
-            .order_by().values_list(Value(index), Cast('pk', CharField(max_length=64))))
-    # 不同表的主键可同号。保留来源表和原主键类型，不为保存点回滚的行发号。
-    models = list(pending)
     rows, sources = [], []
-    for index, value in queries[0].union(*queries[1:], all=True):
-        model = models[index]
-        pk = model._meta.pk.to_python(value)
-        instance, prefix = pending[model][pk]
-        sources.append((instance, prefix))
-        rows.append(EntityNumber(entity_type=model._meta.label_lower, entity_id=str(pk), code=_new_code(prefix)))
+    for model, objects in pending.items():
+        surviving_pks = list(model._base_manager.using(using).filter(
+            pk__in=list(objects),
+        ).values_list('pk', flat=True))
+        if not surviving_pks:
+            continue
+        label = model._meta.label_lower
+        issued_ids = set(EntityNumber.objects.using(using).filter(
+            entity_type=label, entity_id__in=[str(pk) for pk in surviving_pks],
+        ).values_list('entity_id', flat=True))
+        for pk in surviving_pks:
+            entity_id = str(pk)
+            if entity_id in issued_ids or pk not in pending[model]:
+                continue
+            instance, prefix = pending[model][pk]
+            sources.append((instance, prefix))
+            rows.append(EntityNumber(entity_type=label, entity_id=entity_id, code=_new_code(prefix)))
     if rows:
         try:
             with transaction.atomic(using=using):

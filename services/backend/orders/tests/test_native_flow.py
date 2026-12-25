@@ -14,16 +14,21 @@ from users.models import CustomerGameProfile
 from wallet.services import get_wallet
 
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, GRAB_SINGLE_WINDOW_ENABLED=True,
+                   GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
 class NativeBossFlowTest(APITestCase):
     def setUp(self):
+        from console.grab_config import save_grab_window
         from engagement.services import config as membership_config
         membership_config()
+        save_grab_window(30, 0, lambda *args: None)
         self.user = make_user()
         self.account = get_or_create_account_for_legacy_user(self.user)
         self.wallet = get_wallet(account=self.account, user=self.user)
         self.wallet.balance = 10000
         self.wallet.save(update_fields=['balance'])
+        from engagement.models import PointFundingLot
+        PointFundingLot.objects.create(account=self.account, source_key='native-boss-flow-prepaid', remaining=10000)
         self.service = make_service(price=1250)
         token, _ = issue_account_tokens(self.account)
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
@@ -124,8 +129,9 @@ class NativeBossFlowTest(APITestCase):
     def test_chat_send_and_read_uses_current_business_account(self):
         response = self.client.post('/api/chat/send/', {'content': '咨询我的订单'}, format='json')
         self.assertEqual(response.data['code'], 0)
-        self.assertEqual(self.client.get('/api/chat/session/').data['data']['messages'][0]['content'], '咨询我的订单')
-        self.assertEqual(self.client.post('/api/chat/read/', {}, format='json').data['code'], 0)
+        messages = self.client.get('/api/chat/session/').data['data']['messages']
+        self.assertEqual(messages[0]['content'], '咨询我的订单')
+        self.assertEqual(self.client.post('/api/chat/read/', {'message_ids': [messages[-1]['id']]}, format='json').data['code'], 0)
 
     def test_chat_rejects_structured_or_oversize_content(self):
         for content in ({'invalid': 1}, ['invalid'], 'x' * 2001):

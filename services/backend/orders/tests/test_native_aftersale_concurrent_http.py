@@ -5,8 +5,6 @@ from rest_framework.test import APIClient, APITransactionTestCase
 
 from orders.models import AfterSale
 from orders.tests import test_provider_aftersale_status as flow
-from engagement.models import PointFundingLot
-from wallet.services import get_wallet
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
@@ -17,11 +15,6 @@ class NativeAfterSaleConcurrentHTTPTest(LiveServerTestCase):
         super().setUp()
         self.client = APIClient()
         flow.ProviderAfterSaleStatusTest.setUp(self)
-        account = self.accounts[self.boss.pk]
-        wallet = get_wallet(account=account)
-        wallet.balance = 50000
-        wallet.save(update_fields=['balance'])
-        PointFundingLot.objects.create(account=account, source_key='native-aftersale-concurrent', kind='PREPAID', remaining=50000)
 
     login = flow.ProviderAfterSaleStatusTest.login
     ok = flow.ProviderAfterSaleStatusTest.ok

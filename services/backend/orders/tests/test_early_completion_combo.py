@@ -3,6 +3,7 @@ import tempfile
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -390,20 +391,43 @@ class EarlyCompletionCouponComboTest(ReservationApiTestBase):
         self.assertEqual(Wallet.objects.get(account=self.boss_account).balance, 100000 - 1600 - 1000 - 1000 - 1000 - 1600 - 1000)
         self.assertFalse(OrderAddonPayment.objects.filter(refund_records__isnull=False).exists())
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, PROVIDER_WECHAT_GATE_ENABLED=False,
-                   DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True,
-                   POINTS_REDEMPTION_PREVIEW_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
-                   SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=True,
-                   SERVICE_POINTS_CHECKOUT_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
-                   SERVICE_POINTS_REPORT_TESTING=True,
-                   ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
-                   REQUIRE_RECHARGE_PROOF=False, EARLY_COMPLETION_HOURS_ENABLED=True,
-                   ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
-                   ADDON_PAYMENT_INTERNAL_TESTING=True,
-                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+EARLY_POINTS_SQLITE_SETTINGS = dict(
+    LEGACY_FORCE_AUTH_COMPAT=False, PROVIDER_WECHAT_GATE_ENABLED=False,
+    DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True,
+    POINTS_REDEMPTION_PREVIEW_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
+    SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=True,
+    SERVICE_POINTS_CHECKOUT_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
+    SERVICE_POINTS_REPORT_TESTING=True,
+    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
+    REQUIRE_RECHARGE_PROOF=False, EARLY_COMPLETION_HOURS_ENABLED=True,
+    ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+    ADDON_PAYMENT_INTERNAL_TESTING=True,
+    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
+)
+
+EARLY_POINTS_MYSQL_SETTINGS = dict(
+    LEGACY_FORCE_AUTH_COMPAT=False, PROVIDER_WECHAT_GATE_ENABLED=False,
+    DISCOUNT_COMBINATIONS_PAYMENT_ENABLED=True, DISCOUNT_OPTIONS_PREVIEW_ENABLED=True,
+    POINTS_REDEMPTION_PREVIEW_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
+    SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=True,
+    SERVICE_POINTS_MYSQL_ENABLED=True, RECEIPT_USAGE_LEDGER_ENABLED=True,
+    PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
+    SERVICE_POINTS_CHECKOUT_TESTING=False, SERVICE_POINTS_ASSIGN_TESTING=False,
+    SERVICE_POINTS_REPORT_TESTING=False,
+    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
+    REQUIRE_RECHARGE_PROOF=False, EARLY_COMPLETION_HOURS_ENABLED=True,
+    ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+    ADDON_PAYMENT_INTERNAL_TESTING=True,
+    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
+)
+
 
 class EarlyCompletionPointsComboTest(ReservationApiTestBase):
     def setUp(self):
+        points_settings = EARLY_POINTS_MYSQL_SETTINGS if connection.vendor == 'mysql' else EARLY_POINTS_SQLITE_SETTINGS
+        settings_override = override_settings(**points_settings)
+        settings_override.enable()
+        self.addCleanup(settings_override.disable)
         super().setUp()
         media = tempfile.mkdtemp(prefix='early-combo-media-')
         self.addCleanup(shutil.rmtree, media, ignore_errors=True)

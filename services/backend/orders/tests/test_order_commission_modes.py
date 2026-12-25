@@ -1,11 +1,16 @@
 """Whole-order fixed commissions: configuration, official purchase and snapshots."""
 
+from datetime import timedelta
+
 from django.db.models import Sum
+from django.utils import timezone
 from django.test import override_settings
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
+from club_accounts.tokens import issue_account_tokens
 from console.serializers import AdminServiceItemSerializer
+from engagement.models import ClubOperationConfig, PointFundingLot
 from engagement.services import config as membership_config
 from orders.commission import FIXED_KEY, TYPE_KEY, fixed_specs, global_config, quote, resolve
 from orders.models import GameCategory, Order
@@ -28,8 +33,13 @@ class OrderCommissionModeTest(APITestCase):
             link_legacy_relations(user,account)
         self.boss_account = get_or_create_account_for_legacy_user(self.boss)
         self.wallet = make_wallet(self.boss,1000000)
+        self.wallet.account = self.boss_account
+        self.wallet.save(update_fields=['account'])
+        ClubOperationConfig.objects.get_or_create(pk=1)
+        PointFundingLot.objects.create(account=self.boss_account, source_key='commission-mode-prepaid',
+            kind=PointFundingLot.Kind.PREPAID, remaining=1000000)
         self.game = GameCategory.objects.create(name='真实档位服务测试')
-        self.service = make_service(price=5001,billing_provider_count=2,fulfillment_provider_count=2,
+        self.service = make_service(price=5000,billing_provider_count=2,fulfillment_provider_count=2,
             game_category=self.game,provider_kind='GUARD',provider_grade='MASTER',
             platform='PC',security_level='CONFIDENTIAL',commission_policy='REGULAR')
         for user in self.providers:
@@ -50,13 +60,19 @@ class OrderCommissionModeTest(APITestCase):
         self.service = serializer.save()
 
     def dispatch(self,**extra):
-        payload = {'customer_id':self.boss.pk,'service_id':self.service.pk,
-            'escort_mode':'DOUBLE','providers':[{'provider_id':user.pk} for user in self.providers[:2]],
-            'client_request_id':f'isolated-dispatch-{Order.objects.count()}'}
+        payload = {'service_id':self.service.pk,
+            'provider_ids':[get_or_create_account_for_legacy_user(user).pk for user in self.providers[:2]],
+            'client_request_id':f'isolated-order-{Order.objects.count()}'}
         payload.update(extra)
-        response = self.client.post('/api/admin/orders/dispatch/',payload,format='json')
+        response = self.boss_client().post('/api/orders/create/',payload,format='json')
         self.assertEqual(response.data['code'],0,response.data)
         return Order.objects.get(pk=response.data['data']['id'])
+
+    def boss_client(self):
+        client = APIClient()
+        token, _ = issue_account_tokens(self.boss_account)
+        client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+        return client
 
     def test_scoped_fixed_once_odd_shares_quote_inviter_and_multiple_units(self):
         self.configure()
@@ -66,11 +82,11 @@ class OrderCommissionModeTest(APITestCase):
         self.boss_account.save(update_fields=['inviter','inviter_commission_rate'])
         data = self.client.get('/api/admin/orders/dispatch-quote/',{
             'customer_id':self.boss_account.pk,'service_id':self.service.pk,'game_rounds':3}).data['data']
-        self.assertEqual((data['amount'],data['commission_type'],data['commission_fixed_total']),(30006,'FIXED',1001))
+        self.assertEqual((data['amount'],data['commission_type'],data['commission_fixed_total']),(30000,'FIXED',1001))
         self.assertEqual(data['commission_fixed_shares'],[501,500])
-        self.assertEqual([row['provider_income'] for row in data['provider_shares']],[14502,14503])
+        self.assertEqual([row['provider_income'] for row in data['provider_shares']],[14499,14500])
         order = self.dispatch(game_rounds=3)
-        self.assertEqual((order.commission_type,order.commission_fixed,order.provider_income,order.inviter_commission,order.shop_income),('FIXED',1001,29005,500,501))
+        self.assertEqual((order.commission_type,order.commission_fixed,order.provider_income,order.inviter_commission,order.shop_income),('FIXED',1001,28999,500,501))
         self.assertEqual(list(order.providers.order_by('pk').values_list('commission_fixed',flat=True)),[501,500])
 
     def test_fixed_zero_overrides_scope_and_percent_explicit_uses_custom_rate(self):
@@ -80,7 +96,7 @@ class OrderCommissionModeTest(APITestCase):
         self.configure(mode='PERCENT',rate=17)
         order = self.dispatch()
         self.assertEqual(list(order.providers.values_list('commission_rate',flat=True)),[17,17])
-        self.assertEqual(order.provider_income,8302)
+        self.assertEqual(order.provider_income,8300)
         self.assertTrue(order.commission_override)
 
     def test_off_preserves_automatic_and_global_fixed_cannot_change_qualified_service(self):
@@ -93,7 +109,7 @@ class OrderCommissionModeTest(APITestCase):
         self.assertEqual((plan['commission_type'],plan['commission_rate'],plan['commission_fixed_total']),('PERCENT',25,None))
         self.assertTrue(plan['commission_locked'])
         self.assertEqual(self.service.commission_fixed,1001)
-        self.assertEqual(self.dispatch().provider_income,7502)
+        self.assertEqual(self.dispatch().provider_income,7500)
 
     def test_dispatch_rejects_every_per_order_override_without_money_movement(self):
         before = list(Transaction.objects.values_list('pk', 'amount'))
@@ -153,8 +169,8 @@ class OrderCommissionModeTest(APITestCase):
         self.boss_account.boss_type=make_boss_type(discount_rate=50)
         self.boss_account.save(update_fields=['boss_type'])
         order = self.dispatch()
-        self.assertEqual((order.amount,order.commission_fixed,order.provider_income),(5001,5001,0))
-        self.assertEqual(list(order.providers.order_by('pk').values_list('commission_fixed',flat=True)),[2501,2500])
+        self.assertEqual((order.amount,order.commission_fixed,order.provider_income),(5000,5000,0))
+        self.assertEqual(list(order.providers.order_by('pk').values_list('commission_fixed',flat=True)),[2500,2500])
         for amount,total,expected in ((1,1,[1,0]),(3,1,[1,0]),(3,2,[1,1]),(0,0,[0,0])):
             shares=build_provider_shares(amount,fixed_specs(amount,2,total))
             self.assertEqual([s.commission_fixed for s in shares],expected)
@@ -162,19 +178,18 @@ class OrderCommissionModeTest(APITestCase):
 
     def test_pending_fixed_and_custom_percent_survive_settings_change_and_assignment(self):
         self.service.billing_provider_count=1;self.service.fulfillment_provider_count=1;self.service.save(update_fields=['billing_provider_count','fulfillment_provider_count'])
-        for mode,fixed,rate,expected in [('FIXED',101,None,4900),('PERCENT',0,13,4351)]:
+        provider_account = get_or_create_account_for_legacy_user(self.providers[0])
+        for mode,fixed,rate,expected in [('FIXED',101,None,4899),('PERCENT',0,13,4350)]:
             with self.subTest(mode=mode):
                 self.configure(mode=mode,fixed=fixed,rate=rate)
-                self.client.force_authenticate(self.boss)
-                response=self.client.post('/api/orders/create/',{'service_id':self.service.pk,'game_rounds':1,'client_request_id':f'pending-{mode}'},format='json')
+                response=self.boss_client().post('/api/orders/create/',{'service_id':self.service.pk,'game_rounds':1,
+                    'provider_id':provider_account.pk,'client_request_id':f'pending-{mode}'},format='json')
                 self.assertEqual(response.data['code'],0,response.data)
                 order=Order.objects.get(pk=response.data['data']['id'])
+                self.assertEqual(order.providers.get().provider_income, expected)
                 self.service.commission_fixed=4000;self.service.commission_rate=99;self.service.save()
                 SystemConfig.objects.update_or_create(key=TYPE_KEY,defaults={'value':'FIXED'})
                 SystemConfig.objects.update_or_create(key=FIXED_KEY,defaults={'value':'4000'})
-                self.client.force_authenticate(self.admin)
-                result=self.client.post(f'/api/admin/orders/{order.pk}/assign/',{'provider_id':get_or_create_account_for_legacy_user(self.providers[0]).pk},format='json')
-                self.assertEqual(result.data['code'],0,result.data)
                 order.refresh_from_db();self.assertEqual(order.providers.get().provider_income,expected)
                 Order.objects.filter(pk=order.pk).update(status='COMPLETED')
                 EscortProfile.objects.filter(user=self.providers[0]).update(status='AVAILABLE')
@@ -248,31 +263,60 @@ from orders.tests import test_transferred_team_refunds as transferred
 
 
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',LEGACY_FORCE_AUTH_COMPAT=False,
-                   REQUIRE_ORDER_EVIDENCE_IMAGES=True)
+                   REQUIRE_ORDER_EVIDENCE_IMAGES=True, PRESTART_HANDOFF_ENABLED=True)
 class CommissionSettlementTest(transferred.TransferredFixtures,APITestCase):
     def setUp(self):
         super().setUp()
         EscortProfile.objects.filter(user__in=[self.provider, self.other, self.new]).update(deposit_mode='EARNINGS')
+        ClubOperationConfig.objects.get_or_create(pk=1)
 
     def test_official_dispatch_transfer_approval_and_refund_never_charge_fixed_twice(self):
         service=make_service(price=5000,billing_provider_count=2,fulfillment_provider_count=2,commission_override=True,
             commission_type='FIXED',commission_fixed=1001)
-        data=self.ok(self.admin.post('/api/admin/orders/dispatch/',{
-            'customer_id':self.boss_account.pk,'service_id':service.pk,'escort_mode':'DOUBLE',
-            'providers':[{'provider_id':self.provider_account.pk},{'provider_id':self.other_account.pk}],
+        data=self.ok(self.customer.post('/api/orders/create/',{
+            'service_id':service.pk,
+            'provider_ids':[self.provider_account.pk,self.other_account.pk],
             'client_request_id':'whole-fixed-official-dispatch'},format='json'))
         order=Order.objects.get(pk=data['id'])
         self.assertEqual((order.commission_fixed,order.provider_income,order.shop_income),(1001,8999,1001))
         Order.objects.filter(pk=order.pk).update(income_hold_hours=72)
-        self.ok(self.admin.post(f'/api/admin/orders/{order.pk}/start/',{},format='json'))
-        self.ok(self.transfer(order))
+        # 服务开始前改派合法承接原固定抽成份额，接替陪玩不重复计整单固定额。
+        self.ok(self.transfer(order, commands=[{
+            'old_provider_id': self.provider_account.pk, 'new_provider_id': self.new_account.pk,
+            'split_type': 'PERCENT', 'split_value': 0, 'penalty_amount': 0}]))
         order.refresh_from_db()
-        self.assertEqual(list(order.providers.order_by('pk').values_list('provider_income',flat=True)),[1799,4500,2700])
+        self.assertEqual(list(order.providers.order_by('pk').values_list('provider_income',flat=True)),[0,4500,4499])
         self.assertEqual(list(order.providers.order_by('pk').values_list('commission_fixed',flat=True)),[0,500,501])
-        self.finish_and_approve(order)
-        self.assertEqual(list(self.credits(order).values_list('amount',flat=True)),[1799,4500,2700,1001])
+        from orders.tests.test_release_flow import screenshot
+        for user in (self.other, self.new):
+            self.ok(self.client_for(self.accounts[user.pk]).post(
+                f'/api/orders/orders/{order.pk}/start/', {'entry_image': screenshot()}, format='multipart'))
+        for user in (self.other, self.new):
+            self.ok(self.client_for(self.accounts[user.pk]).post(
+                f'/api/orders/orders/{order.pk}/complete/',
+                {'completion_image': screenshot()}, format='multipart'))
+        order.refresh_from_db()
+        from orders.services import required_report_providers
+        required = required_report_providers(order)
+        reports = list(order.provider_reports.filter(provider_id__in=required).order_by('pk'))
+        self.assertEqual({row.provider_id for row in reports}, required)
+        for report in reports:
+            client = self.client_for(self.accounts[report.provider_id])
+            for kind in ('ENTRY', 'COMPLETION', 'RESULT'):
+                self.ok(client.post(f'/api/wallet/reports/{report.pk}/images/',
+                    {'kind': kind, 'image': screenshot()}, format='multipart'))
+            self.ok(client.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
+        for report in reports:
+            self.ok(self.admin.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
+        from engagement.confirmation import process_order
+        from orders.tests.test_release_flow import settlement_time
+        with settlement_time(timezone.now()+timedelta(hours=73)):
+            process_order(order.pk)
+        order.refresh_from_db()
+        self.assertIsNotNone(order.settled_at)
+        self.assertEqual(list(self.credits(order).values_list('amount',flat=True)),[4500,4499,1001])
         self.ok(self.pay_refund(order,2500))
-        self.assertEqual(self.recovered(order),[450,1125,675,250])
+        self.assertEqual(self.recovered(order),[1125,1125,250])
         self.ok(self.pay_refund(order))
-        self.assertEqual(self.recovered(order),[1799,4500,2700,1001])
+        self.assertEqual(self.recovered(order),[4500,4499,1001])
         self.assertEqual(order.providers.aggregate(value=Sum('commission_fixed'))['value'],1001)

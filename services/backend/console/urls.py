@@ -21,7 +21,8 @@ from stores.platform_pass_repayment_read import PlatformPassRepaymentReconciliat
 from stores.platform_pass_repayment_recovery import PlatformPassRepaymentRecoveryView, PlatformPassRepaymentVoidView
 from stores.platform_store_management import PlatformStoreManagementView, PlatformStoreManagementDetailView, PlatformStoreManagementResumeView
 from stores.platform_compliance import (PlatformComplianceRulesView, PlatformComplianceRuleDetailView,
-                                        PlatformComplianceRulePublishView, PlatformStoreContentComplianceReceiptsView)
+                                        PlatformComplianceRulePublishView, PlatformStoreContentComplianceReceiptsView,
+                                        PlatformBusinessContentComplianceReceiptsView)
 from .content_compliance import ContentComplianceReceiptsView
 from stores.platform_media import PlatformStoreBackgroundUploadView, PlatformStoreLogoUploadView
 from stores.business_certificates import PlatformBusinessCertificateDocumentView, PlatformBusinessCertificatesView
@@ -324,6 +325,7 @@ urlpatterns = [
     path('platform/store-management', PlatformStoreManagementView.as_view()),
     path('platform/store-management/<int:pk>', PlatformStoreManagementDetailView.as_view()),
     path('platform/store-management/<int:pk>/content-compliance-receipts', PlatformStoreContentComplianceReceiptsView.as_view()),
+    path('platform/store-management/<int:pk>/business-content-compliance-receipts', PlatformBusinessContentComplianceReceiptsView.as_view()),
     path('platform/compliance-rules', PlatformComplianceRulesView.as_view()),
     path('platform/compliance-rules/<int:version>', PlatformComplianceRuleDetailView.as_view()),
     path('platform/compliance-rules/<int:version>/publish', PlatformComplianceRulePublishView.as_view()),

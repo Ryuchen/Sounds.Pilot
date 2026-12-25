@@ -1129,6 +1129,11 @@ class DualHourlyRefundTest(APITransactionTestCase):
                         self.assertEqual(record['id'], row.pk)
                         self.assertEqual((summary['amount'], summary['remaining_amount'], record['amount'],
                                           record.get('wallet_credit')), expected, summary)
+                        self.assertEqual(summary['coin_units_per_coin'], 10)
+                        if change == {}:
+                            self.assertEqual(summary['original_amount'], 40000)
+                            self.assertEqual(summary['amount'] + summary['remaining_amount'],
+                                             summary['original_amount'])
                 transaction.set_rollback(True)
 
         with transaction.atomic():
@@ -1138,6 +1143,7 @@ class DualHourlyRefundTest(APITransactionTestCase):
                 records = {record['id']: record for record in summary['records']}
                 self.assertIsNone(summary['amount'])
                 self.assertIsNone(summary['remaining_amount'])
+                self.assertEqual(summary['coin_units_per_coin'], 10)
                 self.assertIsNone(records[row.pk]['amount'])
                 self.assertIsNone(records[row.pk].get('wallet_credit'))
                 self.assertEqual(records[other.pk]['amount'], 0)
@@ -1145,6 +1151,24 @@ class DualHourlyRefundTest(APITransactionTestCase):
             transaction.set_rollback(True)
         wallet.refresh_from_db()
         self.assertEqual((list(order.transactions.order_by('pk').values()), wallet.balance), book)
+
+    def test_refund_summary_normalizes_dual_hourly_credit_units(self):
+        from types import SimpleNamespace
+        from orders.refunds import refund_summary
+
+        order = self.ready_order(public=True)
+        with flow.settlement_time(self.at + timedelta(seconds=1)):
+            self.ok(self.refund_by_http(order, self.provider))
+        row = order.refund_records.get()
+        credit = SimpleNamespace(amount=5000, coin_units_per_coin=100, pk=row.customer_transaction_id)
+        with patch('orders.refunds._dual_hourly_summary_credits', return_value={row.pk: credit}):
+            summary = refund_summary(order, account=self.boss_account, customer_owner=True)
+        self.assertEqual((summary['coin_units_per_coin'], summary['original_amount'], summary['amount'],
+                          summary['remaining_amount'], summary['records'][0]['amount']),
+                         (10, 40000, 500, 39500, 500))
+        self.assertEqual(summary['records'][0]['wallet_credit'],
+                         {'amount': 5000, 'coin_units_per_coin': 100,
+                          'transaction_id': row.customer_transaction_id})
 
     def test_refund_summary_quarantines_unverified_dual_hourly_effects(self):
         from django.test.utils import CaptureQueriesContext
@@ -1191,6 +1215,7 @@ class DualHourlyRefundTest(APITransactionTestCase):
                         self.assertEqual((record['id'], summary['amount'], summary['remaining_amount'],
                                           record['amount'], record.get('wallet_credit')),
                                          (row.pk, None, None, None, None))
+                        self.assertEqual(summary['coin_units_per_coin'], 10)
                         for field in ('gift_naming_result', 'gift_claim_results', 'coupon_results'):
                             self.assertNotIn(field, record)
                         self.assertIsNone(record.get('benefit_effects'))

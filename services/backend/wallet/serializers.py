@@ -210,7 +210,8 @@ class WithdrawRequestSerializer(EntityNumberModelSerializer):
         return obj.status == WithdrawRequest.Status.PENDING and bool(obj.claimed_by_account_id)
 
     def get_can_cancel(self, obj):
-        return obj.workflow_version == 2 and obj.status == WithdrawRequest.Status.PENDING
+        return (obj.workflow_version == 2 and obj.status == WithdrawRequest.Status.PENDING
+                and not obj.claimed_by_account_id)
 
     def get_release(self, obj):
         from .models import WithdrawalRelease

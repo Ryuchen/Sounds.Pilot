@@ -1,6 +1,6 @@
 import { HUNDREDTH_COIN_UNIT } from "@pilot/shared"
 import { Label } from "@pilot/shared/ui"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { toast } from "sonner"
 import { request, requestId, reviewedFundRequest } from "@/api/request"
 import { Feedback, MutationDialog, type Row } from "@/components/business"
@@ -49,6 +49,7 @@ export function TransferDialog({
   const [reviewed, setReviewed] = useState(false)
   const [unknown, setUnknown] = useState(false)
   const [pending, setPending] = useState(() => pendingTransfer(order.id))
+  const ordinaryRequestIdRef = useRef<string | null>(null)
   const selected = rows.filter((row) => row.enabled)
 
   function change(index: number, patch: Row) {
@@ -172,12 +173,16 @@ export function TransferDialog({
               "capture",
             )
           } else {
+            if (!ordinaryRequestIdRef.current) {
+              ordinaryRequestIdRef.current = requestId("ordinary-transfer")
+            }
             await request({
               url: `/orders/${order.id}/transfer/`,
               method: "POST",
-              data: base,
+              data: { ...base, client_request_id: ordinaryRequestIdRef.current },
             })
           }
+          ordinaryRequestIdRef.current = null
           toast.success("转单已完成")
           onSaved()
         } catch (cause: unknown) {

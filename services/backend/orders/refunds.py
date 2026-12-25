@@ -990,7 +990,7 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
         try:
             verify_replay(replayed)
         except (DjangoValidationError, SettlementError) as exc:
-            raise RefundError('推荐佣金退款凭据不一致，请先核对', code='REFUND_LEDGER_INCOMPLETE') from exc
+            raise RefundError('推荐佣金退款凭据不一致，请先核对', code='REFUND_RECEIPT_REVIEW') from exc
         from .points_service_payment import needs_integrated_processing
         if needs_integrated_processing(order):
             from rest_framework.exceptions import ValidationError
@@ -1003,7 +1003,7 @@ def _apply_admin_refund(order_id,*,reason,operator,operator_account,refund_amoun
                 verify_cancel_funding_replay(replayed)
                 verify_refund_history_locked(replayed.pk)
             except (ValidationError, DjangoValidationError, SettlementError) as exc:
-                raise RefundError('积分退款凭据不一致，请先核对', code='REFUND_LEDGER_INCOMPLETE') from exc
+                raise RefundError('积分退款凭据不一致，请先核对', code='REFUND_RECEIPT_REVIEW') from exc
         order._refund_replayed = True
         return order
     if order.payment_status not in Order.PAID_STATES or order.status == 'CANCELLED':
@@ -1618,7 +1618,14 @@ def refund_summary(order,*,detailed=False,account=None,customer_owner=False,prov
                 item['negotiated_provider_retained'] = sum(allocation['retained'] for allocation in own_allocations)
         if row.pk in dual_hourly_credits:
             credit = dual_hourly_credits[row.pk]
-            item['amount'] = credit.amount if credit is not None else None
+            if credit is not None:
+                try:
+                    item['amount'] = convert_coin_units(credit.amount, credit.coin_units_per_coin, LEGACY_COIN_UNITS)
+                except ValueError:
+                    credit = None
+                    item['amount'] = None
+            else:
+                item['amount'] = None
             if detailed or customer_owner:
                 item['wallet_credit'] = {
                     'amount': credit.amount, 'coin_units_per_coin': credit.coin_units_per_coin,
@@ -1627,6 +1634,7 @@ def refund_summary(order,*,detailed=False,account=None,customer_owner=False,prov
         records.append(item)
     total = sum(item['amount'] for item in records) if all(item['amount'] is not None for item in records) else None
     data = {'id':rows[0].pk,'amount':total,'original_amount':order.amount,
+            'coin_units_per_coin':LEGACY_COIN_UNITS,
             'remaining_amount':None if hidden_scoped_refunds or total is None else max(0,order.amount-total),
             'refund_count':len(rows),'created_at':rows[0].created_at,'reason':rows[0].reason,'records':records}
     if detailed:

@@ -58,33 +58,6 @@ class GiftLiabilityFixture:
         return client
 
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
-class GiftLiabilityApiTests(GiftLiabilityFixture, APITestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls._media_root = _media_root()
-        cls._media_override = override_settings(MEDIA_ROOT=cls._media_root)
-        cls._media_override.enable()
-        super().setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        super().tearDownClass()
-        cls._media_override.disable()
-        shutil.rmtree(cls._media_root, ignore_errors=True)
-
-    def setUp(self):
-        self.boss = make_user()
-        self.boss_account = get_or_create_account_for_legacy_user(self.boss)
-        self.provider, self.provider_account = self.make_provider_with_wallet()
-        self.provider_wallet = Wallet.objects.get(account=self.provider_account)
-        self.requester = self.make_staff(['order:refund', 'order:view'])
-        self.reviewer = self.make_staff(['order:refund', 'order:view'])
-        self.viewer = self.make_staff(['order:view'])
-        self.requester_client = self.client_for(self.requester)
-        self.reviewer_client = self.client_for(self.reviewer)
-        self.viewer_client = self.client_for(self.viewer)
-
     def register(self, order, *, client_request_id='register-1', amount=2600, reference='OFFLINE-001',
                  reason='赠单事前登记', client=None, provider_account=None):
         payload = {
@@ -118,6 +91,34 @@ class GiftLiabilityApiTests(GiftLiabilityFixture, APITestCase):
         OrderWorkStint.objects.create(order=order, account=self.provider_account, started_at=now)
         order.refresh_from_db()
         return order
+
+
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
+class GiftLiabilityApiTests(GiftLiabilityFixture, APITestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._media_root = _media_root()
+        cls._media_override = override_settings(MEDIA_ROOT=cls._media_root)
+        cls._media_override.enable()
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        cls._media_override.disable()
+        shutil.rmtree(cls._media_root, ignore_errors=True)
+
+    def setUp(self):
+        self.boss = make_user()
+        self.boss_account = get_or_create_account_for_legacy_user(self.boss)
+        self.provider, self.provider_account = self.make_provider_with_wallet()
+        self.provider_wallet = Wallet.objects.get(account=self.provider_account)
+        self.requester = self.make_staff(['order:refund', 'order:view'])
+        self.reviewer = self.make_staff(['order:refund', 'order:view'])
+        self.viewer = self.make_staff(['order:view'])
+        self.requester_client = self.client_for(self.requester)
+        self.reviewer_client = self.client_for(self.reviewer)
+        self.viewer_client = self.client_for(self.viewer)
 
     def test_t154_register_approve_and_pre_service_charge_refused(self):
         order = self.make_gift_order(self.provider, self.provider_account, self.boss, self.boss_account)

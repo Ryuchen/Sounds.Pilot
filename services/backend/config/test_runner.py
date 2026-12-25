@@ -6,13 +6,15 @@
 ``store_context(None)`` 显式退出上下文，不受引导影响。
 """
 from django.test.runner import DiscoverRunner
+from django.utils import timezone
 
 
 def ensure_bootstrap_store():
     from stores.models import Store
     store, _ = Store.objects.using('default').get_or_create(
         slug='shenglang', defaults={'name': '声浪', 'entity_prefix': 'SL',
-                                    'database_alias': 'default', 'status': Store.Status.ACTIVE})
+                                    'database_alias': 'default', 'status': Store.Status.ACTIVE,
+                                    'initialized_at': timezone.now()})
     return store
 
 

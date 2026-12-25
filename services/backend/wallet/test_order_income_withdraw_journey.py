@@ -1,7 +1,6 @@
 """Paid service income follows a claimed and released withdrawal to its receipt."""
 
 from django.test import override_settings, skipUnlessDBFeature
-from django.utils import timezone
 from datetime import timedelta
 from rest_framework.test import APITransactionTestCase, APIClient
 
@@ -16,13 +15,42 @@ from wallet.models import SystemConfig, Transaction, Wallet, WithdrawRequest
 
 @integration_gates.ordinary_settlement
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
-                   REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False,
-                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+                   REQUIRE_RECHARGE_PROOF=True, LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'],
+                   PLATFORM_IDENTITY_ENABLED=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class OrderIncomeWithdrawalJourneyTest(APITransactionTestCase):
     setUp = flow.ReleaseFlowTest.setUp
     login = flow.ReleaseFlowTest.login
     ok = flow.ReleaseFlowTest.ok
     finish = flow.ReleaseFlowTest.finish
+
+    def zero_service_clocks(self):
+        import json
+        SystemConfig.objects.update_or_create(key='settlement_clock_rules', defaults={
+            'value': json.dumps({'aftersale_hours': 0, 'income_freeze_hours': 0, 'version': 1})})
+
+    def platform_finance_client(self):
+        from stores.models import PlatformAccount, PlatformRoleGrant
+        from stores.platform_auth import issue_tokens
+        actor = PlatformAccount.objects.create(username=f'withdraw-fin-{self._testMethodName[:20]}',
+                                               phone='13800009911', is_phone_verified=True)
+        PlatformRoleGrant.objects.create(account=actor, role=PlatformRoleGrant.Role.FINANCE, scope_slug='*')
+        token, _ = issue_tokens(actor, 'SMS', actor.phone)
+        return APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + token)
+
+    def finish_platform_payout(self, finance, slug, request_id, reference):
+        row = WithdrawRequest.objects.get(pk=request_id)
+        app = finance.post(f'/api/admin/platform/withdrawals/{slug}/{request_id}/approve',
+                           {'client_request_id': f'{reference}-approve'}, format='json')
+        self.assertEqual((app.status_code, app.data.get('code'), app.data.get('data', {}).get('status')),
+                         (200, 0, 'PLATFORM_APPROVED'), app.data)
+        row.refresh_from_db()
+        paid_at = (row.platform_reviewed_at + timedelta(microseconds=1000)).isoformat()
+        paid = finance.post(f'/api/admin/platform/withdrawals/{slug}/{request_id}/paid',
+                            {'client_request_id': f'{reference}-paid', 'payout_reference': reference,
+                             'paid_amount_fen': row.payout_fen, 'paid_at': paid_at}, format='json')
+        self.assertEqual((paid.status_code, paid.data.get('code'), paid.data.get('data', {}).get('status')),
+                         (200, 0, 'PAID'), paid.data)
+        return row
 
     @skipUnlessDBFeature('has_select_for_update')
     def test_real_order_income_then_two_staff_compete_for_withdrawal(self):
@@ -33,6 +61,7 @@ class OrderIncomeWithdrawalJourneyTest(APITransactionTestCase):
 
         self.service.price = 30000
         self.service.save(update_fields=['price'])
+        self.zero_service_clocks()
         self.login(self.admin)
         self.ok(self.client.post('/api/admin/wallets/recharge/', {'account_id':self.accounts[self.boss.pk].pk,
             'amount':50000, 'gift_amount':0, 'trade_no':'claim-race-real-order', 'proof_image':flow.screenshot(),
@@ -47,8 +76,10 @@ class OrderIncomeWithdrawalJourneyTest(APITransactionTestCase):
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/'))
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
-        Order.objects.filter(pk=order.pk).update(completed_at=timezone.now()-timedelta(hours=73))
         confirm_due_consumption()
+        order.refresh_from_db()
+        if order.settled_at is None:
+            self.fail('0 小时快照下订单报单审核后仍未结算')
         self.assertEqual(Wallet.objects.get(user=self.provider).balance, 24000)
         self.login(self.provider)
         payee = self.ok(self.client.put('/api/wallet/withdraw-accounts/WECHAT/', {
@@ -65,11 +96,13 @@ class OrderIncomeWithdrawalJourneyTest(APITransactionTestCase):
             user.admin_membership.save(update_fields=['account'])
             accounts.append(account)
         barrier = Barrier(2)
+        claim_tokens = {account.pk: issue_account_tokens(account)[0] for account in accounts}
+        http_host = self.client.defaults.get('HTTP_HOST', 'testserver')
         def claim(account):
             close_old_connections()
             try:
-                client = APIClient()
-                client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
+                client = APIClient(HTTP_HOST=http_host)
+                client.credentials(HTTP_AUTHORIZATION='Bearer ' + claim_tokens[account.pk])
                 barrier.wait(timeout=10)
                 response = client.post(f"/api/admin/withdrawals/{request['id']}/claim/")
                 return account, response.status_code
@@ -83,8 +116,13 @@ class OrderIncomeWithdrawalJourneyTest(APITransactionTestCase):
         client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(winner)[0])
         claim_data = self.ok(client.get(f"/api/admin/withdrawals/{request['id']}/"))
         self.ok(client.post(f"/api/admin/withdrawals/{request['id']}/approve/", {
-            'payout_reference':'ISOLATED-REAL-ORDER-RACE', 'expected_claimed_at':claim_data['claimed_at']}, format='json'))
-        self.assertEqual(WithdrawRequest.objects.get(pk=request['id']).status, 'APPROVED')
+            'expected_claimed_at': claim_data['claimed_at']}, format='json'))
+        self.assertEqual(WithdrawRequest.objects.get(pk=request['id']).status, 'STORE_APPROVED')
+        from stores.context import resolve_store
+        slug = resolve_store().slug
+        finance = self.platform_finance_client()
+        self.finish_platform_payout(finance, slug, request['id'], 'ISOLATED-REAL-ORDER-RACE')
+        self.assertEqual(WithdrawRequest.objects.get(pk=request['id']).status, 'PAID')
         wallet = Wallet.objects.get(account=self.accounts[self.provider.pk])
         self.assertEqual((wallet.balance, wallet.frozen_amount), (4000, 0))
         self.assertEqual(Transaction.objects.filter(wallet=wallet, tx_type='WITHDRAW', status='SUCCESS').count(), 1)
@@ -102,8 +140,12 @@ class OrderIncomeWithdrawalJourneyTest(APITransactionTestCase):
         if club_rules:
             SystemConfig.objects.update_or_create(key='club_income_rules_enabled', defaults={'value': '1'})
             profile = self.provider.escort_profile
+            profile.account = self.accounts[self.provider.pk]
             profile.deposit_mode = 'EARNINGS'
-            profile.save(update_fields=['deposit_mode'])
+            profile.deposit_business_cycle = self.accounts[self.provider.pk].business_cycle
+            profile.save(update_fields=['account', 'deposit_mode', 'deposit_business_cycle'])
+            initial_deposit_paid = profile.deposit_paid
+        self.zero_service_clocks()
         self.login(self.admin)
         self.ok(self.client.post('/api/admin/wallets/recharge/', {
             'account_id': self.accounts[self.boss.pk].pk, 'amount': 50000, 'gift_amount': 0,
@@ -125,11 +167,8 @@ class OrderIncomeWithdrawalJourneyTest(APITransactionTestCase):
         role = self.admin.admin_membership.roles.first()
         role.permissions = [*role.permissions, 'player_dashboard:view']
         role.save(update_fields=['permissions'])
-        # Preserve the real business task and clock; only the isolated order's
-        # completion timestamp is dated as an already elapsed service window.
         from engagement.tasks import confirm_due_consumption
-        Order.objects.filter(pk=order.pk).update(completed_at=timezone.now() - timedelta(hours=73))
-        self.assertEqual(confirm_due_consumption(), 0)
+        confirm_due_consumption()
         order.refresh_from_db()
         self.assertIsNotNone(order.settled_at)
         if club_rules:
@@ -137,20 +176,20 @@ class OrderIncomeWithdrawalJourneyTest(APITransactionTestCase):
             from wallet.tasks import release_due_provider_income
             profile = self.provider.escort_profile
             profile.refresh_from_db()
-            hold = IncomeHold.objects.get(income_transaction__order=order, wallet__user=self.provider)
-            self.assertEqual((profile.deposit_paid, hold.deposit_amount, hold.amount), (14400, 14400, 9600))
+            # 当前 service_settlement 固定 hold_hours=0：单抵在结算时扣押金部分，余款直接入可用，不再二次冻结。
+            self.assertFalse(IncomeHold.objects.filter(income_transaction__order=order).exists())
+            self.assertEqual(profile.deposit_paid, initial_deposit_paid + 14400)
             wallet = Wallet.objects.get(user=self.provider)
-            self.assertEqual((wallet.balance, wallet.frozen_amount), (0, 9600))
+            self.assertEqual((wallet.balance, wallet.frozen_amount), (9600, 0))
             secondary = self.ok(self.client.get('/api/admin/dashboard/player'))['secondary']
-            self.assertEqual((secondary['total_deposit'], secondary['total_wallet'], secondary['frozen_amount']),
-                             (14400, 9600, 9600))
-            # Model the independently elapsed income hold in this test DB.
-            IncomeHold.objects.filter(pk=hold.pk).update(release_at=timezone.now() - timedelta(seconds=1))
-            self.assertEqual(release_due_provider_income(), 1)
+            self.assertEqual(secondary['total_deposit'], initial_deposit_paid + 14400)
             self.assertEqual(release_due_provider_income(), 0)
             self.assertEqual(Wallet.objects.get(user=self.provider).balance, 9600)
         else:
             self.assertEqual(Wallet.objects.get(user=self.provider).balance, 24000)
+        settled_balance = Wallet.objects.get(user=self.provider).balance
+        self.assertEqual(confirm_due_consumption(), 0)
+        self.assertEqual(Wallet.objects.get(user=self.provider).balance, settled_balance)
 
         self.login(self.provider)
         payee = self.ok(self.client.put('/api/wallet/withdraw-accounts/WECHAT/', {
@@ -190,17 +229,21 @@ class OrderIncomeWithdrawalJourneyTest(APITransactionTestCase):
         self.login(self.admin)
         claim = self.ok(self.client.post(f'/api/admin/withdrawals/{request_id}/claim/'))
         self.ok(self.client.post(f'/api/admin/withdrawals/{request_id}/approve/', {
-            'payout_reference': 'ISOLATED-OFFLINE-PAYOUT', 'expected_claimed_at': claim['claimed_at'],
+            'expected_claimed_at': claim['claimed_at'],
         }, format='json'))
+        from stores.context import resolve_store
+        slug = resolve_store().slug
+        finance = self.platform_finance_client()
+        self.finish_platform_payout(finance, slug, request_id, 'ISOLATED-OFFLINE-PAYOUT')
         dashboard = self.ok(self.client.get('/api/admin/dashboard/stats'))
         self.assertEqual(dashboard['pending_withdraw_total'], 0)
         if club_rules:
             secondary = self.ok(self.client.get('/api/admin/dashboard/player'))['secondary']
             self.assertEqual((secondary['total_deposit'], secondary['total_wallet'], secondary['frozen_amount'], secondary['settled_salary']),
-                             (14400, remaining, 0, amount))
+                             (initial_deposit_paid + 14400, remaining, 0, amount))
         self.login(self.provider)
         receipt = next(row for row in self.ok(self.client.get('/api/wallet/withdraw/'))['requests'] if row['id'] == request_id)
         self.assertEqual((receipt['status'], receipt['actual_amount'], receipt['payout_reference']),
-                         ('APPROVED', actual, 'ISOLATED-OFFLINE-PAYOUT'))
+                         ('PAID', actual, 'ISOLATED-OFFLINE-PAYOUT'))
         wallet = Wallet.objects.get(user=self.provider)
         self.assertEqual((wallet.balance, wallet.frozen_amount), (remaining, 0))

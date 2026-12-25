@@ -292,3 +292,16 @@ class PartialRefundTest(RefundFixture, APITestCase):
             with self.captureOnCommitCallbacks(execute=False) as repeated:
                 self.ok(self.pay_refund(order,2500,key='notify-partial',token=token))
             self.assertEqual(repeated,[])
+
+
+@override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', LEGACY_FORCE_AUTH_COMPAT=False, REQUIRE_ORDER_EVIDENCE_IMAGES=False)
+class RefundPreviewLedgerErrorTest(RefundFixture, APITestCase):
+    def test_preview_returns_structured_400_when_ledger_consistency_fails(self):
+        from orders.settlement import SettlementError
+
+        order = self.settled()
+        with patch('console.views_orders.build_refund_plan', side_effect=SettlementError('订单分类账与钱包流水不一致')):
+            response = self.admin.get(f'/api/admin/orders/{order.pk}/refund-preview/')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data.get('code'), 400)
+        self.assertIn('订单分类账与钱包流水不一致', str(response.data))

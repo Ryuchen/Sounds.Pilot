@@ -3226,6 +3226,8 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     "segment_refund_preview": {"kind": "ORDINARY", "coin_units_per_coin": order_amount_units()},
                 }
             return error_response(400, exc.code, str(exc), data=data)
+        except (IllegalTransitionError, SettlementError, WalletAddressingError) as exc:
+            return error_from_status(400, str(exc) or "当前状态不支持退款")
 
     @action(detail=True, methods=["get"], url_path="negotiated-refund-options")
     def negotiated_refund_options(self, request, pk=None):

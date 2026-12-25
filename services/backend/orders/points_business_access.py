@@ -1289,7 +1289,8 @@ def service_order(order_id, *, phase, addon=False, combined=False, extra_receipt
                     previous_run_at = run.created_at
         from .points_main_order_waiver import verified_maturing_waiver
         maturing_waiver = phase in ('report', 'settlement') and not addon and not transfers and verified_maturing_waiver(order)
-        if phase in ('report', 'settlement') and order.refund_records.exists() and not maturing_waiver:
+        if _needs_negotiation_posting(order, phase, maturing_waiver=maturing_waiver,
+                                      addon=addon, transfers=transfers):
             from .models import PointsNegotiationPosting, OrderPointsFundingReleaseEvidence
             from .points_negotiation_termination import verify_termination_locked
             from .points_funding_release import verify_release_locked
@@ -1446,6 +1447,17 @@ def scoped_customer_aftersale_action(fn):
                 return fn(self, request, order_id, *args, **kwargs)
         return fn(self, request, order_id, *args, **kwargs)
     return wrapped
+
+
+def _needs_negotiation_posting(order, phase, *, maturing_waiver, addon, transfers):
+    if phase not in ('report', 'settlement') or not order.refund_records.exists() or maturing_waiver:
+        return False
+    if transfers:
+        return True
+    from .early_completion_hours import all_paid_addons_refunded, early_points_return_applied
+    if not early_points_return_applied(order):
+        return True
+    return bool(addon and not all_paid_addons_refunded(order))
 
 
 @contextmanager

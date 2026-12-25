@@ -575,6 +575,13 @@ class EarlyCompletionPointsComboTest(ReservationApiTestBase):
             {'completion_image': flow.screenshot(), 'client_request_id': 'complete-points-settle'},
             format='multipart'))
         order.refresh_from_db()
+        from orders.early_completion_hours import early_points_return_applied
+        from orders.points_business_access import _needs_negotiation_posting
+        self.assertTrue(early_points_return_applied(order))
+        self.assertFalse(_needs_negotiation_posting(
+            order, 'report', maturing_waiver=False, addon=False, transfers=False))
+        self.assertFalse(_needs_negotiation_posting(
+            order, 'settlement', maturing_waiver=False, addon=False, transfers=False))
         report = ProviderReport.objects.get(order=order, provider=self.provider)
         self.ok(self.provider_client.post(f'/api/wallet/reports/{report.pk}/images/',
             {'kind': 'RESULT', 'image': flow.screenshot()}, format='multipart'))
@@ -610,6 +617,13 @@ class EarlyCompletionPointsComboTest(ReservationApiTestBase):
             {'completion_image': flow.screenshot(), 'client_request_id': 'complete-points-addon-settle'},
             format='multipart'))
         order.refresh_from_db()
+        from orders.early_completion_hours import early_points_return_applied
+        from orders.points_business_access import _needs_negotiation_posting
+        self.assertTrue(early_points_return_applied(order))
+        self.assertFalse(_needs_negotiation_posting(
+            order, 'report', maturing_waiver=False, addon=True, transfers=False))
+        self.assertFalse(_needs_negotiation_posting(
+            order, 'settlement', maturing_waiver=False, addon=True, transfers=False))
         report = ProviderReport.objects.get(order=order, provider=self.provider)
         self.ok(self.provider_client.post(f'/api/wallet/reports/{report.pk}/images/',
             {'kind': 'RESULT', 'image': flow.screenshot()}, format='multipart'))
@@ -636,6 +650,27 @@ class EarlyCompletionPointsComboTest(ReservationApiTestBase):
         verify_receipt(addon)
         from orders.addon_main_deduction import deductions_at
         self.assertEqual(deductions_at(order), {self.provider_account.pk: 200})
+
+    def test_non_early_points_refund_still_requires_negotiation_posting(self):
+        from orders.early_completion_hours import early_points_return_applied
+        from orders.points_business_access import _needs_negotiation_posting
+
+        order, _ = self.paid_points_order(coupon=None)
+        self.assertFalse(_needs_negotiation_posting(
+            order, 'report', maturing_waiver=False, addon=False, transfers=False))
+        OrderRefund.objects.create(order=order, amount=100, reason='非早退积分退款')
+        self.assertFalse(early_points_return_applied(order))
+        for phase in ('report', 'settlement'):
+            self.assertTrue(_needs_negotiation_posting(
+                order, phase, maturing_waiver=False, addon=False, transfers=False))
+            self.assertTrue(_needs_negotiation_posting(
+                order, phase, maturing_waiver=False, addon=True, transfers=False))
+            self.assertTrue(_needs_negotiation_posting(
+                order, phase, maturing_waiver=False, addon=False, transfers=True))
+            self.assertFalse(_needs_negotiation_posting(
+                order, phase, maturing_waiver=True, addon=False, transfers=False))
+        self.assertFalse(_needs_negotiation_posting(
+            order, 'refund', maturing_waiver=False, addon=False, transfers=False))
 
     def test_points_hourly_with_selected_addon_refunds_all_assets(self):
         order, _ = self.paid_points_order(coupon=None)

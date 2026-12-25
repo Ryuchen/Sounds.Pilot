@@ -798,14 +798,28 @@ def _settle_order(order, *, operator=None, operator_account=None, trace_id=None)
         if ordinary_transfer_permits(order):
             from .segment_settlement import settle_due_segment_people
             return settle_due_segment_people(order, operator=operator, operator_account=operator_account, trace_id=trace_id)
-    from .addon_payment import guard_main_settlement
+    from .addon_payment import _debit_evidence, guard_main_settlement, payment_table_exists
     from .precise_settlement_models import OrderPreciseSettlement
     if paid_addons and OrderPreciseSettlement.objects.filter(order=order).exists():
         from .service_settlement import settle_due_service_shares
         return settle_due_service_shares(order, operator=operator, operator_account=operator_account, trace_id=trace_id)
-    guard_main_settlement(order)
     from .points_service_payment import needs_integrated_processing
+    early_points_addons_refunded = False
+    if paid_addons and needs_integrated_processing(order):
+        from .early_completion_hours import all_paid_addons_refunded, early_points_return_applied
+        if early_points_return_applied(order) and all_paid_addons_refunded(order) and payment_table_exists():
+            from .models import OrderAddonPayment
+            early_points_addons_refunded = not _debit_evidence(order).exclude(
+                pk__in=OrderAddonPayment.objects.filter(intent__order=order).values('buyer_transaction_id')).exists()
+    if not early_points_addons_refunded:
+        guard_main_settlement(order)
     if needs_integrated_processing(order):
+        from .early_completion_hours import all_paid_addons_refunded, early_points_return_applied
+        if early_points_return_applied(order):
+            if paid_addons and not all_paid_addons_refunded(order):
+                raise SettlementError('提前完成积分小时单存在未退款加购，须先核对加购结算')
+            from .service_settlement import settle_due_service_shares
+            return settle_due_service_shares(order, operator=operator, operator_account=operator_account, trace_id=trace_id)
         from .points_business_access import permits as points_permits
         from .points_main_order_waiver import verified_maturing_waiver
 

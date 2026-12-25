@@ -29,6 +29,8 @@ class PaidCatalogIsolationTest(TestCase):
 
     def seed(self, store, host, price, rules):
         with store_context(store):
+            from engagement.services import config as membership_config
+            membership_config()
             user = make_user()
             account = get_or_create_account_for_legacy_user(user)
             link_legacy_relations(user, account)

@@ -1220,6 +1220,9 @@ def convert_reservation_to_order(
         if locked_coupon and selected_shares:
             from .dual_hourly_coupon import capture
             capture(order, payment, converted, locked_coupon)
+        elif locked_coupon:
+            from .hourly_coupon import capture as capture_hourly_coupon
+            capture_hourly_coupon(order, payment, converted, locked_coupon)
         message = '预约转单成功'
         response = record_paid(order, converted, message, payment)
 

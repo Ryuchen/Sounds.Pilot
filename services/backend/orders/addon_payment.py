@@ -441,6 +441,11 @@ def verified_receipt_rows(payment, *, through_refund=None, mixed_refund_cutoff=N
     from .precise_addon_store_funding import funded_refund_payment, principal_group_payment
 
     rows = verify_original_payment(payment)
+    if (through_refund is None and mixed_refund_cutoff is None and refund_as_of is None
+            and not payment.refund_records.exists()):
+        from .early_completion_addons import verify_payment_refund
+        if verify_payment_refund(payment, rows):
+            return rows, []
     intent, tx, units = payment.intent, payment.buyer_transaction, payment.coin_units_per_coin
     mixed = requires_mixed_precise_receipt(payment)
     team = is_precise_team_payment(payment)

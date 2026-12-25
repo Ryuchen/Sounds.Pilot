@@ -69,20 +69,33 @@ class Basis:
     stint: object
     payment: Transaction
     purchased_seconds: int
-    plan_id: int
-    share_id: int
+    plan_id: int | None
+    share_id: int | None
+    mode: str = 'PRECISE'
+    units: int = COIN_HUNDREDTHS
+    coupon_facts: dict | None = None
+    points_receipt_id: int | None = None
+
+    @property
+    def coin_units_per_coin(self):
+        return self.units
 
 
 def _basis(order, *, agreement=None, returned=0):
+    if getattr(order, 'precise_settlement', None) is not None:
+        return _precise_basis(order, agreement=agreement, returned=returned)
+    return _legacy_basis(order, agreement=agreement, returned=returned)
+
+
+def _common_hourly_order(order):
     if (order.status not in (Order.Status.IN_SERVICE, Order.Status.COMPLETED)
             or not order.in_service_at or order.required_provider_count != 1 or order.escort_mode != Order.EscortMode.SINGLE
             or order.price_unit_snapshot not in HOURLY_UNITS or order.is_gift_snapshot or order.source_order_id
-            or order.room_required_snapshot or order.experience_kind or order.funding_terms is not None
-            or order.boss_discount or order.promo_discount or order.coupon_discount
+            or order.room_required_snapshot or order.experience_kind
+            or order.boss_discount or order.promo_discount or order.promotion_id
             or order.inviter_id or order.inviter_account_id or order.inviter_commission
             or order.commission_allocation_pending or order.commission_type != 'PERCENT'
             or order.settlement_mode != Order.SettlementMode.REPORT_APPROVAL or order.service_clock_version is None
-            or order.addon_intents.filter(payment__isnull=False).exists()
             or Order.objects.filter(source_order=order, is_gift_snapshot=False).exists()
             or order.status_logs.filter(action=OrderStatusLog.Action.TRANSFER).exists()
             or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
@@ -94,7 +107,7 @@ def _basis(order, *, agreement=None, returned=0):
             or reservation.duration_minutes <= 0 or reservation.duration_minutes % 60
             or reservation.end_time - reservation.start_time != timedelta(minutes=reservation.duration_minutes)
             or order.unit_price_snapshot % 2
-            or not 0 < order.amount == order.original_amount == order.unit_price_snapshot * (reservation.duration_minutes // 60)):
+            or not 0 < order.original_amount == order.unit_price_snapshot * (reservation.duration_minutes // 60)):
         raise SettlementError('原预约、时长或购入金额待核对')
     try:
         assignment = _assignment(order)
@@ -111,6 +124,15 @@ def _basis(order, *, agreement=None, returned=0):
             or assignment.settlement_base != order.amount or order.provider_income != legacy_income
             or order.shop_income != order.amount - legacy_income):
         raise SettlementError('原陪玩席位、入队时点或分成凭证待核对')
+    return reservation, assignment, stints[0]
+
+
+def _precise_basis(order, *, agreement=None, returned=0):
+    if order.funding_terms is not None or order.coupon_discount:
+        raise SettlementError('当前小时单缺少可核对的原协议，或超出提前完成范围')
+    reservation, assignment, stint = _common_hourly_order(order)
+    if not 0 < order.amount == order.original_amount:
+        raise SettlementError('原预约、时长或购入金额待核对')
     paid_amount = convert_coin_units(order.amount, LEGACY_COIN_UNITS, COIN_HUNDREDTHS)
     provider_income = compute_provider_income(paid_amount, commission_rate=assignment.commission_rate)
     plan = getattr(order, 'precise_settlement', None)
@@ -143,10 +165,113 @@ def _basis(order, *, agreement=None, returned=0):
         if row.kind != 'PREPAID' or row.refunded_amount != min(row.amount, max(0, returned - prefix)):
             raise SettlementError('原预约本金及已退来源待核对')
         prefix += row.amount
-    baseline = Basis(reservation, assignment, stints[0], payment, reservation.duration_minutes * 60, plan.pk, original[0].pk)
+    baseline = Basis(reservation, assignment, stint, payment, reservation.duration_minutes * 60,
+                     plan.pk, original[0].pk, 'PRECISE', COIN_HUNDREDTHS)
     if agreement and (agreement.reservation_id, agreement.assignment_id, agreement.work_stint_id,
                       agreement.payment_id, agreement.purchased_seconds) != (
-            reservation.pk, assignment.pk, stints[0].pk, payment.pk, baseline.purchased_seconds):
+            reservation.pk, assignment.pk, stint.pk, payment.pk, baseline.purchased_seconds):
+        raise SettlementError('原预约提前完成凭证待核对')
+    return baseline
+
+
+def _legacy_basis(order, *, agreement=None, returned=0):
+    from .models import OrderPointsRedemption
+    from .points_service_payment import uses_native_payment, verify_original_payment
+
+    if getattr(order, 'precise_settlement', None) is not None:
+        raise SettlementError('当前小时单缺少可核对的原协议，或超出提前完成范围')
+    reservation, assignment, stint = _common_hourly_order(order)
+    receipt = OrderPointsRedemption.objects.filter(order=order).first()
+    deal = order.original_amount - order.coupon_discount
+    if not 0 < order.amount <= deal or (receipt is None and order.amount != deal):
+        raise SettlementError('原预约优惠或购入金额待核对')
+    payments = list(order.transactions.filter(tx_type=Transaction.TxType.PAY).select_related('wallet').order_by('pk')[:2])
+    if len(payments) != 1:
+        raise SettlementError('原付款凭证不唯一')
+    payment = payments[0]
+    units = LEGACY_COIN_UNITS
+    if (payment.coin_units_per_coin != units or payment.wallet.coin_units_per_coin != units
+            or not _valid_credit(payment, order_id=order.pk, amount=-order.amount,
+                                 kind=Transaction.TxType.PAY, units=units)
+            or (payment.wallet.account_id, payment.wallet.user_id) != (order.customer_account_id, order.customer_id)
+            or payment.created_at > order.in_service_at):
+        raise SettlementError('原付款金额、钱包或时间待核对')
+    if receipt and (uses_native_payment(order)
+            or not isinstance(order.funding_terms, dict)
+            or any(key in order.funding_terms for key in (
+                'points_wallet_payment_v1', 'points_wallet_split_v1', 'points_wallet_coupon_v1'))
+            or order.funding_terms.get('points_redemption_v1') != {'receipt_id': receipt.pk}):
+        raise SettlementError('当前积分小时单类型暂不支持提前完成，须核对原积分凭证')
+    if not receipt and isinstance(order.funding_terms, dict) and (
+            'points_redemption_v1' in order.funding_terms
+            or any(key in order.funding_terms for key in (
+                'points_wallet_payment_v1', 'points_wallet_split_v1', 'points_wallet_coupon_v1'))
+            or order.funding_terms.get('coin_units_per_coin') == COIN_HUNDREDTHS):
+        raise SettlementError('当前小时单缺少可核对的原协议，或超出提前完成范围')
+    if not receipt and order.funding_terms is not None and not isinstance(order.funding_terms, dict):
+        raise SettlementError('当前小时单缺少可核对的原协议，或超出提前完成范围')
+    coupon_facts = None
+    if order.coupon_discount:
+        used = list(order.used_coupons.all()[:2])
+        if len(used) != 1 or used[0].order_id != order.pk:
+            raise SettlementError('原优惠券核销凭证待核对')
+        from .hourly_coupon import verified as verify_hourly_coupon
+        coupon_facts = verify_hourly_coupon(order, payment, reservation, used[0])
+    elif order.used_coupons.exists():
+        raise SettlementError('原优惠券核销凭证待核对')
+    if receipt:
+        deal = order.original_amount - order.coupon_discount
+        if (receipt.order_id != order.pk or receipt.payment_id != payment.pk
+                or receipt.deal_units != deal or receipt.paid_units != order.amount
+                or receipt.discount_units != deal - order.amount or receipt.discount_units <= 0
+                or receipt.points_hundredths <= 0):
+            raise SettlementError('原积分小时单成交或抵扣凭证待核对')
+        try:
+            verify_original_payment(order, receipt)
+        except ValidationError as exc:
+            raise SettlementError('原积分小时单付款凭证待核对') from exc
+        allocations = list(order.funding_allocations.select_related('lot').order_by('pk'))
+        from engagement.funding_wallet import validate_order_funding_sources
+        try:
+            validate_order_funding_sources(order, allocations)
+        except ValidationError as exc:
+            raise SettlementError('原积分小时单付款来源待核对') from exc
+        if (not allocations or sum(row.amount for row in allocations) != order.amount
+                or sum(row.refunded_amount for row in allocations) != returned
+                or any(row.refunded_amount > row.amount for row in allocations)):
+            raise SettlementError('原积分小时单付款来源或已退金额待核对')
+    elif order.funding_terms is not None:
+        allocations = list(order.funding_allocations.select_related('lot').order_by('pk'))
+        from engagement.funding_wallet import validate_order_funding_sources
+        try:
+            validate_order_funding_sources(order, allocations)
+        except ValidationError as exc:
+            raise SettlementError('原预约付款来源待核对') from exc
+        if (not allocations or sum(row.amount for row in allocations) != order.amount
+                or sum(row.refunded_amount for row in allocations) != returned
+                or any(row.refunded_amount > row.amount for row in allocations)):
+            raise SettlementError('原预约本金及已退来源待核对')
+    else:
+        try:
+            snapshot = verify_default_principal_posting(order, payment.wallet)
+            if snapshot.coin_units_per_coin != LEGACY_COIN_UNITS:
+                raise SettlementError('原预约付款凭证单位待核对')
+            sources = verified_sources(order, snapshot, lock=False)
+        except ValidationError as exc:
+            raise SettlementError('原预约付款来源待核对') from exc
+        prefix = 0
+        for row in sources:
+            if row.kind != 'PREPAID' or row.refunded_amount != min(row.amount, max(0, returned - prefix)):
+                raise SettlementError('原预约本金及已退来源待核对')
+            prefix += row.amount
+        if returned > sum(row.amount for row in sources):
+            raise SettlementError('原预约本金及已退来源待核对')
+    baseline = Basis(reservation, assignment, stint, payment, reservation.duration_minutes * 60,
+                     None, None, 'LEGACY_POINTS' if receipt else 'LEGACY', units, coupon_facts,
+                     receipt.pk if receipt else None)
+    if agreement and (agreement.reservation_id, agreement.assignment_id, agreement.work_stint_id,
+                      agreement.payment_id, agreement.purchased_seconds) != (
+            reservation.pk, assignment.pk, stint.pk, payment.pk, baseline.purchased_seconds):
         raise SettlementError('原预约提前完成凭证待核对')
     return baseline
 
@@ -333,13 +458,117 @@ def shared_coupon_seat_amounts(paid, *, original, purchased_seconds, billable_se
     return HourlySeatAmounts(paid - retained, income, retained - income)
 
 
+@dataclass(frozen=True)
+class HourlyQuote:
+    billable_seconds: int
+    refund_amount: int
+    refund_coins: int
+    refund_equivalent_units: int
+    retained_amount: int
+    provider_income: int
+    shop_income: int
+    unit: int
+    points_hundredths: int
+    points_final: bool
+    coupon_valid: bool | None
+    coupon_result: dict | None
+
+
+def _quote_plan(order, baseline, billable, *, posted=None):
+    if baseline.mode == 'PRECISE':
+        refund = -baseline.payment.amount * (baseline.purchased_seconds - billable) // baseline.purchased_seconds
+        retained = -baseline.payment.amount - refund
+        rate = baseline.assignment.commission_rate
+        provider = compute_provider_income(retained, commission_rate=rate) if rate else 0
+        shop = retained - provider if rate else retained
+        return HourlyQuote(billable, refund, refund // COIN_HUNDREDTHS, refund, retained,
+                           provider, shop, COIN_HUNDREDTHS, 0, False, None, None)
+    from .points_service_refund import _plan
+    from .models import OrderPointsRedemption
+
+    original = order.original_amount
+    purchased = baseline.purchased_seconds
+    unused = original * (purchased - billable) // purchased
+    kept = original - unused
+    deal = order.original_amount - order.coupon_discount
+    coupon_valid = None
+    coupon_result = None
+    if baseline.coupon_facts:
+        threshold, face = baseline.coupon_facts['threshold'], baseline.coupon_facts['face']
+        coupon_valid = kept >= threshold
+        recalc = max(0, kept - face) if coupon_valid else kept
+        coupon_result = {'user_coupon_id': baseline.coupon_facts['coupon']['user_coupon_id'],
+                         'name': baseline.coupon_facts['coupon']['name'], 'outcome': 'NOT_RETURNED'}
+    else:
+        recalc = kept
+    if recalc < deal:
+        retained = recalc
+        equivalent = deal - recalc
+    else:
+        equivalent = deal * (purchased - billable) // purchased
+        retained = deal - equivalent
+    if not 0 <= equivalent <= deal or retained < 0:
+        raise SettlementError('提前完成保留成交额或退差额待核对')
+    points_hundredths = 0
+    points_final = False
+    refund_amount = equivalent
+    if baseline.mode == 'LEGACY_POINTS':
+        receipt = OrderPointsRedemption.objects.filter(order=order).first()
+        if not receipt or receipt.pk != baseline.points_receipt_id:
+            raise SettlementError('原积分小时单抵扣凭证待核对')
+        if equivalent == 0:
+            refund_amount, points_hundredths, points_final = 0, 0, False
+        elif posted is not None:
+            if posted.equivalent_units != equivalent:
+                raise SettlementError('积分退款等值与原方案不符')
+            refund_amount, points_hundredths, points_final = (
+                posted.coin_units, posted.points_hundredths, posted.is_final)
+        else:
+            _, plan, _ = _plan(order, None, equivalent, lock=True)
+            refund_amount, points_hundredths, points_final = (
+                plan.coin_units, plan.point_hundredths, plan.is_final)
+    elif baseline.units != LEGACY_COIN_UNITS:
+        raise SettlementError('原小时单退款单位待核对')
+    rate = baseline.assignment.commission_rate
+    provider = compute_provider_income(retained, commission_rate=rate) if rate else 0
+    shop = retained - provider if rate else retained
+    return HourlyQuote(billable, refund_amount, refund_amount // baseline.units,
+                       equivalent, retained, provider, shop, baseline.units,
+                       points_hundredths, points_final, coupon_valid, coupon_result)
+
+
+def _addon_summary(agreement):
+    if not agreement:
+        return []
+    snapshot = agreement.plan_snapshot if isinstance(agreement.plan_snapshot, dict) else {}
+    frozen = snapshot.get('addons') if isinstance(snapshot.get('addons'), list) else []
+    applied = {row.get('payment_id'): row for row in snapshot.get('applied_addons', [])
+               if isinstance(row, dict)} if isinstance(snapshot.get('applied_addons'), list) else {}
+    rows = []
+    for item in frozen:
+        if not isinstance(item, dict):
+            continue
+        row = {key: item.get(key) for key in (
+            'payment_id', 'addon_name', 'amount', 'buyer_amount', 'buyer_units')}
+        done = applied.get(item.get('payment_id'))
+        if done:
+            row.update(refunded=True, buyer_transaction_id=done.get('buyer_transaction_id'),
+                       addon_pending_deduction=done.get('addon_pending_deduction'),
+                       main_pending_deduction=done.get('main_pending_deduction'))
+        rows.append(row)
+    return rows
+
+
 def _state(order, baseline, agreement, *, rules=None, confirmations=None):
     if agreement:
         rules = {'threshold_seconds': agreement.threshold_seconds, 'version': agreement.threshold_version}
     data = {'order_id': order.pk, 'state': 'AWAITING_CONFIRMATIONS', 'purchased_seconds': baseline.purchased_seconds,
             'threshold_seconds': rules['threshold_seconds'], 'threshold_version': rules['version'],
             'boss_confirmation': None, 'provider_confirmation': None, 'agreed_seconds': None, 'billable_seconds': None,
-            'refund_amount': None, 'refund_coins': None, 'coin_units_per_coin': COIN_HUNDREDTHS}
+            'refund_amount': None, 'refund_coins': None, 'coin_units_per_coin': baseline.coin_units_per_coin,
+            'refund_equivalent_units': None, 'retained_amount': None, 'refund_points_hundredths': None,
+            'selected_addon_payment_ids': list(agreement.selected_addon_payment_ids or []) if agreement else [],
+            'selected_addons': _addon_summary(agreement)}
     if not agreement:
         return data
     confirmations = confirmations if confirmations is not None else _latest_confirmations(agreement)
@@ -367,10 +596,34 @@ def _state(order, baseline, agreement, *, rules=None, confirmations=None):
                 baseline.purchased_seconds, actual, threshold_seconds=agreement.threshold_seconds)
         except ValidationError as exc:
             raise SettlementError('预约小时单购买时长或取整门槛待核对') from exc
-        refund_amount = -baseline.payment.amount * (baseline.purchased_seconds - billable) // baseline.purchased_seconds
+        posted = None
+        if baseline.mode == 'LEGACY_POINTS' and agreement.refund_id:
+            from .models import OrderPointsRefund
+            posted = OrderPointsRefund.objects.filter(refund_id=agreement.refund_id).first()
+            if posted is None:
+                raise SettlementError('积分小时单提前完成缺少实际抵扣退款凭证')
+        quote = _quote_plan(order, baseline, billable, posted=posted)
         data.update(state='APPLIED' if agreement.applied_at else 'AGREED', billable_seconds=billable,
-                    agreed_seconds=actual, refund_amount=refund_amount, refund_coins=refund_amount // COIN_HUNDREDTHS)
+                    agreed_seconds=actual, refund_amount=quote.refund_amount, refund_coins=quote.refund_coins,
+                    coin_units_per_coin=quote.unit, refund_equivalent_units=quote.refund_equivalent_units,
+                    retained_amount=quote.retained_amount, refund_points_hundredths=quote.points_hundredths,
+                    refund_points_equivalent_units=(
+                        quote.points_hundredths * _points_coin_units(order) // _points_denominator(order)
+                        if quote.points_hundredths else 0),
+                    points_is_final=quote.points_final, coupon_valid=quote.coupon_valid)
     return data
+
+
+def _points_denominator(order):
+    from .models import OrderPointsRedemption
+    receipt = OrderPointsRedemption.objects.filter(order=order).first()
+    return receipt.group_points_hundredths if receipt else 1
+
+
+def _points_coin_units(order):
+    from .models import OrderPointsRedemption
+    receipt = OrderPointsRedemption.objects.filter(order=order).first()
+    return receipt.group_coin_units if receipt else 0
 
 
 def _open_basis(order, agreement=None, *, completing=False):
@@ -383,8 +636,9 @@ def _open_basis(order, agreement=None, *, completing=False):
                 | Q(reversal_of__isnull=False)).exists()):
         raise SettlementError('本单已有资金变动或售后，须先核对')
     baseline = _basis(order, agreement=agreement)
-    from .precise_settlement import verify_plan
-    verify_plan(order, order.precise_settlement, [baseline.assignment])
+    if baseline.mode == 'PRECISE':
+        from .precise_settlement import verify_plan
+        verify_plan(order, order.precise_settlement, [baseline.assignment])
     require_cash_deposit(baseline.assignment, lock=completing)
     return baseline
 
@@ -399,11 +653,15 @@ def require_cash_deposit(assignment, *, lock=False):
         raise SettlementError('预约小时单陪玩的现金押金待核对')
 
 
-def _refund_effects(baseline, data):
+def _refund_effects(baseline, data, *, addons=None):
     rate = baseline.assignment.commission_rate
-    effects = {'wallet_coin_units_per_coin': COIN_HUNDREDTHS, 'hourly_completion_version': 2 if rate else 1}
+    units = baseline.units
+    effects = {'wallet_coin_units_per_coin': units, 'hourly_completion_version': 2 if rate else 1}
     if rate:
-        retained = -baseline.payment.amount - data['refund_amount']
+        if baseline.mode == 'PRECISE':
+            retained = -baseline.payment.amount - data['refund_amount']
+        else:
+            retained = data['retained_amount']
         provider_income = compute_provider_income(retained, commission_rate=rate)
         effects['hourly_retained_split'] = {
             'plan_id': baseline.plan_id, 'share_id': baseline.share_id, 'commission_rate': rate,
@@ -411,37 +669,158 @@ def _refund_effects(baseline, data):
             'provider_confirmation_id': data['provider_confirmation']['id'],
             'retained_amount': retained, 'provider_income': provider_income, 'shop_income': retained - provider_income,
         }
+    if baseline.mode != 'PRECISE':
+        if baseline.mode == 'LEGACY_POINTS':
+            effects['hourly_points_refund'] = {
+                'equivalent_units': data['refund_equivalent_units'], 'coin_units': data['refund_amount'],
+                'points_hundredths': data['refund_points_hundredths'],
+                'is_final': bool(data.get('points_is_final')),
+                'receipt_id': baseline.points_receipt_id,
+            }
+        if baseline.coupon_facts:
+            coupon = baseline.coupon_facts['coupon']
+            effects['order_coupon_results'] = [{
+                'user_coupon_id': coupon['user_coupon_id'], 'name': coupon['name'], 'outcome': 'NOT_RETURNED'}]
+            effects['hourly_coupon'] = {
+                'user_coupon_id': coupon['user_coupon_id'], 'threshold': baseline.coupon_facts['threshold'],
+                'face': baseline.coupon_facts['face'], 'threshold_met': data.get('coupon_valid'),
+            }
+    if addons:
+        effects['hourly_completion_addons'] = addons
     return effects
 
 
-def verify_applied(order, agreement):
+def _verify_addon_evidence(order, entries):
+    from .early_completion_addons import verify_payment_refund
+    from .models import OrderAddonPayment
+    for entry in entries:
+        if not isinstance(entry, dict) or type(entry.get('payment_id')) is not int:
+            raise SettlementError('提前完成加购退款凭证异常')
+        payment = OrderAddonPayment.objects.filter(
+            pk=entry['payment_id'], intent__order=order).select_related('intent', 'buyer_transaction').first()
+        if not payment:
+            raise SettlementError('提前完成加购退款付款凭证缺失')
+        rows = list(payment.allocations.select_related('lot').order_by('pk'))
+        try:
+            ok = verify_payment_refund(payment, rows)
+        except ValidationError as exc:
+            raise SettlementError('提前完成加购退款流水待核对') from exc
+        if not ok:
+            raise SettlementError('提前完成加购退款凭证缺失')
+
+
+def verify_applied(order, agreement, *, require_completed=True):
     refund = agreement.refund
-    returned = refund.customer_transaction.amount if refund and refund.customer_transaction_id else 0
+    snapshot = agreement.plan_snapshot if isinstance(agreement.plan_snapshot, dict) else {}
+    applied_addons = snapshot.get('applied_addons') if isinstance(snapshot.get('applied_addons'), list) else []
+    if agreement.selected_addon_payment_ids and not applied_addons:
+        raise SettlementError('提前完成选中加购的退款凭证缺失')
+    if not agreement.selected_addon_payment_ids and applied_addons:
+        raise SettlementError('提前完成未选中的加购不应存在退款凭证')
+    if applied_addons and not agreement.selected_addon_payment_ids:
+        raise SettlementError('提前完成选中加购清单待核对')
+    if agreement.selected_addon_payment_ids and sorted(
+            row.get('payment_id') for row in applied_addons if isinstance(row, dict)) != sorted(
+            agreement.selected_addon_payment_ids):
+        raise SettlementError('提前完成选中加购的退款清单待核对')
+    if refund and refund.customer_transaction_id:
+        returned = refund.customer_transaction.amount
+    elif refund:
+        returned = refund.amount
+    else:
+        returned = 0
     baseline = _basis(order, agreement=agreement, returned=returned)
+    if baseline.mode == 'LEGACY_POINTS' and refund is not None:
+        returned = refund.amount
+        baseline = _basis(order, agreement=agreement, returned=returned)
     data = _state(order, baseline, agreement)
-    if (data['state'] != 'APPLIED' or returned != data['refund_amount'] or not order.completed_at
-            or agreement.applied_at != order.completed_at or order.status != Order.Status.COMPLETED):
+    if (data['state'] != 'APPLIED' or returned != data['refund_amount']
+            or (require_completed and (not order.completed_at or agreement.applied_at != order.completed_at
+                                       or order.status != Order.Status.COMPLETED))):
         raise SettlementError('预约小时单提前完成的时长或退款凭证待核对')
-    if returned:
+    if baseline.mode == 'PRECISE':
+        if returned:
+            tx = refund.customer_transaction
+            effects = _refund_effects(baseline, data, addons=applied_addons or None)
+            if (order.payment_status != Order.PaymentStatus.PARTIALLY_REFUNDED or order.refunded_at != agreement.applied_at
+                    or refund.order_id != order.pk or refund.recovered_amount or refund.negotiated_allocation
+                    or not isinstance(refund.benefit_effects, dict)
+                    or any(refund.benefit_effects.get(key) != value for key, value in effects.items())
+                    or ('hourly_completion_addons' in effects
+                        and refund.benefit_effects.get('hourly_completion_addons') != effects['hourly_completion_addons'])
+                    or refund.amount != convert_coin_units(returned, COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
+                    or refund.created_at != agreement.applied_at
+                    or (refund.operator_id, refund.operator_account_id) != (
+                        baseline.assignment.provider_id, baseline.assignment.provider_account_id)
+                    or order.refund_records.exclude(pk=refund.pk).exists()
+                    or not _valid_credit(tx, order_id=order.pk, amount=returned, kind=Transaction.TxType.REFUND, units=COIN_HUNDREDTHS)
+                    or (tx.operator_id, tx.operator_account_id) != (refund.operator_id, refund.operator_account_id)
+                    or tx.wallet_id != baseline.payment.wallet_id or tx.pk <= baseline.payment.pk
+                    or tx.created_at < refund.created_at):
+                raise SettlementError('预约小时单原路退差额流水待核对')
+            if applied_addons:
+                _verify_addon_evidence(order, applied_addons)
+        elif refund or order.refunded_at or order.payment_status != Order.PaymentStatus.PAID or order.refund_records.exists():
+            raise SettlementError('预约小时单应无退款')
+        elif applied_addons:
+            for entry in applied_addons:
+                _verify_addon_evidence(order, [entry])
+        refund_ids = [refund.customer_transaction_id] if refund and refund.customer_transaction_id else []
+        if order.transactions.filter(status=Transaction.Status.SUCCESS).filter(
+                Q(tx_type=Transaction.TxType.REFUND) | Q(reversal_of__isnull=False)).exclude(pk__in=refund_ids).exists():
+            raise SettlementError('预约小时单存在未核对的退款或冲正流水')
+        return baseline, data
+    if refund is None:
+        if (returned or data['refund_equivalent_units'] or order.refunded_at
+                or order.payment_status != Order.PaymentStatus.PAID or order.refund_records.exists()):
+            raise SettlementError('预约小时单应无退款')
+        if applied_addons:
+            _verify_addon_evidence(order, applied_addons)
+        return baseline, data
+    effects = _refund_effects(baseline, data, addons=applied_addons or None)
+    expected_status = (Order.PaymentStatus.REFUNDED if data['retained_amount'] == 0
+                       else Order.PaymentStatus.PARTIALLY_REFUNDED)
+    if (order.payment_status != expected_status or order.refunded_at != agreement.applied_at
+            or refund.order_id != order.pk or refund.recovered_amount or refund.negotiated_allocation
+            or not isinstance(refund.benefit_effects, dict) or refund.benefit_effects != effects
+            or refund.created_at != agreement.applied_at
+            or (refund.operator_id, refund.operator_account_id) != (
+                baseline.assignment.provider_id, baseline.assignment.provider_account_id)
+            or order.refund_records.exclude(pk=refund.pk).exists()):
+        raise SettlementError('预约小时单提前完成退款凭证待核对')
+    if baseline.mode == 'LEGACY_POINTS':
+        from .points_service_refund import verify_refund_history_locked
+        try:
+            proof = verify_refund_history_locked(refund.pk)
+        except ValidationError as exc:
+            raise SettlementError('积分小时单原路退款凭证待核对') from exc
+        if (proof.refund_id != refund.pk or proof.equivalent_units != data['refund_equivalent_units']
+                or proof.coin_units != returned or proof.points_hundredths != data['refund_points_hundredths']
+                or refund.amount != proof.coin_units):
+            raise SettlementError('积分小时单退回店币或积分构成待核对')
+        if proof.coin_transaction_id:
+            tx = refund.customer_transaction
+            if (refund.customer_transaction_id != proof.coin_transaction_id or not tx
+                    or tx.order_id != order.pk or tx.tx_type != Transaction.TxType.REFUND
+                    or tx.status != Transaction.Status.SUCCESS or tx.amount != proof.coin_units
+                    or tx.coin_units_per_coin != baseline.units
+                    or (tx.operator_id, tx.operator_account_id) != (refund.operator_id, refund.operator_account_id)
+                    or tx.created_at < refund.created_at):
+                raise SettlementError('积分小时单退回店币流水待核对')
+        elif refund.customer_transaction_id is not None:
+            raise SettlementError('积分小时单不应多出店币退款流水')
+    else:
+        if refund.amount != returned or refund.amount != data['refund_amount']:
+            raise SettlementError('小时单退款金额待核对')
         tx = refund.customer_transaction
-        effects = _refund_effects(baseline, data)
-        if (order.payment_status != Order.PaymentStatus.PARTIALLY_REFUNDED or order.refunded_at != agreement.applied_at
-                or refund.order_id != order.pk or refund.recovered_amount or refund.negotiated_allocation
-                or not isinstance(refund.benefit_effects, dict)
-                or any(refund.benefit_effects.get(key) != value for key, value in effects.items())
-                or refund.amount != convert_coin_units(returned, COIN_HUNDREDTHS, LEGACY_COIN_UNITS)
-                or refund.created_at != agreement.applied_at
-                or (refund.operator_id, refund.operator_account_id) != (
-                    baseline.assignment.provider_id, baseline.assignment.provider_account_id)
-                or order.refund_records.exclude(pk=refund.pk).exists()
-                or not _valid_credit(tx, order_id=order.pk, amount=returned, kind=Transaction.TxType.REFUND, units=COIN_HUNDREDTHS)
+        if (not _valid_credit(tx, order_id=order.pk, amount=returned, kind=Transaction.TxType.REFUND, units=baseline.units)
                 or (tx.operator_id, tx.operator_account_id) != (refund.operator_id, refund.operator_account_id)
                 or tx.wallet_id != baseline.payment.wallet_id or tx.pk <= baseline.payment.pk
                 or tx.created_at < refund.created_at):
             raise SettlementError('预约小时单原路退差额流水待核对')
-    elif refund or order.refunded_at or order.payment_status != Order.PaymentStatus.PAID or order.refund_records.exists():
-        raise SettlementError('预约小时单应无退款')
-    refund_ids = [refund.customer_transaction_id] if refund else []
+    if applied_addons:
+        _verify_addon_evidence(order, applied_addons)
+    refund_ids = [refund.customer_transaction_id] if refund.customer_transaction_id else []
     if order.transactions.filter(status=Transaction.Status.SUCCESS).filter(
             Q(tx_type=Transaction.TxType.REFUND) | Q(reversal_of__isnull=False)).exclude(pk__in=refund_ids).exists():
         raise SettlementError('预约小时单存在未核对的退款或冲正流水')
@@ -455,8 +834,68 @@ def posted_return(order):
     return verify_applied(order, agreement) if agreement else None
 
 
+def verify_legacy_hourly_credits(order, *, payment=None):
+    from .settlement import SettlementError, compute_split
+
+    posted = posted_return(order)
+    if not posted:
+        raise SettlementError('原小时单提前完成及实际退差流水待核对')
+    original, state = posted
+    if (original.mode != 'LEGACY' or original.payment.coin_units_per_coin != LEGACY_COIN_UNITS
+            or state.get('coin_units_per_coin') != LEGACY_COIN_UNITS):
+        raise SettlementError('原小时单旧十分位提前完成凭证待核对')
+    if payment is not None and (
+            payment.pk != original.payment.pk
+            or not (payment._state.db == original.payment._state.db == order._state.db)):
+        raise SettlementError('指定付款与原付款记录不一致')
+    settled = order.settled_at
+    if not settled or settled != original.assignment.settled_at:
+        raise SettlementError('小时单结算时点待核对')
+    refunds = list(order.refund_records.all()[:2])
+    refund = next((row for row in refunds if row.benefit_effects.get('hourly_completion_version')
+                   if isinstance(row.benefit_effects, dict)), None)
+    if len(refunds) != 1 or refund is None or refund.customer_transaction_id is None:
+        raise SettlementError('实际客户退差回执待核对')
+    if (original.payment.created_at > settled or refund.customer_transaction.created_at > settled):
+        raise SettlementError('原付款或实际退差流水时点晚于结算')
+    split = compute_split(state['retained_amount'], order.commission_rate)
+    seen = {}
+    for tx in order.transactions.filter(tx_type__in=[Transaction.TxType.INCOME,
+            Transaction.TxType.SHOP_INCOME]).select_related('wallet__user'):
+        amount = split.provider_income if tx.tx_type == Transaction.TxType.INCOME else split.shop_income
+        if (not _valid_credit(tx, order_id=order.pk, amount=amount, kind=tx.tx_type, units=LEGACY_COIN_UNITS)
+                or tx.created_at != settled
+                or (tx.tx_type == Transaction.TxType.INCOME
+                    and (tx.wallet.user_id != original.assignment.provider_id
+                         or tx.wallet.account_id != original.assignment.provider_account_id))
+                or (tx.tx_type == Transaction.TxType.SHOP_INCOME
+                    and (tx.wallet.account_id is not None or not tx.wallet.user_id))):
+            raise SettlementError('原小时单的实际陪玩或门店收益流水待核对')
+        seen[tx.tx_type] = seen.get(tx.tx_type, 0) + 1
+    if (seen.get(Transaction.TxType.INCOME, 0) != (1 if split.provider_income else 0)
+            or seen.get(Transaction.TxType.SHOP_INCOME, 0) != (1 if split.shop_income else 0)):
+        raise SettlementError('原小时单缺少或重复实际收益流水')
+
+
+def early_points_return_applied(order):
+    agreement = EarlyCompletionHours.objects.filter(order=order, applied_at__isnull=False).first()
+    if not agreement:
+        return False
+    try:
+        baseline, _ = verify_applied(order, agreement, require_completed=False)
+    except (SettlementError, ValidationError):
+        return False
+    return baseline.mode == 'LEGACY_POINTS'
+
+
 def has_posted_return(order):
-    return EarlyCompletionHours.objects.filter(order=order, refund__isnull=False, applied_at__isnull=False).exists()
+    for agreement in EarlyCompletionHours.objects.filter(order=order, applied_at__isnull=False):
+        if agreement.refund_id:
+            return True
+        snapshot = agreement.plan_snapshot if isinstance(agreement.plan_snapshot, dict) else {}
+        if snapshot.get('applied_addons'):
+            return True
+    return False
 
 
 def is_hourly_refund(refund):
@@ -548,36 +987,114 @@ def apply_locked(order, *, operator, actor):
     for field in ('boss_confirmation', 'provider_confirmation'):
         if datetime.fromisoformat(data[field]['confirmed_at']) > order.completed_at:
             raise SettlementError('提前完成时间早于双方确认，须先核对')
+    selected_ids = list(agreement.selected_addon_payment_ids or [])
+    plan_snapshot = agreement.plan_snapshot if isinstance(agreement.plan_snapshot, dict) else {}
+    frozen = plan_snapshot.get('addons') if isinstance(plan_snapshot.get('addons'), list) else []
+    current = []
+    if selected_ids or frozen:
+        from .early_completion_addons import selected_snapshots
+        try:
+            current = selected_snapshots(order, selected_ids, lock=True)
+        except ValidationError as exc:
+            raise SettlementError('选中加购的方案待核对') from exc
+        if current != frozen:
+            raise SettlementError('选中加购方案已变化，须重新确认')
     agreement.applied_at = order.completed_at
+    reason = '预约小时单提前完成退差额'
+    refund = None
     returned = data['refund_amount']
-    if returned:
-        from common.logging_utils import new_trace_id
-        from engagement.default_funding_refunds import refund_default_sources
-        from wallet.notifier import notify_wallet_update
-        from .services import _credit_wallet
-        reason = '预约小时单提前完成退差额'
-        refund = OrderRefund.objects.create(order=order,
-            amount=convert_coin_units(returned, COIN_HUNDREDTHS, LEGACY_COIN_UNITS),
-            reason=reason, operator=operator, operator_account=actor, created_at=order.completed_at,
-            benefit_effects=_refund_effects(baseline, data))
-        refund_default_sources(order, refund.amount, wallet_units=COIN_HUNDREDTHS)
-        credit = _credit_wallet(order=order, amount=returned, tx_type=Transaction.TxType.REFUND,
-            remark=f'{reason}：{order.order_no}', event='order.refund.hourly_completion', trace_id=new_trace_id(),
-            user_id=order.customer_id, account_id=order.customer_account_id,
-            coin_units_per_coin=COIN_HUNDREDTHS,
-            operator=operator, operator_account=actor)
-        refund.customer_transaction = credit
-        refund.save(update_fields=['customer_transaction'])
-        agreement.refund = refund
-        order.payment_status = Order.PaymentStatus.PARTIALLY_REFUNDED
-        order.refunded_at = order.completed_at
-        order.save(update_fields=['payment_status', 'refunded_at'])
-        transaction.on_commit(lambda: notify_wallet_update(credit.wallet), robust=True)
-    agreement.save(update_fields=['applied_at', 'refund'])
+    equivalent = data['refund_equivalent_units'] or 0
+    has_main_refund = (baseline.mode == 'LEGACY_POINTS' and equivalent > 0) or (
+        baseline.mode != 'LEGACY_POINTS' and returned > 0)
+    from common.logging_utils import new_trace_id
+    from wallet.notifier import notify_wallet_update
+    from .services import _credit_wallet
+
+    if has_main_refund:
+        effects = _refund_effects(baseline, data)
+        if baseline.mode == 'PRECISE':
+            refund = OrderRefund.objects.create(order=order,
+                amount=convert_coin_units(returned, COIN_HUNDREDTHS, LEGACY_COIN_UNITS),
+                reason=reason, operator=operator, operator_account=actor, created_at=order.completed_at,
+                benefit_effects=effects)
+            from engagement.default_funding_refunds import refund_default_sources
+            refund_default_sources(order, refund.amount, wallet_units=COIN_HUNDREDTHS)
+            credit = _credit_wallet(order=order, amount=returned, tx_type=Transaction.TxType.REFUND,
+                remark=f'{reason}：{order.order_no}', event='order.refund.hourly_completion', trace_id=new_trace_id(),
+                user_id=order.customer_id, account_id=order.customer_account_id,
+                coin_units_per_coin=COIN_HUNDREDTHS,
+                operator=operator, operator_account=actor)
+            refund.customer_transaction = credit
+            refund.save(update_fields=['customer_transaction'])
+            order.payment_status = Order.PaymentStatus.PARTIALLY_REFUNDED
+            order.refunded_at = order.completed_at
+            order.save(update_fields=['payment_status', 'refunded_at'])
+            transaction.on_commit(lambda: notify_wallet_update(credit.wallet), robust=True)
+        elif baseline.mode == 'LEGACY_POINTS':
+            refund = OrderRefund.objects.create(order=order, amount=returned, reason=reason,
+                operator=operator, operator_account=actor, created_at=order.completed_at,
+                benefit_effects=effects)
+            from .points_service_refund import refund_assets_locked
+            proof = refund_assets_locked(order_id=order.pk, refund_id=refund.pk,
+                                         equivalent_units=equivalent)
+            if proof.equivalent_units != equivalent or proof.coin_units != returned:
+                raise SettlementError('积分小时单退回店币或积分与原方案不符')
+            if proof.coin_transaction_id:
+                refund.customer_transaction = proof.coin_transaction
+                refund.save(update_fields=['customer_transaction'])
+                transaction.on_commit(lambda: notify_wallet_update(proof.coin_transaction.wallet), robust=True)
+            order.payment_status = (Order.PaymentStatus.REFUNDED if data['retained_amount'] == 0
+                                    else Order.PaymentStatus.PARTIALLY_REFUNDED)
+            order.refunded_at = order.completed_at
+            order.save(update_fields=['payment_status', 'refunded_at'])
+        else:
+            refund = OrderRefund.objects.create(order=order, amount=returned, reason=reason,
+                operator=operator, operator_account=actor, created_at=order.completed_at,
+                benefit_effects=effects)
+            if order.funding_terms is not None:
+                from engagement.funding_wallet import refund_locked_order_funding
+                from wallet.services import get_wallet
+                wallet = get_wallet(account_id=order.customer_account_id, user_id=order.customer_id,
+                                    for_update=True, create=False, bind_missing=False)
+                if not wallet or not wallet.is_active:
+                    raise SettlementError('老板钱包不可用于小时单退款')
+                refund_locked_order_funding(order, wallet, refund.amount)
+            else:
+                from engagement.default_funding_refunds import refund_default_sources
+                refund_default_sources(order, refund.amount, wallet_units=baseline.units)
+            credit = _credit_wallet(order=order, amount=returned, tx_type=Transaction.TxType.REFUND,
+                remark=f'{reason}：{order.order_no}', event='order.refund.hourly_completion', trace_id=new_trace_id(),
+                user_id=order.customer_id, account_id=order.customer_account_id,
+                coin_units_per_coin=baseline.units,
+                operator=operator, operator_account=actor)
+            refund.customer_transaction = credit
+            refund.save(update_fields=['customer_transaction'])
+            order.payment_status = (Order.PaymentStatus.REFUNDED if data['retained_amount'] == 0
+                                    else Order.PaymentStatus.PARTIALLY_REFUNDED)
+            order.refunded_at = order.completed_at
+            order.save(update_fields=['payment_status', 'refunded_at'])
+            transaction.on_commit(lambda: notify_wallet_update(credit.wallet), robust=True)
+    addon_evidence = []
+    if current:
+        from .early_completion_addons import execute_locked
+        try:
+            addon_evidence = execute_locked(order, current, operator=operator, operator_account=actor)
+        except ValidationError as exc:
+            raise SettlementError('选中加购退款凭证待核对') from exc
+        if refund is not None:
+            refund.benefit_effects = {**refund.benefit_effects,
+                                      'hourly_completion_addons': addon_evidence}
+            refund.save(update_fields=['benefit_effects'])
+        plan_snapshot = {**plan_snapshot, 'version': plan_snapshot.get('version', 1),
+                         'addons': current, 'applied_addons': addon_evidence}
+    agreement.refund = refund
+    agreement.plan_snapshot = plan_snapshot
+    agreement.save(update_fields=['applied_at', 'refund', 'plan_snapshot'])
     verify_applied(order, agreement)
-    if returned:
+    if refund is not None and refund.amount:
         from .refunds import schedule_refund_notices
-        schedule_refund_notices(order, refund.amount, partial=True)
+        schedule_refund_notices(order, refund.amount,
+                                partial=order.payment_status != Order.PaymentStatus.REFUNDED)
 
 
 def _replay_confirmation(order, actor, cycle, actual, receipt, fingerprint):
@@ -603,6 +1120,8 @@ def _replay_confirmation(order, actor, cycle, actual, receipt, fingerprint):
 class HoursConfirmationInput(serializers.Serializer):
     actual_seconds = serializers.IntegerField(min_value=1, max_value=2147483647)
     client_request_id = serializers.CharField(max_length=64)
+    selected_addon_payment_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), required=False, allow_empty=True)
 
 
 class EarlyCompletionHoursView(APIView):
@@ -627,18 +1146,27 @@ class EarlyCompletionHoursView(APIView):
     def post(self, request, order_id):
         order = get_object_or_404(_visible_orders(request).select_for_update(), pk=order_id)
         actor = request.account
+        allowed = {'actual_seconds', 'client_request_id', 'selected_addon_payment_ids'}
+        raw_selected = request.data.get('selected_addon_payment_ids', []) if isinstance(request.data, dict) else []
+        if (not isinstance(request.data, dict)
+                or not {'actual_seconds', 'client_request_id'} <= set(request.data) <= allowed
+                or type(request.data['actual_seconds']) is not int
+                or not isinstance(raw_selected, list)
+                or any(type(value) is not int or isinstance(value, bool) or value <= 0 for value in raw_selected)
+                or len(set(raw_selected)) != len(raw_selected)):
+            raise ValidationError('请提交实际服务的整数秒数、请求编号及有效的选中加购清单')
         serializer = HoursConfirmationInput(data=request.data)
-        if (not isinstance(request.data, dict) or set(request.data) != set(serializer.fields)
-                or type(request.data['actual_seconds']) is not int):
-            raise ValidationError('请提交实际服务的整数秒数及请求编号')
         serializer.is_valid(raise_exception=True)
         actual = serializer.validated_data['actual_seconds']
+        selected_ids = sorted(raw_selected)
         key = normalize_request_id(serializer.validated_data['client_request_id'])
         if key.startswith(DERIVED_KEY_PREFIX):
             raise ValidationError('请求编号不可使用服务端保留前缀')
         assignment = _assignment(order)
         cycle = _participant_cycle(order, assignment, actor, lock=True)
-        fingerprint = sha256(f'{order.pk}:{assignment.pk}:{cycle}:{actor.account_type}:{actual}'.encode()).hexdigest()
+        selection_key = ','.join(str(value) for value in selected_ids)
+        fingerprint = sha256(
+            f'{order.pk}:{assignment.pk}:{cycle}:{actor.account_type}:{actual}:{selection_key}'.encode()).hexdigest()
         receipt = IdempotencyKey.objects.filter(account=actor, request_id=key).first()
         if receipt:
             return _replay_confirmation(order, actor, cycle, actual, receipt, fingerprint)
@@ -649,6 +1177,16 @@ class EarlyCompletionHoursView(APIView):
             baseline = _open_basis(order, agreement)
             if agreement and _state(order, baseline, agreement)['state'] == 'AGREED':
                 raise SettlementError('双方已经确认同一服务时长，请查看原凭证')
+            from .early_completion_addons import selected_snapshots
+            snapshots = selected_snapshots(order, selected_ids, lock=True)
+            if agreement is not None:
+                stored_ids = list(agreement.selected_addon_payment_ids or [])
+                if stored_ids != selected_ids:
+                    raise SettlementError('本次提前完成的加购清单与原方案不一致，请重新确认')
+                plan_snapshot = agreement.plan_snapshot if isinstance(agreement.plan_snapshot, dict) else {}
+                stored_addons = plan_snapshot.get('addons') if isinstance(plan_snapshot.get('addons'), list) else []
+                if stored_ids and snapshots != stored_addons:
+                    raise SettlementError('选中加购方案已变化，请重新确认')
             confirmed_at = now()
             if confirmed_at - baseline.stint.started_at < timedelta(seconds=actual):
                 raise ValidationError('实际时长不能超过从本人入队起已过的秒数')
@@ -659,12 +1197,15 @@ class EarlyCompletionHoursView(APIView):
                 agreement = EarlyCompletionHours.objects.create(order=order, reservation=baseline.reservation,
                     assignment=assignment, work_stint=baseline.stint, payment=baseline.payment,
                     purchased_seconds=baseline.purchased_seconds, threshold_seconds=rules['threshold_seconds'],
-                    threshold_version=rules['version'])
+                    threshold_version=rules['version'], selected_addon_payment_ids=selected_ids,
+                    plan_snapshot={'version': 1, 'addons': snapshots})
             confirmation = EarlyCompletionHoursConfirmation.objects.create(agreement=agreement, actor=actor, party=actor.account_type,
                 business_cycle=cycle, actual_seconds=actual, confirmed_at=confirmed_at)
             data = _state(order, baseline, agreement)
         except SettlementError as exc:
             raise EarlyCompletionConflict(str(exc)) from exc
+        except ValidationError as exc:
+            raise ValidationError(str(exc)) from exc
         IdempotencyKey.objects.filter(account=actor, request_id=key, scope=SCOPE).update(
             request_fingerprint=fingerprint, response={'result': data, 'confirmation_id': confirmation.pk})
         return _body(data, status=201)

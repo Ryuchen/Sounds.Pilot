@@ -56,7 +56,11 @@ def verified_report_snapshot(order, account_id, provider_id, *, allow_finalized=
         raise PointsFundingPlanError('订单报单时限或陪玩身份待核对')
     with transaction.atomic():
         from .points_main_order_waiver import maturing_waiver_candidates
-        if order.refund_records.exists() and not maturing_waiver_candidates(order).exists():
+        hourly_early = False
+        if order.refund_records.exists():
+            from .early_completion_hours import early_points_return_applied
+            hourly_early = early_points_return_applied(order)
+        if order.refund_records.exists() and not hourly_early and not maturing_waiver_candidates(order).exists():
             from rest_framework.exceptions import ValidationError
             from .models import PointsNegotiationPosting
             from .points_negotiation_termination import enabled, verify_termination_locked

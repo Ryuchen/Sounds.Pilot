@@ -20,6 +20,7 @@ from wallet.settlement_clocks import (
 )
 from .report_eligibility import missing_report_evidence, settlement_wait_reason
 from .payment_policy import isolated_split
+from .reservation_pricing import HOURLY_UNITS
 from .wallet_split import verify_wallet_split
 from .order_funds import OrderFunds
 from .settlement import SettlementError, assert_order_conserved, compute_split
@@ -347,20 +348,36 @@ def settle_due_service_shares(order, *, operator=None, operator_account=None, tr
         raise SettlementError('订单分账与实付不一致，请先核对')
     round_return_split = None
     if completion_return and not precision and not dual_refund:
-        if card_order or waiver or order.price_unit_snapshot != '局' or units != LEGACY_COIN_UNITS:
-            raise SettlementError('原局单提前完成退差仅支持局单，其他单位、店卡或免单混合请先核对')
-        from .precise_round_completion import posted_return
-        posted = posted_return(order)
-        if not posted:
-            raise SettlementError('原局单提前完成退差记录待核对，暂不能自动结算')
-        original, return_state = posted
-        net_amount = order.amount - return_state['refund_amount']
-        if not (0 <= net_amount < order.amount):
-            raise SettlementError('按局提前完成退差后净额无效，请先核对')
-        if (not payments or original.payment.pk != payments[0].pk
-                or original.payment.coin_units_per_coin != units or len(rows) != 1
-                or rows[0].pk != original.assignment.pk):
-            raise SettlementError('按局提前完成退差与原资金批次或席位不一致，请先核对')
+        if card_order or waiver or units != LEGACY_COIN_UNITS:
+            raise SettlementError('原单提前完成退差仅支持十分位旧单，店卡或免单混合请先核对')
+        if order.price_unit_snapshot == '局':
+            from .precise_round_completion import posted_return
+            posted = posted_return(order)
+            if not posted:
+                raise SettlementError('原局单提前完成退差记录待核对，暂不能自动结算')
+            original, return_state = posted
+            net_amount = order.amount - return_state['refund_amount']
+            if not (0 <= net_amount < order.amount):
+                raise SettlementError('按局提前完成退差后净额无效，请先核对')
+            if (not payments or original.payment.pk != payments[0].pk
+                    or original.payment.coin_units_per_coin != units or len(rows) != 1
+                    or rows[0].pk != original.assignment.pk):
+                raise SettlementError('按局提前完成退差与原资金批次或席位不一致，请先核对')
+        elif order.price_unit_snapshot in HOURLY_UNITS:
+            from .early_completion_hours import posted_return
+            posted = posted_return(order)
+            if not posted or posted[0].mode != 'LEGACY':
+                raise SettlementError('原小时单提前完成退差记录待核对，暂不能自动结算')
+            original, return_state = posted
+            net_amount = return_state['retained_amount']
+            if not (0 <= net_amount < order.amount):
+                raise SettlementError('按小时提前完成退差后净额无效，请先核对')
+            if (not payments or original.payment.pk != payments[0].pk
+                    or original.payment.coin_units_per_coin != units or len(rows) != 1
+                    or rows[0].pk != original.assignment.pk):
+                raise SettlementError('按小时提前完成退差与原资金批次或席位不一致，请先核对')
+        else:
+            raise SettlementError('原单提前完成退差的计价单位待核对')
         round_return_split = compute_split(net_amount, order.commission_rate)
         retained_income[original.assignment.provider_account_id] = round_return_split.provider_income
     reports = {report.provider_id: report for report in funds.reports}

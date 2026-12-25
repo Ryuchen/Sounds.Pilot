@@ -169,7 +169,8 @@ class DualHourlyConfirmationView(APIView):
     @transaction.atomic
     def post(self, request, order_id, seat_number):
         serializer = hours.HoursConfirmationInput(data=request.data)
-        if (not isinstance(request.data, dict) or set(request.data) != set(serializer.fields)
+        if (not isinstance(request.data, dict)
+                or set(request.data) != {'actual_seconds', 'client_request_id'}
                 or type(request.data['actual_seconds']) is not int):
             raise ValidationError('请提交实际服务的整数秒数及请求编号')
         serializer.is_valid(raise_exception=True)

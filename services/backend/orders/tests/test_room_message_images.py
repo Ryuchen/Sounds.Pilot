@@ -33,6 +33,18 @@ def upload(color='red'):
     return SimpleUploadedFile('picture.png', content.getvalue(), content_type='image/png')
 
 
+def upload_gif():
+    content = BytesIO()
+    Image.new('RGB', (4, 4), 'red').save(content, 'GIF')
+    return content.getvalue()
+
+
+def upload_jpeg():
+    content = BytesIO()
+    Image.new('RGB', (4, 4), 'red').save(content, 'JPEG')
+    return content.getvalue()
+
+
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], ORIGINAL_ATTRIBUTION_ENABLED=False)
 class RoomMessageImageTests(APITransactionTestCase):
     def setUp(self):
@@ -87,6 +99,13 @@ class RoomMessageImageTests(APITransactionTestCase):
             large = SimpleUploadedFile('large.png', b'x' * (5 * 1024 * 1024 + 1), content_type='image/png')
             self.assertEqual(self.boss_client.post(self.url, {'image': large, 'client_request_id': 'large'},
                                                    format='multipart').status_code, 400)
+            gif_as_png = SimpleUploadedFile('fake.gif', upload_gif(), content_type='image/png')
+            self.assertEqual(self.boss_client.post(self.url, {'image': gif_as_png, 'client_request_id': 'gif'},
+                                                   format='multipart').status_code, 400)
+            truncated = SimpleUploadedFile('truncated.jpg', upload_jpeg()[:-1], content_type='image/jpeg')
+            self.assertEqual(self.boss_client.post(self.url, {'image': truncated, 'client_request_id': 'truncated'},
+                                                   format='multipart').status_code, 400)
+            self.assertFalse(OrderRoomMessage.objects.exists())
             self.assertEqual(self.send(self.other_client, 'not-member').status_code, 404)
             with patch('orders.room_message_images.OrderRoomMessageImage.save', side_effect=RuntimeError('save failed')):
                 with self.assertRaises(RuntimeError):

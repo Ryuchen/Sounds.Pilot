@@ -12,15 +12,25 @@ from wallet.models import SystemConfig, Wallet
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False,
-                   WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+                   WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
+                   GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_SINGLE_WINDOW_ENABLED=True,
+                   GRAB_TEAM_WINDOW_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True,
+                   PRESTART_SCOPE_SNAPSHOT_ENABLED=True)
 class RejectRouteFeedbackTest(APITransactionTestCase):
     def setUp(self):
+        from console.grab_config import save_grab_window
+        from engagement.models import PointFundingLot
         from engagement.services import config as membership_config
+        from tempfile import TemporaryDirectory
         membership_config()
+        save_grab_window(30, 0, lambda *args: None)
+        media = TemporaryDirectory(prefix='pilot-reject-route-')
+        self.addCleanup(media.cleanup)
+        self.enterContext(override_settings(MEDIA_ROOT=media.name))
         self.boss = make_user()
         self.staff = make_console_user(['order:view', 'order:dispatch'])
-        self.provider = make_provider()
-        self.observer = make_provider()
+        self.provider = make_provider(deposit_mode='EARNINGS')
+        self.observer = make_provider(deposit_mode='EARNINGS')
         self.accounts = {user.pk: get_or_create_account_for_legacy_user(user)
                          for user in (self.boss, self.staff, self.provider, self.observer)}
         self.staff.admin_membership.account = self.accounts[self.staff.pk]
@@ -28,12 +38,26 @@ class RejectRouteFeedbackTest(APITransactionTestCase):
         for user in (self.provider, self.observer):
             EscortProfile.objects.filter(user=user).update(account=self.accounts[user.pk])
         self.service = make_service(price=10000, billing_provider_count=1, commission_rate=20)
-        make_wallet(self.boss, balance=50000)
-        SystemConfig.objects.update_or_create(key='provider_pass_delay_seconds_NONE', defaults={'value': '0'})
+        wallet = make_wallet(self.boss, balance=50000)
+        wallet.account = self.accounts[self.boss.pk]
+        wallet.save(update_fields=['account'])
+        PointFundingLot.objects.create(account=self.accounts[self.boss.pk], source_key='reject-route-principal',
+                                       kind=PointFundingLot.Kind.PREPAID, remaining=50000)
+        for tier in ('BLACK', 'GOLD', 'SILVER', 'BRONZE', 'NONE'):
+            SystemConfig.objects.update_or_create(
+                key=f'provider_pass_delay_seconds_{tier}', defaults={'value': '0'},
+            )
 
     def login(self, user):
         token, _ = issue_account_tokens(self.accounts[user.pk])
         self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + token)
+
+    def record(self, user, title):
+        from users.test_voice_recordings import audio_file
+        self.login(user)
+        return self.ok(self.client.post('/api/users/recordings/', {
+            'audio': audio_file(), 'title': title, 'client_request_id': str(uuid4()),
+        }, format='multipart'))['data']['id']
 
     def ok(self, response):
         self.assertEqual(response.status_code, 200, response.data)
@@ -185,10 +209,13 @@ class RejectRouteFeedbackTest(APITransactionTestCase):
 
     def test_provider_application_history_follows_boss_selection(self):
         order_id = self.create('PUBLIC', dispatch_mode='BOSS_SELECT')
+        recordings = {user.pk: self.record(user, '本人试音') for user in (self.provider, self.observer)}
         application_ids = []
         for user in (self.provider, self.observer):
             self.login(user)
-            result = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {}, format='json'))['data']
+            result = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {
+                'recording_id': recordings[user.pk],
+            }, format='json'))['data']
             application_ids.append(result['my_applications'][0]['id'])
             history = self.ok(self.client.get('/api/orders/applications/mine/'))['data']
             self.assertEqual((history['total'], history['list'][0]['id'], history['list'][0]['status']),
@@ -206,17 +233,22 @@ class RejectRouteFeedbackTest(APITransactionTestCase):
 
     def test_invited_teammate_can_find_and_confirm_application_in_history(self):
         self.service.billing_provider_count = 2
-        self.service.save(update_fields=['billing_provider_count'])
+        self.service.fulfillment_provider_count = 2
+        self.service.purchase_mode = 'CONSULT'
+        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count', 'purchase_mode'])
         order_id = self.create('PUBLIC', dispatch_mode='BOSS_SELECT')
+        first = self.record(self.provider, '队长试音')
+        second = self.record(self.observer, '队友试音')
         self.login(self.provider)
         application = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {
-            'team_size': 2, 'partner_id': self.accounts[self.observer.pk].pk}, format='json'))['data']['my_applications'][0]
+            'team_size': 2, 'partner_id': self.accounts[self.observer.pk].pk,
+            'recording_id': first}, format='json'))['data']['my_applications'][0]
         self.login(self.observer)
         row = self.ok(self.client.get('/api/orders/applications/mine/'))['data']['list'][0]
         self.assertEqual((row['id'], row['is_partner'], row['partner_confirmed'], len(row['members'])),
                          (application['id'], True, False, 2))
         self.ok(self.client.post(f"/api/orders/orders/{order_id}/applications/{row['id']}/action/",
-                                 {'action': 'CONFIRM_TEAM'}, format='json'))
+                                 {'action': 'CONFIRM_TEAM', 'recording_id': second}, format='json'))
         self.assertTrue(self.ok(self.client.get('/api/orders/applications/mine/'))['data']['list'][0]['partner_confirmed'])
         self.login(self.boss)
         self.ok(self.client.post(f"/api/orders/orders/{order_id}/applications/{row['id']}/select/", {}, format='json'))
@@ -232,14 +264,19 @@ class RejectRouteFeedbackTest(APITransactionTestCase):
         from orders.models import Order, OrderApplication
 
         self.service.billing_provider_count = 2
-        self.service.save(update_fields=['billing_provider_count'])
+        self.service.fulfillment_provider_count = 2
+        self.service.purchase_mode = 'CONSULT'
+        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count', 'purchase_mode'])
         order_id = self.create('PUBLIC', dispatch_mode='BOSS_SELECT')
+        first = self.record(self.provider, '队长试音')
+        second = self.record(self.observer, '队友试音')
         self.login(self.provider)
         app = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {
-            'team_size': 2, 'partner_id': self.accounts[self.observer.pk].pk}, format='json'))['data']['my_applications'][0]
+            'team_size': 2, 'partner_id': self.accounts[self.observer.pk].pk,
+            'recording_id': first}, format='json'))['data']['my_applications'][0]
         self.login(self.observer)
         self.ok(self.client.post(f"/api/orders/orders/{order_id}/applications/{app['id']}/action/",
-                                 {'action': 'CONFIRM_TEAM'}, format='json'))
+                                 {'action': 'CONFIRM_TEAM', 'recording_id': second}, format='json'))
         barrier = Barrier(2)
         def run(user, suffix, data):
             close_old_connections()
@@ -269,8 +306,11 @@ class RejectRouteFeedbackTest(APITransactionTestCase):
 
     def test_boss_selection_mode_survives_rejection_and_next_application(self):
         order_id = self.create('PUBLIC', dispatch_mode='BOSS_SELECT')
+        first = self.record(self.provider, '首次试音')
+        second = self.record(self.observer, '再次试音')
         self.login(self.provider)
-        application = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {}, format='json'))['data']
+        application = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {
+            'recording_id': first}, format='json'))['data']
         app_id = application['my_applications'][0]['id']
         self.login(self.boss)
         self.ok(self.client.post(f'/api/orders/orders/{order_id}/applications/{app_id}/select/', {}, format='json'))
@@ -281,7 +321,8 @@ class RejectRouteFeedbackTest(APITransactionTestCase):
         self.assertIn('等待陪玩报名后请在订单详情选择', notice['preview'])
 
         self.login(self.observer)
-        application = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {}, format='json'))['data']
+        application = self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {
+            'recording_id': second}, format='json'))['data']
         self.assertEqual(application['status'], 'PENDING')
         self.assertTrue(application['requires_boss_selection'])
         app_id = application['my_applications'][0]['id']

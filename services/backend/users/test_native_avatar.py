@@ -58,8 +58,14 @@ class NativeAvatarTest(APITestCase):
 
     def test_rejects_missing_fake_and_oversized_upload_without_mutation(self):
         self.authenticate()
+        jpeg = BytesIO()
+        Image.new('RGB', (12, 12), '#087f68').save(jpeg, format='JPEG')
+        gif = BytesIO()
+        Image.new('RGB', (12, 12), '#087f68').save(gif, format='GIF')
         cases = [{}, {'avatar': SimpleUploadedFile('fake.png', b'<script>bad</script>')},
-                 {'avatar': SimpleUploadedFile('big.png', b'0' * (5 * 1024 * 1024 + 1))}]
+                 {'avatar': SimpleUploadedFile('big.png', b'0' * (5 * 1024 * 1024 + 1))},
+                 {'avatar': SimpleUploadedFile('fake.png', gif.getvalue(), content_type='image/png')},
+                 {'avatar': SimpleUploadedFile('truncated.jpg', jpeg.getvalue()[:-1], content_type='image/jpeg')}]
         for data in cases:
             with self.subTest(name=data.get('avatar')):
                 self.assertEqual(self.client.post(self.url, data, format='multipart').data['code'], 400)

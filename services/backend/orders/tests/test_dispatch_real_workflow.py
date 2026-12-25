@@ -10,7 +10,7 @@ from rest_framework.test import APITestCase
 
 from common import integration_gates
 from identifiers.services import get_entity_number
-from club_accounts.services import get_or_create_account_for_legacy_user
+from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.models import ClubAccount
 from club_accounts.tokens import issue_account_tokens
 from orders.models import AfterSale, Evaluation, GameCategory, KookDispatchRecord, Order, WecomDispatchRecord
@@ -107,6 +107,49 @@ class DispatchRealWorkflowTest(APITestCase):
         self.assertFalse(order.providers.exists())
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 100000 - quote['amount'])
         self.assertEqual(Transaction.objects.filter(order=order, tx_type='PAY').count(), 1)
+
+    def test_staff_proxy_order_charges_designated_boss_wallet(self):
+        staff_wallet = make_wallet(self.staff, balance=12345)
+        staff_wallet.account = self.staff_account
+        staff_wallet.save(update_fields=['account'])
+        quote = self.quote()
+        response = self.client.post('/api/admin/orders/dispatch/', self.payload(quote['amount']), format='json')
+        self.assertEqual(response.data['code'], 0, response.data)
+        order = Order.objects.get(pk=response.data['data']['id'])
+        self.assertEqual(order.customer_account, self.boss_account)
+        self.assertEqual(order.customer, self.boss)
+        boss_wallet = Wallet.objects.get(user=self.boss)
+        self.assertEqual(boss_wallet.balance, 100000 - quote['amount'])
+        staff_wallet.refresh_from_db()
+        self.assertEqual(staff_wallet.balance, 12345)
+        pay = Transaction.objects.get(order=order, tx_type='PAY')
+        self.assertEqual(pay.wallet_id, boss_wallet.pk)
+        self.assertEqual(pay.amount, -quote['amount'])
+
+    def test_boss_selected_order_charges_boss_wallet_only(self):
+        provider = make_provider()
+        provider_account = get_or_create_account_for_legacy_user(provider)
+        link_legacy_relations(provider, provider_account)
+        provider.escort_profile.account = provider_account
+        provider.escort_profile.save(update_fields=['account'])
+        make_wallet(provider, balance=0)
+        boss_wallet = Wallet.objects.get(user=self.boss)
+        boss_token, _ = issue_account_tokens(self.boss_account)
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + boss_token)
+        response = self.client.post('/api/orders/create/', {
+            'service_id': self.service.pk, 'dispatch_mode': 'BOSS_SELECT',
+            'provider_id': provider_account.pk, 'client_request_id': str(uuid4()),
+        }, format='json')
+        self.assertEqual(response.data['code'], 0, response.data)
+        order = Order.objects.get(pk=response.data['data']['id'])
+        self.assertEqual((order.status, order.provider_account_id), ('GRABBED', provider_account.pk))
+        self.assertEqual(order.customer_account, self.boss_account)
+        boss_wallet.refresh_from_db()
+        self.assertEqual(boss_wallet.balance, 100000 - order.amount)
+        self.assertEqual(Wallet.objects.get(user=provider).balance, 0)
+        pay = Transaction.objects.get(order=order, tx_type='PAY')
+        self.assertEqual(pay.wallet_id, boss_wallet.pk)
+        self.assertEqual(pay.amount, -order.amount)
 
     @integration_gates.staff_team_assign
     def test_dashboard_paid_pending_routes_match_real_lists_and_transitions(self):

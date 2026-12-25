@@ -1,6 +1,7 @@
 """Private image messages; payment and game evidence are separate records."""
 import hashlib
 import logging
+import warnings
 from uuid import uuid4
 
 from PIL import Image, UnidentifiedImageError
@@ -43,13 +44,19 @@ class OrderRoomMessageImageView(OrderRoomMessageView):
                 or not 0 < upload.size <= MAX_IMAGE_BYTES):
             return error_from_status(400, '请求编号无效或图片超过 5MB')
         try:
-            picture = Image.open(upload)
-            extension = EXTENSIONS.get(picture.format)
-            if not extension:
-                raise ValueError('unsupported image')
-            picture.verify()
+            with Image.open(upload) as picture:
+                extension = EXTENSIONS.get(picture.format)
+                if not extension:
+                    raise ValueError('unsupported image')
+                picture.verify()
             upload.seek(0)
-        except (UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', Image.DecompressionBombWarning)
+                with Image.open(upload) as picture:
+                    picture.load()
+            upload.seek(0)
+        except (UnidentifiedImageError, OSError, ValueError, SyntaxError,
+                Image.DecompressionBombError, Image.DecompressionBombWarning):
             return error_from_status(400, '请上传有效的 JPG、PNG 或 WebP 图片')
         digest = hashlib.sha256()
         for chunk in upload.chunks():

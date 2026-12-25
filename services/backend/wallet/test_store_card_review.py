@@ -30,6 +30,7 @@ from wallet.store_card_models import (
 TERMS = {
     'name': '定向测试卡档', 'opening_fen': 1_000, 'minimum_renewal_fen': 100,
     'principal_ceiling_fen': 2_000, 'price_rate': 97, 'eligible_service_ids': [32],
+    'promised_perks': [],
 }
 
 

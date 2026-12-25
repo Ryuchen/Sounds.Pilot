@@ -11,6 +11,7 @@ from stores.db import transaction
 
 from wallet.money import COIN_HUNDREDTHS, COIN_HUNDREDTHS_PER_FEN, coin_amount_limit
 from wallet.store_card_terms import StoreCardOpeningTerms
+from wallet.store_card_perk_models import normalize_promised_perks
 
 
 REVIEW_REQUIRED_KEY = 'store_card_tier_review_required'
@@ -33,6 +34,7 @@ class PrepaidCardProduct(models.Model):
     principal_ceiling_fen = models.PositiveBigIntegerField()
     price_rate = models.PositiveSmallIntegerField()
     eligible_service_ids = models.JSONField(default=list, blank=True)
+    promised_perks = models.JSONField(default=list, blank=True)
     enabled = models.BooleanField(default=False)
     review = models.CharField(max_length=8, choices=Review.choices, default=Review.PENDING)
 
@@ -135,7 +137,8 @@ def _check_bound_tier(tier):
 
 
 def _tier_terms(tier):
-    return {field: getattr(tier, field) for field in _TERM_FIELDS}
+    return {**{field: getattr(tier, field) for field in _TERM_FIELDS},
+            'promised_perks': normalize_promised_perks(tier.promised_perks)}
 
 
 def _tier_snapshot(tier):
@@ -161,16 +164,21 @@ def _audit(actor, resource, object_id, *, action, before, after, **evidence):
 def save_store_card_draft(account, *, configuration, product=None, expected_version=0):
     """Save new terms under the current store's dictionary permission."""
     _store_editor(account)
-    if (not isinstance(configuration, Mapping) or set(configuration) != set(_TERM_FIELDS)
+    keys = set(configuration) if isinstance(configuration, Mapping) else set()
+    if (not isinstance(configuration, Mapping)
+            or keys not in (set(_TERM_FIELDS), set(_TERM_FIELDS) | {'promised_perks'})
             or not isinstance(configuration['name'], str)
             or any(type(configuration[field]) is not int for field in _TERM_FIELDS[1:-1])
             or not isinstance(configuration['eligible_service_ids'], list)):
         raise ValueError('请填写有效的卡档配置')
-    terms = dict(configuration)
+    terms = {field: configuration[field] for field in _TERM_FIELDS}
     terms['name'] = terms['name'].strip()
     if any(type(value) is not int or value <= 0 for value in terms['eligible_service_ids']):
         raise ValueError('店存卡适用商品无效')
     terms['eligible_service_ids'] = sorted(set(terms['eligible_service_ids']))
+    terms['promised_perks'] = normalize_promised_perks(
+        configuration['promised_perks'] if 'promised_perks' in configuration
+        else (product.promised_perks if product is not None else []))
 
     _lock_review_setting()
     before = None
@@ -272,6 +280,7 @@ class BossCard(models.Model):
     opening_version = models.PositiveIntegerField()
     opening_price_rate = models.PositiveSmallIntegerField()
     opening_service_ids = models.JSONField(default=list, blank=True)
+    opening_perks = models.JSONField(default=list, blank=True)
 
     class Meta:
         constraints = [

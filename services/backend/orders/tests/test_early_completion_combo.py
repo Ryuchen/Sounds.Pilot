@@ -1,3 +1,5 @@
+import shutil
+import tempfile
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -12,6 +14,10 @@ from coupons.models import Coupon, UserCoupon
 from engagement.models import MemberProfile, PointFundingLot
 from engagement.services import config
 from orders.models import (GameCategory, Order, OrderAddonConsumption, OrderAddonPayment,
+                           OrderAddonRefund, OrderAddonRefundDecision,
+                           OrderAddonRefundEarningDeduction,
+                           OrderAddonRefundMainSegmentDeduction,
+                           OrderAddonRefundParticipant, OrderAddonRefundProposal,
                            OrderPointsRedemption, OrderPointsRefund, OrderRefund,
                            ServiceAddonConfiguration, ServiceAddonPriceOption)
 from orders.tests import test_release_flow as flow
@@ -30,6 +36,11 @@ from wallet.models import Transaction, Wallet
 class EarlyCompletionCouponComboTest(ReservationApiTestBase):
     def setUp(self):
         super().setUp()
+        media = tempfile.mkdtemp(prefix='early-combo-media-')
+        self.addCleanup(shutil.rmtree, media, ignore_errors=True)
+        override = override_settings(MEDIA_ROOT=media)
+        override.enable()
+        self.addCleanup(override.disable)
         prepare_reservation_payment(self.boss_account)
         game = GameCategory.objects.create(name='小时组合测试游戏')
         self.service.price = 1000
@@ -199,10 +210,33 @@ class EarlyCompletionCouponComboTest(ReservationApiTestBase):
         second.refresh_from_db()
         self.assertEqual(dict(first.allocations.values_list('kind', 'refunded_amount')), {'PREPAID': 1000})
         self.assertFalse(second.allocations.exclude(refunded_amount=0).exists())
-        self.assertFalse(first.refund_records.exists())
+        refund = OrderAddonRefund.objects.get(order=order)
+        self.assertEqual((refund.payment_id, refund.amount, refund.buyer_transaction_id,
+                          refund.buyer_coin_units_per_coin, refund.rounding_surplus,
+                          refund.addon_pending_deduction, refund.main_pending_deduction,
+                          refund.wallet_deduction, refund.deposit_deduction),
+                         (first.pk, 1000, selected_tx.pk, 10, 0, 800, 200, 0, 0))
+        self.assertEqual(list(first.refund_records.values_list('pk', flat=True)), [refund.pk])
         self.assertFalse(second.refund_records.exists())
-        self.assertEqual(Transaction.objects.filter(remark__contains='加购退款').count(), 1)
+        proposal = OrderAddonRefundProposal.objects.get(pk=refund.proposal_id)
+        self.assertEqual((proposal.status, proposal.amount, proposal.payment_id), ('ACCEPTED', 1000, first.pk))
+        self.assertEqual(set(proposal.decisions.values_list('account_id', 'role', 'accepted')),
+                         {(self.boss_account.pk, 'BOSS', True), (self.provider_account.pk, 'PROVIDER', True)})
+        participant = OrderAddonRefundParticipant.objects.get(proposal=proposal)
+        self.assertEqual((participant.account_id, participant.basis, participant.burden,
+                          participant.excess_burden, participant.addon_pending_deduction,
+                          participant.main_pending_deduction, participant.wallet_deduction,
+                          participant.deposit_deduction),
+                         (self.provider_account.pk, 1000, 1000, 0, 800, 200, 0, 0))
+        self.assertEqual(OrderAddonRefundEarningDeduction.objects.get(refund=refund).amount, 800)
+        self.assertEqual(OrderAddonRefundMainSegmentDeduction.objects.get(
+            participant=participant).amount, 200)
+        self.assertEqual(OrderAddonRefundDecision.objects.filter(proposal=proposal).count(), 2)
+        from orders.addon_main_deduction import deductions_at
+        from orders.addon_main_segment_deduction import verified_deductions
         from orders.addon_payment import verify_receipt
+        self.assertEqual(deductions_at(order), {self.provider_account.pk: 200})
+        self.assertEqual(sum(verified_deductions(order).values()), 200)
         verify_receipt(first)
         verify_receipt(second)
         replay_after = self.confirm(order, self.provider_client, actual, 'addon-provider',
@@ -211,7 +245,11 @@ class EarlyCompletionCouponComboTest(ReservationApiTestBase):
         conflict = self.confirm_response(order, self.provider_client, actual, 'addon-provider',
                                          selected_addon_payment_ids=[second.pk])
         self.assertEqual(conflict.status_code, 409, conflict.data)
+        duplicate = self.confirm_response(order, self.boss_client, actual, 'addon-boss-again',
+                                          selected_addon_payment_ids=[first.pk])
+        self.assertEqual(duplicate.status_code, 409, duplicate.data)
         self.assertEqual(OrderRefund.objects.filter(order=order).count(), 1)
+        self.assertEqual(OrderAddonRefund.objects.filter(order=order).count(), 1)
         self.assertEqual(Transaction.objects.filter(remark__contains='加购退款').count(), 1)
 
     def confirm_response(self, order, client, actual_seconds, request_id, **extra):
@@ -236,8 +274,52 @@ class EarlyCompletionCouponComboTest(ReservationApiTestBase):
         self.assertEqual(Wallet.objects.get(account=self.boss_account).balance, wallet_before + 500 + 1000)
         self.assertEqual([row['payment_id'] for row in refund.benefit_effects['hourly_completion_addons']],
                          [addon.pk])
+        addon_refund = OrderAddonRefund.objects.get(order=order, payment=addon)
+        self.assertEqual((addon_refund.amount, addon_refund.addon_pending_deduction,
+                          addon_refund.main_pending_deduction), (1000, 800, 200))
         self.assertEqual(refund.benefit_effects['hourly_retained_split']['provider_income'], 1200)
         self.assertEqual(refund.benefit_effects['hourly_retained_split']['shop_income'], 300)
+
+    def test_legacy_hourly_with_refunded_addon_settles_main_pending_once(self):
+        from engagement.confirmation import process_order
+        from wallet.models import ProviderReport, get_platform_wallet
+
+        order, _ = self.coupon_order(threshold=2000, face=400)
+        addon = self.add_addon(order, name='结算加购', price=1000, request_id='addon-settle')
+        wallet_before = Wallet.objects.get(account=self.boss_account).balance
+        self.confirm(order, self.provider_client, 5400, 'addon-settle-provider',
+                     selected_addon_payment_ids=[addon.pk])
+        self.confirm(order, self.boss_client, 5400, 'addon-settle-boss',
+                     selected_addon_payment_ids=[addon.pk])
+        self.complete(order)
+        order.refresh_from_db()
+        addon_refund = OrderAddonRefund.objects.get(order=order, payment=addon)
+        self.assertEqual(Wallet.objects.get(account=self.boss_account).balance, wallet_before + 100 + 1000)
+        report = ProviderReport.objects.get(order=order, provider=self.provider)
+        self.ok(self.provider_client.post(f'/api/wallet/reports/{report.pk}/images/',
+            {'kind': 'RESULT', 'image': flow.screenshot()}, format='multipart'))
+        self.ok(self.provider_client.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
+        admin = make_console_user(['report:view', 'report:audit', 'order:settle'])
+        admin_account = get_or_create_account_for_legacy_user(admin)
+        admin.admin_membership.account = admin_account
+        admin.admin_membership.save(update_fields=['account'])
+        admin_client = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(admin_account)[0])
+        self.ok(admin_client.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
+        with flow.settlement_time(timezone.now() + timedelta(hours=100)):
+            process_order(order.pk)
+            process_order(order.pk)
+        order.refresh_from_db()
+        self.assertIsNotNone(order.settled_at)
+        self.assertEqual(list(order.transactions.filter(tx_type__in=('INCOME', 'SHOP_INCOME')).order_by(
+            'pk').values_list('tx_type', 'amount', 'coin_units_per_coin')),
+            [('INCOME', 1000, 10), ('SHOP_INCOME', 500, 10)])
+        self.assertEqual(Wallet.objects.get(account=self.provider_account.pk).balance, 1000)
+        self.assertEqual(get_platform_wallet().balance, 500)
+        from orders.addon_main_deduction import deductions_at
+        self.assertEqual(deductions_at(order), {self.provider_account.pk: 200})
+        self.assertEqual(OrderAddonRefund.objects.get(pk=addon_refund.pk).main_pending_deduction, 200)
+        from orders.addon_payment import verify_receipt
+        verify_receipt(addon)
 
     def test_threshold_coupon_legacy_settles_retained_split(self):
         from engagement.confirmation import process_order
@@ -323,6 +405,11 @@ class EarlyCompletionCouponComboTest(ReservationApiTestBase):
 class EarlyCompletionPointsComboTest(ReservationApiTestBase):
     def setUp(self):
         super().setUp()
+        media = tempfile.mkdtemp(prefix='early-combo-media-')
+        self.addCleanup(shutil.rmtree, media, ignore_errors=True)
+        override = override_settings(MEDIA_ROOT=media)
+        override.enable()
+        self.addCleanup(override.disable)
         config()
         game = GameCategory.objects.create(name='积分组合测试游戏')
         self.service.price = 1000
@@ -451,6 +538,81 @@ class EarlyCompletionPointsComboTest(ReservationApiTestBase):
 
 
 
+    def test_coupon_points_hourly_early_completion_settles_retained_split(self):
+        from engagement.confirmation import process_order
+        from wallet.models import ProviderReport, get_platform_wallet
+
+        coupon = Coupon.objects.create(name='满200减20', discount_type='THRESHOLD',
+                                       threshold=2000, amount=200, service_ids=[self.service.pk])
+        order, owned = self.paid_points_order(coupon=coupon)
+        self.confirm(order, self.provider_client, 5400, 'points-settle-provider')
+        self.confirm(order, self.boss_client, 5400, 'points-settle-boss')
+        self.ok(self.provider_client.post(f'/api/orders/orders/{order.pk}/complete/',
+            {'completion_image': flow.screenshot(), 'client_request_id': 'complete-points-settle'},
+            format='multipart'))
+        order.refresh_from_db()
+        report = ProviderReport.objects.get(order=order, provider=self.provider)
+        self.ok(self.provider_client.post(f'/api/wallet/reports/{report.pk}/images/',
+            {'kind': 'RESULT', 'image': flow.screenshot()}, format='multipart'))
+        self.ok(self.provider_client.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
+        admin = make_console_user(['report:view', 'report:audit', 'order:settle'])
+        admin_account = get_or_create_account_for_legacy_user(admin)
+        admin.admin_membership.account = admin_account
+        admin.admin_membership.save(update_fields=['account'])
+        admin_client = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(admin_account)[0])
+        self.ok(admin_client.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
+        with flow.settlement_time(timezone.now() + timedelta(hours=100)):
+            process_order(order.pk)
+            process_order(order.pk)
+        order.refresh_from_db()
+        self.assertIsNotNone(order.settled_at)
+        self.assertEqual(list(order.transactions.filter(tx_type__in=('INCOME', 'SHOP_INCOME')).order_by(
+            'pk').values_list('tx_type', 'amount', 'coin_units_per_coin')),
+            [('INCOME', 1200, 10), ('SHOP_INCOME', 300, 10)])
+        self.assertEqual(Wallet.objects.get(account=self.provider_account.pk).balance, 1200)
+        self.assertEqual(get_platform_wallet().balance, 300)
+
+    def test_points_hourly_with_refunded_addon_settles_retained_split(self):
+        from engagement.confirmation import process_order
+        from wallet.models import ProviderReport, get_platform_wallet
+
+        order, _ = self.paid_points_order(coupon=None)
+        addon = self.add_addon(order, name='积分结算加购', price=1000, request_id='points-settle-addon')
+        self.confirm(order, self.provider_client, 5400, 'points-addon-settle-provider',
+                     selected_addon_payment_ids=[addon.pk])
+        self.confirm(order, self.boss_client, 5400, 'points-addon-settle-boss',
+                     selected_addon_payment_ids=[addon.pk])
+        self.ok(self.provider_client.post(f'/api/orders/orders/{order.pk}/complete/',
+            {'completion_image': flow.screenshot(), 'client_request_id': 'complete-points-addon-settle'},
+            format='multipart'))
+        order.refresh_from_db()
+        report = ProviderReport.objects.get(order=order, provider=self.provider)
+        self.ok(self.provider_client.post(f'/api/wallet/reports/{report.pk}/images/',
+            {'kind': 'RESULT', 'image': flow.screenshot()}, format='multipart'))
+        self.ok(self.provider_client.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
+        admin = make_console_user(['report:view', 'report:audit', 'order:settle'])
+        admin_account = get_or_create_account_for_legacy_user(admin)
+        admin.admin_membership.account = admin_account
+        admin.admin_membership.save(update_fields=['account'])
+        admin_client = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(admin_account)[0])
+        self.ok(admin_client.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
+        report.refresh_from_db()
+        self.assertEqual(report.payout_amount, 1000)
+        with flow.settlement_time(timezone.now() + timedelta(hours=100)):
+            process_order(order.pk)
+            process_order(order.pk)
+        order.refresh_from_db()
+        self.assertIsNotNone(order.settled_at)
+        self.assertEqual(list(order.transactions.filter(tx_type__in=('INCOME', 'SHOP_INCOME')).order_by(
+            'pk').values_list('tx_type', 'amount', 'coin_units_per_coin')),
+            [('INCOME', 1000, 10), ('SHOP_INCOME', 500, 10)])
+        self.assertEqual(Wallet.objects.get(account=self.provider_account.pk).balance, 1000)
+        self.assertEqual(get_platform_wallet().balance, 500)
+        from orders.addon_payment import verify_receipt
+        verify_receipt(addon)
+        from orders.addon_main_deduction import deductions_at
+        self.assertEqual(deductions_at(order), {self.provider_account.pk: 200})
+
     def test_points_hourly_with_selected_addon_refunds_all_assets(self):
         order, _ = self.paid_points_order(coupon=None)
         addon = self.add_addon(order, name='积分单加购', price=1000, request_id='points-addon')
@@ -482,5 +644,11 @@ class EarlyCompletionPointsComboTest(ReservationApiTestBase):
                          points_before + 7500)
         addon.refresh_from_db()
         self.assertEqual(dict(addon.allocations.values_list('kind', 'refunded_amount')), {'PREPAID': 1000})
+        addon_refund = OrderAddonRefund.objects.get(order=order, payment=addon)
+        self.assertEqual((addon_refund.amount, addon_refund.addon_pending_deduction,
+                          addon_refund.main_pending_deduction, addon_refund.wallet_deduction),
+                         (1000, 800, 200, 0))
+        from orders.addon_payment import verify_receipt
+        verify_receipt(addon)
         self.assertEqual([tx.tx_type for tx in order.transactions.order_by('pk')],
                          ['PAY', 'REFUND'])

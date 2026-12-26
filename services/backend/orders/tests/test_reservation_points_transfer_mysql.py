@@ -2329,34 +2329,39 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.assertEqual((wallet.balance, wallet.frozen_amount, profile.deposit_paid), (1760, 0, 2640))
 
         deposit_path = f'/api/admin/escorts/{profile.pk}/deposit-refund/'
-        with patch('django.utils.timezone.now', return_value=settled_at + timedelta(minutes=1)):
+        # Trusted receipt checks sample the store DB clock; advance the session clock with Python time.
+        with mysql_settlement_time(settled_at + timedelta(minutes=1)):
             waiting = self.ok(retirement.get(deposit_path))
-        self.assertEqual((waiting['can_refund'], waiting['wait_status']), (False, 'WAITING'), waiting)
-        eligible = self.ok(retirement.get(deposit_path))
-        self.assertTrue(eligible['can_refund'], eligible)
-        self.ok(retirement.post(deposit_path, {'amount': profile.deposit_paid, 'reason': '隔离注销前退还本人押金',
-            'client_request_id': 'consultation-notice-provider-deposit'}, format='json'))
-        returned = Transaction.objects.get(wallet=wallet, operator_account=operator, tx_type=Transaction.TxType.DEPOSIT)
-        paired = Transaction.objects.get(deposit_pair=returned, tx_type=Transaction.TxType.DEPOSIT_INCOME)
-        self.assertEqual((returned.amount, returned.balance_after, paired.amount, returned.deposit_business_cycle,
-                          paired.deposit_business_cycle), (2640, 4400, -2640, cycle, cycle))
-        print(f'{self.store.slug} 退押金流水 {returned.pk}/{paired.pk} amount={returned.amount}', flush=True)
+            self.assertEqual((waiting['can_refund'], waiting['wait_status']), (False, 'WAITING'), waiting)
+        with mysql_settlement_time(settled_at + timedelta(days=8)):
+            eligible = self.ok(retirement.get(deposit_path))
+            self.assertTrue(eligible['can_refund'], eligible)
+            self.ok(retirement.post(deposit_path, {'amount': profile.deposit_paid, 'reason': '隔离注销前退还本人押金',
+                'client_request_id': 'consultation-notice-provider-deposit'}, format='json'))
+            returned = Transaction.objects.get(wallet=wallet, operator_account=operator, tx_type=Transaction.TxType.DEPOSIT)
+            paired = Transaction.objects.get(deposit_pair=returned, tx_type=Transaction.TxType.DEPOSIT_INCOME)
+            self.assertEqual((returned.amount, returned.balance_after, paired.amount, returned.deposit_business_cycle,
+                              paired.deposit_business_cycle), (2640, 4400, -2640, cycle, cycle))
+            print(f'{self.store.slug} 退押金流水 {returned.pk}/{paired.pk} amount={returned.amount}', flush=True)
 
-        adjustment = self.clear_refund_retirement_wallet(provider, operator, retirement)
-        path = f'/api/admin/providers/{provider.pk}/retirement/'
-        preview = self.ok(retirement.get(path))
-        self.assertTrue(preview['can_retire'], preview['facts']['blocking_reasons'])
-        facts = preview['facts']
-        self.assertEqual((facts['wallet_balance'], facts['wallet_frozen'], facts['deposit_paid']), (0, 0, 0))
+            adjustment = self.clear_refund_retirement_wallet(provider, operator, retirement)
+            path = f'/api/admin/providers/{provider.pk}/retirement/'
+            preview = self.ok(retirement.get(path))
+            self.assertTrue(preview['can_retire'], preview['facts']['blocking_reasons'])
+            facts = preview['facts']
+            self.assertEqual((facts['wallet_balance'], facts['wallet_frozen'], facts['deposit_paid']), (0, 0, 0))
+
+        check_at = settled_at + timedelta(days=8)
 
         def submit():
             payload = {'confirm': True, 'reason': '隔离陪玩注销周期核对', 'confirmation_token': preview['confirmation_token'],
                        'client_request_id': 'consultation-notice-provider-retire'}
-            retired = self.ok(retirement.post(path, payload, format='json'))
-            self.assertEqual((retired['retired_cycle'], retired['business_cycle'], retired['replayed']),
-                             (cycle, cycle + 1, False))
-            replay = self.ok(retirement.post(path, payload, format='json'))
-            self.assertEqual(replay, {**retired, 'replayed': True})
+            with mysql_settlement_time(check_at):
+                retired = self.ok(retirement.post(path, payload, format='json'))
+                self.assertEqual((retired['retired_cycle'], retired['business_cycle'], retired['replayed']),
+                                 (cycle, cycle + 1, False))
+                replay = self.ok(retirement.post(path, payload, format='json'))
+                self.assertEqual(replay, {**retired, 'replayed': True})
             return RetirementAudit.objects.get(account=provider, business_cycle=cycle, operator=operator)
 
         return submit, adjustment

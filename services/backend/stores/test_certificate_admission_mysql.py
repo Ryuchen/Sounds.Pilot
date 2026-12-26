@@ -265,6 +265,7 @@ def _store_task_app(*, registered_redis):
     WECOM_DISPATCH_ENABLED=False)
 class CertificateAdmissionMySQLTests(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'}
+    reset_sequences = True
     platform = certificate_fixture.BusinessCertificateTests.platform
     image = certificate_fixture.BusinessCertificateTests.image
     upload = certificate_fixture.BusinessCertificateTests.upload
@@ -397,6 +398,10 @@ class CertificateAdmissionMySQLTests(TransactionTestCase):
             self._prepare_business(self.stores['shenglang'], 'sl.esports.club', 100),
             self._prepare_business(self.stores['xinan'], 'xa.esports.club', 200),
         ]
+        for case in cases:
+            created = case.boss.post('/api/orders/create/', case.payload, format='json')
+            self.assertEqual(created.data['code'], 0, created.data)
+            case.order_id = created.data['data']['id']
         with _control_link() as disconnected:
             control = connections['default']
             with control.cursor() as cursor:
@@ -422,9 +427,11 @@ class CertificateAdmissionMySQLTests(TransactionTestCase):
                 self.assertEqual((repeat.data['data']['id'], repeat.data['data']['replayed']), (case.owned_id, True))
                 denied = case.boss.post(f'/api/coupons/{case.other_coupon_id}/claim/', {}, format='json')
                 self.assertEqual(denied.status_code, 503, denied.data)
-                result = case.boss.post('/api/orders/create/', case.payload, format='json')
-                self.assertEqual(result.data['code'], 0, result.data)
-                case.order_id = result.data['data']['id']
+                denied_new = case.boss.post('/api/orders/create/', {
+                    **case.payload, 'client_request_id': f'sa14-outage-new-{uuid4()}',
+                }, format='json')
+                self.assertEqual((denied_new.status_code, denied_new.data['errorCode']),
+                                 (503, 'STORE_CLOSURE_STATUS_UNAVAILABLE'), denied_new.data)
                 started = case.player.post(f'/api/orders/orders/{case.order_id}/start/', {}, format='json')
                 self.assertEqual(started.data['code'], 0, started.data)
                 with store_context(case.store):
@@ -746,9 +753,10 @@ class CertificateAdmissionMySQLTests(TransactionTestCase):
                 self.assertEqual(evidence['business_certificate']['status'], 'CONTROL_UNAVAILABLE')
             self.assertFalse(PointLedger.objects.filter(order=order).exists())
             entries = list(order.transactions.order_by('pk').values_list('tx_type', 'amount'))
-            self.assertCountEqual(entries, [(Transaction.TxType.PAY, -case.debit),
-                (Transaction.TxType.INCOME, order.provider_income),
-                (Transaction.TxType.SHOP_INCOME, order.shop_income)])
+            expected = [(Transaction.TxType.PAY, -case.debit), (Transaction.TxType.INCOME, order.provider_income)]
+            if order.shop_income:
+                expected.append((Transaction.TxType.SHOP_INCOME, order.shop_income))
+            self.assertCountEqual(entries, expected)
             self.assertEqual(sum(amount for _, amount in entries), 0)
             return order.settled_at, vip.pk, points.pk, entries
 
@@ -764,6 +772,18 @@ class CertificateAdmissionMySQLTests(TransactionTestCase):
         self.enterContext(override_settings(MEDIA_ROOT=media))
         left = self.stores['shenglang']
         cases = self._prepare_periodic_orders()
+        # Settlement maturity is judged by the trusted database clock, not patched Python now.
+        from orders.models import Order
+        from wallet.models import ProviderReport
+        completed = timezone.now() - timedelta(hours=80)
+        submitted = completed + timedelta(minutes=10)
+        for case in cases:
+            with store_context(case.store):
+                order = Order.objects.get(pk=case.order_id)
+                order.completed_at, order.report_ready_at = completed, submitted
+                order.consumption_ready_at = submitted + timedelta(hours=order.service_freeze_hours)
+                order.save(update_fields=['completed_at', 'report_ready_at', 'consumption_ready_at'])
+                ProviderReport.objects.filter(order=order, status='APPROVED').update(submitted_at=submitted)
 
         with _store_task_app(registered_redis=standalone) as (app, queue):
             app.finalize()

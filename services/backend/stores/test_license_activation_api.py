@@ -87,8 +87,42 @@ class LicenseActivationApiTests(TestCase):
         self.assertTrue(result.data['data']['newly_activated'])
 
     def test_same_local_account_id_does_not_carry_delegation_across_stores(self):
-        first_staff = self.accounts[self.first.slug][1]
-        second_staff = self.accounts[self.second.slug][1]
+        from django.contrib.auth import get_user_model
+        from django.db.models import Max
+
+        from club_accounts.models import ClubAccount
+        from console.models import AdminMembership, AdminRole
+
+        # Sequence bases differ across --keepdb database aliases, so pin one explicit
+        # shared primary key to construct the same-numeric-ID collision premise.
+        aliases = {self.first.database_alias, self.second.database_alias}
+        shared_pk = max(
+            ClubAccount.objects.using(alias).aggregate(m=Max('pk'))['m'] or 0 for alias in aliases
+        ) + 1000
+
+        def staff_with_pk(store, suffix):
+            with store_context(store):
+                user = get_user_model().objects.create_user(
+                    username=f'lic-eq-{suffix}-{shared_pk}', password='test-password', role='ADMIN',
+                )
+                role = AdminRole.objects.create(
+                    name=f'同ID授权测试角色{suffix}', code=f'lic_eq_{suffix}_{shared_pk}',
+                    permissions=['dashboard:view'],
+                )
+                account = ClubAccount.objects.create(
+                    pk=shared_pk, username=user.username, password=user.password,
+                    account_no=f'EQ{shared_pk}{suffix}'[:32],
+                    account_type=ClubAccount.AccountType.STAFF, business_cycle=1,
+                    license_membership_active=True, can_login=True, can_view=True,
+                    is_active=True, is_phone_verified=True,
+                    phone=f'138{shared_pk % 100000000:08d}',
+                )
+                membership = AdminMembership.objects.create(user=user, account=account, is_active=True)
+                membership.roles.add(role)
+                return account
+
+        first_staff = staff_with_pk(self.first, 'first')
+        second_staff = staff_with_pk(self.second, 'second')
         self.assertEqual(first_staff.pk, second_staff.pk)
         url = f'/api/admin/platform/store-management/{self.second.pk}/license-activators/{second_staff.pk}'
         self.assertEqual(self.platform_client.put(url, {}, format='json').status_code, 200)

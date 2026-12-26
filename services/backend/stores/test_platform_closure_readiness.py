@@ -657,8 +657,18 @@ class PlatformClosureReadinessTests(TransactionTestCase):
         from console.payroll_models import PayrollEventBarrier, PayrollRun, PayrollSeparationSettlement
         from console.test_payroll_late_activity import LateActivityPayrollTest
 
+        from django.contrib.auth import get_user_model
+        from django.db.models import Max
+
+        from console.models import AdminMembership, AdminRole
+
         path = '/api/admin/payroll/separation-settlements/'
         reference = 'TEST-OFFLINE-SALARY-PROOF'
+        aliases = {self.first.database_alias, self.second.database_alias}
+        shared_operator_pk = max(
+            ClubAccount.objects.using(alias).aggregate(m=Max('pk'))['m'] or 0 for alias in aliases
+        ) + 50000
+        shared_worker_pk = shared_operator_pk + 20000
 
         def settle(store, *, replay_with_string_ids=False):
             # The read regression uses the real payroll API and its middleware.
@@ -671,6 +681,42 @@ class PlatformClosureReadinessTests(TransactionTestCase):
                     PayrollEventBarrier.objects.get_or_create(pk=1)
                 salary = LateActivityPayrollTest()
                 salary.setUp()
+                # SQLite skips _reset_sequences (supports_sequence_reset=False); pin explicit
+                # shared worker and operator pks on both backends so collision premises hold.
+                old_worker_pk = salary.worker.pk
+                new_worker = ClubAccount.objects.create(
+                    pk=shared_worker_pk, username=f'sep-w-{store.database_alias}-{shared_worker_pk}',
+                    password='pass1234', account_no=f'WK{shared_worker_pk}{store.pk}'[:32],
+                    account_type=salary.worker.account_type, business_cycle=salary.worker.business_cycle,
+                    license_membership_active=True, can_login=True, can_view=True,
+                    is_active=True, is_phone_verified=True, phone='13700000001',
+                )
+                AdminMembership.objects.filter(account_id=old_worker_pk).update(account=new_worker)
+                salary.worker = new_worker
+                op_role = AdminRole.objects.create(
+                    name=f'薪酬离职结清操作员{store.database_alias}',
+                    code=f'sep-op-{store.database_alias}-{shared_operator_pk}',
+                    permissions=['salary:view', 'salary:edit', 'salary:confirm'],
+                )
+                op_user = get_user_model().objects.create_user(
+                    username=f'sep-op-{store.database_alias}-{shared_operator_pk}',
+                    password='pass1234', role='ADMIN',
+                )
+                op_account = ClubAccount.objects.create(
+                    pk=shared_operator_pk, username=op_user.username, password=op_user.password,
+                    account_no=f'SEP{shared_operator_pk}{store.pk}'[:32],
+                    account_type=ClubAccount.AccountType.STAFF, business_cycle=1,
+                    license_membership_active=True, can_login=True, can_view=True,
+                    is_active=True, is_phone_verified=True, phone='13600000001',
+                )
+                op_membership = AdminMembership.objects.create(
+                    user=op_user, account=op_account, is_active=True,
+                )
+                op_membership.roles.add(op_role)
+                salary.client = APIClient(
+                    HTTP_HOST='admin.esports.club',
+                    HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(op_account)[0],
+                )
                 salary.assign(salary.original_text)
                 run = salary.confirm(salary.original_text)
                 salary.worker.is_active = False

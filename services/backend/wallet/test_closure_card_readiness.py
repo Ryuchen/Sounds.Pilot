@@ -271,9 +271,13 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
                 queries = {alias: stack.enter_context(CaptureQueriesContext(connections[alias]))
                            for alias in self.databases}
                 legacy = self.get_preflight(self.store, include_cards=False)
-                self.assertFalse(any('wallet_bosscard' in row['sql'].lower()
+                # SA02-a obligation scan reads BossCard principal/status for STORE_CARD_REFUND_PENDING
+                # blockers; only PC04 detail expansion reads StoreCardReceipt detail rows.
+                self.assertFalse(any('wallet_storecardreceipt' in row['sql'].lower()
                                      for context in queries.values() for row in context.captured_queries))
                 expanded = self.get_preflight(self.store)
+                self.assertTrue(any('wallet_storecardreceipt' in row['sql'].lower()
+                                    for context in queries.values() for row in context.captured_queries))
             for context in queries.values():
                 self.assertFalse([row['sql'] for row in context.captured_queries
                                   if row['sql'].lstrip().split(None, 1)[0].upper() in {

@@ -10,6 +10,14 @@ import { useAdminAuth } from "@/lib/auth"
 import { nextSetupStep, canCheckSetupItem, setupStatusLabels, setupStatusSummary, type SetupItem } from "@/lib/setup-checklist"
 import { checklistEditor, type ConfigEditor } from "@/lib/quick-config"
 
+const LINKABLE_CONFIG_PATHS = new Set([
+  "deposit-rules",
+  "provider-passes",
+  "recharge-packages",
+  "member-settings",
+  "service-items",
+])
+
 export default function ConfigurationChecklist({ catalog, openEditor }: {
   catalog: ReturnType<typeof useLoad<Row>>
   openEditor: (editor: ConfigEditor) => void
@@ -53,8 +61,8 @@ export default function ConfigurationChecklist({ catalog, openEditor }: {
             { key: "message", label: "说明", className: "max-w-3xl whitespace-normal" },
             { key: "actions", label: "管理", render: row => <div className="flex justify-end gap-2">
               {row.status !== "RESTRICTED" && editorFor(row.key) ? <Button actionTone="edit" size="sm" variant="outline" onClick={() => openEditor(editorFor(row.key)!)}>打开配置</Button>
-                : row.status !== "RESTRICTED" && row.path === "deposit-rules" && auth.hasPerm("deposit_rule:view") ? <Button actionTone="edit" size="sm" variant="outline" asChild><Link to={`/${row.path}`}>打开配置</Link></Button>
-                : <span className="text-xs text-muted-foreground">{row.status === "RESTRICTED" ? "无查看权限" : ["reservation_deadlines", "room_confirmation"].includes(row.key) ? "本店后台暂不支持修改" : "暂不支持在此修改"}</span>}
+                : row.status !== "RESTRICTED" && typeof row.path === "string" && LINKABLE_CONFIG_PATHS.has(row.path) ? <Button actionTone="edit" size="sm" variant="outline" asChild><Link to={`/${row.path}`}>打开配置</Link></Button>
+                : <span className="text-xs text-muted-foreground">{row.status === "RESTRICTED" ? "无查看权限" : "暂不支持在此修改"}</span>}
               {canCheckSetupItem(row as SetupItem) && <Button actionTone="approve" size="sm" variant="outline" disabled={catalog.loading || !!catalog.error} onClick={() => setConfirmingSetup(row)}>核对并确认</Button>}
             </div> },
           ]}

@@ -193,7 +193,7 @@ export function reviewDescriptor(
   const config = path.match(/\/config\/([^/]+)\/?$/)
   if (config && method === "PUT")
     return {
-      description: `${({ commission: "默认抽成", withdraw: "提现规则", "deposit-rules": "押金规则", "provider-pass": "通行证", checkin: "签到规则", "order-timeout": "待接单时限", "payment-fee": "支付费率", "kook-dispatch": "群派单配置" } as Record<string, string>)[config[1] ?? ""] || "后台配置"}保存`,
+      description: `${({ commission: "默认抽成", withdraw: "提现规则", "deposit-rules": "押金规则", "provider-pass": "通行证", checkin: "签到规则", "order-timeout": "待接单时限", "payment-fee": "支付费率", "kook-dispatch": "群派单配置", "reservation-deadlines": "预约时限" } as Record<string, string>)[config[1] ?? ""] || "后台配置"}保存`,
       path:
         (
           {
@@ -205,6 +205,7 @@ export function reviewDescriptor(
             "order-timeout": "/orders",
             "payment-fee": "/payment-fee",
             "kook-dispatch": "/kook-dispatch",
+            "reservation-deadlines": "/dictionaries?section=checklist",
           } as Record<string, string>
         )[config[1] ?? ""] || "/dashboard",
     }
@@ -303,10 +304,10 @@ export async function trackReview<T>(
       (status === 409 && ["WALLET_UNIT_CHANGED", "CONFIG_CHANGED", "WITHDRAW_CONFIG_CHANGED"].includes(cause.errorCode ?? "")) ||
       (status === 503 && cause.errorCode === "WALLET_BOOK_WRITE_PAUSED")
     )
-    // 房间确认时限的 409 仅表示乐观锁版本不符，事务内未做任何写入，属于确定拒绝而非结果未知。
-    const refusedRoomConfirmation = status === 409 && /^\/admin\/config\/room-confirmation\/?$/.test(key)
+    // 房间确认时限与预约时限配置的 409 均仅表示乐观锁版本不符，事务内未做任何写入，属于确定拒绝而非结果未知。
+    const refusedOptimisticConfig = status === 409 && /^\/admin\/config\/(room-confirmation|reservation-deadlines)\/?$/.test(key)
     if (
-      refundPlanChanged(key, cause) || !resume && (refusedConfig || refusedRoomConfirmation ||
+      refundPlanChanged(key, cause) || !resume && (refusedConfig || refusedOptimisticConfig ||
         (Number.isInteger(status) && status >= 400 && status < 500 && ![408, 409, 429].includes(status)))
     )
       clearOwnReview()

@@ -32,6 +32,7 @@ from orders.direct_refund import reserve_full_refund
 from orders.direct_refund_inbox import ingest_verified_refund_notice
 from orders.models import Order
 from orders.tests.factories import make_service, make_user, make_wallet
+from stores.context import current_store, store_context
 from django.utils import timezone
 
 
@@ -106,6 +107,20 @@ class CallbackFixture(TransactionTestCase):
 
 
 class IsolatedCallbackTest(CallbackFixture):
+    def setUp(self):
+        super().setUp()
+        self.store = current_store()
+
+    def _run_threaded(self, body, name=None):
+        if name is not None:
+            current_thread().name = name
+        close_old_connections()
+        try:
+            with store_context(self.store):
+                return isolated_callback(self.request(body)).status_code
+        finally:
+            close_old_connections()
+
     def test_http_ack_only_after_authenticated_inbox_commit(self):
         body = self.envelope()
         client = AsyncClient()
@@ -384,20 +399,12 @@ class IsolatedCallbackTest(CallbackFixture):
                     raise RuntimeError('test barrier timed out')
             return original_quarantine(*args, **kwargs)
 
-        def run(body, name):
-            current_thread().name = name
-            close_old_connections()
-            try:
-                return isolated_callback(self.request(body)).status_code
-            finally:
-                close_old_connections()
-
         with patch('integrations.wechatpay_test_callback._envelope', side_effect=envelope), \
              patch('integrations.wechatpay_test_callback._quarantine', side_effect=quarantine), \
              ThreadPoolExecutor(max_workers=2) as executor:
-            first = executor.submit(run, damaged, 'bad-receipt')
+            first = executor.submit(self._run_threaded, damaged, 'bad-receipt')
             self.assertTrue(holding.wait(10))
-            second = executor.submit(run, good, 'valid-receipt')
+            second = executor.submit(self._run_threaded, good, 'valid-receipt')
             self.assertTrue(attempted.wait(10))
             release.set()
             self.assertEqual((first.result(timeout=20), second.result(timeout=20)), (503, 503))
@@ -427,20 +434,12 @@ class IsolatedCallbackTest(CallbackFixture):
                 raise RuntimeError('test barrier timed out')
             return result
 
-        def run(body, name):
-            current_thread().name = name
-            close_old_connections()
-            try:
-                return isolated_callback(self.request(body)).status_code
-            finally:
-                close_old_connections()
-
         with patch('integrations.wechatpay_test_callback._envelope', side_effect=envelope), \
              patch('integrations.wechatpay_test_callback.ingest_verified_payment_notice', side_effect=ingest), \
              ThreadPoolExecutor(max_workers=2) as executor:
-            first = executor.submit(run, good, 'valid-receipt')
+            first = executor.submit(self._run_threaded, good, 'valid-receipt')
             self.assertTrue(holding.wait(10))
-            second = executor.submit(run, damaged, 'bad-receipt')
+            second = executor.submit(self._run_threaded, damaged, 'bad-receipt')
             self.assertTrue(attempted.wait(10))
             release.set()
             self.assertEqual((first.result(timeout=20), second.result(timeout=20)), (204, 503))
@@ -461,16 +460,10 @@ class IsolatedCallbackTest(CallbackFixture):
             gate.wait()
             return original_quarantine(*args, **kwargs)
 
-        def run():
-            close_old_connections()
-            try:
-                return isolated_callback(self.request(body)).status_code
-            finally:
-                close_old_connections()
-
         with patch('integrations.wechatpay_test_callback._quarantine', side_effect=quarantine), \
              ThreadPoolExecutor(max_workers=2) as executor:
-            first, second = executor.submit(run), executor.submit(run)
+            first = executor.submit(self._run_threaded, body)
+            second = executor.submit(self._run_threaded, body)
             self.assertEqual((first.result(timeout=20), second.result(timeout=20)), (503, 503))
         self.assertEqual(DirectCallbackQuarantine.objects.count(), 1)
         self.assertEqual(DirectCallbackQuarantineObservation.objects.count(), 1)
@@ -526,12 +519,7 @@ class IsolatedCallbackTest(CallbackFixture):
             return original_hold(*args, **kwargs)
 
         def run(event_id):
-            body = json.dumps({'id': event_id, 'event_type': 'UNKNOWN'}).encode()
-            close_old_connections()
-            try:
-                return isolated_callback(self.request(body)).status_code
-            finally:
-                close_old_connections()
+            return self._run_threaded(json.dumps({'id': event_id, 'event_type': 'UNKNOWN'}).encode())
 
         with patch('integrations.wechatpay_test_callback._hold_known_inboxes', side_effect=hold), \
              ThreadPoolExecutor(max_workers=2) as executor:

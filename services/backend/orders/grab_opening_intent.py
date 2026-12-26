@@ -25,9 +25,9 @@ def isolated_payment_hook_enabled():
     db = transaction.get_connection()
     module = os.environ.get('DJANGO_SETTINGS_MODULE', '')
     if db.vendor == 'sqlite':
+        from common.sqlite_test_domain import is_isolated_sqlite_memory_name
         return (module in {'config.test_settings', 'config.multitenant_test_settings', 'config.migration_test_settings'}
-                and db.settings_dict.get('NAME') in {':memory:', 'file:memorydb_default?mode=memory&cache=shared',
-                                                       'file:memorydb_store_b?mode=memory&cache=shared'})
+                and is_isolated_sqlite_memory_name(db.settings_dict.get('NAME'), alias=db.alias))
     if db.vendor == 'mysql':
         from common.mysql_test_support import require_disposable_mysql
         try:

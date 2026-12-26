@@ -82,8 +82,9 @@ def _require_test_domain():
     # may be None; the process setting remains the loaded settings module.
     module = os.environ.get('DJANGO_SETTINGS_MODULE', '')
     engine, name = database.get('ENGINE'), database.get('NAME')
-    isolated_sqlite = (engine == 'django.db.backends.sqlite3' and name in (
-        ':memory:', 'file:memorydb_default?mode=memory&cache=shared'))
+    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
+    isolated_sqlite = (engine == 'django.db.backends.sqlite3'
+                       and is_isolated_sqlite_memory_name(name, alias='default'))
     isolated_mysql = (engine == 'django.db.backends.mysql'
         and isinstance(name, str) and re.fullmatch(r'test_pilot_test_[A-Za-z0-9_]+', name)
         and database.get('HOST') in ('127.0.0.1', 'localhost', '::1')

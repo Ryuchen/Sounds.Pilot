@@ -133,7 +133,7 @@ jobs:
       - name: Full SQLite suite and regression check
         run: |
           status=0
-          python -u manage.py test --settings=config.test_settings --noinput --durations 50 > /tmp/suite.log 2>&1 || status=$?
+          python -u manage.py test --settings=config.test_settings --noinput --parallel 4 --durations 50 > /tmp/suite.log 2>&1 || status=$?
           tail -n 62 /tmp/suite.log
           python ../../scripts/check_test_baseline.py --log /tmp/suite.log --exit-code "$status"
       - uses: actions/upload-artifact@v4

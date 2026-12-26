@@ -74,9 +74,10 @@ def transfer_endpoint_enabled():
         OrderProvider, OrderRefund, OrderStatusLog, PointsNegotiationPostingShare, PointsNegotiationTerms)
     from stores.db import connection
     from django.db import connections
+    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
     directory = connections['default']
     if (directory.settings_dict.get('ENGINE') != 'django.db.backends.sqlite3'
-            or directory.settings_dict.get('NAME') not in (':memory:', 'file:memorydb_default?mode=memory&cache=shared')):
+            or not is_isolated_sqlite_memory_name(directory.settings_dict.get('NAME'), alias='default')):
         return False
     with connection.cursor() as cursor:
         tables = set(connection.introspection.table_names(cursor))

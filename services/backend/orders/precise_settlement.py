@@ -620,3 +620,8 @@ def lock_recipients(plan, shares, profiles, *, clock, allow_cash_recovery=False,
     if not shop.is_active or shop.coin_units_per_coin != plan.coin_units_per_coin or shop.balance + shop_amount(plan, shares) > limit:
         raise SettlementError('门店钱包单位或余额范围待核对')
     return recovery_accounts
+
+
+from .verify_memo import scoped_call as _scoped_call  # noqa: E402
+
+verify_plan = _scoped_call(verify_plan)

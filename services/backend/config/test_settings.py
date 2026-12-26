@@ -19,6 +19,13 @@ ISOLATED_CONTROL_PLANE = False
 SECRET_KEY = 'pilot-test-only-secret-key-not-for-production-use'
 ALLOWED_HOSTS = ['*']
 
+# 测试全请求共享纯只读核验局部缓存（严格 with 后进先出）；生产不挂全局中间件，仅保留外层调用内局部复用。
+_middleware_list = list(MIDDLEWARE)  # noqa: F405
+if 'orders.verify_memo.VerifyMemoMiddleware' not in _middleware_list:
+    _middleware_list.insert(_middleware_list.index('stores.middleware.StoreMiddleware') + 1,
+                            'orders.verify_memo.VerifyMemoMiddleware')
+MIDDLEWARE = _middleware_list
+
 # 官方套件由 StoreContextRunner 建立声浪目录行与夹具侧门店上下文；
 # DRF 默认测试 Host 与本机回环地址绑定到同一部署固定入口。
 TEST_RUNNER = 'config.test_runner.StoreContextRunner'

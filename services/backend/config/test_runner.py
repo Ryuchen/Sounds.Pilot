@@ -82,6 +82,14 @@ class StoreWorkerRemoteTestRunner(RemoteTestRunner):
     resultclass = PackableRemoteTestResult
 
     def run(self, test):
+        from django.db import connection
+        has_store_table = getattr(self, '_has_store_table', None)
+        if has_store_table is None:
+            has_store_table = self._has_store_table = (
+                'stores_store' in connection.introspection.table_names()
+            )
+        if not has_store_table:
+            return super().run(test)
         from stores.context import store_context
         store = ensure_bootstrap_store()
         with store_context(store):
@@ -132,6 +140,32 @@ class StoreTextTestRunner(unittest.TextTestRunner):
 class StoreContextRunner(DiscoverRunner):
     parallel_test_suite = StoreParallelTestSuite
     test_runner = StoreTextTestRunner
+
+    def build_suite(self, test_labels=None, **kwargs):
+        parallel = self.parallel
+        if not parallel or parallel <= 1:
+            return super().build_suite(test_labels, **kwargs)
+        self.parallel = 0
+        try:
+            suite = super().build_suite(test_labels, **kwargs)
+        finally:
+            self.parallel = parallel
+        all_tests = list(suite)
+        chunk_size = max(8, min(32, len(all_tests) // (parallel * 8)))
+        subsuites, current, current_cls = [], [], None
+        for test in all_tests:
+            cls = type(test)
+            if current and (len(current) >= chunk_size or (cls is not current_cls and len(current) >= 4)):
+                subsuites.append(self.test_suite(current))
+                current = []
+            current.append(test)
+            current_cls = cls
+        if current:
+            subsuites.append(self.test_suite(current))
+        self.parallel = min(parallel, len(subsuites))
+        if self.parallel <= 1:
+            return suite
+        return self.parallel_test_suite(subsuites, self.parallel, self.failfast, self.debug_mode, self.buffer)
 
     def setup_databases(self, **kwargs):
         old_config = super().setup_databases(**kwargs)

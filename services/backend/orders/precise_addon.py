@@ -1326,3 +1326,51 @@ def post_addon(order, plan, addon, report, trace_id, *, share, settled_at, multi
         if credit:
             transaction.on_commit(lambda wallet=credit.wallet: notify_wallet_update(wallet))
     return row
+
+
+from .verify_memo import (  # noqa: E402
+    memoized_result as _memoized_result,
+    model_sig as _model_sig,
+    obj_key as _obj_key,
+    scoped_call as _scoped_call,
+)
+
+precise_pending_plan = _memoized_result(
+    precise_pending_plan,
+    lambda payment, amount, *, refunded_before=None, before=None, allow_cash_deposit=False: (
+        _obj_key(payment), amount, refunded_before, before, allow_cash_deposit, _model_sig(getattr(payment, 'intent', None))),
+)
+_cross_pending_lines = _memoized_result(
+    _cross_pending_lines,
+    lambda payment, amount, *, before: (_obj_key(payment), amount, before, _model_sig(getattr(payment, 'intent', None))),
+)
+prior_cross_contribution = _memoized_result(
+    prior_cross_contribution,
+    lambda payment, *, before=None: (_obj_key(payment), before),
+)
+original_principal_split = _memoized_result(
+    original_principal_split,
+    lambda payment: (_obj_key(payment), _model_sig(getattr(payment, 'intent', None))),
+)
+is_precise_team_payment = _memoized_result(
+    is_precise_team_payment,
+    lambda payment: (_obj_key(payment), _obj_key(getattr(getattr(payment, 'intent', None), 'order', None))),
+)
+has_other_paid_addons = _memoized_result(
+    has_other_paid_addons,
+    lambda payment: (_obj_key(payment), getattr(getattr(payment, 'intent', None), 'order_id', None)),
+)
+amounts_for_order = _scoped_call(amounts_for_order)
+pending_refund_deductions = _memoized_result(
+    pending_refund_deductions,
+    lambda payment, amount, *, refunded_before=None, before=None: (
+        _obj_key(payment), amount, refunded_before, before, _model_sig(getattr(payment, 'intent', None))),
+)
+verify_pending_plan = _memoized_result(
+    verify_pending_plan,
+    lambda proposal, *, refunded_before=None: (_obj_key(proposal), refunded_before, _model_sig(proposal)),
+)
+team_addons_supported = _memoized_result(
+    team_addons_supported,
+    lambda order, plan: (_obj_key(order), _obj_key(plan), _model_sig(order), _model_sig(plan)),
+)

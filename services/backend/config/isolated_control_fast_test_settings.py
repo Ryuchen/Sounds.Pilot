@@ -1,5 +1,4 @@
-"""Fast schema-sync checks; the separate full-migration test remains required."""
+"""Fast-check entry on MySQL: uses full migration chain (partial syncdb violates FK order)."""
 from .isolated_control_test_settings import *  # noqa: F403
-from .test_isolation import fast_migration_modules
 
-MIGRATION_MODULES = fast_migration_modules()
+MIGRATION_MODULES = {}

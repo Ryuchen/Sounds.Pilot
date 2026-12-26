@@ -1188,3 +1188,23 @@ def _pay(intent_id, *, actor, lifecycle=None):
         from wallet.notifier import notify_wallet_update
         transaction.on_commit(lambda: notify_wallet_update(wallet))
         return payment
+
+
+from .verify_memo import (  # noqa: E402
+    memoized_result as _memoized_result,
+    model_sig as _model_sig,
+    obj_key as _obj_key,
+)
+
+verified_receipt_rows = _memoized_result(
+    verified_receipt_rows,
+    lambda payment, *, through_refund=None, mixed_refund_cutoff=None, refund_as_of=None: (
+        _obj_key(payment), _obj_key(through_refund), mixed_refund_cutoff, refund_as_of,
+        _model_sig(getattr(payment, 'intent', None))),
+)
+verify_original_payment = _memoized_result(
+    verify_original_payment,
+    lambda payment: (_obj_key(payment), _model_sig(getattr(payment, 'intent', None)),
+                     _model_sig(getattr(payment, 'buyer_transaction', None))),
+    shallow_list=True,
+)

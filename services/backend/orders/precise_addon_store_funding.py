@@ -197,3 +197,11 @@ def verify(payment):
     except (SettlementError, ValidationError, signing.BadSignature, KeyError, TypeError, ValueError) as exc:
         raise ValidationError('混合加购的原补资凭证待核对') from exc
     return terms
+
+
+from .verify_memo import memoized_result as _memoized_result, obj_key as _obj_key  # noqa: E402
+
+funded_principal_payment = _memoized_result(
+    funded_principal_payment,
+    lambda payment: (_obj_key(payment),),
+)

@@ -106,8 +106,21 @@ jobs:
   backend-suite:
     needs: source
     if: ${{ !inputs.full_mysql }}
-    name: Backend full suite (no new failures)
+    name: Backend full suite (MySQL ${{ matrix.profile }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: default
+            settings: config.test_settings
+            tags: --exclude-tag profile_isolated_control --exclude-tag profile_multi_store
+          - profile: isolated-control
+            settings: config.isolated_control_test_settings
+            tags: --tag profile_isolated_control
+          - profile: multi-store
+            settings: config.multitenant_test_settings
+            tags: --tag profile_multi_store
     services:
       mysql:
         image: mysql:8.0
@@ -164,18 +177,19 @@ jobs:
       - run: npm --prefix fronted ci
         working-directory: .
       - name: Test engineering checks
+        if: ${{ matrix.profile == 'default' }}
         working-directory: .
         run: python -m unittest discover -s scripts -p 'test_*.py'
-      - name: Full MySQL suite and regression check
+      - name: Full MySQL profile suite and regression check (${{ matrix.profile }})
         run: |
           status=0
-          python -u manage.py test --settings=config.test_settings --noinput --parallel 4 --keepdb --durations 50 > /tmp/suite.log 2>&1 || status=$?
+          python -u manage.py test --settings="${{ matrix.settings }}" --noinput --parallel 4 --keepdb --durations 50 ${{ matrix.tags }} > /tmp/suite.log 2>&1 || status=$?
           tail -n 62 /tmp/suite.log
           python ../../scripts/check_test_baseline.py --log /tmp/suite.log --exit-code "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: backend-suite-log
+          name: backend-suite-log-${{ matrix.profile }}
           path: /tmp/suite.log
           if-no-files-found: warn
 

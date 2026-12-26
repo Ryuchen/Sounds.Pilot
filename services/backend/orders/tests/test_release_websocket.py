@@ -19,6 +19,8 @@ STORE_HEADERS = [(b'host', b'sl.esports.club')]
 
 @override_settings(CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
 class ReleaseWebSocketTest(TransactionTestCase):
+    databases = {'default', 'store_b'}
+
     @override_settings(WALLET_HUNDREDTHS_API_ENABLED=True)
     def test_queued_order_amounts_refresh_across_wallet_contract_changes(self):
         from orders.models import OrderProvider
@@ -195,6 +197,76 @@ class ReleaseWebSocketTest(TransactionTestCase):
             connected, _ = await socket.connect()
             self.assertFalse(connected)
             await socket.disconnect()
+
+        async_to_sync(verify)()
+
+    @override_settings(CHANNEL_LAYERS={'default': {
+        'BACKEND': 'stores.channels.StoreChannelLayer',
+        'CONFIG': {'backend': 'channels.layers.InMemoryChannelLayer'},
+    }})
+    def test_cross_store_socket_subscription_and_broadcast_isolation(self):
+        from stores.context import store_context
+        from stores.models import Store
+
+        store_a = Store.objects.get(slug='shenglang')
+        store_b, _ = Store.objects.get_or_create(
+            slug='xinan',
+            defaults={'name': '兴安电竞', 'entity_prefix': 'XA', 'database_alias': 'store_b',
+                      'status': Store.Status.ACTIVE, 'initialized_at': timezone.now()},
+        )
+        with store_context(store_a):
+            account_a = get_or_create_account_for_legacy_user(make_user())
+            token_a = issue_account_tokens(account_a)[0]
+        with store_context(store_b):
+            account_b = get_or_create_account_for_legacy_user(make_user())
+            token_b = issue_account_tokens(account_b)[0]
+
+        async def verify():
+            wrong_host = WebsocketCommunicator(
+                application, f'/ws/orders/?token={token_a}', headers=[(b'host', b'xa.esports.club')])
+            connected, code = await wrong_host.connect()
+            self.assertFalse(connected)
+            self.assertEqual(code, 4401)
+            await wrong_host.disconnect()
+
+            wrong_header = WebsocketCommunicator(
+                application, f'/ws/orders/?token={token_a}',
+                headers=[(b'host', b'sl.esports.club'), (b'x-store-slug', b'xinan')])
+            connected, _ = await wrong_header.connect()
+            self.assertFalse(connected)
+            await wrong_header.disconnect()
+
+            cross_b = WebsocketCommunicator(
+                application, f'/ws/orders/?token={token_b}', headers=STORE_HEADERS)
+            connected, _ = await cross_b.connect()
+            self.assertFalse(connected)
+            await cross_b.disconnect()
+
+            socket = WebsocketCommunicator(
+                application, f'/ws/orders/?token={token_a}', headers=STORE_HEADERS)
+            connected, _ = await socket.connect()
+            self.assertTrue(connected)
+            try:
+                await socket.send_json_to({'type': 'subscribe', 'group': 'club_bosses', 'store_slug': 'xinan'})
+                await socket.send_json_to({'type': 'join', 'group': 'providers', 'store': 'xinan'})
+                self.assertTrue(await socket.receive_nothing(timeout=0.3))
+
+                async with store_context(store_a):
+                    await get_channel_layer().group_send('club_bosses', {'type': 'club_feed_update', 'data': {}})
+                self.assertEqual(await socket.receive_json_from(timeout=3), {'type': 'club_feed_update', 'data': {}})
+
+                async with store_context(store_b):
+                    layer = get_channel_layer()
+                    await layer.group_send('club_bosses', {'type': 'club_feed_update', 'data': {}})
+                    await layer.group_send(f'account_{account_b.pk}', {
+                        'type': 'club_feed_update', 'data': {}})
+                self.assertTrue(await socket.receive_nothing(timeout=0.4))
+
+                async with store_context(store_a):
+                    await get_channel_layer().group_send('club_bosses', {'type': 'club_feed_update', 'data': {}})
+                self.assertEqual(await socket.receive_json_from(timeout=3), {'type': 'club_feed_update', 'data': {}})
+            finally:
+                await socket.disconnect()
 
         async_to_sync(verify)()
 

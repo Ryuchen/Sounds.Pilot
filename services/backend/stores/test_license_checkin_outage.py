@@ -67,6 +67,8 @@ class LicenseCheckinOutageTests(TransactionTestCase):
             'initialized_at': timezone.now(),
         })
         with store_context(store):
+            from engagement.services import config as membership_config
+            membership_config()
             owner = admin(f'checkin-owner-{slug}', super_admin=True)
             owner.is_phone_verified = True
             owner.save(update_fields=['is_phone_verified'])

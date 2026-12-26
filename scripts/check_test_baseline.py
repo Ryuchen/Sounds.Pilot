@@ -97,7 +97,8 @@ for case in iter_test_cases(suite):
     return set(run.stdout.splitlines())
 
 
-def confirm_removals(log_path, exit_code, fixed_ids, candidates):
+def confirm_removals(log_path, exit_code, fixed_ids, candidates,
+                     mysql_log=None, mysql_exit_code=None):
     if exit_code is None or fixed_ids is None:
         raise ValueError('收紧基线需要实际退出码和 --fixed-ids 已确认修复清单')
     confirmed = set(fixed_ids.read_text().split())
@@ -107,8 +108,19 @@ def confirm_removals(log_path, exit_code, fixed_ids, candidates):
     results = verbose_results(text)
     if len(results) != int(RESULT.search(text)[1]) or set(results) != discover_sqlite_ids():
         raise ValueError('收紧基线必须使用同一版本的完整 SQLite -v2 日志')
-    if any(results.get(name) != 'ok' for name in confirmed):
+    unresolved = {name for name in confirmed if results.get(name) != 'ok'}
+    if not unresolved:
+        return confirmed
+    if mysql_log is None:
         raise ValueError('已确认清单中含跳过、未执行或无明确通过记录的用例')
+    if any(results.get(name) != 'skipped' for name in unresolved):
+        raise ValueError('MySQL 佐证只适用于全量 SQLite 中为 skipped 的用例')
+    if mysql_exit_code is None:
+        raise ValueError('MySQL 佐证日志须同时传入 --mysql-verified-exit-code')
+    parse_failures(mysql_log, mysql_exit_code)
+    mysql_results = verbose_results(mysql_log.read_text(errors='replace'))
+    if any(mysql_results.get(name) != 'ok' for name in unresolved):
+        raise ValueError('MySQL 佐证日志未确认全部跳过项以 ok 通过')
     return confirmed
 
 
@@ -118,6 +130,9 @@ def main() -> int:
     parser.add_argument('--exit-code', type=int, help='Django 测试进程退出码')
     parser.add_argument('--write-baseline', action='store_true', help='只移除已确认修复且全量通过的用例')
     parser.add_argument('--fixed-ids', type=Path, help='确认修复的完整用例名，每行一个')
+    parser.add_argument('--mysql-verified-log', type=Path,
+                        help='隔离 MySQL -v 2 佐证日志，仅佐证全量 SQLite 中 skipped 的用例')
+    parser.add_argument('--mysql-verified-exit-code', type=int, help='MySQL 佐证测试进程实际退出码')
     args = parser.parse_args()
 
     try:
@@ -134,7 +149,9 @@ def main() -> int:
             print('没有可移除的已知失败')
             return 0
         try:
-            confirmed = confirm_removals(args.log, args.exit_code, args.fixed_ids, set(fixed))
+            confirmed = confirm_removals(args.log, args.exit_code, args.fixed_ids, set(fixed),
+                                         mysql_log=args.mysql_verified_log,
+                                         mysql_exit_code=args.mysql_verified_exit_code)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f'拒绝改写基线：{error}', file=sys.stderr)
             return 2

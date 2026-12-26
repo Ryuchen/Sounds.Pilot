@@ -84,6 +84,51 @@ class BaselineTests(unittest.TestCase):
                 self.assertEqual(guard.main(), 0)
                 self.assertEqual(set(baseline.read_text().split()), names - {'app.C.test_ok'})
 
+    def test_mysql_proof_removes_only_sqlite_skipped_and_mysql_ok_entries(self):
+        original = {'app.C.test_ok', 'app.C.test_skip', 'app.C.test_unknown'}
+        baseline = self.log.with_name('baseline.txt')
+        confirmed = self.log.with_name('confirmed.txt')
+        mysql_log = self.log.with_name('mysql.log')
+        self.log.write_text(
+            "Found 3 test(s).\ntest_ok (app.C.test_ok) ... ok\n"
+            "test_skip (app.C.test_skip) ... skipped 'requires MySQL'\n"
+            "test_unknown (app.C.test_unknown) ... \n"
+            "Ran 3 tests in 0.2s\n\nOK (skipped=1)\n")
+        mysql_ok_text = (
+            'Found 1 test(s).\ntest_skip (app.C.test_skip) ... ok\n'
+            'Ran 1 test in 0.1s\n\nOK\n')
+        mysql_ok = ['--mysql-verified-log', str(mysql_log), '--mysql-verified-exit-code', '0']
+
+        def run(ids, extra):
+            baseline.write_text(''.join(f'{n}\n' for n in sorted(original)))
+            confirmed.write_text(''.join(f'{n}\n' for n in ids))
+            args = ['guard', '--log', str(self.log), '--exit-code', '0', '--write-baseline',
+                    '--fixed-ids', str(confirmed), *extra]
+            with (patch.object(guard, 'BASELINE', baseline),
+                  patch.object(guard, 'discover_sqlite_ids', return_value=set(original)),
+                  contextlib.redirect_stderr(io.StringIO()),
+                  contextlib.redirect_stdout(io.StringIO()), patch('sys.argv', args)):
+                return guard.main()
+
+        mysql_log.write_text(mysql_ok_text)
+        # Non-skipped unresolved (unknown) and out-of-baseline items are refused even with MySQL proof.
+        self.assertEqual(run({'app.C.test_unknown'}, mysql_ok), 2)
+        self.assertEqual(run({'app.C.test_external'}, mysql_ok), 2)
+        # MySQL log skipped / missing entry / exit-code mismatch / missing exit code are refused.
+        for mtext, extra in [
+            ('Found 1 test(s).\ntest_skip (app.C.test_skip) ... skipped\nRan 1 test in 0.1s\n\nOK (skipped=1)\n', mysql_ok),
+            ('Found 1 test(s).\nRan 1 test in 0.1s\n\nOK\n', mysql_ok),
+            (mysql_ok_text, ['--mysql-verified-log', str(mysql_log), '--mysql-verified-exit-code', '1']),
+            (mysql_ok_text, ['--mysql-verified-log', str(mysql_log)]),
+        ]:
+            mysql_log.write_text(mtext)
+            self.assertEqual(run({'app.C.test_skip'}, extra), 2)
+
+        # Valid MySQL ok proof removes only the SQLite-skipped entry.
+        mysql_log.write_text(mysql_ok_text)
+        self.assertEqual(run({'app.C.test_skip'}, mysql_ok), 0)
+        self.assertEqual(set(baseline.read_text().split()), original - {'app.C.test_skip'})
+
     def test_verbose_results_distinguish_subtests_and_repeated_methods(self):
         log = ('test_x (app.C.test_x) ... \n  test_x (app.C.test_x) (store=1) ... FAIL\n'
                'test_x (app.C.test_x) ... FAIL\ntest_y (app.C.test_y)\n说明 ... 日志\nok\n')

@@ -80,8 +80,8 @@ def verbose_results(text: str) -> dict[str, str]:
     return results
 
 
-def discover_sqlite_ids() -> set[str]:
-    """在独立进程发现当前 SQLite 全集，不初始化数据库。"""
+def discover_test_ids() -> set[str]:
+    """在独立进程发现当前完整测试全集，不初始化数据库。"""
     code = """
 import os, django
 os.environ['DJANGO_SETTINGS_MODULE'] = 'config.test_settings'
@@ -106,15 +106,15 @@ def confirm_removals(log_path, exit_code, fixed_ids, candidates,
         raise ValueError('清单只能包含原基线中本轮没有失败的编号')
     text = log_path.read_text(errors='replace')
     results = verbose_results(text)
-    if len(results) != int(RESULT.search(text)[1]) or set(results) != discover_sqlite_ids():
-        raise ValueError('收紧基线必须使用同一版本的完整 SQLite -v2 日志')
+    if len(results) != int(RESULT.search(text)[1]) or set(results) != discover_test_ids():
+        raise ValueError('收紧基线必须使用同一版本的完整 MySQL -v2 日志')
     unresolved = {name for name in confirmed if results.get(name) != 'ok'}
     if not unresolved:
         return confirmed
     if mysql_log is None:
         raise ValueError('已确认清单中含跳过、未执行或无明确通过记录的用例')
     if any(results.get(name) != 'skipped' for name in unresolved):
-        raise ValueError('MySQL 佐证只适用于全量 SQLite 中为 skipped 的用例')
+        raise ValueError('佐证只适用于全量运行中为 skipped 的用例')
     if mysql_exit_code is None:
         raise ValueError('MySQL 佐证日志须同时传入 --mysql-verified-exit-code')
     parse_failures(mysql_log, mysql_exit_code)
@@ -131,7 +131,7 @@ def main() -> int:
     parser.add_argument('--write-baseline', action='store_true', help='只移除已确认修复且全量通过的用例')
     parser.add_argument('--fixed-ids', type=Path, help='确认修复的完整用例名，每行一个')
     parser.add_argument('--mysql-verified-log', type=Path,
-                        help='隔离 MySQL -v 2 佐证日志，仅佐证全量 SQLite 中 skipped 的用例')
+                        help='隔离 MySQL -v 2 佐证日志，仅佐证全量运行中 skipped 的用例')
     parser.add_argument('--mysql-verified-exit-code', type=int, help='MySQL 佐证测试进程实际退出码')
     args = parser.parse_args()
 

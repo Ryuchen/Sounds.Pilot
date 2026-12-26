@@ -23,7 +23,14 @@ def attest_legacy_report(order, report, *, submitted_at=None):
     from orders.service_settlement import (
         legacy_report_clock_chain_enabled, legacy_report_next_subject_id,
     )
-    from wallet.settlement_clocks import record, trusted_test_clock
+    from wallet.settlement_clocks import record, sample, trusted_test_clock
+
+    def clock_at(instant):
+        if connection.vendor == 'mysql':
+            from common.mysql_test_support import mysql_session_time
+            with mysql_session_time(instant):
+                return sample(fresh=True)
+        return trusted_test_clock(instant)
     order.refresh_from_db()
     report.refresh_from_db()
     if not legacy_report_clock_chain_enabled(order):
@@ -38,8 +45,8 @@ def attest_legacy_report(order, report, *, submitted_at=None):
         report.auditor = report.provider
     report.save(update_fields=['submitted_at', 'audited_at', 'auditor', 'commission_rate'])
     subject_id = legacy_report_next_subject_id(order, report.pk)
-    record(order, 'SUBMISSION', subject_id, 'SUBMIT', trusted_test_clock(submitted_at))
-    record(order, 'SUBMISSION', subject_id, 'REVIEW', trusted_test_clock(reviewed_at))
+    record(order, 'SUBMISSION', subject_id, 'SUBMIT', clock_at(submitted_at))
+    record(order, 'SUBMISSION', subject_id, 'REVIEW', clock_at(reviewed_at))
     return subject_id
 
 

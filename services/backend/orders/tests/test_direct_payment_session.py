@@ -335,6 +335,8 @@ class SessionConcurrencyTest(SessionFixture, TransactionTestCase):
         self.create()
 
     def test_two_workers_never_send_twice(self):
+        from stores.context import current_store, store_context
+        store = current_store()
         entered, release = Event(), Event()
         calls = []
         def fake(snapshot):
@@ -347,7 +349,8 @@ class SessionConcurrencyTest(SessionFixture, TransactionTestCase):
         def worker():
             close_old_connections()
             try:
-                return request_fake_prepay(self.intent.pk, self.account.pk, gateway=gateway).state
+                with store_context(store):
+                    return request_fake_prepay(self.intent.pk, self.account.pk, gateway=gateway).state
             finally:
                 close_old_connections()
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -361,17 +364,20 @@ class SessionConcurrencyTest(SessionFixture, TransactionTestCase):
         self.assertEqual(len(calls), 1)
 
     def test_cancel_and_verified_payment_serialize_on_order(self):
+        from stores.context import current_store, store_context
+        store = current_store()
         barrier = Barrier(2)
         def worker(kind):
             close_old_connections()
             try:
-                barrier.wait(timeout=10)
-                if kind == 'cancel':
-                    try:
-                        return request_test_cancellation(self.intent.pk, self.account.pk).state
-                    except DirectPaymentError:
-                        return 'rejected'
-                return confirm_verified_payment(self.intent.order_id, self.evidence).status
+                with store_context(store):
+                    barrier.wait(timeout=10)
+                    if kind == 'cancel':
+                        try:
+                            return request_test_cancellation(self.intent.pk, self.account.pk).state
+                        except DirectPaymentError:
+                            return 'rejected'
+                    return confirm_verified_payment(self.intent.order_id, self.evidence).status
             finally:
                 close_old_connections()
         with patch('orders.direct_payment._notify_paid'), ThreadPoolExecutor(max_workers=2) as pool:
@@ -387,6 +393,8 @@ class SessionConcurrencyTest(SessionFixture, TransactionTestCase):
 
     def test_owner_deactivation_while_fake_request_is_running_preserves_observation(self):
         from club_accounts.models import ClubAccount
+        from stores.context import current_store, store_context
+        store = current_store()
         entered, release = Event(), Event()
         def fake(snapshot):
             entered.set()
@@ -396,7 +404,8 @@ class SessionConcurrencyTest(SessionFixture, TransactionTestCase):
         def worker():
             close_old_connections()
             try:
-                return request_fake_prepay(self.intent.pk, self.account.pk, gateway=FakePrepayGateway(fake))
+                with store_context(store):
+                    return request_fake_prepay(self.intent.pk, self.account.pk, gateway=FakePrepayGateway(fake))
             finally:
                 close_old_connections()
         with ThreadPoolExecutor(max_workers=1) as pool:

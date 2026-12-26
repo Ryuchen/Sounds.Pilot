@@ -37,8 +37,11 @@ def internal_agreement_enabled():
     from django.db import connections
     from common.sqlite_test_domain import is_isolated_sqlite_memory_name
     directory = connections['default'].settings_dict
-    if (directory.get('ENGINE') != 'django.db.backends.sqlite3'
-            or not is_isolated_sqlite_memory_name(directory.get('NAME'), alias='default')):
+    from common.mysql_test_domain import is_isolated_mysql_test_db
+    isolated_default = (is_isolated_mysql_test_db(directory) if directory.get('ENGINE') == 'django.db.backends.mysql'
+                        else (directory.get('ENGINE') == 'django.db.backends.sqlite3'
+                              and is_isolated_sqlite_memory_name(directory.get('NAME'), alias='default')))
+    if not isolated_default:
         return False
     from .points_negotiation_preview import agreement_enabled
     return bool(agreement_enabled() and getattr(settings, 'SERVICE_POINTS_TRANSFER_FOLLOWUP_PREVIEW_TESTING', False))

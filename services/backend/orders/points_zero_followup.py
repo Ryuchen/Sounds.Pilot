@@ -70,7 +70,7 @@ def prepare_locked(order, case, *, addon_refund=False):
         return transfer_prepare(order, case)
     from .points_business_access import permits
     allowed = any(permits(order, phase='refund', kind=kind) for kind in ('service', 'addon'))
-    if (not allowed and addon_refund and transaction.get_connection().vendor == 'sqlite'
+    if (not allowed and addon_refund and transaction.get_connection().vendor in ('sqlite', 'mysql')
             and getattr(settings, 'ADDON_REFUND_EXECUTION_INTERNAL_TESTING', False) is True
             and getattr(settings, 'SERVICE_POINTS_REFUND_ADDON_REVISION_TESTING', False) is True):
         from .points_checkout import require_isolated_checkout

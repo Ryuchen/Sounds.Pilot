@@ -22,6 +22,9 @@ def sandbox_enabled():
             or (settings.ISOLATED_CONTROL_PLANE and store.database_alias == 'default')):
         return False
     connection = connections[store.database_alias]
+    if connection.vendor == 'mysql':
+        from common.mysql_test_domain import is_isolated_mysql_test_db
+        return is_isolated_mysql_test_db(connection.settings_dict)
     return connection.vendor == 'sqlite' and connection.is_in_memory_db()
 
 

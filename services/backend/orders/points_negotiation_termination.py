@@ -76,8 +76,12 @@ def transfer_endpoint_enabled():
     from django.db import connections
     from common.sqlite_test_domain import is_isolated_sqlite_memory_name
     directory = connections['default']
-    if (directory.settings_dict.get('ENGINE') != 'django.db.backends.sqlite3'
-            or not is_isolated_sqlite_memory_name(directory.settings_dict.get('NAME'), alias='default')):
+    from common.mysql_test_domain import is_isolated_mysql_test_db
+    cfg = directory.settings_dict
+    isolated_default = (is_isolated_mysql_test_db(cfg) if cfg.get('ENGINE') == 'django.db.backends.mysql'
+                        else (cfg.get('ENGINE') == 'django.db.backends.sqlite3'
+                              and is_isolated_sqlite_memory_name(cfg.get('NAME'), alias='default')))
+    if not isolated_default:
         return False
     with connection.cursor() as cursor:
         tables = set(connection.introspection.table_names(cursor))

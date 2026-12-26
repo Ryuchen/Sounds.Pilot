@@ -92,12 +92,12 @@ class BaselineTests(unittest.TestCase):
             for inventory, name in [(names | {'app.C.test_missing'}, 'app.C.test_ok'),
                                     (names, 'app.C.test_skip'), (names, 'app.C.test_external')]:
                 confirmed.write_text(name)
-                with (patch.object(guard, 'discover_sqlite_ids', return_value=inventory),
+                with (patch.object(guard, 'discover_test_ids', return_value=inventory),
                       patch('sys.argv', [*args, '--fixed-ids', str(confirmed)])):
                     self.assertEqual(guard.main(), 2)
                     self.assertEqual(baseline.read_text(), original)
             confirmed.write_text('app.C.test_ok')
-            with (patch.object(guard, 'discover_sqlite_ids', return_value=names),
+            with (patch.object(guard, 'discover_test_ids', return_value=names),
                   patch('sys.argv', [*args, '--fixed-ids', str(confirmed)])):
                 self.assertEqual(guard.main(), 0)
                 self.assertEqual(set(baseline.read_text().split()), names - {'app.C.test_ok'})
@@ -123,7 +123,7 @@ class BaselineTests(unittest.TestCase):
             args = ['guard', '--log', str(self.log), '--exit-code', '0', '--write-baseline',
                     '--fixed-ids', str(confirmed), *extra]
             with (patch.object(guard, 'BASELINE', baseline),
-                  patch.object(guard, 'discover_sqlite_ids', return_value=set(original)),
+                  patch.object(guard, 'discover_test_ids', return_value=set(original)),
                   contextlib.redirect_stderr(io.StringIO()),
                   contextlib.redirect_stdout(io.StringIO()), patch('sys.argv', args)):
                 return guard.main()

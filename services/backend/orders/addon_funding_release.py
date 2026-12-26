@@ -519,7 +519,7 @@ def record_prestart_funding_release(order, handoff, plan):
     run.prestart_hash = digest(run, facts)
     run.save(update_fields=['prestart_hash'])
     run.record_parts(parts)
-    if (transaction.get_connection().vendor == 'sqlite'
+    if (transaction.get_connection().vendor in ('sqlite', 'mysql')
             and getattr(settings, 'SERVICE_POINTS_PRESTART_TESTING', False) is True
             and not getattr(settings, 'RECEIPT_USAGE_LEDGER_ENABLED', False)
             and not getattr(settings, 'RECEIPT_USAGE_LEDGER_INTERNAL_TESTING', False)

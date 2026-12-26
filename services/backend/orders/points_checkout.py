@@ -39,13 +39,18 @@ def require_isolated_checkout(*, allow_default_principal=False, existing_order=N
         if not principal_testing and existing_order is not None:
             from .principal_segments import enabled_for_order
             principal_testing = enabled_for_order(existing_order)
+    from common.mysql_test_domain import is_isolated_mysql_test_db
+    isolated_db = False
+    if connection.alias in ('default', 'store_b'):
+        if database.get('ENGINE') == 'django.db.backends.mysql':
+            isolated_db = is_isolated_mysql_test_db(database)
+        elif database.get('ENGINE') == 'django.db.backends.sqlite3':
+            isolated_db = is_isolated_sqlite_memory_name(database.get('NAME'), alias=connection.alias)
     if (getattr(settings, 'SERVICE_POINTS_CHECKOUT_TESTING', False) is not True
             or module not in
                 ('config.test_settings', 'config.migration_test_settings', 'config.multitenant_test_settings',
                  'config.license_quota_fast_test_settings')
-            or database.get('ENGINE') != 'django.db.backends.sqlite3'
-            or connection.alias not in ('default', 'store_b')
-            or not is_isolated_sqlite_memory_name(database.get('NAME'), alias=connection.alias)
+            or not isolated_db
             or not (getattr(settings, 'BOSS_FUNDING_SELECTION_ENABLED', False) or principal_testing)):
         raise ValidationError('服务订单积分支付尚未开放')
 

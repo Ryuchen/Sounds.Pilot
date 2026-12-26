@@ -303,8 +303,10 @@ export async function trackReview<T>(
       (status === 409 && ["WALLET_UNIT_CHANGED", "CONFIG_CHANGED", "WITHDRAW_CONFIG_CHANGED"].includes(cause.errorCode ?? "")) ||
       (status === 503 && cause.errorCode === "WALLET_BOOK_WRITE_PAUSED")
     )
+    // 房间确认时限的 409 仅表示乐观锁版本不符，事务内未做任何写入，属于确定拒绝而非结果未知。
+    const refusedRoomConfirmation = status === 409 && /^\/admin\/config\/room-confirmation\/?$/.test(key)
     if (
-      refundPlanChanged(key, cause) || !resume && (refusedConfig ||
+      refundPlanChanged(key, cause) || !resume && (refusedConfig || refusedRoomConfirmation ||
         (Number.isInteger(status) && status >= 400 && status < 500 && ![408, 409, 429].includes(status)))
     )
       clearOwnReview()

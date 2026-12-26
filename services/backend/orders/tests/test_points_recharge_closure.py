@@ -234,7 +234,7 @@ class PointsRealRechargeClosureTest(PointsRechargeFixture):
             self.assertEqual(PointLedger.objects.filter(order=self.order, kind='ORDER_POINTS_RETURN').count(), 1)
             PointLedger.objects.filter(pk=receipt.points_ledger_id).update(amount=1)
             damaged = admin.post(path, data, format='json')
-            self.assertEqual(damaged.data['errorCode'], 'REFUND_LEDGER_INCOMPLETE')
+            self.assertEqual((damaged.status_code, damaged.data['errorCode']), (400, 'REFUND_RECEIPT_REVIEW'), damaged.data)
             self.assertEqual(OrderRefund.objects.filter(order=self.order).count(), 1)
 
     @override_settings(SERVICE_POINTS_ASSIGNED_CANCEL_ENABLED=True,

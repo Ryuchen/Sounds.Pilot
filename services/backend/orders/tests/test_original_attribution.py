@@ -258,7 +258,7 @@ class OriginalAttributionTeamTest(APITransactionTestCase):
         PointFundingLot.objects.create(
             account=self.accounts[self.boss.pk],
             kind=PointFundingLot.Kind.PREPAID,
-            source_key='original-team-principal',
+            source_key='staff-team-principal',
             remaining=100000,
         )
     auth = team_fixture.StaffTeamDispatchTest.auth
@@ -313,8 +313,10 @@ class OriginalAttributionTeamTest(APITransactionTestCase):
     def test_staff_team_pool_preserves_pending_attribution(self):
         from console.grab_config import save_grab_window
         from console.capacity_config import save_capacity
-        save_grab_window(1, 0, lambda *args: None)
-        save_capacity(3, 0, lambda *args: None)
+        from orders.grab_config import current_rules
+        from orders.capacity import current_capacity_rules
+        save_grab_window(1, current_rules()['version'], lambda *args: None)
+        save_capacity(3, current_capacity_rules()['version'], lambda *args: None)
         self.service.price = 5000; self.service.save(update_fields=['price'])
         order = self.create()
         self.assertEqual(order.original_amount, 10000)

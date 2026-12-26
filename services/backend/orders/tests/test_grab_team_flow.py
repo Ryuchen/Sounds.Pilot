@@ -298,6 +298,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
     def test_review_cancellation_replays_the_owner_request_without_a_round(self):
         self.assert_review_cancellation_replay(self.paid_order_with_opening_review())
 
+    @override_settings(FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
     def test_pending_review_hides_an_open_pool_and_skips_queued_group_delivery(self):
         from types import SimpleNamespace
         from unittest.mock import AsyncMock

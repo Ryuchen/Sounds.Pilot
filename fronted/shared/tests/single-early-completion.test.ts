@@ -295,6 +295,7 @@ const roundsOrder = {
   quantity_unit: "局",
   game_rounds: 5,
   early_completion_hours: null,
+  early_completion_rounds: { order_id: 5, state: "AWAITING_CONFIRMATIONS" },
 }
 const hoursOrder = {
   id: 6,
@@ -389,6 +390,11 @@ test("eligibility only admits paid single-provider round orders and server-valid
   assert.equal(singleEarlyCompletionMode({ ...roundsOrder, status: "COMPLETED", payment_status: "PARTIALLY_REFUNDED" }), "rounds")
   assert.equal(singleEarlyCompletionMode({ ...roundsOrder, status: "COMPLETED", payment_status: "REFUNDED" }), "rounds")
   assert.equal(singleEarlyCompletionMode({ ...roundsOrder, quantity_unit: "份" }), null)
+  assert.equal(singleEarlyCompletionMode({ ...roundsOrder, early_completion_rounds: null }), null)
+  assert.equal(singleEarlyCompletionMode({
+    id: 5, status: "IN_SERVICE", escort_mode: "SINGLE", payment_status: "PAID",
+    quantity_unit: "局", game_rounds: 5, early_completion_hours: null,
+  }), null)
 
   const hourly = hoursOrder
   assert.equal(singleEarlyCompletionMode({ ...hourly, early_completion_hours: hoursState() }), "hours")
@@ -405,6 +411,21 @@ test("eligibility only admits paid single-provider round orders and server-valid
   assert.equal(parseHoursSummary({ order_id: 6, state: "REVIEW" }, 6), "REVIEW")
   assert.equal(parseHoursSummary({ order_id: 6, state: "REVIEW" }, 7), "REVIEW")
   assert.equal(parseHoursSummary(null, 6), null)
+})
+
+test("round orders without a server summary stay hidden and send no requests", async () => {
+  login("boss")
+  const requests = installFetch(() => fail(404, "未开放"))
+  const nullSummary = await mount("boss", { ...roundsOrder, early_completion_rounds: null })
+  assert.equal(nodeText(nullSummary.container), "")
+  await nullSummary.close()
+  const missingSummary = await mount("boss", {
+    id: 5, status: "IN_SERVICE", escort_mode: "SINGLE", payment_status: "PAID",
+    quantity_unit: "局", game_rounds: 5, early_completion_hours: null,
+  })
+  assert.equal(nodeText(missingSummary.container), "")
+  await missingSummary.close()
+  assert.equal(requests.length, 0)
 })
 
 test("rounds input accepts zero and rejects the purchased-round upper bound and non-integers", () => {
@@ -553,6 +574,7 @@ test("component hides ineligible orders and server 404, and shows no write form 
     { ...roundsOrder, escort_mode: "DOUBLE" },
     { ...roundsOrder, payment_status: "UNPAID" },
     { ...roundsOrder, quantity_unit: "份" },
+    { ...roundsOrder, early_completion_rounds: null },
     { ...hoursOrder, early_completion_hours: null },
   ]) {
     const view = await mount("boss", order)

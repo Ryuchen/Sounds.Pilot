@@ -27,9 +27,10 @@ class NativeOrderDetailTest(APITestCase):
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(listing.status_code, 200)
         self.assertNotIn('early_completion_hours', listing.data['data'][0])
+        self.assertNotIn('early_completion_rounds', listing.data['data'][0])
         self.assertEqual(
             detail.data['data'],
-            {**listing.data['data'][0], 'early_completion_hours': None},
+            {**listing.data['data'][0], 'early_completion_hours': None, 'early_completion_rounds': None},
         )
         self.assertIn('allowed_actions', detail.data['data'])
 

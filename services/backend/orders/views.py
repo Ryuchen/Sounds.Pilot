@@ -116,6 +116,7 @@ from .discount_selection import lock_selected_discount
 from .discount_selection import signed_option
 from .early_completion_hours import apply_locked
 from .early_completion_hours import detail_summary
+from .early_completion_rounds import detail_summary as rounds_detail_summary
 from .evaluation_aftersale import register_low_rating
 from .evaluation_replies import reply_notice_preview
 from .evaluation_replies import valid_reply_version
@@ -891,6 +892,9 @@ class OrderDetailView(APIView):
             data["selected_audition_applications"] = selected_audition_applications_data(order, request)
         if not context.get("_provider_pool_view"):
             data["early_completion_hours"] = detail_summary(
+                order, None if context.get("_staff_order_view") else account
+            )
+            data["early_completion_rounds"] = rounds_detail_summary(
                 order, None if context.get("_staff_order_view") else account
             )
         if (

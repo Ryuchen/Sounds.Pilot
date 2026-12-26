@@ -35,9 +35,10 @@ def internal_agreement_enabled():
     except ValidationError:
         return False
     from django.db import connections
+    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
     directory = connections['default'].settings_dict
     if (directory.get('ENGINE') != 'django.db.backends.sqlite3'
-            or directory.get('NAME') not in (':memory:', 'file:memorydb_default?mode=memory&cache=shared')):
+            or not is_isolated_sqlite_memory_name(directory.get('NAME'), alias='default')):
         return False
     from .points_negotiation_preview import agreement_enabled
     return bool(agreement_enabled() and getattr(settings, 'SERVICE_POINTS_TRANSFER_FOLLOWUP_PREVIEW_TESTING', False))

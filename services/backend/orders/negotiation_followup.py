@@ -32,11 +32,11 @@ def completed_followup_preview_enabled():
     from django.conf import settings
     connection = transaction.get_connection()
     database = connection.settings_dict
-    allowed_databases = {('default', ':memory:'), ('default', 'file:memorydb_default?mode=memory&cache=shared'),
-                         ('store_b', 'file:memorydb_store_b?mode=memory&cache=shared')}
+    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
     module = os.environ.get('DJANGO_SETTINGS_MODULE')
     memory_test = (module in ('config.test_settings', 'config.migration_test_settings', 'config.multitenant_test_settings')
-                   and (connection.alias, database.get('NAME')) in allowed_databases)
+                   and connection.alias in ('default', 'store_b')
+                   and is_isolated_sqlite_memory_name(database.get('NAME'), alias=connection.alias))
     file_name = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB', '')
     file_test = False
     if module == 'config.asgi_network_test_settings' and os.environ.get('PILOT_NEGOTIATION_COMPLETED_BROWSER') == '1' and file_name:

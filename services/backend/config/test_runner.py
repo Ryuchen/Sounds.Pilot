@@ -4,9 +4,19 @@
 测试 Host 绑定到部署固定的声浪入口，并在每个 Django 用例前确保控制库存在
 该门店目录行；请求侧仍由中间件按 Host 自行解析门店。负路径用例用
 ``store_context(None)`` 显式退出上下文，不受引导影响。
+
+``--parallel N`` 时每个 worker 进程使用独立的内存测试库克隆，由本模块的
+worker 初始化与 RemoteTestRunner 注入同一门店引导；失败结果以纯字符串回传，
+避免动态异常类或无 tblib 环境导致并行 pickle 崩溃。
 """
-from django.test.runner import DiscoverRunner
+import unittest
+import traceback
+
+from django.test.runner import DiscoverRunner, ParallelTestSuite, RemoteTestResult, RemoteTestRunner
+from django.test.runner import _init_worker as _django_init_worker
 from django.utils import timezone
+
+_PACKED_ERR = 'pilot-packed-err'
 
 
 def ensure_bootstrap_store():
@@ -18,36 +28,119 @@ def ensure_bootstrap_store():
     return store
 
 
+def install_store_bootstrap_hooks():
+    from django.test import SimpleTestCase, TestCase
+    for cls in (SimpleTestCase, TestCase):
+        if getattr(cls._pre_setup, '_store_bootstrap', False):
+            continue
+        original = cls._pre_setup.__func__
+
+        def _pre_setup_with_store(cls, _original=original):
+            if getattr(cls, 'databases', None):
+                from stores.context import current_store, store_context
+                store = ensure_bootstrap_store()
+                current = current_store()
+                if current is not None and current.slug == store.slug and current.pk != store.pk:
+                    cls.enterClassContext(store_context(store))
+            _original(cls)
+
+        _pre_setup_with_store._store_bootstrap = True
+        cls._pre_setup = classmethod(_pre_setup_with_store)
+
+
+def _pack_err(err):
+    if err is None:
+        return None
+    exc_type, exc, _ = err
+    tb_text = ''.join(traceback.format_exception(*err))
+    label = f'{getattr(exc_type, "__module__", "")}.{getattr(exc_type, "__qualname__", exc_type)}'
+    return (_PACKED_ERR, label, str(exc), tb_text)
+
+
+class PackableRemoteTestResult(RemoteTestResult):
+    def addError(self, test, err):
+        super().addError(test, _pack_err(err))
+
+    def addFailure(self, test, err):
+        super().addFailure(test, _pack_err(err))
+
+    def addExpectedFailure(self, test, err):
+        super().addExpectedFailure(test, _pack_err(err) if err is not None else None)
+
+    def check_subtest_picklable(self, test, subtest):
+        return None
+
+    def addSubTest(self, test, subtest, err):
+        if err is None:
+            return
+        is_failure = issubclass(err[0], getattr(test, 'failureException', AssertionError))
+        packed = _pack_err(err)
+        self.events.append(('addFailure' if is_failure else 'addError', self.test_index, packed))
+
+
+class StoreWorkerRemoteTestRunner(RemoteTestRunner):
+    resultclass = PackableRemoteTestResult
+
+    def run(self, test):
+        from stores.context import store_context
+        store = ensure_bootstrap_store()
+        with store_context(store):
+            return super().run(test)
+
+
+def _store_parallel_init_worker(*args, **kwargs):
+    _django_init_worker(*args, **kwargs)
+    install_store_bootstrap_hooks()
+
+
+class StoreParallelTestSuite(ParallelTestSuite):
+    init_worker = _store_parallel_init_worker
+    runner_class = StoreWorkerRemoteTestRunner
+
+
+class StoreTextTestResult(unittest.TextTestResult):
+    def _exc_info_to_string(self, err, test):
+        if isinstance(err, tuple) and len(err) == 4 and err[0] == _PACKED_ERR:
+            return err[3]
+        return super()._exc_info_to_string(err, test)
+
+
+class _SingleWriteWriteln:
+    def __init__(self, stream):
+        self.stream = stream
+
+    def __getattr__(self, attr):
+        if attr == 'stream':
+            raise AttributeError(attr)
+        return getattr(self.stream, attr)
+
+    def write(self, arg):
+        return self.stream.write(arg)
+
+    def writeln(self, arg=None):
+        self.stream.write(f'{arg}\n' if arg else '\n')
+
+
+class StoreTextTestRunner(unittest.TextTestRunner):
+    resultclass = StoreTextTestResult
+
+    def __init__(self, stream=None, **kwargs):
+        super().__init__(stream=stream, **kwargs)
+        self.stream = _SingleWriteWriteln(self.stream.stream)
+
+
 class StoreContextRunner(DiscoverRunner):
+    parallel_test_suite = StoreParallelTestSuite
+    test_runner = StoreTextTestRunner
+
     def setup_databases(self, **kwargs):
         old_config = super().setup_databases(**kwargs)
-        # 整个套件都是 SimpleTestCase 时 Django 不建测试库（old_config 为空），
-        # 此时没有门店目录行可查。早期实现无条件查表，导致「单独跑一个不碰库的
-        # 单测文件」直接报 no such table: stores_store。
         self._bootstrap_store = ensure_bootstrap_store() if old_config else None
         return old_config
 
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)
-        from django.test import SimpleTestCase, TestCase
-        for cls in (SimpleTestCase, TestCase):
-            if getattr(cls._pre_setup, '_store_bootstrap', False):
-                continue
-            original = cls._pre_setup.__func__
-
-            def _pre_setup_with_store(cls, _original=original):
-                # TransactionTestCase 会清表；每个用例前重新确保目录行存在。
-                # SimpleTestCase 等不访问数据库的用例跳过引导。
-                if getattr(cls, 'databases', None):
-                    from stores.context import current_store, store_context
-                    store = ensure_bootstrap_store()
-                    current = current_store()
-                    if current is not None and current.slug == store.slug and current.pk != store.pk:
-                        cls.enterClassContext(store_context(store))
-                _original(cls)
-
-            _pre_setup_with_store._store_bootstrap = True
-            cls._pre_setup = classmethod(_pre_setup_with_store)
+        install_store_bootstrap_hooks()
 
     def run_suite(self, suite, **kwargs):
         from stores.context import store_context

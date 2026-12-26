@@ -28,6 +28,24 @@ class BaselineTests(unittest.TestCase):
                'Ran 1 test in 0.2s\n\nFAILED (failures=1, errors=1)\n')
         self.assertEqual(self.check(log, 1), {'app.C.test_x'})
 
+    def test_parallel_worker_replayed_log_keeps_single_summary_and_verbose_ids(self):
+        log = (
+            'Found 3 test(s).\n'
+            'test_a (app.C.test_a) ... ok\n'
+            'test_b (app.C.test_b) ... skipped "mysql only"\n'
+            'test_c (app.C.test_c) ... ERROR\n'
+            '\n======================================================================\n'
+            'ERROR: test_c (app.C.test_c)\n----------------------------------------------------------------------\n'
+            'Traceback (most recent call last):\n'
+            'RuntimeError: worker boom\n\n'
+            'Ran 3 tests in 0.4s\n\nFAILED (errors=1, skipped=1)\n'
+            "Destroying test database for alias 'default'...\n"
+        )
+        self.assertEqual(self.check(log, 1), {'app.C.test_c'})
+        self.assertEqual(guard.verbose_results(log), {
+            'app.C.test_a': 'ok', 'app.C.test_b': 'skipped', 'app.C.test_c': 'ERROR',
+        })
+
     def test_incomplete_or_inconsistent_runs_block_ci(self):
         success = 'Found 1 test(s).\nRan 1 test in 0.1s\n\nOK\n'
         for log, code in [

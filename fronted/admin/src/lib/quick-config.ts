@@ -6,7 +6,7 @@ export const dictionaryTypes = [
 ] as const
 
 export type DictionaryType = typeof dictionaryTypes[number]["code"]
-export type ConfigEditor = "order-account-fields" | "capacity" | "grab" | "timeout" | "traffic" | "commission" | "game-commission" | "payment-rules" | "withdraw"
+export type ConfigEditor = "order-account-fields" | "capacity" | "grab" | "timeout" | "traffic" | "commission" | "game-commission" | "payment-rules" | "withdraw" | "room-confirmation"
 export type Shortcut = { title: string; description: string } & ({ to: string } | { editor: ConfigEditor })
 interface CatalogEntry { id: string; can_view: boolean; permission: string }
 export interface QuickCatalog { legacy?: CatalogEntry[]; policies?: CatalogEntry[] }
@@ -14,6 +14,7 @@ export interface QuickCatalog { legacy?: CatalogEntry[]; policies?: CatalogEntry
 export function checklistEditor(key: string, setup: boolean, hasPerm: (permission: string) => boolean): ConfigEditor | undefined {
   if (key === "order_account_fields") return "order-account-fields"
   if (key === "withdraw" && hasPerm("withdraw:config") && (setup || hasPerm("withdraw:view"))) return "withdraw"
+  if (key === "room_confirmation" && (setup || hasPerm("order:view") || hasPerm("dictionary:view") || hasPerm("dictionary:edit"))) return "room-confirmation"
   if (setup || hasPerm("order:view")) {
     if (key === "capacity") return "capacity"
     if (key === "grab_window") return "grab"
@@ -30,6 +31,7 @@ export function quickConfigGroups(catalog: QuickCatalog | null, setup: boolean, 
   }
   const categories = !setup && hasPerm("service:edit")
   const dispatch = !setup && permitted("order-controls")
+  const roomConfirmation = setup || hasPerm("order:view") || hasPerm("dictionary:view") || hasPerm("dictionary:edit")
   group("商品与下单", [
     categories && permitted("game-categories") && { title: "游戏类目", description: "维护服务商品关联的游戏。", to: "/service-items?config=games" },
     categories && permitted("service-categories") && { title: "服务分类", description: "维护商品分类及对应的订单类别。", to: "/service-items?config=categories" },
@@ -40,6 +42,7 @@ export function quickConfigGroups(catalog: QuickCatalog | null, setup: boolean, 
     (setup || permitted("provider-capacity")) && { title: "陪玩接单名额", description: "设置每位陪玩同时进行的订单上限。", editor: "capacity" },
     (setup || permitted("grab-window")) && { title: "抢单窗口", description: "设置本店收集抢单申请的时长。", editor: "grab" },
     dispatch && { title: "待接单时限", description: "设置新订单等待接单的最长时间。", editor: "timeout" },
+    roomConfirmation && { title: "房间确认时限", description: "设置客服核实结单后老板确认完成的时限（分钟）。", editor: "room-confirmation" },
     dispatch && { title: "峰谷限流", description: "按时段调整派单与接单配额。", editor: "traffic" },
     !setup && permitted("provider-pass") && { title: "接单通行证", description: "维护通行证价格、时长和接单延迟。", to: "/provider-passes" },
     !setup && permitted("kook-dispatch") && { title: "KOOK 群派单", description: "配置机器人和接收派单的频道。", to: "/kook-dispatch" },

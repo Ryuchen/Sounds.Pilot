@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useLoad, type Row } from "@/components/business"
 import { DataRegion, ReadErrorNotice } from "@/components/page-data-state"
 import PointsRedemptionConfig from "@/components/PointsRedemptionConfig"
+import { RoomConfirmationConfig } from "@/components/RoomConfirmationConfig"
 import PointsUsageConfig from "@/components/PointsUsageConfig"
 import DefaultCommission from "@/components/CommissionEditor"
 import { useAdminAuth } from "@/lib/auth"
@@ -153,6 +154,7 @@ export default function DictionariesPage() {
     {visibleEditor === "game-commission" && <CommissionDraftEntry onClose={close} />}
     {visibleEditor === "payment-rules" && <PaymentRules onClose={close} />}
     {visibleEditor === "withdraw" && <WithdrawConfig onClose={close} />}
+    {visibleEditor === "room-confirmation" && <RoomConfirmationConfig onClose={close} />}
     {visibleEditor === "commission" && <DefaultCommission onClose={close} />}
     {(visibleEditor === "capacity" || visibleEditor === "grab" || visibleEditor === "timeout" || visibleEditor === "traffic") && <OrderConfig kind={visibleEditor} onClose={close} />}
   </>

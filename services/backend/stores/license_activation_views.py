@@ -61,14 +61,15 @@ class StoreLicenseActivationView(APIView):
                 from club_accounts.models import LicenseQuotaLock
                 from .license_policy import TIERS
                 tier = TIERS.get(status.get('tier'))
-                counts = dict(LicenseQuotaLock.objects.filter(
-                    account_type__in=('BOSS', 'PROVIDER')).values_list('account_type', 'active_count'))
-                status['account_quota'] = {
-                    kind: {'used': counts.get(kind),
-                           'limit': getattr(tier, field) if tier else None,
-                           'unlimited': (getattr(tier, field) is None) if tier else None}
-                    for kind, field in (('BOSS', 'boss_limit'), ('PROVIDER', 'provider_limit'))
-                }
+                if tier is not None:
+                    counts = dict(LicenseQuotaLock.objects.filter(
+                        account_type__in=('BOSS', 'PROVIDER')).values_list('account_type', 'active_count'))
+                    status['account_quota'] = {
+                        kind: {'used': counts.get(kind),
+                               'limit': getattr(tier, field),
+                               'unlimited': getattr(tier, field) is None}
+                        for kind, field in (('BOSS', 'boss_limit'), ('PROVIDER', 'provider_limit'))
+                    }
             return json_response({'code': 0, 'data': status})
         except (DatabaseError, ValueError):
             return json_response({'code': 503, 'errorCode': 'LICENSE_UNAVAILABLE',

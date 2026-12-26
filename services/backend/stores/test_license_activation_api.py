@@ -102,6 +102,24 @@ class LicenseActivationApiTests(TestCase):
             f'/api/admin/platform/store-management/{self.second.pk}/license-activators/999999', {}, format='json').status_code, 400)
         self.assertFalse(StoreLicenseActivatorGrant.objects.exists())
 
+    @override_settings(LICENSE_SNAPSHOT_CACHE_ENABLED=True)
+    def test_account_quota_matches_frontend_contract_before_and_after_activation(self):
+        client = self.client_for(self.first, self.accounts[self.first.slug][0])
+        before = client.get('/api/admin/license/activate')
+        self.assertEqual(before.status_code, 200, before.content)
+        self.assertIs(before.data['data']['can_activate'], True)
+        self.assertNotIn('account_quota', before.data['data'])
+
+        code = self.issue(self.first)
+        activated = client.post('/api/admin/license/activate', {'license_code': code}, format='json')
+        self.assertEqual(activated.status_code, 200, activated.content)
+        after = client.get('/api/admin/license/activate')
+        self.assertEqual(after.status_code, 200, after.content)
+        quota = after.data['data']['account_quota']
+        self.assertEqual(set(quota), {'BOSS', 'PROVIDER'})
+        for row in quota.values():
+            self.assertIs(type(row['unlimited']), bool)
+
     def test_configuring_store_initial_admin_can_activate_before_opening(self):
         code = self.issue(self.second)
         owner = self.accounts[self.second.slug][0]

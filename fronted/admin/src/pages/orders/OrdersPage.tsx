@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router"
 import { toast } from "sonner"
 import { errorMessage, request } from "@/api/request"
 import RoomCompletionRequests from "@/components/RoomCompletionRequests"
+import RoomObjections from "@/components/RoomObjections"
 import {
   DataPageState,
   DataTable,
@@ -225,10 +226,16 @@ export default function OrdersPage() {
             )}
           </PageHeader>
           {auth.hasPerm("order:view") && auth.hasPerm("support:edit") && (
-            <RoomCompletionRequests
-              key={auth.revision}
-              onReviewed={() => void result.reload()}
-            />
+            <>
+              <RoomCompletionRequests
+                key={auth.revision}
+                onReviewed={() => void result.reload()}
+              />
+              <RoomObjections
+                key={`objections-${auth.revision}`}
+                onResolved={() => void result.reload()}
+              />
+            </>
           )}
           <OrderSyncBar
             loading={result.loading}

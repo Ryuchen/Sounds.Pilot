@@ -96,12 +96,15 @@ class ProviderVueTeamProgressHTTPTest(LiveServerTestCase):
         root = fronted_root('provider')
         if not root or not shutil.which('node'):
             self.skipTest('Requires the current React source and Node')
-        second = make_provider(display_name='第二陪玩')
+        second = make_provider(display_name='第二陪玩', deposit_paid=40000)
         self.accounts[second.pk] = get_or_create_account_for_legacy_user(second)
         second.escort_profile.account = self.accounts[second.pk]
         second.escort_profile.save(update_fields=['account'])
+        second.escort_profile.service_items.add(self.service)
+        self.provider.escort_profile.service_items.add(self.service)
         self.service.billing_provider_count = 2
-        self.service.save(update_fields=['billing_provider_count'])
+        self.service.fulfillment_provider_count = 2
+        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count'])
         self.ok(self.recharge())
         self.login(self.boss)
         order = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk,

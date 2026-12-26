@@ -164,15 +164,18 @@ export async function poolAlerts(input) {
         (!input.wsBase || events > beforeEvents && refreshes > beforeRefreshes) && (index === 1 || plays === 1)),
         'real order creation must reach the actual React alert controller and pool read');
       if (error) throw error;
-      assert.equal(plays, 1, index ? 'muted new orders must not request audio playback' : 'one new order plays exactly once');
+      if (index === 0) assert.equal(plays, 1, 'one new order plays exactly once');
+      else assert.equal(plays, 2, 'muted new orders must not request audio playback beyond the off-toggle preview');
       if (!index) {
         assert.equal(alerts.toggle(), false);
         assert.equal(localStorage.getItem('pilot_fronted_provider_sound'), 'off');
+        await until(() => plays === 2, 'the off toggle previews once');
       }
     }
     assert.equal(alerts.toggle(), true);
+    await until(() => plays === 3, 'the on toggle previews once');
     await alerts.pool();
-    assert.equal(plays, 1, 're-reading existing order IDs must not play them again after unmuting');
+    assert.equal(plays, 3, 're-reading existing order IDs must not play them again after unmuting');
     assert.equal(ids.length, 3);
     console.log(JSON.stringify({ reactPoolAlerts: 'passed', realtime: !!input.wsBase, events, refreshes,
       paidOrders: ids.length, audioCalls: plays, mutedAndDeduplicated: true, hardwareAudio: 'not exercised' }));

@@ -26,6 +26,14 @@ const readers = {
   list: async () => rows(await boss.get('/orders/orders/', { status: 'all' })),
   pool: async () => rows(await provider.get('/orders/orders/', { status: 'pending', role: 'provider' })),
 };
+// LiveServer test workers share one in-memory SQLite test connection; run the
+// independent controller timers' HTTP rereads one at a time on that transport.
+let readQueue = Promise.resolve();
+const serializedRead = (name) => {
+  const run = readQueue.then(() => readers[name]());
+  readQueue = run.then(() => undefined, () => undefined);
+  return run;
+};
 const states = {}, refreshes = {}, completedAt = {}, disposers = {};
 let failure;
 const assertWaiting = records => {
@@ -41,7 +49,7 @@ function arm(name) {
   disposers[name] = ui.schedulePendingOrderRefresh(name === 'pool' ? 'provider' : 'boss', states[name], async () => {
     try {
       refreshes[name]++;
-      states[name] = await readers[name]();
+      states[name] = await serializedRead(name);
       completedAt[name] = Date.now();
       // React rerenders with the response and replaces the effect's schedule.
       // A server that still reports pending remains authoritative over the clock.
@@ -70,7 +78,7 @@ try {
   const expiresAt = Date.parse(deadline);
   assert.ok(Number.isFinite(expiresAt));
   for (const [name, read] of Object.entries(readers)) {
-    states[name] = await read();
+    states[name] = await serializedRead(name);
     const waiting = assertWaiting(states[name]);
     assert.equal(Date.parse(waiting.auto_cancel_at), expiresAt, 'read the actual newly persisted deadline');
     arm(name);

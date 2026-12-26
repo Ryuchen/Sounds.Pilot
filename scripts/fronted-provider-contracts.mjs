@@ -154,7 +154,8 @@ async function run(key, data, family) {
     if (key === 'PILOT_PROVIDER_FLOW_LOST_HTTP') {
       const application = rows(await pool()).find(row => row.requires_boss_selection);
       assert.ok(application);
-      await lost(client, `/orders/orders/${application.id}/grab/`, { team_size: 1 }, pool);
+      await lost(client, `/orders/orders/${application.id}/grab/`,
+        { team_size: 1, ...(data.recordingId ? { recording_id: data.recordingId } : {}) }, pool);
       const running = rows(await client.get('/orders/orders/', { status: 'grabbed' })).find(row => row.order_no === data.serviceNo);
       assert.ok(running); data.orderId = running.id;
     }

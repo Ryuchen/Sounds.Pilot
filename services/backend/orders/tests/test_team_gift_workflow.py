@@ -17,6 +17,10 @@ from wallet.models import Wallet
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    REQUIRE_ORDER_EVIDENCE_IMAGES=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class TeamGiftWorkflowTest(LiveServerTestCase):
+    def setUp(self):
+        from engagement.services import config as membership_config
+        membership_config()
+
     def test_boss_selects_one_recipient_and_only_that_provider_receives_gift_income(self):
         media = TemporaryDirectory(prefix='pilot-team-gift-')
         self.addCleanup(media.cleanup)

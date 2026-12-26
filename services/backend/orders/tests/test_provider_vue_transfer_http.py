@@ -16,7 +16,18 @@ from orders.tests.test_provider_vue_team_progress_http import isolated_realtime
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
-                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
+                   ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+                   SEGMENT_STANDARD_TRANSFER_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
+                   SEGMENT_REPORT_ENABLED=True, SEGMENT_SETTLEMENT_ENABLED=True,
+                   REFUND_DEPOSIT_DEFICIT_ENFORCE_ENABLED=True,
+                   SERVICE_POINTS_CHECKOUT_TESTING=True, SERVICE_POINTS_ASSIGN_TESTING=True,
+                   SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
+                   SERVICE_ORDINARY_FUNDING_TESTING=True, SERVICE_ORDINARY_TRANSFER_FUNDING_TESTING=True,
+                   ORDINARY_COMPLETION_TRANSFER_INTERNAL_TESTING=True,
+                   PRESTART_HANDOFF_ENABLED=True, BOSS_FUNDING_SELECTION_ENABLED=False,
+                   DEFAULT_PRINCIPAL_SERVICE_FUNDING_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
+                   PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True)
 class ProviderVueTransferHTTPTest(LiveServerTestCase):
     def setUp(self):
         super().setUp()
@@ -27,7 +38,7 @@ class ProviderVueTransferHTTPTest(LiveServerTestCase):
     ok = flow.ReleaseFlowTest.ok
     recharge = flow.ReleaseFlowTest.recharge
 
-    def exercise_transfer(self, settled, realtime=False):
+    def exercise_transfer(self, settled, realtime=False, settlement_mode='REPORT_APPROVAL'):
         root = fronted_root('provider')
         if not root or not shutil.which('node'):
             self.skipTest('Requires the current React source and Node')
@@ -53,7 +64,9 @@ class ProviderVueTransferHTTPTest(LiveServerTestCase):
             self.login(self.admin)
             self.ok(self.client.post(f"/api/admin/orders/{order['id']}/transfer/", {'transfers': [
                 {'old_provider_id': self.accounts[self.provider.pk].pk, 'new_provider_id': self.accounts[incoming.pk].pk,
-                 'split_type': 'PERCENT', 'split_value': 40, 'penalty_amount': 0}], 'reason': '隔离转单核对'}, format='json'))
+                 'split_type': 'PERCENT', 'split_value': 0, 'penalty_amount': 0,
+                 'original_share': {'retained': 4000, 'transferred': 6000, 'agreement': '双方确认原价份额'}}],
+                'reason': '隔离转单核对'}, format='json'))
         repo = Path(settings.BASE_DIR).parent.parent
         providers = [{'token': issue_account_tokens(self.accounts[user.pk])[0], 'id': self.accounts[user.pk].pk} for user in (self.provider, incoming, teammate)]
         def exercise(base, ws_base=None):
@@ -80,13 +93,20 @@ class ProviderVueTransferHTTPTest(LiveServerTestCase):
             if user in (self.provider, teammate, incoming):
                 self.assertEqual(detail['my_assignment_released'], user == self.provider)
                 self.assertEqual(detail['my_assignment_settled'], settled and user == self.provider)
+        from orders.models import Order
+        stored = Order.objects.get(pk=order['id'])
+        self.assertEqual(stored.settlement_mode, settlement_mode)
+        if not settled:
+            self.assertFalse(stored.transactions.filter(tx_type='INCOME').exists())
 
     def test_report_approval_transfer(self):
         self.exercise_transfer(False)
 
     @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION')
     def test_completion_mode_transfer(self):
-        self.exercise_transfer(True)
+        # 现行契约下 COMPLETION 转单仅在逐段报单及结算内部测试通道开放；
+        # 转出陪玩的收益改为按逐段报单结算，转单当时不再立即入账或标记已结算。
+        self.exercise_transfer(False, settlement_mode='COMPLETION')
 
     def test_realtime_transfer(self):
         if os.environ.get('PILOT_TEAM_PROGRESS_REALTIME') != '1':

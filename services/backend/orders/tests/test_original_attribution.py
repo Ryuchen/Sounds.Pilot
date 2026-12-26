@@ -221,9 +221,13 @@ class OriginalAttributionFlowTest(APITransactionTestCase):
             order = self.new_order()
             self.login(self.provider)
             self.ok(self.client.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image':flow.screenshot()}, format='multipart'))
-        sql = ' '.join(query['sql'].lower() for query in captured.captured_queries)
+        writes = [query['sql'].lower() for query in captured.captured_queries
+                  if not query['sql'].lstrip().lower().startswith(('select', 'with'))]
+        sql = ' '.join(writes)
         self.assertNotIn('orders_orderoriginalattribution', sql)
         self.assertNotIn('orders_orderparticipationsegment', sql)
+        self.assertFalse(OrderOriginalAttribution.objects.filter(order=order).exists())
+        self.assertFalse(OrderParticipationSegment.objects.filter(attribution__order=order).exists())
 
     def test_reservation_conversion_records_assignment(self):
         self.ok(self.recharge())

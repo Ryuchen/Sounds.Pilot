@@ -364,16 +364,19 @@ class PointsTransferAddonSettlementDispatchTests(SimpleTestCase):
         from orders.points_business_access import _bind
         from orders.services import _settle_order
 
-        order = SimpleNamespace(pk=12, status='COMPLETED', Status=Order.Status, payment_status=Order.PaymentStatus.PAID,
-            settlement_mode='REPORT_APPROVAL', SettlementMode=Order.SettlementMode,
+        order = Order(pk=12, status=Order.Status.COMPLETED, payment_status=Order.PaymentStatus.PAID,
+            settlement_mode=Order.SettlementMode.REPORT_APPROVAL,
             commission_allocation_pending=False, commission_rate=20, provider_income=80, shop_income=20,
             is_gift_snapshot=False, service_clock_version=1, service_aftersale_hours=1,
             service_freeze_hours=2, service_deposit_percent=0, funding_terms=None,
-            funding_confirmation=None, required_provider_count=1,
-            aftersales=SimpleNamespace(filter=lambda **_: SimpleNamespace(exists=lambda: False)),
-            refund_records=SimpleNamespace(exists=lambda: False))
+            funding_confirmation=None, required_provider_count=1)
         store = SimpleNamespace(slug='settlement-store', database_alias='default')
-        with (patch('orders.points_business_access.configured', return_value=True),
+        route = Mock()
+        route.values.return_value.annotate.return_value.values_list.return_value.get.return_value = (
+            True, False, False, False, 0)
+        with (patch.object(Order.objects, 'filter', return_value=route),
+              patch('wallet.store_card_payment.is_card_principal_order', return_value=False),
+              patch('orders.points_business_access.configured', return_value=True),
               patch('orders.points_business_access.current_store', return_value=store),
               patch.object(transaction, 'get_connection', return_value=SimpleNamespace(alias='default')),
               patch('orders.addon_settlement.enabled', return_value=True),

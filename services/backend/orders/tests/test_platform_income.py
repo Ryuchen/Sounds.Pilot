@@ -1,37 +1,44 @@
-"""订单完成时 shop_income 入平台钱包的单元测试。
+"""订单结算时 shop_income 入平台钱包的接口测试。
 
 覆盖：
-- POST /api/orders/orders/<id>/complete/ 完成订单后，shop_income 归集到平台系统账户钱包，
+- 报单审核通过且结算时钟到期后，shop_income 归集到平台系统账户钱包，
   并落一条 SHOP_INCOME 流水。
 - shop_income 为 0 时不产生平台流水。
 - 平台入账不污染陪玩收益口径（陪玩仍按 provider_income 入账）。
 """
 
+from datetime import timedelta
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from engagement.confirmation import process_order
 from orders.models import Order
-from orders.tests.factories import make_order, make_provider, make_service, make_user
+from orders.tests import test_provider_aftersale_status as flow
+from orders.tests.test_release_flow import settlement_time
 from wallet.models import Transaction, get_platform_wallet
 
 User = get_user_model()
 
 
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
+                   REQUIRE_ORDER_EVIDENCE_IMAGES=True, KOOK_ENABLED=False,
+                   WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
 class ShopIncomeSettlementTest(APITestCase):
     def setUp(self):
-        self.customer = make_user()
-        self.provider = make_provider()
-        self.service = make_service(price=10000)
+        flow.ProviderAfterSaleStatusTest.setUp(self)
 
-    def _in_service_order(self, **kwargs):
-        return make_order(
-            self.customer,
-            service=self.service,
-            provider=self.provider,
-            status=Order.Status.IN_SERVICE,
-            **kwargs,
-        )
+    login = flow.ProviderAfterSaleStatusTest.login
+    ok = flow.ProviderAfterSaleStatusTest.ok
+    prepare = flow.ProviderAfterSaleStatusTest.prepare
+
+    def _settle(self, order_id):
+        with settlement_time(timezone.now() + timedelta(hours=73)):
+            self.assertTrue(process_order(order_id))
+        return Order.objects.get(pk=order_id)
 
     def test_platform_account_seeded(self):
         # 数据迁移应已创建禁登录的平台系统账户
@@ -40,17 +47,9 @@ class ShopIncomeSettlementTest(APITestCase):
         self.assertFalse(platform_user.has_usable_password())
 
     def test_complete_credits_shop_income_to_platform_wallet(self):
-        order = self._in_service_order(
-            amount=10000,
-            commission_rate=20,
-            provider_income=8000,
-            shop_income=2000,
-        )
         platform_before = get_platform_wallet().balance
-
-        self.client.force_authenticate(self.provider)
-        res = self.client.post(f'/api/orders/orders/{order.id}/complete/')
-        self.assertEqual(res.data['code'], 0)
+        order_id, _ = self.prepare()
+        order = self._settle(order_id)
 
         platform_wallet = get_platform_wallet()
         self.assertEqual(platform_wallet.balance, platform_before + 2000)
@@ -64,14 +63,8 @@ class ShopIncomeSettlementTest(APITestCase):
         self.assertEqual(tx.remark, f'平台收入：{order.order_no}')
 
     def test_provider_income_unaffected_by_platform_credit(self):
-        order = self._in_service_order(
-            amount=10000,
-            commission_rate=20,
-            provider_income=8000,
-            shop_income=2000,
-        )
-        self.client.force_authenticate(self.provider)
-        self.client.post(f'/api/orders/orders/{order.id}/complete/')
+        order_id, _ = self.prepare()
+        order = self._settle(order_id)
 
         income_tx = Transaction.objects.get(
             wallet__user=self.provider,
@@ -81,14 +74,10 @@ class ShopIncomeSettlementTest(APITestCase):
         self.assertEqual(income_tx.amount, 8000)
 
     def test_zero_shop_income_creates_no_platform_tx(self):
-        order = self._in_service_order(
-            amount=10000,
-            commission_rate=0,
-            provider_income=10000,
-            shop_income=0,
-        )
-        self.client.force_authenticate(self.provider)
-        self.client.post(f'/api/orders/orders/{order.id}/complete/')
+        self.service.commission_rate = 0
+        self.service.save(update_fields=['commission_rate'])
+        order_id, _ = self.prepare()
+        order = self._settle(order_id)
 
         platform_wallet = get_platform_wallet()
         self.assertFalse(

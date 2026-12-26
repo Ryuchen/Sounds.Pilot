@@ -139,13 +139,23 @@ class PointsServiceTimeoutTests(TestCase):
         self.assert_unmodified()
 
     def test_active_grab_pool_is_not_mistaken_for_no_candidate(self):
-        from orders.grab_pool_models import OrderGrabPoolSnapshot
+        from console.grab_config import save_grab_window
+        from orders.grab_config import current_rules
+        from orders.grab_pool_models import (OrderGrabPoolSnapshot, OrderGrabRound,
+                                             OrderGrabSingleRoundState)
+        save_grab_window(30, current_rules()['version'], lambda *_: None)
         now = timezone.now()
-        OrderGrabPoolSnapshot.objects.create(order=self.order, opened_at=now - timedelta(minutes=2),
-            original_total_deadline=now - timedelta(seconds=1), first_deadline=now - timedelta(seconds=1),
-            total_deadline=now - timedelta(seconds=1), window_seconds=30, config_version=1,
-            visibility_delays={}, required_provider_count=1)
-        self.assertEqual(auto_cancel_pending_order.run(self.order.pk), 'skip')
+        deadline = now + timedelta(seconds=30)
+        with self.settings(GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
+                           GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True):
+            pool = OrderGrabPoolSnapshot.objects.create(order=self.order, opened_at=now,
+                original_total_deadline=deadline, first_deadline=deadline,
+                total_deadline=deadline, window_seconds=30, config_version=1,
+                visibility_delays={}, required_provider_count=1)
+            round_ = OrderGrabRound.objects.create(pool=pool, number=1, opened_at=now,
+                deadline=deadline, total_deadline=deadline)
+            OrderGrabSingleRoundState.objects.create(round=round_, status='OPEN')
+            self.assertEqual(auto_cancel_pending_order.run(self.order.pk), 'wait')
         self.assert_unmodified()
 
     def test_conflicting_direct_and_points_evidence_blocks_both_timeout_paths(self):

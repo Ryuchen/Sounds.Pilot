@@ -7,6 +7,7 @@ from rest_framework.test import APIClient, APITestCase
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from console.models import AdminMembership
+from engagement.services import config as membership_config
 
 from orders.models import GameCategory, Gameplay, Order
 from orders.tests import test_release_flow as flow
@@ -129,6 +130,7 @@ class GameplayPickerNativeHTTPTest(LiveServerTestCase):
         media = tempfile.TemporaryDirectory()
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
+        membership_config()
         boss, provider = make_user(), make_provider(deposit_mode='EARNINGS')
         boss_account, provider_account = (get_or_create_account_for_legacy_user(user) for user in (boss, provider))
         profile = provider.escort_profile
@@ -150,10 +152,14 @@ class GameplayPickerNativeHTTPTest(LiveServerTestCase):
         self.assertEqual(credited.data['code'], 0, credited.data)
         boss_client = APIClient(HTTP_HOST='sl.esports.club')
         boss_client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(boss_account)[0])
-        quote = boss_client.post('/api/orders/quote/', {'service_id': service.pk, 'provider_id': provider_account.pk}, format='json').data['data']
+        qr = boss_client.post('/api/orders/quote/', {'service_id': service.pk, 'provider_id': provider_account.pk}, format='json')
+        self.assertEqual(qr.data['code'], 0, qr.data)
+        quote = qr.data['data']
         self.assertEqual(quote['amount'], 10000)
-        created = boss_client.post('/api/orders/create/', {'service_id': service.pk, 'provider_id': provider_account.pk,
-            'expected_amount': quote['amount'], 'client_request_id': 'native-legacy-picker-order'}, format='json').data['data']
+        cr = boss_client.post('/api/orders/create/', {'service_id': service.pk, 'provider_id': provider_account.pk,
+            'expected_amount': quote['amount'], 'client_request_id': 'native-legacy-picker-order'}, format='json')
+        self.assertEqual(cr.data['code'], 0, cr.data)
+        created = cr.data['data']
         order = Order.objects.get(pk=created['id'])
         self.assertEqual((order.customer_account_id, order.provider_account_id, order.amount),
                          (boss_account.pk, provider_account.pk, 10000))
@@ -163,6 +169,7 @@ class GameplayPickerNativeHTTPTest(LiveServerTestCase):
         media = tempfile.TemporaryDirectory()
         self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
+        membership_config()
         boss, provider = make_user(), make_provider(deposit_mode='EARNINGS')
         boss_account, provider_account = (get_or_create_account_for_legacy_user(user) for user in (boss, provider))
         profile = provider.escort_profile

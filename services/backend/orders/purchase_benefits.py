@@ -119,6 +119,15 @@ def prepare_purchase(account, service, units=1, coupon_id=None, reservation_minu
         promotion_query = Promotion.objects.filter(pk=selected.promotion_id)
         promotion = ((promotion_query.select_for_update() if locked else promotion_query).first()
                      if selected.promotion_id else None)
+        if promotion is None and promotion_available_for_new_order():
+            candidates = (Promotion.objects.filter(
+                Q(commission_rate__isnull=False) | Q(commission_type='FIXED'),
+                is_active=True, discount_rate__isnull=True,
+                start_at__lte=timezone.now(), end_at__gte=timezone.now(),
+            ).order_by('-priority', '-start_at', 'id'))
+            if locked:
+                candidates = candidates.select_for_update()
+            promotion = next((p for p in candidates if p.applies_to(service)), None)
         return DiscountResult(selected.original_amount, selected.boss_discount, selected.promo_discount,
                               selected.coupon_discount, selected.amount), promotion, uc
     promotion = (resolve_active_promotion(service)

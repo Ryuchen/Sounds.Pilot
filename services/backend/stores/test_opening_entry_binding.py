@@ -18,6 +18,10 @@ class OpeningEntryBindingTests(TestCase):
 
     def setUp(self):
         Store.objects.update_or_create(slug='shenglang', defaults={'database_alias': 'store_a'})
+        # The local-preview directory entry is the provisioning lock anchor.
+        Store.objects.update_or_create(slug='local-preview', defaults={
+            'name': '本地预览', 'database_alias': 'default', 'status': Store.Status.ACTIVE,
+        })
         self.store = Store.objects.create(
             slug='xinan', name='兴安电竞', database_alias='store_b',
             status=Store.Status.CONFIGURING, initialized_at=timezone.now(),

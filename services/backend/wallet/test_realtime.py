@@ -172,7 +172,7 @@ class WalletMutationRealtimeTest(WalletFixtures, APITestCase):
                     row.transaction.refresh_from_db(); self.wallet.refresh_from_db()
                     self.assertEqual((row.transaction.status, self.wallet.frozen_amount), ('PENDING', row.amount))
                     self.assertFalse(Transaction.objects.filter(tx_type='WITHDRAW_TAX').exists())
-                    self.assertCountEqual(self.layer.sent, self.expected(self.wallet, self.account, row)[2:])
+                    self.assertCountEqual(self.layer.sent, self.expected(self.wallet, self.account, row))
                     self.layer.sent.clear()
                     final_action='paid'
                     final_data={'client_request_id':'realtime-paid', 'payout_reference':'LOCAL_SIMULATED_PAYOUT',

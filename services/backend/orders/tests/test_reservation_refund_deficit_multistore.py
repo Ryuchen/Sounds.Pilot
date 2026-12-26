@@ -10,6 +10,7 @@ from club_accounts.services import get_or_create_account_for_legacy_user, link_l
 from club_accounts.tokens import issue_account_tokens
 from console.reservation_deadlines import save_deadlines
 from engagement.models import PointFundingLot
+from engagement.services import config as membership_config
 from orders.models import Reservation
 from orders.tests.factories import make_completed_order, make_provider, make_service, make_user
 from stores.context import resolve_store, store_context
@@ -30,6 +31,7 @@ class ReservationConfirmedBeforeDeficitTest(TestCase):
         from wallet.test_refund_deposit_deficit import RefundDepositDeficitTest
         for store, host in ((resolve_store(), 'sl.esports.club'), (xinan_store(), 'xa.esports.club')):
             with store_context(store):
+                membership_config()
                 save_deadlines(30, 60, 0, lambda *_: None)
                 boss_user = make_user()
                 boss = get_or_create_account_for_legacy_user(boss_user)

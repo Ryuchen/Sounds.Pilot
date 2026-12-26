@@ -12,6 +12,9 @@ from club_accounts.services import get_or_create_account_for_legacy_user, link_l
 from club_accounts.tokens import issue_account_tokens
 from config.asgi import application
 from console.models import AdminMembership
+from console.reservation_deadlines import save_deadlines
+from engagement.models import PointFundingLot
+from engagement.services import config as membership_config
 from orders.tests.factories import make_console_user, make_provider, make_service, make_user, make_wallet
 from users.models import EscortProfile
 
@@ -19,14 +22,20 @@ from users.models import EscortProfile
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
 class ReservationSocketLifecycleTest(APITransactionTestCase):
+    def setUp(self):
+        membership_config()
+        save_deadlines(30, 60, 0, lambda *_: None)
+
     def test_multiple_devices_rejection_conversion_and_reconnect(self):
-        boss, provider = make_user(), make_provider()
+        boss, provider = make_user(), make_provider(deposit_mode='EARNINGS')
         boss_account = get_or_create_account_for_legacy_user(boss)
         provider_account = get_or_create_account_for_legacy_user(provider)
         for user, account in ((boss, boss_account), (provider, provider_account)):
             link_legacy_relations(user, account)
         EscortProfile.objects.filter(user=provider).update(account=provider_account)
         make_wallet(boss, balance=10000)
+        PointFundingLot.objects.create(account=boss_account, source_key='reservation-socket-lifecycle',
+                                       kind=PointFundingLot.Kind.PREPAID, remaining=10000)
         service = make_service(price=1000)
         staff = make_console_user(['order:view'])
         staff_account = get_or_create_account_for_legacy_user(staff)
@@ -41,8 +50,8 @@ class ReservationSocketLifecycleTest(APITransactionTestCase):
         start = (timezone.now() + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
 
         async def verify():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={tokens[index]}')
-                       for index in (0, 0, 1, 1, 2)]
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={tokens[index]}',
+                       headers=[(b'host', b'sl.esports.club')]) for index in (0, 0, 1, 1, 2)]
             for socket in sockets:
                 self.assertTrue((await socket.connect())[0])
 
@@ -92,7 +101,8 @@ class ReservationSocketLifecycleTest(APITransactionTestCase):
                 self.assertEqual(response.data['code'], 0, response.data)
                 for index in (0, 2, 3, 4):
                     await updated(sockets[index], converted_id)
-                sockets[1] = WebsocketCommunicator(application, f'/ws/orders/?token={tokens[0]}')
+                sockets[1] = WebsocketCommunicator(application, f'/ws/orders/?token={tokens[0]}',
+                                                   headers=[(b'host', b'sl.esports.club')])
                 self.assertTrue((await sockets[1].connect())[0])
                 detail = await database_sync_to_async(clients[0].get)(f'/api/orders/reservations/{converted_id}/')
                 self.assertEqual((detail.data['data']['status'], detail.data['data']['order']),
@@ -104,7 +114,7 @@ class ReservationSocketLifecycleTest(APITransactionTestCase):
         async_to_sync(verify)()
 
     def test_create_confirm_cancel_reaches_the_other_party_and_not_unrelated_users(self):
-        boss, provider, other = make_user(), make_provider(), make_user()
+        boss, provider, other = make_user(), make_provider(deposit_mode='EARNINGS'), make_user()
         accounts = []
         for user in (boss, provider, other):
             account = get_or_create_account_for_legacy_user(user)
@@ -127,7 +137,8 @@ class ReservationSocketLifecycleTest(APITransactionTestCase):
         start = (timezone.now() + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
 
         async def verify():
-            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}') for token in tokens]
+            sockets = [WebsocketCommunicator(application, f'/ws/orders/?token={token}',
+                                             headers=[(b'host', b'sl.esports.club')]) for token in tokens]
             for socket in sockets:
                 self.assertTrue((await socket.connect())[0])
 

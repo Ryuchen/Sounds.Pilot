@@ -136,9 +136,8 @@ def _participant_cycle(order, assignment, account, *, lock=False):
 
 def detail_summary(order, account=None):
     snapshot = order.gameplay_snapshot
-    unit = snapshot.get('price_unit') if isinstance(snapshot, dict) else None
-    if not (isinstance(unit, str) and unit.strip()):
-        unit = order.price_unit_snapshot
+    gameplay_unit = snapshot.get('price_unit') if isinstance(snapshot, dict) else None
+    unit = order.price_unit_snapshot or gameplay_unit
     if not (isinstance(unit, str) and unit.strip()) or unit.strip() != '局':
         return None
     if account is not None and (account.account_type, account.pk) not in (

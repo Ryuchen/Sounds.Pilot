@@ -19,7 +19,7 @@ from users.test_native_checkin_order_realtime import isolated_redis_asgi
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
-                   CELERY_TASK_ALWAYS_EAGER=False)
+                   CELERY_TASK_ALWAYS_EAGER=False, FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class ProviderVueClaimCancelRealtimeTest(ReactLiveHTTPTestCase):
     def test_staff_cancellation_refreshes_points_stock_and_loaded_claims_without_losing_draft(self):
         root = fronted_root('provider')

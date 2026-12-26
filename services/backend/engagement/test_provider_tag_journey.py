@@ -13,7 +13,8 @@ from engagement.models import KookPointsConfig, MemberTag, RewardClaim, RewardIt
 from orders.tests.factories import make_console_user, make_provider, make_user
 
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
+                   FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class ProviderTagJourneyTest(LiveServerTestCase):
     host = '127.0.0.1'
 

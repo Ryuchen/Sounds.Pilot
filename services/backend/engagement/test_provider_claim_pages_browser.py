@@ -12,7 +12,8 @@ from engagement.models import KookPointsConfig, RewardClaim, RewardItem
 from orders.tests.factories import make_console_user, make_provider, make_user
 
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
+                   FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
 class ProviderClaimPagesBrowserTest(LiveServerTestCase):
     def test_provider_can_load_and_edit_old_reward_claim(self):
         provider = make_provider(display_name='分页陪玩', is_verified=True, deposit_mode='CASH')

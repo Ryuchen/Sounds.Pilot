@@ -14,6 +14,10 @@ from chat.sessions import lock_owner_snapshot
 from chat.transfer_notices import record as record_transfer_notice
 from chat.views import CLIENT_MESSAGE_ID, MESSAGE_PAGE_SIZE
 from club_accounts.models import ClubAccount, LegacyAccountMap
+from common.compliance import (
+    CHAT_MESSAGE_TEXT, ComplianceUnavailable, ComplianceViolation,
+    check_content, record_content_receipt,
+)
 from common.params import truthy
 from console.permissions import get_account_permissions, is_console_account
 from django.conf import settings
@@ -311,10 +315,6 @@ class ChatSessionViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                             "msg": "已发送",
                         }
                     )
-            from common.compliance import (
-                CHAT_MESSAGE_TEXT, ComplianceUnavailable, ComplianceViolation,
-                check_content, record_content_receipt,
-            )
             compliance_result = None
             try:
                 if content:

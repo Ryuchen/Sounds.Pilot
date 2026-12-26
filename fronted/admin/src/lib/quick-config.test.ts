@@ -49,3 +49,44 @@ void test("快捷配置按查看或编辑权限展示房间确认时限入口，
     ),
   )
 })
+
+void test("就绪清单预约确认和付款时限对有查看或编辑权限以及开店设置开放", () => {
+  for (const permission of ["order:view", "dictionary:view", "dictionary:edit"]) {
+    assert.equal(
+      checklistEditor("reservation_deadlines", false, perms(permission)),
+      "reservation-deadlines",
+      permission,
+    )
+  }
+  assert.equal(checklistEditor("reservation_deadlines", true, perms()), "reservation-deadlines")
+  assert.equal(checklistEditor("reservation_deadlines", false, perms("withdraw:view")), undefined)
+  assert.equal(checklistEditor("reservation_deadlines", false, perms()), undefined)
+})
+
+void test("快捷配置按查看或编辑权限展示预约确认和付款时限入口，且不含 undefined 项", () => {
+  for (const permission of ["order:view", "dictionary:view", "dictionary:edit"]) {
+    const groups = quickConfigGroups(emptyCatalog, false, perms(permission))
+    assert.ok(groups.every(group => group.entries.every(item => item !== undefined)))
+    const dispatch = groups.find(group => group.title === "派单与接单")
+    assert.ok(dispatch, permission)
+    const entry = dispatch.entries.find(
+      item => "editor" in item && item.editor === "reservation-deadlines",
+    )
+    assert.ok(entry && "editor" in entry, permission)
+    assert.equal(entry.title, "预约确认和付款时限")
+    assert.equal(entry.editor, "reservation-deadlines")
+  }
+  const setupGroups = quickConfigGroups(emptyCatalog, true, perms())
+  assert.ok(setupGroups.every(group => group.entries.every(item => item !== undefined)))
+  assert.ok(
+    setupGroups.some(group =>
+      group.entries.some(item => "editor" in item && item.editor === "reservation-deadlines"),
+    ),
+  )
+  const hidden = quickConfigGroups(emptyCatalog, false, perms("withdraw:view"))
+  assert.ok(
+    hidden.every(group =>
+      group.entries.every(item => !("editor" in item) || item.editor !== "reservation-deadlines"),
+    ),
+  )
+})

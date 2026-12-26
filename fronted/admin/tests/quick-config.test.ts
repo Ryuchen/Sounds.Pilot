@@ -42,7 +42,7 @@ test("setup stores reach scoped editors without opening operating pages", () => 
   assert.ok(items.some(item => "editor" in item && item.editor === "capacity"))
   assert.equal(checklistEditor("withdraw", true, only("dictionary:view")), undefined)
   assert.equal(checklistEditor("withdraw", true, only("withdraw:config")), "withdraw")
-  assert.equal(checklistEditor("reservation_deadlines", true, () => true), undefined)
+  assert.equal(checklistEditor("reservation_deadlines", true, () => true), "reservation-deadlines")
 })
 
 test("unread catalog preserves local entries without inferring remote access", () => {

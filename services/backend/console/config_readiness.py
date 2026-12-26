@@ -395,7 +395,7 @@ def selected_configuration_evidence(permissions):
     else:
         state = ('RESTRICTED', '需要对应业务查看权限')
     append('recharge_packages', '预存档位及赠送', {'engagement:view', 'engagement:edit'},
-           'club-operations' if {'engagement:view', 'engagement:edit'}.intersection(permissions) else None, *state)
+           'recharge-packages' if {'engagement:view', 'engagement:edit'}.intersection(permissions) else None, *state)
     if {'engagement:view', 'engagement:edit'}.intersection(permissions):
         try:
             _snapshot('points_award_rates')
@@ -405,7 +405,7 @@ def selected_configuration_evidence(permissions):
     else:
         state = ('RESTRICTED', '需要对应业务查看权限')
     append('points_award_rates', '积分发放倍率', {'engagement:view', 'engagement:edit'},
-           'club-operations' if {'engagement:view', 'engagement:edit'}.intersection(permissions) else None, *state)
+           'member-settings' if {'engagement:view', 'engagement:edit'}.intersection(permissions) else None, *state)
     if {'service:view', 'service:edit'}.intersection(permissions):
         try:
             _snapshot('gift_pricing')

@@ -33,7 +33,8 @@ class PlatformServiceFeeLedgerTests(TransactionTestCase):
         from wallet.test_wallet_precision_audit import WalletPrecisionAuditTests
 
         for alias in self.databases:
-            require_disposable_mysql(connections[alias])
+            if connections[alias].vendor == 'mysql':
+                require_disposable_mysql(connections[alias])
         self.first, self.second = WalletPrecisionAuditTests.make_stores(self)
         self.enterContext(override_settings(STORE_DOMAIN_INDEX_DIR=self.enterContext(TemporaryDirectory())))
         for store, host in ((self.first, 'sl.esports.club'), (self.second, 'xa.esports.club')):

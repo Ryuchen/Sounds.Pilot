@@ -138,41 +138,63 @@ export async function poolAlerts(input) {
   setBase(input.base);
   const provider = login(input.token);
   let plays = 0, running = false, poolReads = 0, latest = [], events = 0, refreshes = 0, error;
-  const readPool = async () => { latest = rows(await provider.get('/orders/orders/', { status: 'pending', role: 'provider' })); poolReads++; return latest; };
+  // LiveServer test workers share one in-memory SQLite connection; keep transport calls non-overlapping.
+  let transportQueue = Promise.resolve();
+  const enqueue = (work) => {
+    const run = transportQueue.then(work);
+    transportQueue = run.then(() => undefined, () => undefined);
+    return run;
+  };
+  const readPool = () => enqueue(async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        latest = rows(await provider.get('/orders/orders/', { status: 'pending', role: 'provider' }));
+        poolReads++;
+        return latest;
+      } catch (cause) {
+        if (attempt === 2 || !(cause?.status >= 500)) throw cause;
+        await sleep(100);
+      }
+    }
+  });
   const alerts = createProviderOrderAlerts({ readPool, isVisible: () => true,
     enabled: true, persistEnabled: enabled => localStorage.setItem('pilot_fronted_provider_sound', enabled ? 'on' : 'off'),
     audio: { isRunning: () => running, unlock: () => { running = true; }, play: () => { plays++; } } });
-  await alerts.unlock(); await alerts.start();
-  assert.equal(plays, 0, 'initial pool history must not play a new-order alert');
-  assert.ok(latest.some(row => row.id === input.orderId));
   const coordinator = ui.createRefreshCoordinator({ role: 'provider', isVisible: () => true, delay: 1,
     reload: async () => { try { await readPool(); refreshes++; } catch (cause) { error = cause; } } });
-  const close = input.wsBase ? await connect('provider', input.wsBase, event => {
-    if (event.type === 'order_status_update') { events++; coordinator.event(event.type); }
-    void alerts.event(event).catch(cause => { error = cause; });
-  }) : () => {};
+  let close = () => {};
   try {
+    await alerts.unlock(); await alerts.start();
+    assert.equal(plays, 0, 'initial pool history must not play a new-order alert');
+    assert.ok(latest.some(row => row.id === input.orderId));
+    close = input.wsBase ? await connect('provider', input.wsBase, event => {
+      if (event.type === 'order_status_update') { events++; coordinator.event(event.type); }
+      void alerts.event(event).catch(cause => { error = cause; });
+    }) : () => {};
     const ids = [input.orderId];
     for (let index = 0; index < 2; index++) {
       const beforeEvents = events, beforeReads = poolReads, beforeRefreshes = refreshes;
-      const created = await raw(input.bossToken, '/orders/create/', 'POST', {
+      const created = await enqueue(() => raw(input.bossToken, '/orders/create/', 'POST', {
         service_id: input.serviceId, dispatch_route: 'PUBLIC', dispatch_mode: 'AUTO_GRAB',
-        client_request_id: 'react-alert-' + crypto.randomUUID() });
+        client_request_id: 'react-alert-' + crypto.randomUUID() }));
       ids.push(created.id);
       if (!input.wsBase) await alerts.pool();
       await until(() => error || (poolReads > beforeReads && ids.every(id => latest.some(row => row.id === id)) &&
         (!input.wsBase || events > beforeEvents && refreshes > beforeRefreshes) && (index === 1 || plays === 1)),
         'real order creation must reach the actual React alert controller and pool read');
       if (error) throw error;
-      assert.equal(plays, 1, index ? 'muted new orders must not request audio playback' : 'one new order plays exactly once');
+      if (index === 0) assert.equal(plays, 1, 'one new order plays exactly once');
+      else assert.equal(plays, 2, 'muted new orders must not request audio playback beyond the off-toggle preview');
       if (!index) {
         assert.equal(alerts.toggle(), false);
         assert.equal(localStorage.getItem('pilot_fronted_provider_sound'), 'off');
+        await until(() => plays === 2, 'the off toggle previews once');
       }
     }
     assert.equal(alerts.toggle(), true);
+    await until(() => plays === 3, 'the on toggle previews once');
     await alerts.pool();
-    assert.equal(plays, 1, 're-reading existing order IDs must not play them again after unmuting');
+    assert.equal(plays, 3, 're-reading existing order IDs must not play them again after unmuting');
     assert.equal(ids.length, 3);
     console.log(JSON.stringify({ reactPoolAlerts: 'passed', realtime: !!input.wsBase, events, refreshes,
       paidOrders: ids.length, audioCalls: plays, mutedAndDeduplicated: true, hardwareAudio: 'not exercised' }));

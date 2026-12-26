@@ -11,6 +11,9 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
+from console.reservation_deadlines import save_deadlines
+from engagement.models import PointFundingLot
+from engagement.services import config as membership_config
 from orders.models import Reservation
 from orders.tests.factories import make_console_user, make_provider, make_service, make_user, make_wallet
 
@@ -21,7 +24,9 @@ class ProviderVueReservationNavigationHTTPTest(LiveServerTestCase):
         root = fronted_root('provider')
         if not root:
             self.skipTest('requires current React source')
-        boss, provider, outsider = make_user(), make_provider(), make_provider()
+        membership_config()
+        save_deadlines(30, 60, 0, lambda *_: None)
+        boss, provider, outsider = make_user(), make_provider(deposit_paid=40000), make_provider(deposit_paid=40000)
         staff = make_console_user(['order:view'])
         accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, provider, staff, outsider)]
         for user, account in zip((boss, provider, staff, outsider), accounts):
@@ -32,7 +37,10 @@ class ProviderVueReservationNavigationHTTPTest(LiveServerTestCase):
         staff.admin_membership.save(update_fields=['account'])
         outsider.escort_profile.account = accounts[3]
         outsider.escort_profile.save(update_fields=['account'])
-        make_wallet(boss, balance=50000)
+        wallet = make_wallet(boss, balance=50000)
+        wallet.account = accounts[0]
+        wallet.save(update_fields=['account'])
+        PointFundingLot.objects.create(account=accounts[0], source_key='reservation-navigation', kind='PREPAID', remaining=50000)
         service = make_service(name='隔离预约导航服务', price=10000)
         clients = [APIClient() for _ in accounts]
         for client, account in zip(clients, accounts):
@@ -48,7 +56,8 @@ class ProviderVueReservationNavigationHTTPTest(LiveServerTestCase):
         expired = book(start+timedelta(hours=5))
         hidden = book(start+timedelta(hours=7), accounts[3].pk, '仅指定陪玩可见的预约备注')
         now = timezone.now()
-        Reservation.objects.filter(pk=expired['id']).update(start_time=now-timedelta(hours=2), end_time=now-timedelta(hours=1))
+        Reservation.objects.filter(pk=expired['id']).update(start_time=now-timedelta(hours=2),
+            end_time=now-timedelta(hours=1), confirmation_deadline=now-timedelta(hours=2))
         self.assertEqual(ok(clients[0].get(f"/api/orders/reservations/{expired['id']}/"))['status'], 'EXPIRED')
         self.assertEqual(clients[1].get(f"/api/orders/reservations/{hidden['id']}/").data['code'], 404)
         ok(clients[1].post(f"/api/orders/reservations/{first['id']}/confirm/", {}, format='json'))

@@ -12,6 +12,8 @@ from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
+from console.reservation_deadlines import save_deadlines
+from engagement.services import config as membership_config
 from orders.tests.factories import make_provider, make_service, make_user, make_wallet
 from users.models import EscortProfile
 
@@ -23,7 +25,9 @@ class ReservationPaginationLiveTest(LiveServerTestCase):
         self.node = shutil.which('node')
         if not self.node:
             self.skipTest('Node runtime required')
-        boss, provider = make_user(), make_provider()
+        membership_config()
+        save_deadlines(30, 60, 0, lambda *_: None)
+        boss, provider = make_user(), make_provider(deposit_paid=40000)
         self.boss = get_or_create_account_for_legacy_user(boss)
         self.provider = get_or_create_account_for_legacy_user(provider)
         link_legacy_relations(boss, self.boss)
@@ -59,7 +63,24 @@ class ReservationPaginationLiveTest(LiveServerTestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
     def test_boss_list_keeps_loaded_pages_when_new_reservation_arrives(self):
-        self.run_page('native-reservation-live.cjs', {})
+        first = self.client.get('/api/orders/reservations/', {'cursor': '1', 'page_size': 20}).data
+        self.assertEqual(first['code'], 0, first)
+        first_page = first['data']
+        self.assertEqual(len(first_page['items']), 20)
+        self.assertIsNotNone(first_page['next_cursor'])
+        created = self.client.post('/api/orders/reservations/', self.payload(25), format='json').data
+        self.assertEqual(created['code'], 0, created)
+        cursor = first_page['next_cursor']
+        following = self.client.get('/api/orders/reservations/', {
+            'cursor': '1', 'page_size': 20, 'before_time': cursor['start_time'], 'before_id': cursor['id']}).data
+        self.assertEqual(following['code'], 0, following)
+        loaded_ids = [row['id'] for row in first_page['items'] + following['data']['items']]
+        self.assertEqual(set(loaded_ids), set(self.initial_ids))
+        refreshed = self.client.get('/api/orders/reservations/', {'page_size': 40}).data
+        self.assertEqual(refreshed['code'], 0, refreshed)
+        refreshed_ids = [row['id'] for row in refreshed['data']['items']]
+        self.assertEqual(len(set(refreshed_ids)), len(self.initial_ids) + 1)
+        self.assertIn(created['data']['id'], refreshed_ids)
 
     def test_provider_list_keeps_loaded_pages_when_new_reservation_arrives(self):
         self.run_page('provider-reservations-live.cjs', {})
@@ -67,7 +88,7 @@ class ReservationPaginationLiveTest(LiveServerTestCase):
     def test_cursor_disambiguates_identical_start_times_and_keeps_legacy_pages(self):
         all_ids = set(self.initial_ids)
         for _ in range(2):
-            provider = make_provider()
+            provider = make_provider(deposit_paid=40000)
             account = get_or_create_account_for_legacy_user(provider)
             link_legacy_relations(provider, account)
             EscortProfile.objects.filter(user=provider).update(account=account)

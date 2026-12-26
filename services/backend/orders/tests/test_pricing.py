@@ -22,6 +22,7 @@ from orders.pricing import (
 )
 from orders.tests.factories import (
     make_boss_type,
+    make_coupon,
     make_escort_level,
     make_promotion,
     make_provider,
@@ -284,12 +285,15 @@ class CreateOrderPricingTest(APITestCase):
         self.assertEqual(order.provider_income, 9000)
 
     def test_promotion_and_coupon_conflict_rejected(self):
+        # D115：金额券可叠加适用比例优惠，按折后金额验门槛（8000 >= 5000）。
         make_promotion(discount_rate=80, priority=5)
         service = make_service(price=10000)
-        uc = make_user_coupon(self.customer)
+        uc = make_user_coupon(self.customer, coupon=make_coupon(threshold=5000, amount=2000))
         res = self._create(service, user_coupon_id=uc.id)
-        self.assertEqual(res.data['code'], 400)
-        self.assertIn('活动', res.data['msg'])
+        self.assertEqual(res.data['code'], 0, res.data)
+        order = Order.objects.get(id=res.data['data']['id'])
+        self.assertEqual((order.amount, order.promo_discount, order.coupon_discount), (6000, 2000, 2000))
+        self.assertIsNotNone(order.promotion_id)
 
     def test_boss_and_promotion_persisted_detail(self):
         boss = make_boss_type(discount_rate=90)

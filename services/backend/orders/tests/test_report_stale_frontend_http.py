@@ -36,7 +36,7 @@ class ReportStaleFrontendHTTPTest(LiveServerTestCase):
         node = shutil.which('node')
         if not node:
             self.skipTest('Node is required for the provider page')
-        other = make_provider()
+        other = make_provider(deposit_paid=40000)
         other_account = get_or_create_account_for_legacy_user(other)
         other.escort_profile.account = other_account
         other.escort_profile.save(update_fields=['account'])

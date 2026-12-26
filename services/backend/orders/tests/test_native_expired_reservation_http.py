@@ -12,8 +12,10 @@ from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
+from console.reservation_deadlines import save_deadlines
+from engagement.services import config as membership_config
 from orders.models import Reservation
-from orders.tests.factories import make_console_user, make_provider, make_service, make_user
+from orders.tests.factories import make_console_user, make_provider, make_service, make_user, make_wallet
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
@@ -22,11 +24,19 @@ class NativeExpiredReservationHTTPTest(LiveServerTestCase):
         node = shutil.which('node')
         if not node:
             self.skipTest('Node runtime required')
-        boss, provider = make_user(), make_provider()
+        membership_config()
+        save_deadlines(30, 60, 0, lambda *_: None)
+        boss, provider = make_user(), make_provider(deposit_mode='EARNINGS')
         boss_account = get_or_create_account_for_legacy_user(boss)
         provider_account = get_or_create_account_for_legacy_user(provider)
         for user, account in ((boss, boss_account), (provider, provider_account)):
             link_legacy_relations(user, account)
+        boss_wallet = make_wallet(boss, balance=100000)
+        boss_wallet.account = boss_account
+        boss_wallet.save(update_fields=['account'])
+        provider_wallet = make_wallet(provider, balance=0)
+        provider_wallet.account = provider_account
+        provider_wallet.save(update_fields=['account'])
         provider.escort_profile.account = provider_account
         provider.escort_profile.save(update_fields=['account'])
         service = make_service(price=10000)
@@ -59,7 +69,8 @@ class NativeExpiredReservationHTTPTest(LiveServerTestCase):
         unavailable.is_active = False
         unavailable.save(update_fields=['is_active'])
         now = timezone.now()
-        Reservation.objects.filter(pk__in=[original_id, old['data']['id']]).update(start_time=now - timedelta(hours=2), end_time=now - timedelta(hours=1))
+        Reservation.objects.filter(pk=original_id).update(payment_deadline=now - timedelta(seconds=1))
+        Reservation.objects.filter(pk=old['data']['id']).update(confirmation_deadline=now - timedelta(seconds=1))
         repo = Path(settings.BASE_DIR).parent.parent
         result = subprocess.run([node, str(repo / 'scripts/scenarios/native-expired-reservation-live.cjs')], input=json.dumps({
             'base': self.live_server_url, 'id': original_id, 'unavailableId': old['data']['id'],

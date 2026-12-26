@@ -19,11 +19,19 @@ from wallet.models import Transaction, Wallet
 CONFIG = '/api/admin/config/order-timeout/'
 
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
+                   GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_SINGLE_WINDOW_ENABLED=True,
+                   GRAB_TEAM_WINDOW_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
 class OrderTimeoutConfigTest(APITestCase):
     def setUp(self):
+        from console.grab_config import save_grab_window
+        from engagement.models import PointFundingLot
+        from engagement.services import config as membership_config
+        from wallet.services import get_wallet
+        membership_config()
+        save_grab_window(30, 0, lambda *args: None)
         self.boss = make_user()
-        self.provider = make_provider()
+        self.provider = make_provider(deposit_mode='EARNINGS')
         self.reader = make_console_user(['order:view'])
         self.editor = make_console_user(['order:view', 'order:timeout', 'order:dispatch'])
         self.write_only = make_console_user(['order:timeout'])
@@ -35,7 +43,12 @@ class OrderTimeoutConfigTest(APITestCase):
             user.admin_membership.save(update_fields=['account'])
         EscortProfile.objects.filter(user=self.provider).update(account=self.accounts[self.provider.pk])
         self.service = make_service(price=10000)
+        boss_account = self.accounts[self.boss.pk]
         make_wallet(self.boss, balance=100000)
+        wallet = get_wallet(account=boss_account, user=self.boss)
+        wallet.account = boss_account
+        wallet.save(update_fields=['account'])
+        PointFundingLot.objects.create(account=boss_account, source_key='timeout-config-prepaid', remaining=100000)
         for name in ('_schedule_auto_cancel', 'enqueue_kook_dispatch', 'enqueue_wecom_dispatch', 'notify_order_update'):
             patcher = patch('orders.views.' + name)
             patcher.start()
@@ -51,7 +64,8 @@ class OrderTimeoutConfigTest(APITestCase):
 
     def create(self, **fields):
         self.auth(self.boss)
-        return self.client.post('/api/orders/create/', {'service_id': self.service.pk, **fields}, format='json')
+        return self.client.post('/api/orders/create/', {'service_id': self.service.pk,
+            'dispatch_mode': 'AUTO_GRAB', **fields}, format='json')
 
     def test_permissions_validation_revision_and_atomic_audit(self):
         self.auth(self.reader)
@@ -75,28 +89,35 @@ class OrderTimeoutConfigTest(APITestCase):
         self.assertEqual(OrderTimeoutConfig.objects.get(pk=1).revision, 2)
 
     def test_new_old_and_selected_orders_reject_using_their_own_snapshot(self):
+        from orders.timeout import order_timeout_minutes
         self.assertEqual(self.config(7, 0).data['code'], 0)
-        created = self.create(provider_id=self.accounts[self.provider.pk].pk, client_request_id='selected-snapshot')
+        created = self.create(dispatch_mode='BOSS_SELECT', provider_id=self.accounts[self.provider.pk].pk,
+                              client_request_id='selected-snapshot')
         self.assertEqual(created.data['code'], 0, created.data)
         order = Order.objects.get(pk=created.data['data']['id'])
         self.assertEqual(order.pending_timeout_minutes, 7)
         self.assertIsNone(order.auto_cancel_at)
+        before = timezone.now()
+        waiting_response = self.create(client_request_id='waiting-snapshot')
+        waiting = Order.objects.get(pk=waiting_response.data['data']['id'])
+        self.assertEqual(waiting.pending_timeout_minutes, 7)
+        self.assertTrue(before + timedelta(minutes=7) <= waiting.auto_cancel_at <= timezone.now() + timedelta(minutes=7))
         self.assertEqual(self.config(12, 1).data['code'], 0)
         self.auth(self.provider)
-        before = timezone.now()
-        response = self.client.post(f'/api/orders/orders/{order.pk}/reject/', {}, format='json')
-        self.assertEqual(response.data['code'], 0, response.data)
-        order.refresh_from_db()
-        self.assertTrue(before + timedelta(minutes=7) <= order.auto_cancel_at <= timezone.now() + timedelta(minutes=7))
-        # Simulate an order created before the migration, without rewriting its old deadline.
-        Order.objects.filter(pk=order.pk).update(pending_timeout_minutes=None, status='GRABBED',
-            provider=self.provider, provider_account=self.accounts[self.provider.pk], auto_cancel_at=None)
-        self.auth(self.provider)
-        before = timezone.now()
-        response = self.client.post(f'/api/orders/orders/{order.pk}/reject/', {}, format='json')
-        self.assertEqual(response.data['code'], 0, response.data)
-        order.refresh_from_db()
-        self.assertTrue(before + timedelta(minutes=30) <= order.auto_cancel_at <= timezone.now() + timedelta(minutes=30))
+        rejected = self.client.post(f'/api/orders/orders/{order.pk}/reject/', {}, format='json')
+        self.assertEqual((rejected.status_code, rejected.data['errorCode']),
+                         (400, 'ORDER_SELF_REJECTION_DISABLED'), rejected.data)
+        order.refresh_from_db(); waiting.refresh_from_db()
+        self.assertEqual((order.status, order.provider_account_id, order.pending_timeout_minutes, order.auto_cancel_at),
+                         ('GRABBED', self.accounts[self.provider.pk].pk, 7, None))
+        self.assertEqual(waiting.pending_timeout_minutes, 7)
+        self.assertTrue(before + timedelta(minutes=7) <= waiting.auto_cancel_at <= timezone.now() + timedelta(minutes=7))
+        # Simulate an order created before the migration: its old deadline is kept and
+        # the fallback wait still uses the historical default rather than new config.
+        Order.objects.filter(pk=waiting.pk).update(pending_timeout_minutes=None)
+        waiting.refresh_from_db()
+        self.assertEqual(order_timeout_minutes(waiting), 30)
+        self.assertTrue(before + timedelta(minutes=7) <= waiting.auto_cancel_at <= timezone.now() + timedelta(minutes=7))
 
     def test_history_requires_audit_permission_and_paginates_stable_snapshots(self):
         name = self.accounts[self.editor.pk].nickname or self.accounts[self.editor.pk].username
@@ -127,6 +148,7 @@ class OrderTimeoutConfigTest(APITestCase):
         self.assertEqual(self.config(60, 0).data['code'], 0)
         self.auth(self.boss)
         changed = self.client.post('/api/orders/create/', {'service_id': self.service.pk,
+            'dispatch_mode': 'BOSS_SELECT',
             'client_request_id': 'time-change', 'expected_timeout_minutes': 30}, format='json')
         self.assertEqual(changed.data['errorCode'], 'TIMEOUT_CHANGED')
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 90000)
@@ -152,7 +174,7 @@ class OrderTimeoutConfigTest(APITestCase):
 
     def test_old_task_does_not_cancel_a_new_round_with_later_deadline(self):
         from orders.tasks import auto_cancel_pending_order
-        created = self.create(client_request_id='old-task')
+        created = self.create(dispatch_mode='BOSS_SELECT', client_request_id='old-task')
         order = Order.objects.get(pk=created.data['data']['id'])
         future = timezone.now() + timedelta(minutes=90)
         Order.objects.filter(pk=order.pk).update(auto_cancel_at=future)
@@ -165,23 +187,28 @@ class OrderTimeoutConfigTest(APITestCase):
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='REFUND').exists())
 
     def test_admin_selected_order_also_freezes_duration_for_rejection(self):
+        from orders.models import OrderGrabPoolSnapshot
         self.assertEqual(self.config(9, 0).data['code'], 0)
         self.auth(self.editor)
         with patch('console.views_orders._schedule_auto_cancel'):
+            before = timezone.now()
             response = self.client.post('/api/admin/orders/dispatch/', {
                 'customer_id': self.accounts[self.boss.pk].pk, 'service_id': self.service.pk,
-                'provider_id': self.accounts[self.provider.pk].pk, 'client_request_id': 'admin-selected',
+                'client_request_id': 'admin-selected',
             }, format='json')
         self.assertEqual(response.data['code'], 0, response.data)
         order = Order.objects.get(pk=response.data['data']['id'])
-        self.assertEqual(order.pending_timeout_minutes, 9)
-        self.assertIsNone(order.auto_cancel_at)
-        self.assertEqual(self.config(18, 1).data['code'], 0)
-        self.auth(self.provider)
-        before = timezone.now()
-        self.assertEqual(self.client.post(f'/api/orders/orders/{order.pk}/reject/', {}, format='json').data['code'], 0)
-        order.refresh_from_db()
+        self.assertEqual((order.status, order.provider_id, order.pending_timeout_minutes),
+                         ('PENDING', None, 9))
         self.assertTrue(before + timedelta(minutes=9) <= order.auto_cancel_at <= timezone.now() + timedelta(minutes=9))
+        pool = OrderGrabPoolSnapshot.objects.get(order=order)
+        self.assertEqual(pool.original_total_deadline - pool.opened_at, timedelta(minutes=9))
+        self.assertEqual(self.config(18, 1).data['code'], 0)
+        order.refresh_from_db()
+        self.assertEqual(order.pending_timeout_minutes, 9)
+        self.assertTrue(before + timedelta(minutes=9) <= order.auto_cancel_at <= timezone.now() + timedelta(minutes=9))
+        self.assertEqual(OrderGrabPoolSnapshot.objects.get(order=order).original_total_deadline,
+                         pool.original_total_deadline)
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)

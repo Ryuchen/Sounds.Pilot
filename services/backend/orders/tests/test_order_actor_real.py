@@ -50,20 +50,34 @@ class OrderActorRealTest(APITestCase):
         self.accounts[stale.pk] = get_or_create_account_for_legacy_user(stale)
         stale_boss = make_user()
         self.accounts[stale_boss.pk] = get_or_create_account_for_legacy_user(stale_boss)
+        # Only the legacy user columns diverge; the explicit business account keeps ownership.
         Order.objects.filter(pk=order.pk).update(provider=stale, customer=stale_boss)
+        provider_account = self.accounts[self.provider.pk]
         self.login(stale)
-        self.assertNotEqual(self.client.post(f'/api/orders/orders/{order.pk}/reject/', {}, format='json').data['code'], 0)
-        self.login(self.provider)
-        self.ok(self.client.post(f'/api/orders/orders/{order.pk}/reject/', {}, format='json'))
+        self.assertNotEqual(self.client.get(f'/api/orders/orders/{order.pk}/').data['code'], 0)
+        stale_rejected = self.client.post(f'/api/orders/orders/{order.pk}/reject/', {}, format='json')
+        self.assertEqual((stale_rejected.status_code, stale_rejected.data['code'],
+                          stale_rejected.data['errorCode']), (400, 400, 'ORDER_SELF_REJECTION_DISABLED'))
         order.refresh_from_db()
-        self.assertEqual((order.status, order.provider_account_id, order.provider_id), ('PENDING', None, None))
-        self.assertEqual(order.providers.filter(released_at__isnull=True).count(), 0)
+        self.assertEqual((order.status, order.provider_account_id), ('GRABBED', provider_account.pk))
+        self.login(self.provider)
+        detail = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
+        self.assertIn('START', detail['allowed_actions'])
+        rejected = self.client.post(f'/api/orders/orders/{order.pk}/reject/', {}, format='json')
+        self.assertEqual((rejected.status_code, rejected.data['code'],
+                          rejected.data['errorCode']), (400, 400, 'ORDER_SELF_REJECTION_DISABLED'))
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.provider_account_id), ('GRABBED', provider_account.pk))
+        self.assertEqual(order.providers.filter(released_at__isnull=True).count(), 1)
+        self.assertFalse(order.status_logs.filter(action='REJECT').exists())
         self.login(self.boss)
         messages = self.ok(self.client.get('/api/messages/'))['messages']
-        self.assertTrue(any(item['title'] == '陪玩已拒单' for item in messages))
+        self.assertFalse(any(item.get('related_order_id') == order.pk and item['title'] == '陪玩已拒单'
+                             for item in messages))
         self.login(stale_boss)
         other_messages = self.ok(self.client.get('/api/messages/'))['messages']
-        self.assertFalse(any(item['title'] == '陪玩已拒单' for item in other_messages))
+        self.assertFalse(any(item.get('related_order_id') == order.pk and item['title'] == '陪玩已拒单'
+                             for item in other_messages))
 
     def test_legacy_provider_can_find_start_and_complete_order(self):
         order = self.new_order()
@@ -83,7 +97,8 @@ class OrderActorRealTest(APITestCase):
         self.assertIn('START', detail['allowed_actions'])
         self.ok(self.client.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image': release_flow.screenshot()}, format='multipart'))
         self.ok(self.client.post(f'/api/orders/orders/{order.pk}/complete/', {'completion_image': release_flow.screenshot()}, format='multipart'))
-        report = ProviderReport.objects.get(order=order, provider_account=self.accounts[self.provider.pk])
+        report = ProviderReport.objects.get(order=order, provider=self.provider)
+        ProviderReport.objects.filter(pk=report.pk).update(provider_account=None)
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/images/', {'kind': 'RESULT', 'image': release_flow.screenshot()}, format='multipart'))
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json'))
         self.login(self.admin)
@@ -94,20 +109,38 @@ class OrderActorRealTest(APITestCase):
         self.assertEqual(Wallet.objects.get(user=self.provider).balance, 8000)
 
     def test_legacy_boss_order_is_visible_and_cancel_refunds_original_wallet(self):
-        self.ok(self.recharge())
-        self.login(self.boss)
-        data = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk,
-            'support_contact_id': self.card.pk, 'client_request_id': 'legacy-owner-order'}, format='json'))
-        order = Order.objects.get(pk=data['id'])
-        Order.objects.filter(pk=order.pk).update(customer_account=None)
         other = make_user()
         self.accounts[other.pk] = get_or_create_account_for_legacy_user(other)
-        self.login(other)
-        self.assertNotEqual(self.client.post(f'/api/orders/orders/{order.pk}/cancel/', {}, format='json').data['code'], 0)
+        self.ok(self.recharge())
         self.login(self.boss)
-        detail = self.ok(self.client.get(f'/api/orders/orders/{order.pk}/'))
-        self.assertIn('CANCEL', detail['allowed_actions'])
-        self.ok(self.client.post(f'/api/orders/orders/{order.pk}/cancel/', {}, format='json'))
+        normal = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk,
+            'support_contact_id': self.card.pk, 'dispatch_mode': 'BOSS_SELECT',
+            'client_request_id': 'owner-order'}, format='json'))
+        self.login(other)
+        self.assertNotEqual(self.client.post(f'/api/orders/orders/{normal["id"]}/cancel/', {}, format='json').data['code'], 0)
+        self.login(self.boss)
+        self.assertIn('CANCEL', self.ok(self.client.get(f'/api/orders/orders/{normal["id"]}/'))['allowed_actions'])
+        self.ok(self.client.post(f'/api/orders/orders/{normal["id"]}/cancel/', {}, format='json'))
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 21000)
-        order.refresh_from_db()
+        order = Order.objects.get(pk=normal['id'])
         self.assertEqual((order.status, order.payment_status), ('CANCELLED', 'REFUNDED'))
+        # A pre-account historical order stays visible to its legacy boss, but
+        # the refund source owner cannot be verified and is refused before debit.
+        self.ok(self.recharge(trade_no='receipt-2', request_id='recharge-2'))
+        self.login(self.boss)
+        data = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk,
+            'support_contact_id': self.card.pk, 'dispatch_mode': 'BOSS_SELECT',
+            'client_request_id': 'legacy-owner-order'}, format='json'))
+        legacy = Order.objects.get(pk=data['id'])
+        Order.objects.filter(pk=legacy.pk).update(customer_account=None)
+        self.login(other)
+        self.assertNotEqual(self.client.post(f'/api/orders/orders/{legacy.pk}/cancel/', {}, format='json').data['code'], 0)
+        self.login(self.boss)
+        detail = self.ok(self.client.get(f'/api/orders/orders/{legacy.pk}/'))
+        self.assertIn('CANCEL', detail['allowed_actions'])
+        denied = self.client.post(f'/api/orders/orders/{legacy.pk}/cancel/', {}, format='json')
+        self.assertEqual((denied.status_code, denied.data['code']), (400, 400), denied.data)
+        self.assertIn('订单付款来源或退款记录不一致', denied.data['msg'])
+        legacy.refresh_from_db()
+        self.assertEqual((legacy.status, legacy.payment_status), ('PENDING', 'PAID'))
+        self.assertEqual(Wallet.objects.get(user=self.boss).balance, 32000)

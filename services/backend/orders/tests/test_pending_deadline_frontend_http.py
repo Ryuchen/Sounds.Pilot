@@ -14,6 +14,7 @@ from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
+from engagement.models import PointFundingLot
 from orders.models import Order
 from orders.tests.factories import make_provider, make_service, make_user, make_wallet
 from wallet.models import Wallet
@@ -22,6 +23,10 @@ from wallet.models import Wallet
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
 class PendingDeadlineFrontendHTTPTest(LiveServerTestCase):
+    def setUp(self):
+        from engagement.services import config as membership_config
+        membership_config()
+
     def test_open_page_rechecks_deadline_without_cancelling_order(self):
         node = shutil.which('node')
         if not node:
@@ -30,6 +35,8 @@ class PendingDeadlineFrontendHTTPTest(LiveServerTestCase):
         account = get_or_create_account_for_legacy_user(boss)
         link_legacy_relations(boss, account)
         make_wallet(boss, balance=20000)
+        PointFundingLot.objects.create(account=account, source_key='pending-deadline-principal',
+            kind=PointFundingLot.Kind.PREPAID, remaining=20000)
         service = make_service(price=10000)
         provider = make_provider(deposit_mode='EARNINGS')
         provider_account = get_or_create_account_for_legacy_user(provider)

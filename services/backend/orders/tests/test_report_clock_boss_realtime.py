@@ -78,10 +78,13 @@ class ReportClockBossRealtimeTest(APITransactionTestCase):
         self.ok(self.client.post(f'/api/admin/reports/{report_id}/reject/', {'audit_remark': '凭证不清晰'}, format='json'))
 
     def approve_after_window(self, report_id):
+        from engagement.confirmation import process_order
         self.login(self.admin)
-        # Advance only time; audit, settlement, wallet, and notification are real.
+        # Advance only time; audit, settlement, confirmation, wallet, and notification are real.
         with patch('django.utils.timezone.now', return_value=timezone.now() + timedelta(hours=73)):
             self.ok(self.client.post(f'/api/admin/reports/{report_id}/approve/', {}, format='json'))
+            report = ProviderReport.objects.get(pk=report_id)
+            process_order(report.order_id)
 
     def detail(self, order_id):
         self.login(self.boss)
@@ -211,18 +214,22 @@ class ReportClockBossRealtimeTest(APITransactionTestCase):
                 while not await socket.receive_nothing(timeout=0.1):
                     events.append(await socket.receive_json_from(timeout=2))
                     self.assertLessEqual(len(events), 8, events)
-                # Settlement also commits the owner's member-point change.
-                # Independent invalidations need no arbitrary first-frame order.
+                # Approval settles the report; the maturity worker then confirms
+                # consumption and awards the owner's member points. Both committed
+                # state changes reach the boss without an arbitrary frame order.
                 self.assertEqual({event['type'] for event in events},
                                  {'member_points_update', 'order_status_update'})
                 order_events = [event for event in events if event['type'] == 'order_status_update']
-                self.assertEqual(len(order_events), 1, events)
+                self.assertEqual(len(order_events), 2, events)
                 self.assertEqual(sum(event['type'] == 'member_points_update' for event in events), 1)
-                event = order_events[0]
-                self.assertEqual(event['data']['id'], order_id)
-                self.assertIsNotNone(event['data']['settled_at'])
                 detail = await database_sync_to_async(self.detail)(order_id)
-                self.assertEqual(detail['settled_at'], event['data']['settled_at'])
+                for event in order_events:
+                    self.assertEqual(event['data']['id'], order_id)
+                    self.assertIsNotNone(event['data']['settled_at'])
+                    self.assertEqual(detail['settled_at'], event['data']['settled_at'])
+                self.assertIsNone(order_events[0]['data']['consumption_confirmed_at'])
+                self.assertEqual(order_events[1]['data']['consumption_confirmed_at'],
+                                 detail['consumption_confirmed_at'])
                 self.assertTrue(await socket.receive_nothing(timeout=0.1))
             finally:
                 await socket.disconnect()

@@ -124,11 +124,15 @@ async function grabRetry(input) {
   const payload = { team_size: 1, client_request_id: key() };
   await lost(client, `/orders/orders/${input.orderId}/grab/`, payload, () => order(client, input.orderId));
   if (input.changed) {
-    await client.post(`/orders/orders/${input.orderId}/reject/`, { reason: '隔离回执延迟' });
-    await raw(input.otherToken, `/orders/orders/${input.orderId}/grab/`, 'POST', { team_size: 1, client_request_id: key() });
+    const admin = login(input.staffToken, 'admin');
+    await admin.post(`/admin/orders/${input.orderId}/transfer/`, {
+      prestart_handoff: true, reason: '隔离改派核对', client_request_id: key(),
+      transfers: [{ old_provider_id: input.id, new_provider_id: input.otherAccountId,
+        split_type: 'PERCENT', split_value: 0, penalty_amount: 0 }],
+    });
     const historical = await order(client, input.orderId);
     assert.equal(historical.my_assignment_released, true);
-    assert.equal(historical.my_assignment_departure, 'REJECTED');
+    assert.equal(historical.my_assignment_departure, 'UNKNOWN');
     assert.deepEqual(ui.providerOrderActions(historical), []);
     const active = rows(await client.get('/orders/orders/', { status: 'grabbed' }));
     assert.ok(!active.some(row => row.id === input.orderId));
@@ -576,16 +580,17 @@ async function transferPresentation(input) {
 async function accountStatus(input) {
   const client = login(input.token), admin = login(input.staffToken, 'admin');
   const read = () => client.get('/users/escorts/me/');
+  const grab = (id) => client.post(`/orders/orders/${id}/grab/`, { team_size: 1, client_request_id: key() });
   assert.equal(ui.providerAccountPresentation(await read(), null).status, 'AVAILABLE');
-  await admin.post(`/admin/orders/${input.orders[0]}/assign/`, { provider_id: input.id });
+  await grab(input.orders[0]);
   const update = await refresh(read);
   assert.equal(ui.providerAccountPresentation(await update.event('order_status_update'), null).status, 'BUSY');
-  await client.post(`/orders/orders/${input.orders[0]}/reject/`, { reason: '隔离拒单' });
+  await admin.post(`/orders/orders/${input.orders[0]}/refund/`, { reason: '隔离强制退款释放档期', client_request_id: key() });
   assert.equal(ui.providerAccountPresentation(await update.event('order_status_update'), null).status, 'AVAILABLE');
   const trap = intercept((url, options) => url.pathname === '/api/users/escorts/status/' && options.method === 'POST', { hold: true, before: true });
   const mutation = ui.mutateAndReload({ role: 'provider', mutate: () => ui.updateProviderStatus('OFFLINE'), reload: read });
   await trap.received;
-  await admin.post(`/admin/orders/${input.orders[1]}/assign/`, { provider_id: input.id });
+  await grab(input.orders[1]);
   assert.equal((await read()).status, 'BUSY');
   trap.release(); const final = await mutation;
   assert.equal(final.error, undefined); assert.equal(ui.providerAccountPresentation(await read(), null).status, 'OFFLINE');
@@ -600,14 +605,14 @@ async function accountDeposit(input) {
   const update = await refresh(() => client.get('/wallet/deposit/'), ['wallet_update']);
   const after = await update.event('wallet_update'); update.coordinator.dispose();
   const view = ui.providerAccountPresentation(null, after).deposit;
-  assert.equal(view.paid, 4800); assert.equal(view.remaining, before.deposit_remaining - 4800); assert.equal(view.balance, 0);
-  const wallet = await client.get('/wallet/withdraw/'); assert.equal(wallet.frozen_amount, 3200);
+  assert.equal(view.paid, 4800); assert.equal(view.remaining, before.deposit_remaining - 4800); assert.equal(view.balance, 3200);
+  const wallet = await client.get('/wallet/withdraw/'); assert.equal(wallet.frozen_amount, 0);
   assert.ok((await raw(input.bossToken, `/orders/orders/${input.orderId}/`)).settled_at);
   assert.equal((await admin.get(`/admin/orders/${input.orderId}/`)).settlement_status, 'SETTLED');
   const cash = login(input.cashToken);
   const pending = await cash.get('/wallet/deposit/');
   assert.equal(ui.providerAccountPresentation(null, pending).deposit.canPay, true);
-  await shared.fundRequest('provider', '/wallet/deposit/', { amount: pending.deposit_remaining });
+  await cash.post('/wallet/deposit/', { amount: pending.deposit_remaining, client_request_id: key() });
   const deposited = ui.providerAccountPresentation(null, await cash.get('/wallet/deposit/')).deposit;
   assert.deepEqual([deposited.remaining, deposited.paid, deposited.balance], [0, 20000, 1000]);
 }

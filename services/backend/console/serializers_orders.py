@@ -276,8 +276,32 @@ class AdminOrderSerializer(EntityNumberModelSerializer):
         return {'total': obj._pending_applications, 'waiting_partner': obj._waiting_partner_applications}
 
     def get_team_progress(self, obj):
+        from club_accounts.models import ClubAccount
+        from common.catalog_images import bounded_public_image_url
         from orders.team_progress import team_progress
-        return team_progress(obj)
+        from stores.display import provider_display_name
+
+        progress = team_progress(obj, for_display=True)
+        if progress is None:
+            return None
+        ids = [member["id"] for member in progress["members"] if member["id"]]
+        avatars = {
+            pk: bounded_public_image_url(avatar or "")
+            for pk, avatar in ClubAccount.objects.filter(
+                pk__in=ids, account_type=ClubAccount.AccountType.PROVIDER
+            ).values_list("pk", "avatar_url")
+        }
+        return {
+            **progress,
+            "members": [
+                {
+                    **member,
+                    "display_name": provider_display_name(member["nickname"]),
+                    "avatar_url": avatars.get(member["id"], ""),
+                }
+                for member in progress["members"]
+            ],
+        }
     settlement_review_reason = serializers.SerializerMethodField()
 
     def get_settlement_review_reason(self, obj):

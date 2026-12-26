@@ -13,7 +13,10 @@ from rest_framework.test import APIClient
 
 from orders.models import Order
 from orders.tests import test_provider_aftersale_status as flow
-from wallet.models import IncomeHold, ProviderReport, SystemConfig, Wallet
+from orders.tests.test_release_flow import settlement_time
+from stores.db import transaction
+from wallet.income import hold_provider_income
+from wallet.models import IncomeHold, ProviderReport, SystemConfig, Transaction, Wallet
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
@@ -28,7 +31,11 @@ class ProviderVueSettlementNoticeHTTPTest(LiveServerTestCase):
         root=fronted_root('provider')
         if not root or not shutil.which('node'): self.skipTest('Requires the current React source and Node')
         SystemConfig.objects.update_or_create(key='club_income_rules_enabled',defaults={'value':'1'})
-        profile=self.provider.escort_profile; profile.deposit_mode='EARNINGS'; profile.save(update_fields=['deposit_mode'])
+        # 版本化时限订单在报单冻结期到期后才结算，不再结算后二次冻结；
+        # 这里以 0% 结算抵扣比例放行结算，再用生产冻结入口按 60% 扣收押金并冻结余款。
+        SystemConfig.objects.update_or_create(key='provider_deposit_income_percent',defaults={'value':'0'})
+        profile=self.provider.escort_profile; profile.deposit_mode='EARNINGS'; profile.deposit_paid=0
+        profile.save(update_fields=['deposit_mode','deposit_paid'])
         self.login(self.boss)
         created=self.ok(self.client.post('/api/orders/create/',{'service_id':self.service.pk,
             'provider_id':self.accounts[self.provider.pk].pk,'client_request_id':'vue-notice-hold'},format='json'))
@@ -40,8 +47,14 @@ class ProviderVueSettlementNoticeHTTPTest(LiveServerTestCase):
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/submit/',{},format='json'))
         # Simulate elapsed aftersale time in this test database only.
         Order.objects.filter(pk=oid).update(completed_at=timezone.now()-timedelta(hours=73))
-        self.login(self.staff); self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/',{},format='json'))
+        with settlement_time(timezone.now()+timedelta(hours=73)):
+            self.login(self.staff); self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/',{},format='json'))
         order=Order.objects.get(pk=oid); self.assertIsNotNone(order.settled_at); self.assertEqual(order.income_hold_hours,72)
+        income=Transaction.objects.get(order=order,tx_type='INCOME',wallet__user=self.provider)
+        profile.refresh_from_db()
+        # 用生产冻结入口补出历史冻结收入记录，验证审批和钱包摘要如实展示冻结金额。
+        with transaction.atomic():
+            hold_provider_income(income,profile=profile,hold_hours=order.income_hold_hours,deposit_percent=60)
         wallet=Wallet.objects.get(user=self.provider); profile.refresh_from_db()
         hold=IncomeHold.objects.get(income_transaction__order=order,wallet=wallet)
         self.assertEqual((wallet.balance,wallet.frozen_amount,profile.deposit_paid,hold.amount),(0,3200,4800,3200))

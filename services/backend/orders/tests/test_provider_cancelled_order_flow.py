@@ -18,9 +18,16 @@ from wallet.models import Wallet
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
-                   REQUIRE_ORDER_EVIDENCE_IMAGES=True)
+                   REQUIRE_ORDER_EVIDENCE_IMAGES=True,
+                   GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
+                   GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
 class ProviderCancelledOrderFlowTest(APITestCase):
     def setUp(self):
+        from console.grab_config import save_grab_window
+        from engagement.services import config as membership_config
+        from orders.grab_config import current_rules
+        membership_config()
+        save_grab_window(30, current_rules()['version'], lambda *args: None)
         self.media = tempfile.TemporaryDirectory()
         self.addCleanup(self.media.cleanup)
         self.media_settings = override_settings(MEDIA_ROOT=self.media.name)
@@ -28,16 +35,20 @@ class ProviderCancelledOrderFlowTest(APITestCase):
         self.addCleanup(self.media_settings.disable)
         self.boss = make_user()
         self.staff = make_console_user(['order:view', 'order:dispatch', 'order:refund'])
-        self.provider = make_provider()
-        self.other = make_provider()
+        self.provider = make_provider(deposit_paid=40000)
+        self.other = make_provider(deposit_paid=40000)
         self.accounts = {user.pk: get_or_create_account_for_legacy_user(user)
                          for user in (self.boss, self.staff, self.provider, self.other)}
         self.staff.admin_membership.account = self.accounts[self.staff.pk]
         self.staff.admin_membership.save(update_fields=['account'])
+        self.service = make_service(price=10000, billing_provider_count=1, commission_rate=20)
         for user in (self.provider, self.other):
             EscortProfile.objects.filter(user=user).update(account=self.accounts[user.pk])
-        self.service = make_service(price=10000, billing_provider_count=1, commission_rate=20)
+            user.escort_profile.service_items.add(self.service)
+        from engagement.models import PointFundingLot
         make_wallet(self.boss, balance=20000)
+        PointFundingLot.objects.create(account=self.accounts[self.boss.pk],
+            source_key='provider-cancelled-principal', kind=PointFundingLot.Kind.PREPAID, remaining=20000)
 
     def login(self, user):
         token, _ = issue_account_tokens(self.accounts[user.pk])
@@ -51,16 +62,12 @@ class ProviderCancelledOrderFlowTest(APITestCase):
     def test_full_refund_moves_service_to_provider_cancelled_history(self):
         self.login(self.boss)
         created = self.ok(self.client.post('/api/orders/create/', {
-            'service_id': self.service.pk, 'dispatch_route': 'STAFF',
+            'service_id': self.service.pk, 'dispatch_mode': 'BOSS_SELECT',
+            'provider_id': self.accounts[self.provider.pk].pk,
             'client_request_id': str(uuid4()),
         }, format='json'))
         order_id = created['id']
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 10000)
-
-        self.login(self.staff)
-        self.ok(self.client.post(f'/api/admin/orders/{order_id}/assign/', {
-            'provider_id': self.accounts[self.provider.pk].pk,
-        }, format='json'))
 
         self.login(self.provider)
         data = io.BytesIO()

@@ -743,13 +743,14 @@ class PlatformClosureReadinessTests(TransactionTestCase):
                     # The original form is unavailable, so only the retry can prove the receipt.
                     AdminAuditLog.objects.filter(pk=audit.pk).update(request_body={})
                     audit = string_audit
-                return response.data['data']['id'], audit
+                return response.data['data']['id'], audit, run['run_id']
 
-        first_id, first_audit = settle(self.first)
-        second_id, second_audit = settle(self.second, replay_with_string_ids=True)
+        first_id, first_audit, first_run_id = settle(self.first)
+        second_id, second_audit, second_run_id = settle(self.second, replay_with_string_ids=True)
         self.assertEqual((second_id, second_audit.operator_account_id), (first_id, first_audit.operator_account_id))
+        self.assertEqual(int(first_audit.request_body['run_id']), int(first_run_id))
         self.assertEqual(second_audit.request_body, {**first_audit.request_body,
-            'run_id': str(first_audit.request_body['run_id']), 'account_id': str(first_audit.request_body['account_id'])})
+            'run_id': str(second_run_id), 'account_id': str(first_audit.request_body['account_id'])})
         self.enter_settlement(self.first)
         self.enter_settlement(self.second)
 

@@ -238,7 +238,8 @@ class RoomNegotiationContinuationTest(APITestCase):
         self.assertEqual(OrderRoomConfirmation.objects.get(request_id=pk).status, 'CONFIRMED')
         from site_messages.models import Message
         notices = Message.objects.filter(related_order_id=self.order.pk, title='房间订单已完成')
-        self.assertEqual(list(notices.values_list('recipient_account_id', flat=True)), [self.b_account.pk])
+        self.assertCountEqual(notices.values_list('recipient_account_id', flat=True),
+                              [self.b_account.pk, self.boss_account.pk])
 
     def test_unverifiable_termination_cannot_be_used_to_confirm_room(self):
         case, proposal = self.accepted()

@@ -799,3 +799,39 @@ void test("普通退款仅在明确拒绝过期试算时允许重新试算", asy
     }
   }
 })
+
+void test("room confirmation version conflict 409 clears review tracking and never blocks the next save", async () => {
+  Object.defineProperties(globalThis, {
+    window: { value: new EventTarget(), configurable: true },
+    location: { value: new URL("https://admin.esports.club/"), configurable: true },
+    localStorage: { value: storage(), configurable: true },
+    sessionStorage: { value: storage(), configurable: true },
+  })
+  const { persistSession } = await import("@pilot/shared")
+  const { request } = await import("../api/request.ts")
+  const { pendingReviews } = await import("./reviews.ts")
+  persistSession("admin", { store_slug: "shenglang", token: "isolated-admin-session", user: { id: 91 } })
+  const sent: unknown[] = []
+  const fetchBefore = globalThis.fetch
+  try {
+    globalThis.fetch = async (_input, init) => {
+      sent.push(JSON.parse(String(init?.body)))
+      if (sent.length === 1) {
+        return new Response(JSON.stringify({ code: 409, errorCode: "CONFLICT", msg: "房间确认时限已变化，请刷新后重新核对" }), {
+          status: 409, headers: { "Content-Type": "application/json" },
+        })
+      }
+      return new Response(JSON.stringify({ code: 0, data: { minutes: 40, version: 3 }, msg: "房间确认时限已保存" }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      })
+    }
+    await assert.rejects(request({ url: "/config/room-confirmation/", method: "PUT", data: { minutes: 50, version: 2 } }), /房间确认时限已变化/)
+    assert.deepEqual(pendingReviews(), [], "确定的版本冲突 409 不应留下结果待核对记录或拦截下一次保存")
+    const saved = await request<{ data: { minutes: number; version: number } }>({ url: "/config/room-confirmation/", method: "PUT", data: { minutes: 40, version: 3 } })
+    assert.deepEqual(sent, [{ minutes: 50, version: 2 }, { minutes: 40, version: 3 }])
+    assert.equal(saved.data.version, 3)
+    assert.deepEqual(pendingReviews(), [])
+  } finally {
+    globalThis.fetch = fetchBefore
+  }
+})

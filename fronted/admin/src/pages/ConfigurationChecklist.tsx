@@ -10,13 +10,13 @@ import { useAdminAuth } from "@/lib/auth"
 import { nextSetupStep, canCheckSetupItem, setupStatusLabels, setupStatusSummary, type SetupItem } from "@/lib/setup-checklist"
 import { checklistEditor, type ConfigEditor } from "@/lib/quick-config"
 
-const LINKABLE_CONFIG_PATHS = new Set([
-  "deposit-rules",
-  "provider-passes",
-  "recharge-packages",
-  "member-settings",
-  "service-items",
-])
+const LINK_PERMISSIONS: Record<string, string> = {
+  "deposit-rules": "deposit_rule:view",
+  "provider-passes": "escort:view",
+  "recharge-packages": "engagement:view",
+  "member-settings": "engagement:view",
+  "service-items": "service:view",
+}
 
 export default function ConfigurationChecklist({ catalog, openEditor }: {
   catalog: ReturnType<typeof useLoad<Row>>
@@ -24,6 +24,12 @@ export default function ConfigurationChecklist({ catalog, openEditor }: {
 }) {
   const auth = useAdminAuth()
   const setup = useCurrentStore().status === "CONFIGURING"
+  const storeStatus = useCurrentStore().status
+  const canOpenPath = (path: string) => {
+    const perm = LINK_PERMISSIONS[path]
+    if (!perm || !auth.hasPerm(perm)) return false
+    return storeStatus !== "CONFIGURING" || path === "deposit-rules"
+  }
   const navigate = useNavigate()
   const [confirmingSetup, setConfirmingSetup] = useState<Row | null>(null)
   const evidence: (SetupItem & { path?: string })[] = catalog.data?.setup_evidence || []
@@ -61,8 +67,8 @@ export default function ConfigurationChecklist({ catalog, openEditor }: {
             { key: "message", label: "说明", className: "max-w-3xl whitespace-normal" },
             { key: "actions", label: "管理", render: row => <div className="flex justify-end gap-2">
               {row.status !== "RESTRICTED" && editorFor(row.key) ? <Button actionTone="edit" size="sm" variant="outline" onClick={() => openEditor(editorFor(row.key)!)}>打开配置</Button>
-                : row.status !== "RESTRICTED" && typeof row.path === "string" && LINKABLE_CONFIG_PATHS.has(row.path) ? <Button actionTone="edit" size="sm" variant="outline" asChild><Link to={`/${row.path}`}>打开配置</Link></Button>
-                : <span className="text-xs text-muted-foreground">{row.status === "RESTRICTED" ? "无查看权限" : "暂不支持在此修改"}</span>}
+                : row.status !== "RESTRICTED" && typeof row.path === "string" && canOpenPath(row.path) ? <Button actionTone="edit" size="sm" variant="outline" asChild><Link to={`/${row.path}`}>打开配置</Link></Button>
+                : <span className="text-xs text-muted-foreground">{row.status === "RESTRICTED" ? "无查看权限" : typeof row.path === "string" && row.path in LINK_PERMISSIONS && !canOpenPath(row.path) ? "无页面查看权限" : "暂不支持在此修改"}</span>}
               {canCheckSetupItem(row as SetupItem) && <Button actionTone="approve" size="sm" variant="outline" disabled={catalog.loading || !!catalog.error} onClick={() => setConfirmingSetup(row)}>核对并确认</Button>}
             </div> },
           ]}

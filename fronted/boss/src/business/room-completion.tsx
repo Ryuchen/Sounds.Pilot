@@ -7,6 +7,7 @@ import {
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@pilot/shared/ui/button"
 import { api, date, Panel, useConfirm, useLoad } from "./ui"
+import { RoomObjectionSection } from "./room-objections"
 
 type Completion = {
   id: number
@@ -94,7 +95,15 @@ export function RoomCompletionPanel({ orderId, status, onSaved }: {
     </div>
     {load.loading && <p role="status" className="boss-muted">正在读取结单进度…</p>}
     {load.error && <p role="alert" className="text-destructive">{load.error}。请重新读取后核对。</p>}
-    {snapshot?.room.has_open_objection && <p className="boss-muted">房间异议尚未处理，请联系订单客服。</p>}
+    <RoomObjectionSection
+      orderId={orderId}
+      status={status}
+      hasOpenObjection={snapshot?.room.has_open_objection === true}
+      onChanged={() => {
+        load.reload()
+        onSaved()
+      }}
+    />
     {!load.loading && !load.error && snapshot?.requests.list.length === 0 && <p className="boss-muted">暂无结单申请。</p>}
     {snapshot?.requests.list.map(row => <article key={row.id} className="space-y-2 rounded-[8px] border p-3">
       <p className="font-medium">申请 {row.id} · {requestStatus[row.status] || row.status}</p>

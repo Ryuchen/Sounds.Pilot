@@ -78,13 +78,13 @@ CapabilityBoundingSet=~CAP_SYS_TIME
 | 前端定向测试（相对 `fronted/`，可列多个文件） | `./deploy/dev.sh TestFrontend shared/tests/store-domains.test.ts admin/src/lib/order-export.test.ts` |
 | 前端测试、类型检查、三端构建 | `./deploy/dev.sh TestFrontend` |
 | 后端静态检查（未使用导入/变量、重复定义、未定义名） | `./deploy/dev.sh LintBackend` |
-| SQLite 或完整迁移专项 | `./deploy/dev.sh TestSQLite [测试路径]` · `./deploy/dev.sh TestMigrations [测试路径]` |
+| MySQL 常规套件或完整迁移专项 | `./deploy/dev.sh TestUnit [测试路径]` · `./deploy/dev.sh TestMigrations [测试路径]` |
 | MySQL 单库与双店专项 | `./deploy/dev.sh TestMySQL [测试路径]` · `./deploy/dev.sh TestMulti [双店专项路径]` |
 | 查日志、停止本项目 | `./deploy/dev.sh Logs [服务…]` · `./deploy/dev.sh Down` |
 
 容器挂载仓库源码，前端修改由 Vite 自动重载。模型、迁移或依赖变更后运行 `Up`。用 `Down` 停止容器，保留 MySQL、Redis、媒体和依赖卷。首次浏览器验证额外拉取 Playwright 镜像，报告保存在 `deploy/docker-local/.runtime/hmr-results.json`。
 
-开发用的控制库、声浪店库和兴安店库分别由 `control-db`、`store-a-db` 和 `store-b-db` 承载。MySQL 回归另用 `db`，测试账号只授予所需测试 schema 权限。Django 生成的 `test_pilot_test_…` 由测试运行器管理。同类 MySQL 回归串行复用专用库。单库入口默认执行预约数据库时钟，双店入口默认执行预约转单行锁专项。部分测试要求自己的独立数据库注册方式，应按对应专题的命令执行。测试进程使用独立的缓存、消息通道和媒体目录。
+开发用的控制库、声浪店库和兴安店库分别由 `control-db`、`store-a-db` 和 `store-b-db` 承载。MySQL 回归另用 `db`，测试账号只授予所需测试 schema（含并行克隆库 `test_pilot_test_docker_release%`）权限。Django 生成的 `test_pilot_test_…` 由测试运行器管理。同类 MySQL 回归串行复用专用库。单库入口默认执行预约数据库时钟，双店入口默认执行预约转单行锁专项。部分测试要求自己的独立数据库注册方式，应按对应专题的命令执行。测试进程使用独立的缓存、消息通道和媒体目录。
 
 独立数据库容器可用于已登记的控制库或单店故障演练。当前 `Verify` 仅验证容器、域名和基础服务可用性。首版单列公众号微信 H5、短信及线下收付款的真实验收。KOOK 与企业微信集成在后续付费模块中单独排期。
 

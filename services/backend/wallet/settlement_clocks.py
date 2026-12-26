@@ -79,10 +79,22 @@ def _new_clock(instant, driver, evidence):
     return clock
 
 
+def _mysql_test_enabled():
+    from common.sqlite_test_domain import is_isolated_test_database
+    return (connection.vendor == 'mysql'
+            and getattr(settings, 'SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY', False) is True
+            and is_isolated_test_database(connection))
+
+
 def trusted_test_clock(instant=None):
-    """Explicit SQLite-only fixture factory; never enabled by production settings."""
+    """Explicit test-clock fixture factory; never enabled by production settings."""
+    if _mysql_test_enabled():
+        from common.mysql_test_support import mysql_settlement_time
+        resolved = _utc(instant if instant is not None else timezone.now())
+        with mysql_settlement_time(resolved):
+            return sample(fresh=True)
     if not _sqlite_test_enabled():
-        raise ClockUnavailable('SQLite 结算时钟测试接口未显式启用')
+        raise ClockUnavailable('结算时钟测试接口未显式启用')
     connection.ensure_connection()
     driver = connection.connection
     before = time.monotonic_ns()

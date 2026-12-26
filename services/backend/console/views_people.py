@@ -108,12 +108,9 @@ _BAN_BLOCKING_ORDER_SAMPLE = 20
 def _actor_has_perm(request, code):
     """判断当前请求者是否持有某权限点。
 
-    与 ``HasConsolePerm`` 同源：超管在 legacy 兼容开关下直接放行，
-    其余走 ``get_account_permissions``。用于 action 内部的**二次**细粒度判定
+    与 ``HasConsolePerm`` 同源：走 ``get_account_permissions``。用于 action 内部的**二次**细粒度判定
     （例如 force 强制封禁需要比进入 action 更高的权限）。
     """
-    if getattr(settings, "LEGACY_FORCE_AUTH_COMPAT", False) and getattr(request.user, "is_superuser", False):
-        return True
     account = getattr(request, "account", None)
     if account is None:
         return False

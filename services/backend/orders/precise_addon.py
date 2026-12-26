@@ -345,7 +345,17 @@ def _original_provider(order, intent, plan, *, own_funding=False):
     if staff and not independent_staff_intent(intent):
         raise SettlementError('客服双陪的加购本金与本人原收益待核对')
     team = staff or team_addons_supported(order, plan)
-    if order.refund_records.exists():
+    from django.db.models import Exists, OuterRef
+
+    from .models import Order, OrderRefund
+
+    flags = Order.objects.filter(pk=order.pk).annotate(
+        has_refunds=Exists(OrderRefund.objects.filter(order_id=OuterRef('pk'))),
+        has_points_allocation=Exists(OrderPointsFundingAllocation.objects.filter(service_order_id=OuterRef('pk'))),
+        has_share_transfer=Exists(OrderOriginalShareTransfer.objects.filter(
+            previous_segment__attribution__order_id=OuterRef('pk'))),
+    ).values('has_refunds', 'has_points_allocation', 'has_share_transfer').first() or {}
+    if flags.get('has_refunds'):
         from .precise_team_retained_addon import matches_original_intent
 
         if not team or not matches_original_intent(order, intent):
@@ -360,8 +370,8 @@ def _original_provider(order, intent, plan, *, own_funding=False):
             or (funded and (not plan.discount_terms or _principal_intent(intent)))
             or (not funded and plan.discount_terms is not None)
             or order.settlement_mode != order.SettlementMode.REPORT_APPROVAL
-            or (not funded and not own_funding and not staff and OrderPointsFundingAllocation.objects.filter(service_order=order).exists())
-            or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
+            or (not funded and not own_funding and not staff and flags.get('has_points_allocation', False))
+            or flags.get('has_share_transfer', False)
             or len(shares) != 1 or shares[0].provider_account_id != intent.provider_id
             or shares[0].commission_type != 'PERCENT'
             or shares[0].provider_business_cycle != intent.segment.provider_business_cycle

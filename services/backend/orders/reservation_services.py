@@ -548,8 +548,7 @@ def reservation_order_pricing(reservation, discount_selection_token=None, gift_b
     if discount_selection_token and user_coupon_id is not None:
         raise ReservationError('请通过优惠组合或优惠券编号选择，不可同时提交')
     from .serializers import CreateOrderSerializer
-    provider_ref = (reservation.provider_id if getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False)
-                    else reservation.provider_account_id)
+    provider_ref = reservation.provider_account_id
     payload = {
         'service_id': reservation.service_id,
         'game_rounds': reservation.game_rounds,
@@ -1070,8 +1069,6 @@ def convert_reservation_to_order(
         if request.account.account_type == ClubAccount.AccountType.STAFF:
             from .reservation_permissions import staff_can
             current = ClubAccount.objects.filter(pk=request.account.pk, business_cycle=request.account.business_cycle).first()
-            if current and getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False):
-                current._legacy_is_superuser = getattr(request.account, '_legacy_is_superuser', False)
             if not staff_can(current, 'order:dispatch'):
                 transaction.set_rollback(True)
                 return 403, '代派单权限已变化，请重新登录核对', None

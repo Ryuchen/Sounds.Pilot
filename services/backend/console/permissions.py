@@ -1,17 +1,11 @@
 """后台权限点集中注册表。
 
 权限点采用 `模块:动作` 命名，前端菜单与按钮、后端 ViewSet 均引用同一份定义。
-超级管理员(is_superuser)自动拥有全部权限。
+权限按业务账户绑定的角色权限点计算。
 """
 
-from django.conf import settings
 from rest_framework.permissions import BasePermission
 
-from club_accounts.services import (
-    get_or_create_account_for_legacy_user,
-    link_legacy_relations,
-    migrate_legacy_test_fixtures,
-)
 
 # 权限点分组定义：用于前端权限分配树展示与后端校验。
 PERMISSION_GROUPS = [
@@ -306,23 +300,6 @@ ALL_PERMISSION_SET = set(ALL_PERMISSIONS)
 
 def _request_account(request):
     account = getattr(request, 'account', None)
-    if (
-        account is None
-        and getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False)
-        and getattr(request.user, 'is_authenticated', False)
-    ):
-        account = get_or_create_account_for_legacy_user(request.user)
-        if account is not None:
-            account._legacy_is_superuser = bool(
-                getattr(request.user, 'is_superuser', False),
-            )
-            request.account = account
-            request.legacy_user = request.user
-            if hasattr(request, '_request'):
-                request._request.account = account
-                request._request.legacy_user = request.user
-            link_legacy_relations(request.user, account)
-            migrate_legacy_test_fixtures()
     return account
 
 
@@ -337,11 +314,6 @@ def get_account_permissions(account):
     account_database = getattr(account._state, 'db', None)
     if account_database and account_database != current_database():
         return set()
-    if (
-        getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False)
-        and getattr(account, '_legacy_is_superuser', False)
-    ):
-        return set(ALL_PERMISSION_SET)
     perms = set()
     membership = getattr(account, 'admin_membership', None)
     if membership and membership.is_active:
@@ -355,11 +327,6 @@ def is_console_account(account):
     """是否为可登录派单后台的 STAFF 业务账户。"""
     if not account or not account.is_active or not account.can_login:
         return False
-    if (
-        getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False)
-        and getattr(account, '_legacy_is_superuser', False)
-    ):
-        return True
     membership = getattr(account, 'admin_membership', None)
     return bool(
         account.account_type == account.AccountType.STAFF
@@ -380,11 +347,6 @@ class IsConsoleUser(BasePermission):
 
     def has_permission(self, request, view):
         account = _request_account(request)
-        if (
-            getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False)
-            and getattr(request.user, 'is_superuser', False)
-        ):
-            return True
         return is_console_account(account)
 
 
@@ -400,11 +362,6 @@ class HasConsolePerm(BasePermission):
 
     def has_permission(self, request, view):
         account = _request_account(request)
-        if (
-            getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False)
-            and getattr(request.user, 'is_superuser', False)
-        ):
-            return True
         if not is_console_account(account):
             return False
 

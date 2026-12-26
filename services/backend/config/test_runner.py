@@ -5,7 +5,7 @@
 该门店目录行；请求侧仍由中间件按 Host 自行解析门店。负路径用例用
 ``store_context(None)`` 显式退出上下文，不受引导影响。
 
-``--parallel N`` 时每个 worker 进程使用独立的内存测试库克隆，由本模块的
+``--parallel N`` 时每个 worker 进程使用独立的测试库克隆，由本模块的
 worker 初始化与 RemoteTestRunner 注入同一门店引导；失败结果以纯字符串回传，
 避免动态异常类或无 tblib 环境导致并行 pickle 崩溃。
 """
@@ -30,6 +30,8 @@ def ensure_bootstrap_store():
 
 def install_store_bootstrap_hooks():
     from django.test import SimpleTestCase, TestCase
+    from common.test_legacy_bridge import install_api_view_bridge
+    install_api_view_bridge()
     for cls in (SimpleTestCase, TestCase):
         if getattr(cls._pre_setup, '_store_bootstrap', False):
             continue
@@ -132,6 +134,32 @@ class StoreTextTestRunner(unittest.TextTestRunner):
 class StoreContextRunner(DiscoverRunner):
     parallel_test_suite = StoreParallelTestSuite
     test_runner = StoreTextTestRunner
+
+    def build_suite(self, test_labels=None, **kwargs):
+        parallel = self.parallel
+        if not parallel or parallel <= 1:
+            return super().build_suite(test_labels, **kwargs)
+        self.parallel = 0
+        try:
+            suite = super().build_suite(test_labels, **kwargs)
+        finally:
+            self.parallel = parallel
+        all_tests = list(suite)
+        chunk_size = max(8, min(24, len(all_tests) // (parallel * 8)))
+        subsuites, current, current_cls = [], [], None
+        for test in all_tests:
+            cls = type(test)
+            if current and (len(current) >= chunk_size or (cls is not current_cls and len(current) >= 4)):
+                subsuites.append(self.test_suite(current))
+                current = []
+            current.append(test)
+            current_cls = cls
+        if current:
+            subsuites.append(self.test_suite(current))
+        self.parallel = min(parallel, len(subsuites))
+        if self.parallel <= 1:
+            return suite
+        return self.parallel_test_suite(subsuites, self.parallel, self.failfast, self.debug_mode, self.buffer)
 
     def setup_databases(self, **kwargs):
         old_config = super().setup_databases(**kwargs)

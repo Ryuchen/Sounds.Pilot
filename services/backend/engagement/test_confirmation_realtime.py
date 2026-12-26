@@ -1,4 +1,5 @@
 """The periodic confirmation path announces each actual committed order change."""
+from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -18,12 +19,30 @@ from wallet.models import ProviderReport, ProviderReportImage, Transaction
 from wallet.services import get_wallet
 
 
+@contextmanager
+def business_now(instant):
+    if connection.vendor == 'mysql':
+        from common.mysql_test_support import mysql_settlement_time
+        with mysql_settlement_time(instant):
+            yield
+    else:
+        with patch('django.utils.timezone.now', return_value=instant):
+            yield
+
+
 def attest_legacy_report(order, report, *, submitted_at=None):
     """Append an explicit test-clock round for a direct legacy-report fixture."""
     from orders.service_settlement import (
         legacy_report_clock_chain_enabled, legacy_report_next_subject_id,
     )
-    from wallet.settlement_clocks import record, trusted_test_clock
+    from wallet.settlement_clocks import record, sample, trusted_test_clock
+
+    def clock_at(instant):
+        if connection.vendor == 'mysql':
+            from common.mysql_test_support import mysql_session_time
+            with mysql_session_time(instant):
+                return sample(fresh=True)
+        return trusted_test_clock(instant)
     order.refresh_from_db()
     report.refresh_from_db()
     if not legacy_report_clock_chain_enabled(order):
@@ -38,8 +57,8 @@ def attest_legacy_report(order, report, *, submitted_at=None):
         report.auditor = report.provider
     report.save(update_fields=['submitted_at', 'audited_at', 'auditor', 'commission_rate'])
     subject_id = legacy_report_next_subject_id(order, report.pk)
-    record(order, 'SUBMISSION', subject_id, 'SUBMIT', trusted_test_clock(submitted_at))
-    record(order, 'SUBMISSION', subject_id, 'REVIEW', trusted_test_clock(reviewed_at))
+    record(order, 'SUBMISSION', subject_id, 'SUBMIT', clock_at(submitted_at))
+    record(order, 'SUBMISSION', subject_id, 'REVIEW', clock_at(reviewed_at))
     return subject_id
 
 
@@ -96,7 +115,7 @@ class ConfirmationRealtimeTest(TransactionTestCase):
             self.assertIsNone(order.consumption_confirmed_at)
             self.assertFalse(process_order(order.pk))
             notify.assert_called_once()
-            with patch('django.utils.timezone.now', return_value=self.now+timedelta(hours=73)):
+            with business_now(self.now + timedelta(hours=73)):
                 self.assertTrue(process_order(order.pk))
                 self.assertFalse(process_order(order.pk))
             order.refresh_from_db()
@@ -146,7 +165,7 @@ class ConfirmationRealtimeTest(TransactionTestCase):
             notify.assert_called_once()
             self.assertFalse(process_order(order.pk))
             notify.assert_called_once()
-            with patch('django.utils.timezone.now', return_value=self.now+timedelta(hours=73)):
+            with business_now(self.now + timedelta(hours=73)):
                 self.assertTrue(process_order(order.pk))
                 self.assertFalse(process_order(order.pk))
             order.refresh_from_db(); self.wallet.refresh_from_db(); other_wallet.refresh_from_db()

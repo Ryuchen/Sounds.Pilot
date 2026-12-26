@@ -13,7 +13,7 @@ CHECKOUT_SALT = 'orders.service-points-checkout-test.v1'
 def require_isolated_checkout(*, allow_default_principal=False, existing_order=None):
     connection = transaction.get_connection()
     database = connection.settings_dict
-    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
+    from common.sqlite_test_domain import is_isolated_test_database
     module = os.environ.get('DJANGO_SETTINGS_MODULE')
     if module == 'config.ordinary_followup_mysql_test_settings':
         import re
@@ -43,9 +43,8 @@ def require_isolated_checkout(*, allow_default_principal=False, existing_order=N
             or module not in
                 ('config.test_settings', 'config.migration_test_settings', 'config.multitenant_test_settings',
                  'config.license_quota_fast_test_settings')
-            or database.get('ENGINE') != 'django.db.backends.sqlite3'
             or connection.alias not in ('default', 'store_b')
-            or not is_isolated_sqlite_memory_name(database.get('NAME'), alias=connection.alias)
+            or not is_isolated_test_database(connection)
             or not (getattr(settings, 'BOSS_FUNDING_SELECTION_ENABLED', False) or principal_testing)):
         raise ValidationError('服务订单积分支付尚未开放')
 

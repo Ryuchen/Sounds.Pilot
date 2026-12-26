@@ -23,7 +23,6 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
 from club_accounts.models import ClubAccount, LegacyAccountMap
 from console.models import AdminAuditLog
-from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from orders.models import AfterSale, KookDispatchRecord, Order, OrderProvider, OrderStatusLog, ServiceItem
 from orders.gift_refund_lifecycle import protect_gift_refund
 from orders.order_source import order_source_expression
@@ -287,31 +286,11 @@ def _legacy_user_for_account(account):
 
 
 def _business_account(account_id, account_type):
-    """Resolve a business account, accepting a legacy ID during test cut-over."""
-    if getattr(settings, "LEGACY_FORCE_AUTH_COMPAT", False):
-        mapping = (
-            LegacyAccountMap.objects.select_related("account")
-            .filter(
-                legacy_user_id=account_id,
-                account__account_type=account_type,
-            )
-            .first()
-        )
-        if mapping is not None:
-            return mapping.account
-    account = ClubAccount.objects.filter(
+    """Resolve a business account by business account id."""
+    return ClubAccount.objects.filter(
         id=account_id,
         account_type=account_type,
     ).first()
-    if account is not None or not getattr(settings, "LEGACY_FORCE_AUTH_COMPAT", False):
-        return account
-    role = User.Role.CUSTOMER if account_type == ClubAccount.AccountType.BOSS else User.Role.PROVIDER
-    legacy_user = User.objects.filter(id=account_id, role=role).first()
-    if legacy_user is None:
-        return None
-    account = get_or_create_account_for_legacy_user(legacy_user)
-    link_legacy_relations(legacy_user, account)
-    return account
 
 
 def _capacity_reject_reason(account_id, *, display_name="", exclude_order_ids=()):
@@ -2138,8 +2117,6 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 actor = ClubAccount.objects.filter(
                     pk=request.account.pk, business_cycle=request.account.business_cycle
                 ).first()
-                if actor and getattr(settings, "LEGACY_FORCE_AUTH_COMPAT", False):
-                    actor._legacy_is_superuser = getattr(request.account, "_legacy_is_superuser", False)
                 if not staff_can(actor, "order:dispatch"):
                     return error_from_status(403, "无权查看原代单付款回执")
                 saved = result.data["fundResult"]
@@ -2697,8 +2674,6 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 actor = ClubAccount.objects.filter(
                     pk=request.account.pk, business_cycle=request.account.business_cycle
                 ).first()
-                if actor and getattr(settings, "LEGACY_FORCE_AUTH_COMPAT", False):
-                    actor._legacy_is_superuser = getattr(request.account, "_legacy_is_superuser", False)
                 if not staff_can(actor, "order:dispatch"):
                     return error_from_status(403, "代派单权限已变化")
             if wallet.balance < wallet_amount:

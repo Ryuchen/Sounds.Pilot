@@ -69,8 +69,9 @@ TEAM_DEPOSIT_RECOVERY_SETTINGS = dict(
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
                    ORDER_PLATFORM_SERVICE_FEE_ENABLED=True, CELERY_TASK_ALWAYS_EAGER=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-@skipUnless('store_b' in settings.DATABASES and connections['store_b'].vendor == 'mysql',
-            'Requires two disposable MySQL stores')
+@skipUnless(settings.ISOLATED_CONTROL_PLANE and 'store_b' in settings.DATABASES
+            and connections['store_b'].vendor == 'mysql',
+            'Requires isolated control plane and two disposable MySQL stores')
 class PreciseDiscountStoreFundingTests(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'} & settings.DATABASES.keys()
     post = test_platform_pass_repayment.PlatformPassRepaymentTests.post

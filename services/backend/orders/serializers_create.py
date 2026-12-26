@@ -4,10 +4,6 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 
 from club_accounts.models import ClubAccount
-from club_accounts.services import (
-    get_or_create_account_for_legacy_user,
-    link_legacy_relations,
-)
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
 from .models import Order, ServiceItem
 from .serializers_orders import ExpectedQuoteSerializer, ExpectedServiceSerializer
@@ -128,22 +124,6 @@ class CreateOrderSerializer(serializers.Serializer):
         for selected_id in selected_ids:
             try:
                 provider_account = None
-                # The array contract always addresses business accounts. The
-                # historical scalar retains legacy-ID fixture compatibility.
-                if "provider_ids" not in attrs and getattr(settings, "LEGACY_FORCE_AUTH_COMPAT", False):
-                    legacy_provider = (
-                        get_user_model()
-                        .objects.filter(
-                            id=selected_id,
-                            role="PROVIDER",
-                        )
-                        .first()
-                    )
-                    if legacy_provider is not None:
-                        provider_account = get_or_create_account_for_legacy_user(
-                            legacy_provider,
-                        )
-                        link_legacy_relations(legacy_provider, provider_account)
                 if provider_account is None:
                     provider_account = (
                         ClubAccount.objects.select_related(

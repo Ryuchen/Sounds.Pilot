@@ -249,13 +249,6 @@ class PlatformSuperAdministratorTest(TestCase):
         call_command('grant_store_platform', username=self.owner.username, stdout=StringIO())
         self.assertTrue(may_manage_stores(self.owner))
 
-    @override_settings(LEGACY_FORCE_AUTH_COMPAT=True)
-    def test_legacy_superuser_flag_cannot_replace_the_real_super_role(self):
-        account = ClubAccount.objects.create_account(username='legacy-super-flag', account_type='STAFF')
-        account._legacy_is_superuser = True
-        StorePlatformGrant.objects.create(account_id=account.pk)
-        self.assertFalse(may_manage_stores(account))
-
 
 @override_settings(LOGIN_OTP_REQUIRED=False, LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'],
                    CHANNEL_LAYERS={'default': {'BACKEND': 'stores.channels.StoreChannelLayer'}},

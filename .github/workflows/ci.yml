@@ -102,12 +102,33 @@ jobs:
       # 仅核对模型与迁移文件一致（约 1.4 秒）；不在此跑 4 库全迁移发布流（实测单步约 530 秒且与套件/MySQL 迁移重复）。
       - run: python manage.py makemigrations --check --dry-run --settings=config.test_settings
 
-  # ADR 0012 允许已登记的 SQLite 失败。中断、日志不完整和新增失败都阻断。
+  # ADR 0012 失败基线规则：中断、日志不完整和新增失败都阻断。全量测试在一次性 MySQL 库执行。
   backend-suite:
     needs: source
     if: ${{ !inputs.full_mysql }}
     name: Backend full suite (no new failures)
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: pilot-ci-ephemeral-only
+          MYSQL_DATABASE: pilot_test_release
+          MYSQL_USER: pilot_test_ci
+          MYSQL_PASSWORD: ci-only
+        ports:
+          - 13306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    env:
+      PILOT_TEST_MYSQL_DATABASE: pilot_test_release
+      PILOT_TEST_MYSQL_HOST: 127.0.0.1
+      PILOT_TEST_MYSQL_PORT: '13306'
+      PILOT_TEST_MYSQL_USER: pilot_test_ci
+      PILOT_TEST_MYSQL_PASSWORD: ci-only
     defaults:
       run:
         working-directory: services/backend
@@ -119,6 +140,21 @@ jobs:
           cache: pip
           cache-dependency-path: services/backend/requirements.txt
       - run: pip install -r requirements.txt
+      - name: Grant access to disposable MySQL test databases
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          docker exec -i -e ROOTPW="$MYSQL_ROOT_PASSWORD" "$MYSQL_CONTAINER" sh -c 'MYSQL_PWD="$ROOTPW" mysql -uroot' <<'SQL'
+          GRANT ALL PRIVILEGES ON `pilot\_test\_%`.* TO 'pilot_test_ci'@'%';
+          GRANT ALL PRIVILEGES ON `test\_pilot\_test\_%`.* TO 'pilot_test_ci'@'%';
+          GRANT PROCESS ON *.* TO 'pilot_test_ci'@'%';
+          GRANT SELECT ON performance_schema.data_lock_waits TO 'pilot_test_ci'@'%';
+          GRANT SELECT ON performance_schema.data_locks TO 'pilot_test_ci'@'%';
+          GRANT SELECT ON performance_schema.threads TO 'pilot_test_ci'@'%';
+          GRANT SELECT ON performance_schema.events_transactions_current TO 'pilot_test_ci'@'%';
+          SET GLOBAL sync_binlog = 0;
+          SET GLOBAL innodb_flush_log_at_trx_commit = 2;
+          SQL
       # Django 的跨端用例会直接加载 fronted/shared 中的 React 模块。
       - uses: actions/setup-node@v6
         with:
@@ -130,10 +166,10 @@ jobs:
       - name: Test engineering checks
         working-directory: .
         run: python -m unittest discover -s scripts -p 'test_*.py'
-      - name: Full SQLite suite and regression check
+      - name: Full MySQL suite and regression check
         run: |
           status=0
-          python -u manage.py test --settings=config.test_settings --noinput --parallel 4 --durations 50 > /tmp/suite.log 2>&1 || status=$?
+          python -u manage.py test --settings=config.test_settings --noinput --parallel 4 --keepdb --durations 50 > /tmp/suite.log 2>&1 || status=$?
           tail -n 62 /tmp/suite.log
           python ../../scripts/check_test_baseline.py --log /tmp/suite.log --exit-code "$status"
       - uses: actions/upload-artifact@v4

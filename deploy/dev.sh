@@ -112,8 +112,16 @@ test_backend() {
   local -a run_options=()
   shift
   case "$profile" in
-    TestSQLite) test_settings=config.test_settings ;;
-    TestMigrations) test_settings=config.migration_test_settings ;;
+    TestUnit)
+      compose --profile test up -d --wait db
+      test_settings=config.test_settings
+      run_options=(--name "pilot-docker-local-$profile")
+      set -- --keepdb "$@"
+      ;;
+    TestMigrations)
+      compose --profile test up -d --wait db
+      test_settings=config.migration_test_settings
+      ;;
     TestMySQL|TestMulti)
       compose --profile test up -d --wait db
       test_settings=config.container_test_settings
@@ -141,7 +149,7 @@ test_suite() {
   fi
   case "${1:-quick}" in
     quick)
-      test_backend TestSQLite \
+      test_backend TestUnit \
         stores.test_license_policy.LicensePolicyTests \
         stores.tests_runtime.StoreRuntimeDatabaseTest.test_jwt_cannot_resolve_overlapping_account_in_another_store \
         orders.tests.test_release_flow.ReleaseFlowTest.test_manual_receipt_to_order_to_report_to_wallet \
@@ -199,9 +207,9 @@ case "$action" in
   Test) test_suite "$@" ;;
   TestFrontend) test_frontend "$@" ;;
   LintBackend) lint_backend ;;
-  TestSQLite|TestMigrations|TestMySQL|TestMulti) test_backend "$action" "$@" ;;
+  TestUnit|TestMigrations|TestMySQL|TestMulti) test_backend "$action" "$@" ;;
   *)
-    echo '用法为 deploy/dev.sh Up|Status|Down|Logs|RestartBackend|Reload|Verify [--hmr]|Open|Manage|Sms|Test [quick|funds|integration]|TestFrontend|LintBackend|TestSQLite|TestMigrations|TestMySQL|TestMulti' >&2
+    echo '用法为 deploy/dev.sh Up|Status|Down|Logs|RestartBackend|Reload|Verify [--hmr]|Open|Manage|Sms|Test [quick|funds|integration]|TestFrontend|LintBackend|TestUnit|TestMigrations|TestMySQL|TestMulti' >&2
     exit 2
     ;;
 esac

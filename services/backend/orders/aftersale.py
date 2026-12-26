@@ -1459,8 +1459,6 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         original_actor = request.account
         actor = (ClubAccount.objects.select_related('admin_membership').prefetch_related('admin_membership__roles')
                  .filter(pk=original_actor.pk, business_cycle=original_actor.business_cycle).first())
-        if actor is not None and getattr(original_actor, '_legacy_is_superuser', False):
-            actor._legacy_is_superuser = True
         if not is_console_account(actor) or 'support:edit' not in get_account_permissions(actor):
             raise PermissionDenied('当前账号无权登记售后')
         request.account = actor

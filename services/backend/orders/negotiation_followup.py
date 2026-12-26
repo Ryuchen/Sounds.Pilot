@@ -32,11 +32,11 @@ def completed_followup_preview_enabled():
     from django.conf import settings
     connection = transaction.get_connection()
     database = connection.settings_dict
-    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
+    from common.sqlite_test_domain import is_isolated_test_database
     module = os.environ.get('DJANGO_SETTINGS_MODULE')
     memory_test = (module in ('config.test_settings', 'config.migration_test_settings', 'config.multitenant_test_settings')
                    and connection.alias in ('default', 'store_b')
-                   and is_isolated_sqlite_memory_name(database.get('NAME'), alias=connection.alias))
+                   and is_isolated_test_database(connection))
     file_name = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB', '')
     file_test = False
     if module == 'config.asgi_network_test_settings' and os.environ.get('PILOT_NEGOTIATION_COMPLETED_BROWSER') == '1' and file_name:
@@ -45,7 +45,7 @@ def completed_followup_preview_enabled():
                      and expected.parent == (Path(settings.BASE_DIR).parent.parent / '.tools').resolve()
                      and expected.name.startswith('asgi-reservation-') and expected.suffix == '.sqlite3')
     return (followup_enabled() and getattr(settings, 'NEGOTIATION_COMPLETED_FOLLOWUP_PREVIEW_ENABLED', False) is True
-            and database.get('ENGINE') == 'django.db.backends.sqlite3' and (memory_test or file_test))
+            and (memory_test or (database.get('ENGINE') == 'django.db.backends.sqlite3' and file_test)))
 
 
 def completed_followup_execution_enabled():

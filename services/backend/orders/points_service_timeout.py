@@ -22,13 +22,13 @@ def _require_isolated_test(*, customer_cancel=False):
     # connection and then mutate a different store's database.
     connection = transaction.get_connection()
     database = connection.settings_dict
-    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
+    from common.sqlite_test_domain import is_isolated_test_database
     flag = 'SERVICE_ORDER_POINTS_CANCEL_TESTING' if customer_cancel else 'SERVICE_ORDER_POINTS_TIMEOUT_TESTING'
     module = os.environ.get('DJANGO_SETTINGS_MODULE')
     alias = getattr(connection, 'alias', None)
     memory_test = (module in ('config.test_settings', 'config.migration_test_settings', 'config.multitenant_test_settings')
                    and alias in ('default', 'store_b')
-                   and is_isolated_sqlite_memory_name(database.get('NAME'), alias=alias))
+                   and is_isolated_test_database(connection))
     file_test = False
     file_name = os.environ.get('PILOT_ASGI_NETWORK_TEST_DB', '')
     if (customer_cancel and module == 'config.asgi_network_test_settings'
@@ -37,8 +37,8 @@ def _require_isolated_test(*, customer_cancel=False):
         file_test = (getattr(connection, 'alias', None) == 'default' and expected == Path(database.get('NAME', '')).resolve()
                      and expected.parent == (Path(settings.BASE_DIR).parent.parent / '.tools').resolve()
                      and expected.name.startswith('asgi-reservation-') and expected.suffix == '.sqlite3')
-    if (getattr(settings, flag, False) is not True or database.get('ENGINE') != 'django.db.backends.sqlite3'
-            or not (memory_test or file_test)):
+    if (getattr(settings, flag, False) is not True
+            or not (memory_test or (database.get('ENGINE') == 'django.db.backends.sqlite3' and file_test))):
         raise SettlementError('积分订单取消退款尚未开放')
 
 

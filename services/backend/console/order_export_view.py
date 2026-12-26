@@ -1,7 +1,6 @@
 import logging
 from uuid import uuid4
 
-from django.conf import settings
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status
@@ -58,8 +57,6 @@ def _record_export_audit(request, *, export_id, filters, filter_digest, status_c
 
 
 def _order_export_allowed(request):
-    if getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False) and getattr(request.user, 'is_superuser', False):
-        return True
     account = getattr(request, 'account', None)
     return is_console_account(account) and 'order:export' in get_account_permissions(account)
 

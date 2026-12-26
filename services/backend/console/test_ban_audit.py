@@ -213,11 +213,11 @@ class EscortBanApiTest(APITestCase):
         """造一个 account 为空的陪玩档案，且能扛住测试环境的自动回填。
 
         直接「置空再发请求」是行不通的，但**不是**因为没法构造，而是因为漏了
-        一步。测试环境开着 ``LEGACY_FORCE_AUTH_COMPAT``，每次鉴权都会走
-        ``migrate_legacy_test_fixtures()``，它会把 account 为空的行按 legacy
+        一步。测试桥接器每次鉴权前会走
+        ``migrate_test_fixtures()``，它会把 account 为空的行按 legacy
         user 回填回去。
 
-        绕开的关键在那个函数的遍历范围（``club_accounts/services.py``）::
+        绕开的关键在那个函数的遍历范围（``common/test_legacy_bridge.py``）::
 
             mapped_ids = LegacyAccountMap.objects.values_list('legacy_user_id', flat=True)
             for legacy_user in get_user_model().objects.exclude(id__in=mapped_ids):

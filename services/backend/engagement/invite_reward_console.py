@@ -77,8 +77,6 @@ class InviteRewardRuleView(APIView):
         ClubOperationConfig.objects.select_for_update().get(pk=1)
         current_actor = ClubAccount.objects.filter(pk=actor.pk, business_cycle=actor.business_cycle,
                                                    account_type=ClubAccount.AccountType.STAFF).first()
-        if current_actor and getattr(actor, '_legacy_is_superuser', False):
-            current_actor._legacy_is_superuser = True
         if not is_console_account(current_actor) or 'engagement:edit' not in get_account_permissions(current_actor):
             raise PermissionDenied('本店邀请奖励配置权限已变化，请重新登录核对')
 

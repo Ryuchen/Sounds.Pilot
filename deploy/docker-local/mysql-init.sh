@@ -32,6 +32,8 @@ GRANT ALL PRIVILEGES ON \`test_pilot_test_docker_release\`.* TO 'pilot_test_dock
 GRANT ALL PRIVILEGES ON \`test_pilot_test_docker_release_store_a\`.* TO 'pilot_test_docker'@'%';
 GRANT ALL PRIVILEGES ON \`test_pilot_test_docker_release_store_b\`.* TO 'pilot_test_docker'@'%';
 GRANT ALL PRIVILEGES ON \`test_pilot_test_docker_release_store_new\`.* TO 'pilot_test_docker'@'%';
+GRANT ALL PRIVILEGES ON \`test_pilot_test_docker_release%\`.* TO 'pilot_test_docker'@'%';
+GRANT PROCESS ON *.* TO 'pilot_test_docker'@'%';
 GRANT ALL PRIVILEGES ON \`test_pilot_test_stores_a_20261104\`.* TO 'pilot_test_docker'@'%';
 GRANT ALL PRIVILEGES ON \`test_pilot_test_stores_b_20261104\`.* TO 'pilot_test_docker'@'%';
 GRANT ALL PRIVILEGES ON \`test_pilot_test_docker_regression_control\`.* TO 'pilot_test_docker'@'%';

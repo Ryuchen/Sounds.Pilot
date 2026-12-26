@@ -20,7 +20,11 @@ def require_disposable_mysql(connection):
     while module is None and (configured := getattr(configured, 'default_settings', None)) is not None:
         module = getattr(configured, 'SETTINGS_MODULE', None)
     if (connection.vendor != 'mysql'
-            or module not in {'config.mysql_test_settings', 'config.multitenant_mysql_test_settings',
+            or module not in {'config.test_settings', 'config.migration_test_settings',
+                              'config.mysql_test_settings', 'config.multitenant_mysql_test_settings',
+                              'config.isolated_control_test_settings', 'config.isolated_control_fast_test_settings',
+                              'config.multitenant_test_settings', 'config.license_quota_fast_test_settings',
+                              'chat.two_store_test_settings',
                               'config.certificate_mysql_test_settings', 'config.container_test_settings'}
             or not str(database.get('NAME', '')).startswith('test_pilot_test_')
             or not str(database.get('USER', '')).startswith('pilot_test')
@@ -47,6 +51,17 @@ def mysql_session_time(instant):
     finally:
         with store_connection.cursor() as cursor:
             cursor.execute('SET SESSION timestamp = DEFAULT')
+
+@contextmanager
+def business_time_at(instant):
+    """Advance test time consistently for Python now() and MySQL session clock fixtures."""
+    if connection.vendor == 'mysql':
+        with mysql_settlement_time(instant):
+            yield
+    else:
+        with patch('django.utils.timezone.now', return_value=instant):
+            yield
+
 
 @contextmanager
 def mysql_settlement_time(instant):

@@ -134,6 +134,37 @@ def _participant_cycle(order, assignment, account, *, lock=False):
     return cycle
 
 
+def detail_summary(order, account=None):
+    snapshot = order.gameplay_snapshot
+    unit = snapshot.get('price_unit') if isinstance(snapshot, dict) else None
+    if not (isinstance(unit, str) and unit.strip()):
+        unit = order.price_unit_snapshot
+    if not (isinstance(unit, str) and unit.strip()) or unit.strip() != '局':
+        return None
+    if account is not None and (account.account_type, account.pk) not in (
+            (Confirmation.Party.BOSS, order.customer_account_id),
+            (Confirmation.Party.PROVIDER, order.provider_account_id)):
+        return None
+    from .settlement import SettlementError
+    try:
+        assignment = _assignment(order)
+        if account is not None and account.account_type in (Confirmation.Party.BOSS, Confirmation.Party.PROVIDER):
+            _participant_cycle(order, assignment, account)
+        from .precise_round_completion import agreed_precise_rounds, posted_return
+        applied = posted_return(order)
+        if applied:
+            return applied[1]
+        if order.status == Order.Status.COMPLETED and agreed_precise_rounds(order):
+            return None
+        if not order.early_rounds_confirmations.exists():
+            if not settings.EARLY_COMPLETION_ROUNDS_CONFIRMATION_ENABLED:
+                return None
+            _verify_order(order)
+        return _state(order, assignment)
+    except (PermissionDenied, EarlyCompletionConflict, ValidationError, SettlementError):
+        return None
+
+
 class EarlyCompletionRoundsView(APIView):
     permission_classes = [IsClubAccountAuthenticated]
 

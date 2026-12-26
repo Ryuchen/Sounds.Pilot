@@ -32,6 +32,7 @@ type Order = {
   quantity_unit?: string
   game_rounds?: number
   early_completion_hours?: unknown
+  early_completion_rounds?: unknown
 }
 type Props = {
   role: Role
@@ -116,6 +117,7 @@ export function singleEarlyCompletionMode(order: Order): "rounds" | "hours" | nu
   if (order.payment_status === "UNPAID") return null
   if (order.quantity_unit === "局") {
     if (!positiveInteger(order.game_rounds)) return null
+    if (!isRecord(order.early_completion_rounds)) return null
     if (order.status === "IN_SERVICE") return order.payment_status === "PAID" ? "rounds" : null
     if (order.status === "COMPLETED") {
       return order.payment_status === "PARTIALLY_REFUNDED" || order.payment_status === "REFUNDED" ? "rounds" : null

@@ -22,6 +22,7 @@ from users.models import EscortProfile
 from wallet import test_cash_deposit_topup as cash_fixture
 from wallet import test_deposit_clearance as refund_fixture
 from wallet.models import CashDepositTopup, DepositPaymentSnapshot, Transaction, Wallet
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 def require_isolated(test):
@@ -91,6 +92,8 @@ class LifecycleCompetition:
 @override_settings(PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
     LEGACY_FORCE_AUTH_COMPAT=False, LOGIN_OTP_REQUIRED=False, ALLOWED_HOSTS=['*'],
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class DepositAndTopupLifecycleMySQLTest(LifecycleCompetition, TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True
@@ -134,6 +137,8 @@ class DepositAndTopupLifecycleMySQLTest(LifecycleCompetition, TransactionTestCas
 @override_settings(PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
     LEGACY_FORCE_AUTH_COMPAT=False, LOGIN_OTP_REQUIRED=False, ALLOWED_HOSTS=['*'],
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class DepositRefundLifecycleMySQLTest(LifecycleCompetition, TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True

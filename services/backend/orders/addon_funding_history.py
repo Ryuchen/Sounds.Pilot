@@ -9,9 +9,10 @@ from .points_funding_plan import PointsFundingPlanError
 
 
 def combined_at(order, main, boundary, *, segment_shares=None, exclude_payment_id=None,
-                include_refund_id=None, exclude_refund_id=None):
+                include_refund_id=None, exclude_refund_id=None, _receipt_rows_cache=None):
     evidence = load_addons_at(order, boundary, exclude_payment_id=exclude_payment_id,
-                              include_refund_id=include_refund_id, exclude_refund_id=exclude_refund_id)
+                              include_refund_id=include_refund_id, exclude_refund_id=exclude_refund_id,
+                              _receipt_rows_cache=_receipt_rows_cache)
     return combine(main, segment_shares, evidence)
 
 
@@ -23,7 +24,8 @@ class AddonEvidence:
     segments: dict | None
 
 
-def load_addons_at(order, boundary, *, exclude_payment_id=None, include_refund_id=None, exclude_refund_id=None):
+def load_addons_at(order, boundary, *, exclude_payment_id=None, include_refund_id=None, exclude_refund_id=None,
+                   _receipt_rows_cache=None):
     """Use only events committed before the transfer; do not post funds."""
     from .points_receipt_usage import addon_payments
 
@@ -38,7 +40,12 @@ def load_addons_at(order, boundary, *, exclude_payment_id=None, include_refund_i
         if payment.buyer_transaction.created_at == boundary:
             raise PointsFundingPlanError('加购与转单时序无法区分')
         try:
-            allocations, refunds = verified_receipt_rows(payment)
+            cached_rows = _receipt_rows_cache.get(payment.pk) if _receipt_rows_cache is not None else None
+            if cached_rows is None:
+                cached_rows = verified_receipt_rows(payment)
+                if _receipt_rows_cache is not None:
+                    _receipt_rows_cache[payment.pk] = cached_rows
+            allocations, refunds = cached_rows
         except ValidationError as exc:
             raise PointsFundingPlanError('加购付款或退款凭证待核对') from exc
         rows = {item.pk: item for item in allocations}
@@ -82,7 +89,7 @@ def load_addons_at(order, boundary, *, exclude_payment_id=None, include_refund_i
         if handover and handover.accepted_at == boundary:
             raise PointsFundingPlanError('加购换人与转单时序无法区分')
         if handover:
-            shares = list(handover.shares.select_related('segment').order_by('position'))
+            shares = list(handover.shares.select_related('segment__attribution').order_by('position'))
             expected = {(payment.intent.buyer_id, 'BOSS', True),
                         (handover.source_segment.provider_account_id, 'PROVIDER', True),
                         (handover.target_segment.provider_account_id, 'PROVIDER', True)}

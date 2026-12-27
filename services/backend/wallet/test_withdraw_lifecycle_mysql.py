@@ -19,12 +19,15 @@ from stores.context import store_context
 from stores.db import transaction
 from stores import test_platform_withdraw_workflow as fixture
 from wallet.models import Transaction, Wallet, WithdrawRequest
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires two isolated MySQL stores')
 @override_settings(PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
     LEGACY_FORCE_AUTH_COMPAT=False, LOGIN_OTP_REQUIRED=False, PLATFORM_IDENTITY_ENABLED=True,
     ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class WithdrawLifecycleMySQLTest(TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True

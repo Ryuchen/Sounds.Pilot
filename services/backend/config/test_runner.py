@@ -30,8 +30,10 @@ def ensure_bootstrap_store():
 
 def install_store_bootstrap_hooks():
     from django.test import SimpleTestCase, TestCase
+    from common.mysql_test_support import install_thread_store_context_bridge
     from common.test_legacy_bridge import install_api_view_bridge
     install_api_view_bridge()
+    install_thread_store_context_bridge()
     for cls in (SimpleTestCase, TestCase):
         if getattr(cls._pre_setup, '_store_bootstrap', False):
             continue

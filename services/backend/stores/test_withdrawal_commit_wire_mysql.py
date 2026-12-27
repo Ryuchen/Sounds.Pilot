@@ -31,6 +31,7 @@ from stores.test_certificate_admission_mysql import _store_task_app
 from stores.withdrawal_audit_tasks import dispatch, scan_store
 from wallet.models import IdempotencyKey, SystemConfig, Transaction, WithdrawalPlatformEvent, WithdrawalRelease, WithdrawRequest
 from wallet.services import get_wallet
+from common.mysql_test_support import skip_unless_isolated_store_topology
 
 
 def _receive_exact(source, size):
@@ -104,6 +105,8 @@ class _CommitRelay(BaseRequestHandler):
             'Requires the registered control and two shop MySQL test schemas')
 @override_settings(PLATFORM_IDENTITY_ENABLED=True, PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True,
                    WITHDRAWAL_NOTICE_RECOVERY_ENABLED=True)
+@skip_unless_isolated_store_topology()
+@skip_unless_isolated_store_topology()
 class WithdrawalCommitWireMySQLTest(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'}
     password = 'isolated-withdrawal-wire-password'

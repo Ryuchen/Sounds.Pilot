@@ -29,11 +29,14 @@ from stores.tests_hosts import xinan_store
 from wallet.test_deposit_lifecycle_mysql import require_isolated
 from wallet.models import IdempotencyKey, Transaction, Wallet
 from users.models import EscortProfile
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires two isolated MySQL stores')
 @override_settings(PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
     LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class ReservationLifecycleMySQLTest(TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True
@@ -85,6 +88,8 @@ class ReservationLifecycleMySQLTest(TransactionTestCase):
 @override_settings(PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
     GAME_COMMISSION_PAYMENT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'],
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class SelectedTeamLifecycleMySQLTest(TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True
@@ -162,6 +167,8 @@ class SelectedTeamLifecycleMySQLTest(TransactionTestCase):
 @override_settings(PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
     LEGACY_FORCE_AUTH_COMPAT=False, PROVIDER_WECHAT_GATE_ENABLED=False, ALLOWED_HOSTS=['*'],
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class ReservationDecisionLifecycleMySQLTest(TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True

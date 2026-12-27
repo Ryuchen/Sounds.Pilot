@@ -167,6 +167,8 @@ class DirectRefundDomainTest(TestCase):
 @skipUnlessDBFeature('has_select_for_update')
 class DirectRefundConcurrencyTest(TransactionTestCase):
     def setUp(self):
+        from engagement.models import ClubOperationConfig
+        ClubOperationConfig.objects.get_or_create(pk=1)
         user = make_user()
         account = get_or_create_account_for_legacy_user(user)
         account.openid, account.wechat_appid, account.is_openid_bound = 'test-openid', 'wx-test', True

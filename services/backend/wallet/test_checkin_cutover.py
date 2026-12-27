@@ -21,6 +21,7 @@ from stores.models import StoreDomain
 from users.models import CheckinGift, CheckinMonthProgress, CheckinRecord, CheckinRuleConfig
 from wallet.models import Transaction, Wallet, WalletBookWriteGate
 from wallet.precision_upgrade import convert_live_wallets, pause_wallet_writes, resume_wallet_writes
+from common.mysql_test_support import skip_unless_isolated_store_topology
 
 
 @skipUnless('store_b' in settings.DATABASES and connections['store_b'].vendor == 'mysql',
@@ -28,6 +29,8 @@ from wallet.precision_upgrade import convert_live_wallets, pause_wallet_writes, 
 @override_settings(WALLET_BOOK_WRITE_GATE_ENABLED=True, WALLET_HUNDREDTHS_API_ENABLED=True,
                    LICENSE_ACCOUNT_ADMISSION_ENABLED=False, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, REQUIRE_RECHARGE_PROOF=True)
+@skip_unless_isolated_store_topology()
+@skip_unless_isolated_store_topology()
 class CheckinCutoverTest(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'} & settings.DATABASES.keys()
     url = '/api/users/checkin/'

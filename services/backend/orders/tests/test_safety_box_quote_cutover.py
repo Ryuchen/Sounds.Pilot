@@ -22,6 +22,7 @@ from stores.models import StoreDomain
 from wallet.models import Wallet, WalletBookWriteGate
 from wallet.precision_upgrade import convert_live_wallets, pause_wallet_writes
 from wallet.services import get_wallet
+from common.mysql_test_support import skip_unless_isolated_store_topology
 
 
 @skipUnless('store_b' in settings.DATABASES and connections['store_b'].vendor == 'mysql',
@@ -32,6 +33,8 @@ from wallet.services import get_wallet
                    GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_COMMITTED_OPENING_ENABLED=True,
                    GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True,
                    LEGACY_FORCE_AUTH_COMPAT=False)
+@skip_unless_isolated_store_topology()
+@skip_unless_isolated_store_topology()
 class SafetyBoxQuoteCutoverTests(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'} & settings.DATABASES.keys()
 

@@ -114,9 +114,9 @@ class OrderCommissionModeTest(APITestCase):
     def test_dispatch_rejects_every_per_order_override_without_money_movement(self):
         before = list(Transaction.objects.values_list('pk', 'amount'))
         count = Order.objects.count()
-        base = {'customer_id': self.boss.pk, 'service_id': self.service.pk,
+        base = {'customer_id': self.boss_account.pk, 'service_id': self.service.pk,
                 'escort_mode': 'DOUBLE', 'providers': [
-                    {'provider_id': user.pk} for user in self.providers[:2]]}
+                    {'provider_id': get_or_create_account_for_legacy_user(user).pk} for user in self.providers[:2]]}
         for extra in (
             {'commission_type': 'FIXED', 'commission_fixed': 7},
             {'commission_type': 'PERCENT', 'commission_rate': 10},
@@ -221,7 +221,7 @@ class OrderCommissionModeTest(APITestCase):
         before=list(Transaction.objects.values_list('pk','amount'))
         for fixed in (-1,1.5,True,'2.5',2147483648):
             response=self.client.post('/api/admin/orders/dispatch/',{
-                'customer_id':self.boss.pk,'service_id':self.service.pk,'escort_mode':'DOUBLE',
+                'customer_id':self.boss_account.pk,'service_id':self.service.pk,'escort_mode':'DOUBLE',
                 'commission_type':'FIXED','commission_fixed':fixed,
                 'providers':[{'provider_id':user.pk} for user in self.providers[:2]]},format='json')
             self.assertEqual(response.data['code'],400,response.data)
@@ -230,7 +230,7 @@ class OrderCommissionModeTest(APITestCase):
     def test_legacy_double_slot_fixed_is_no_longer_accepted(self):
         plain=make_service(price=5000,billing_provider_count=2,fulfillment_provider_count=2)
         self.service=plain
-        response=self.client.post('/api/admin/orders/dispatch/', {'customer_id':self.boss.pk,
+        response=self.client.post('/api/admin/orders/dispatch/', {'customer_id':self.boss_account.pk,
             'service_id':plain.pk,'escort_mode':'DOUBLE',
             'providers':[{'provider_id':self.providers[0].pk,'commission_type':'FIXED','commission_fixed':700},
                          {'provider_id':self.providers[1].pk,'commission_type':'FIXED','commission_fixed':900}]}, format='json')

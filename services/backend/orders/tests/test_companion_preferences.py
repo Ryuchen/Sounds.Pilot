@@ -86,8 +86,8 @@ class CompanionPreferenceTest(APITestCase):
         for provider in (self.male, self.female):
             with self.subTest(gender=provider.escort_profile.gender):
                 response = self.client.post('/api/admin/orders/dispatch/', {
-                    'customer_id': self.boss.pk, 'service_id': self.service.pk,
-                    'provider_gender': 'FEMALE', 'provider_id': provider.pk,
+                    'customer_id': self.account.pk, 'service_id': self.service.pk,
+                    'provider_gender': 'FEMALE', 'provider_id': self.link(provider).pk,
                 }, format='json')
                 self.assertEqual((response.status_code, response.data['code']), (400, 400), response.data)
                 self.assertEqual(response.data['msg'], '客服代下新单统一进入抢单池，请勿指定陪玩')

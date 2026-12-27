@@ -80,6 +80,7 @@ CapabilityBoundingSet=~CAP_SYS_TIME
 | 后端静态检查（未使用导入/变量、重复定义、未定义名） | `./deploy/dev.sh LintBackend` |
 | MySQL 常规套件或完整迁移专项 | `./deploy/dev.sh TestUnit [测试路径]` · `./deploy/dev.sh TestMigrations [测试路径]` |
 | MySQL 单库与双店专项 | `./deploy/dev.sh TestMySQL [测试路径]` · `./deploy/dev.sh TestMulti [双店专项路径]` |
+| MySQL 独立控制面与物理店库拓扑 | `./deploy/dev.sh TestIsolated [测试路径]`（`config.isolated_control_test_settings`） |
 | 查日志、停止本项目 | `./deploy/dev.sh Logs [服务…]` · `./deploy/dev.sh Down` |
 
 容器挂载仓库源码，前端修改由 Vite 自动重载。模型、迁移或依赖变更后运行 `Up`。用 `Down` 停止容器，保留 MySQL、Redis、媒体和依赖卷。首次浏览器验证额外拉取 Playwright 镜像，报告保存在 `deploy/docker-local/.runtime/hmr-results.json`。

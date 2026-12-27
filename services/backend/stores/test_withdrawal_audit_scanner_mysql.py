@@ -12,12 +12,15 @@ from stores.withdrawal_audit_tasks import scan_store
 from wallet.models import WithdrawalPlatformEvent, WithdrawRequest
 from wallet.services import get_wallet
 from wallet.test_deposit_lifecycle_mysql import require_isolated
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires disposable MySQL')
 @override_settings(ALLOWED_HOSTS=['*'], LEGACY_FORCE_AUTH_COMPAT=False, LOGIN_OTP_REQUIRED=False,
                    PLATFORM_IDENTITY_ENABLED=True, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
                    WITHDRAW_AUDIT_AUTO_RECOVERY_ENABLED=True)
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class WithdrawalAuditScannerMySQLTests(TransactionTestCase):
     databases = {'default', 'store_b'}
     apply = fixture.PlatformWithdrawalWorkflowTest.apply

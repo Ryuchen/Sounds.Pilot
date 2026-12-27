@@ -121,3 +121,46 @@ def call_test_catalog_import(**options):
     # ORM writes, transactions and the caller's financial assertions stay real.
     with patch('orders.management.commands.seed_club_catalog.validate_import_database'):
         return call_command('seed_club_catalog', **options)
+
+
+def skip_unless_django_test_module(*module_names):
+    """Skip at discovery when the loaded test settings module is not in module_names."""
+    from django.conf import settings
+    from unittest import skipUnless
+
+    return skipUnless(getattr(settings, 'SETTINGS_MODULE', None) in module_names,
+                      f'Requires dedicated test settings: {module_names}')
+
+
+def skip_unless_isolated_store_topology():
+    """Skip at discovery unless tests use ISOLATED_CONTROL_PLANE with physical store databases."""
+    from django.conf import settings
+    from unittest import skipUnless
+
+    return skipUnless(bool(getattr(settings, 'ISOLATED_CONTROL_PLANE', False)),
+                      'Requires isolated store database topology (ISOLATED_CONTROL_PLANE=True)')
+
+
+def install_thread_store_context_bridge():
+    """Propagate only current_store() to ThreadPoolExecutor tasks in tests, never DB/clock ContextVars."""
+    import concurrent.futures
+
+    from stores.context import current_store, store_context
+
+    original = concurrent.futures.ThreadPoolExecutor.submit
+    if getattr(original, '_store_context_bridge', False):
+        return
+
+    def submit_with_store(executor, fn, /, *args, **kwargs):
+        store = current_store()
+        if store is None:
+            return original(executor, fn, *args, **kwargs)
+
+        def run_with_store(*call_args, **call_kwargs):
+            with store_context(store):
+                return fn(*call_args, **call_kwargs)
+
+        return original(executor, run_with_store, *args, **kwargs)
+
+    submit_with_store._store_context_bridge = True
+    concurrent.futures.ThreadPoolExecutor.submit = submit_with_store

@@ -19,11 +19,14 @@ from . import dynamic_database
 from .context import resolve_store, store_context
 from .models import PlatformAccount, PlatformAuditEvent, PlatformRoleGrant, Store, StoreProvisioningClaim
 from .platform_auth import issue_tokens
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires disposable MySQL')
 @override_settings(DYNAMIC_STORE_DATABASE_ENABLED=True, DYNAMIC_STORE_DATABASE_TEMPLATE_ALIAS='store_b',
     PLATFORM_IDENTITY_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class DynamicStoreMySQLTests(TransactionTestCase):
     databases = {'default', 'store_b'}
 

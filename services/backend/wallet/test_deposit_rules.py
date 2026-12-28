@@ -159,19 +159,3 @@ class DepositRatioTests(APITestCase):
         self.assertEqual((current['cash_target'], current['earnings_target'], current['coin_units_per_coin']),
                          (400010, 800020, 100))
         self.assertEqual((deposit_target('CASH'), deposit_target('EARNINGS')), (40001, 80002))
-
-
-class DepositRulePermissionMigrationTests(APITestCase):
-    def test_existing_full_owners_gain_new_features_without_expanding_other_staff(self):
-        from importlib import import_module
-        from django.apps import apps
-        from console.models import AdminRole
-        owner=AdminRole.objects.create(name='原初始化管理',code='bootstrap_test',permissions=['role:edit','admin:edit','audit:view'])
-        restricted=AdminRole.objects.create(name='受限初始化管理',code='bootstrap_limited',permissions=['escort:view'])
-        reviewer=AdminRole.objects.create(name='普通运营',code='restricted_operator',permissions=['escort:view','report:audit'])
-        module=import_module('console.migrations.0010_registration_deposit_permissions')
-        module.grant_owner_permissions(apps,None)
-        owner.refresh_from_db();restricted.refresh_from_db();reviewer.refresh_from_db()
-        self.assertTrue(module.FEATURE_PERMISSIONS.issubset(set(owner.permissions)))
-        self.assertEqual(restricted.permissions,['escort:view'])
-        self.assertEqual(reviewer.permissions,['escort:view','report:audit'])

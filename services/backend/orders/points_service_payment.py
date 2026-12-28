@@ -191,12 +191,7 @@ def points_receipt_table_exists():
         tables = db_schema.table_names(connection, cursor)
     if OrderPointsRedemption._meta.db_table in tables:
         return True
-    from django.db.migrations.recorder import MigrationRecorder
-    from stores.context import current_database
-    if ('django_migrations' not in tables or MigrationRecorder.Migration.objects.using(current_database())
-            .filter(app='orders', name='0117_orderpointsredemption').exists()):
-        raise DatabaseError('积分付款凭证表缺失，须先核对数据库')
-    return False
+    raise DatabaseError('积分付款凭证表缺失，须先核对数据库')
 
 
 def prepare_points_display(orders):

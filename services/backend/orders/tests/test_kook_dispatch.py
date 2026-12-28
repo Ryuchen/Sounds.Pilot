@@ -57,6 +57,13 @@ class KookOrderDispatchTest(TestCase):
             game_nickname='测试老板', remark='优先打野',
         )
 
+    def test_build_card_resolves_provider_link_to_store_domain(self):
+        from stores.links import store_url
+        from orders.kook_dispatch import build_card
+        data = json.loads(build_card('正文', role_ids=['123'], provider_order_url='https://provider.example'))
+        btn_value = data[0]['modules'][-1]['elements'][0]['value']
+        self.assertEqual(btn_value, store_url('https://provider.example'))
+
     @integration_gates.ordinary_settlement
     def test_card_contains_dispatch_fields_and_safe_plain_text(self):
         cards = json.loads(build_order_card(self.order, KookDispatchRecord.Trigger.NEW_ORDER))

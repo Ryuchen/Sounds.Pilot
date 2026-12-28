@@ -1,13 +1,10 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from importlib import import_module
 from time import monotonic, sleep
-from types import SimpleNamespace
 from unittest import skipUnless
 from unittest.mock import patch
 
-from django.apps import apps
 from django.conf import settings
 from django.db import connections
 from django.test import override_settings
@@ -99,9 +96,11 @@ class WaiverFixture:
         }, format='json'))
 
     def seeded_approver(self, code):
-        AdminRole.objects.get_or_create(code='super_admin', defaults={'name': '超级管理员'})
-        migration = import_module('console.migrations.0044_main_order_waiver_permission')
-        migration.grant_waiver_permission(apps, SimpleNamespace(connection=transaction.get_connection()))
+        from django.apps import apps as django_apps
+        from console.initial_seed import seed_core_lookups
+        seed_core_lookups(django_apps, transaction.get_connection().schema_editor(atomic=False))
+        role = AdminRole.objects.get(code=code)
+        self.assertIn('aftersale:waive_order', role.permissions)
         user = make_console_user([])
         account = get_or_create_account_for_legacy_user(user)
         member = user.admin_membership

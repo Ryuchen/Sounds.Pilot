@@ -6,12 +6,11 @@ remains limited to the existing isolated SQLite checkout environment.
 
 from django.conf import settings
 from django.db import DatabaseError
-from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
 from common.canonical_json import digest
-from stores.context import current_database, current_store
+from stores.context import current_store
 from stores.db import connection, transaction
 from .models import (Order, OrderOriginalAttribution, OrderOriginalShareTransfer, OrderParticipationSegment,
     OrderPointsFundingAllocation, OrderPointsFundingRelease, OrderPointsSettlement, OrderPointsSettlementFunding, OrderPointsRefundSettlementFunding, OrderPointsTransferFundingRelease,
@@ -28,11 +27,7 @@ def tables_exist():
                 ReservationPointsCancelFundingRelease._meta.db_table}
     if required.issubset(tables):
         return True
-    if (required.intersection(tables) or 'django_migrations' not in tables
-            or MigrationRecorder.Migration.objects.using(current_database()).filter(
-                app='orders', name='0149_reservationpointscancelfundingevidence_and_more').exists()):
-        raise DatabaseError('预约退款补资释放凭证表缺失，须先核对数据库')
-    return False
+    raise DatabaseError('预约退款补资释放凭证表缺失，须先核对数据库')
 
 
 def _require_enabled():

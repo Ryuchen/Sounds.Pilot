@@ -46,7 +46,7 @@ CUSTOMER_PREFIX = 'boss_'
 PROVIDER_PREFIX = 'provider_'
 ORDER_PREFIX = 'PILOT-DEMO-'
 
-# 4 个后台角色种子：与 console/migrations/0002_seed_roles.py 保持一致。
+# 初始后台角色种子：与初始迁移种子角色保持一致。
 ROLE_SEEDS = [
     {'code': 'super_admin', 'name': '超级管理员', 'description': '系统最高权限',
      'sort_order': 0, 'all_permissions': True},

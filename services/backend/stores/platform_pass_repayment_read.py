@@ -85,12 +85,8 @@ def reconciliation_snapshot(store):
                     action_points_qs = OrderPointsFundingAction.objects.all()
                     point_actions = {a.pk: a for a in _pages(action_points_qs)}
                 else:
-                    from django.db.migrations.recorder import MigrationRecorder
-                    from stores.context import current_database
-                    action_migration_applied = MigrationRecorder.Migration.objects.using(current_database()).filter(
-                        app='orders', name='0125_orderpointsfundingaction').exists()
-                    if action_migration_applied or point_allocations or points_operations:
-                        status = 'REVIEW'
+                    # 首版起本表必在初始 schema 中，缺失即停止核对而非静默跳过积分动作。
+                    raise DatabaseError('积分补资操作记录表缺失，须先核对数据库')
             elif points_operations:
                 status = 'REVIEW'
             allocations = {a.pk: a for a in _pages(allocation_qs)}

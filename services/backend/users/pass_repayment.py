@@ -8,7 +8,6 @@ from datetime import datetime
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError
-from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import F, Q, Sum
 from django.utils import timezone
 
@@ -90,14 +89,8 @@ def points_funding_table_exists():
         tables = db_schema.table_names(connection, cursor)
     if OrderPointsFundingAllocation._meta.db_table in tables:
         return True
-    # A missing table is only compatible with databases that have not applied
-    # this migration. Otherwise treating missing records as zero could spend
-    # funds already allocated to points orders.
-    from stores.context import current_database
-    recorder = MigrationRecorder.Migration.objects.using(current_database())
-    if 'django_migrations' not in tables or recorder.filter(app='orders', name='0124_orderpointsfundingallocation').exists():
-        raise DatabaseError('积分补资分配表缺失，须先核对数据库')
-    return False
+    # 首版空库初始化起即包含本表；缺失即视为异常，拒绝按零占用放行资金。
+    raise DatabaseError('积分补资分配表缺失，须先核对数据库')
 
 
 def register_receipt(*, actor, request_key, external_reference, amount, received_at, evidence):

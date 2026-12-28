@@ -16,7 +16,6 @@ from orders.tasks import auto_cancel_pending_order
 from orders.tests import test_points_service_refund as refund_fixture
 from site_messages.models import Message
 from wallet.models import Transaction
-from django.db.models.query import QuerySet
 
 
 @override_settings(SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
@@ -96,34 +95,26 @@ class PointsServiceTimeoutTests(TestCase):
         self.assertEqual(auto_cancel_pending_order.run(self.order.pk), 'skip')
         self.assert_unmodified()
 
-    def test_absent_receipt_table_still_allows_ordinary_legacy_order(self):
+    def test_missing_receipt_table_fails_closed_for_all_orders(self):
         from django.db import DatabaseError
-        from django.db.migrations.recorder import MigrationRecorder
+        from django.db.models import Exists
+        from django.db.models.query import QuerySet
         from stores.db import transaction
         from orders.points_service_payment import needs_integrated_processing
         other = Order.objects.create(customer=self.user, customer_account=self.account, service=self.service,
             amount=100, original_amount=100, business_cycle=self.account.business_cycle)
         connection = transaction.get_connection()
-        # A genuinely older store has a migration history but has not yet
-        # applied the receipt migration; a missing migration table is not
-        # sufficient evidence that it is safe to assume no receipts exist.
+        orig_values_list = QuerySet.values_list
+        def fake_values_list(self_qs, *args, **kwargs):
+            if connection.vendor == 'mysql' and any(isinstance(a, Exists) for a in args):
+                raise DatabaseError(1146, 'simulated missing receipt table')
+            return orig_values_list(self_qs, *args, **kwargs)
         with transaction.atomic():
-            MigrationRecorder.Migration.objects.using(connection.alias).filter(
-                app='orders', name='0117_orderpointsredemption').delete()
-            from contextlib import nullcontext
-            from django.db.models import Exists
-            orig_values_list = QuerySet.values_list
-            def fake_values_list(self_qs, *args, **kwargs):
-                if connection.vendor == 'mysql' and len(args) >= 3 and isinstance(args[2], Exists):
-                    raise DatabaseError(1146, 'simulated missing receipt table')
-                return orig_values_list(self_qs, *args, **kwargs)
-            mq_context = patch('django.db.models.query.QuerySet.values_list', fake_values_list) if connection.vendor == 'mysql' else nullcontext()
-            with mq_context:
-                with patch('common.db_schema.table_names', return_value=['django_migrations']):
-                    self.assertFalse(needs_integrated_processing(other))
-                with patch('common.db_schema.table_names', return_value=[]):
-                    with self.assertRaises(DatabaseError):
-                        needs_integrated_processing(other)
+            with patch('django.db.models.query.QuerySet.values_list', fake_values_list):
+                for fake_tables in (['django_migrations'], []):
+                    with self.subTest(tables=fake_tables), patch('common.db_schema.table_names', return_value=fake_tables):
+                        with self.assertRaises(DatabaseError):
+                            needs_integrated_processing(other)
             transaction.set_rollback(True)
 
     def test_test_gate_checks_active_tenant_connection(self):

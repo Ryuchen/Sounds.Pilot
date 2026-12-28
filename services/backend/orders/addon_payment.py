@@ -8,7 +8,6 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import DatabaseError
-from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
@@ -47,10 +46,7 @@ def payment_table_exists():
         tables = set(db_schema.table_names(connection, cursor))
     if OrderAddonPayment._meta.db_table in tables:
         return True
-    if ('django_migrations' not in tables or MigrationRecorder.Migration.objects.using(connection.alias)
-            .filter(app='orders', name='0175_orderaddonfundingallocation_orderaddonpayment_and_more').exists()):
-        raise DatabaseError('加购付款凭证表缺失，须先核对数据库')
-    return False
+    raise DatabaseError('加购付款凭证表缺失，须先核对数据库')
 
 
 def _debit_evidence(order):

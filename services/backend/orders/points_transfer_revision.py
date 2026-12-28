@@ -10,11 +10,10 @@ from dataclasses import dataclass
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError
-from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
-from stores.context import current_database, current_store
+from stores.context import current_store
 from stores.db import connection, transaction
 from common.canonical_json import digest
 from .models import (OrderOriginalShareTransfer, OrderPointsFundingAllocation,
@@ -58,11 +57,7 @@ def revision_tables_exist():
     required = {OrderPointsTransferFundingRevision._meta.db_table, OrderPointsTransferFundingRelease._meta.db_table}
     if required.issubset(tables):
         return True
-    if (required.intersection(tables) or 'django_migrations' not in tables
-            or MigrationRecorder.Migration.objects.using(current_database()).filter(
-                app='orders', name='0141_orderpointstransferfundingrevision_and_more').exists()):
-        raise DatabaseError('转单补资版本凭证表缺失，须先核对数据库')
-    return False
+    raise DatabaseError('转单补资版本凭证表缺失，须先核对数据库')
 
 
 def _digest(order_id, revision):

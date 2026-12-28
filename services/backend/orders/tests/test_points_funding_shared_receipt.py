@@ -1,6 +1,5 @@
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError
-from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase, override_settings
 from unittest.mock import patch
 
@@ -48,22 +47,17 @@ class SharedOfflineReceiptTests(TestCase):
             self.assertEqual(PassRefundRepaymentAllocation.objects.count(), 1)
             self.assertEqual(receipt.points_funding_allocations.get().amount, 600)
 
-    def test_missing_table_is_compatible_only_before_migration(self):
+    def test_missing_allocation_table_fails_closed(self):
         with store_context(self.store):
             refund = self.refund(1000)
             receipt = self.receipt(amount=1000)
             verify_receipt(actor='finance-2', receipt_id=receipt.pk)
             tables = [name for name in connection.introspection.table_names()
                       if name != OrderPointsFundingAllocation._meta.db_table]
-            MigrationRecorder.Migration.objects.filter(app='orders', name='0124_orderpointsfundingallocation').delete()
             with patch('common.db_schema.table_names', return_value=tables):
-                allocate(actor='finance-1', request_key='old-schema', receipt_id=receipt.pk,
-                         refund_id=refund.pk, amount=100)
-                MigrationRecorder.Migration.objects.create(app='orders', name='0124_orderpointsfundingallocation')
                 with self.assertRaises(DatabaseError):
-                    allocate(actor='finance-1', request_key='missing-after-migration', receipt_id=receipt.pk,
+                    allocate(actor='finance-1', request_key='missing-table', receipt_id=receipt.pk,
                              refund_id=refund.pk, amount=100)
-
 
 @override_settings(ALLOWED_HOSTS=['*'], PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True,
                    SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True)

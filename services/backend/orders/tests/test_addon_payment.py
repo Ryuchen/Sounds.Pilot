@@ -5,7 +5,6 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.db import DatabaseError, close_old_connections
-from django.db.migrations.recorder import MigrationRecorder
 from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from rest_framework.exceptions import ValidationError
 
@@ -124,25 +123,20 @@ class AddonPaymentTests(TestCase):
         with connection.cursor() as cursor:
             tables = connection.introspection.table_names(cursor)
         missing = [name for name in tables if name != OrderAddonPayment._meta.db_table]
-        MigrationRecorder.Migration.objects.using(connection.alias).create(
-            app='orders', name='0175_orderaddonfundingallocation_orderaddonpayment_and_more')
         with patch('common.db_schema.table_names', return_value=missing):
             with self.assertRaises(DatabaseError):
                 addon_payment.guard_main_settlement(self.fixture.order)
 
-    def test_independent_debit_evidence_blocks_if_receipt_and_migration_are_missing(self):
-        from orders.settlement import SettlementError
+    def test_missing_payment_table_raises_database_error_even_after_prior_payment(self):
         from stores.db import transaction
         addon_payment.pay(self.intent_id, actor=self.fixture.boss)
         connection = transaction.get_connection()
         with connection.cursor() as cursor:
             tables = connection.introspection.table_names(cursor)
         missing = [name for name in tables if name != OrderAddonPayment._meta.db_table]
-        MigrationRecorder.Migration.objects.using(connection.alias).filter(
-            app='orders', name='0175_orderaddonfundingallocation_orderaddonpayment_and_more').delete()
         with patch('common.db_schema.table_names', return_value=missing), \
                 override_settings(ADDON_PAYMENT_INTERNAL_TESTING=False):
-            with self.assertRaises(SettlementError):
+            with self.assertRaises(DatabaseError):
                 addon_payment.guard_main_settlement(self.fixture.order)
 
     def test_independent_debit_evidence_blocks_if_receipt_row_is_missing(self):

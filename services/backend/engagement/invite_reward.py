@@ -8,8 +8,6 @@ from club_accounts.models import ClubAccount
 from console.invite_attribution_lookup import _legacy_matches
 from console.invite_referral_binding import AUDIT_RESOURCE, SCOPE as INVITATION_SCOPE
 from console.models import AdminAuditLog
-from orders.direct_payment_models import DirectPaymentIntent
-from orders.direct_payment_quote import quote_matches_intent
 from orders.financial_lock import lock_existing_order_money
 from orders.grab_refunded_facts import verified_coin_refund
 from orders.models import Order, OrderPlatformSubsidy
@@ -33,7 +31,6 @@ from .confirmation import aftersale_deadline, settlement_ready
 from .default_funding_refunds import verified_sources, verify_default_principal_posting
 from .funding_wallet import validate_order_funding_sources
 from .invite_codes import SOURCE_VERSION, active_boss
-from .invite_reward_direct import pending_direct_payment_times
 from .models import InviteRewardReceipt, InviteRewardRuleVersion, PointLedger, RetirementAudit
 from .selected_funding_precision import original_paid_rows, uses_precise_funding
 from .services import change_points, locked_profile
@@ -155,31 +152,8 @@ def _payment_candidates(orders, *, registered_at=None):
     ).select_related('wallet').order_by('created_at', 'pk'):
         payments[row.order_id].append(row)
     candidates = []
-    pending_direct = pending_direct_payment_times(orders)
     for order in orders:
         rows = payments[order.pk]
-        direct = getattr(order, 'direct_payment', None)
-        if direct and (direct.status != DirectPaymentIntent.Status.AWAITING or direct.evidence_risk_at):
-            if order.pk in pending_direct:
-                candidates.append((None, 0, order, None))
-                continue
-            # A channel receipt can require review while the order still says unpaid.
-            # Only a confirmed ordering time can move this blocker behind another payment.
-            paid_at = min(order.created_at, direct.paid_at or order.created_at)
-            if (not rows and direct.status == DirectPaymentIntent.Status.PAID and direct.transaction_id
-                    and direct.account_id == order.customer_account_id and not direct.evidence_risk_at
-                    and not direct.evidence_issue and direct.paid_at and order.pool_entered_at
-                    and order.created_at <= direct.paid_at <= order.pool_entered_at and quote_matches_intent(direct, order)):
-                paid_at = direct.paid_at
-                if registered_at is not None and paid_at < registered_at:
-                    continue
-            candidates.append((paid_at, 0, order, None))
-            continue
-        if not rows and order.pk in pending_direct:
-            pending_at = pending_direct[order.pk]
-            if pending_at is None or registered_at is None or pending_at >= registered_at:
-                candidates.append((pending_at, 0, order, None))
-            continue
         if is_card_principal_order(order):
             try:
                 card_payment = verified_original_card_payment(order)
@@ -225,7 +199,6 @@ def _verified_provider_debits(execution, buyer_wallet_id, as_of):
     return debits
 def _wallet_amounts(order, payment, as_of):
     if (not _original_buyer_debit(order, payment) or payment.created_at > as_of
-            or getattr(order, 'direct_payment', None) is not None
             or OrderPlatformSubsidy.objects.filter(order=order).exists()
             or needs_integrated_processing(order)):
         return None
@@ -290,7 +263,6 @@ def _wallet_amounts(order, payment, as_of):
         return None
 def _card_amounts(order, payment, as_of):
     if (payment.created_at > as_of or order.amount != order.original_amount
-            or getattr(order, 'direct_payment', None) is not None
             or order.addon_intents.filter(payment__isnull=False).exists()
             or order.status_logs.filter(action='TRANSFER').exists() or order.prestart_handoffs.exists()):
         return None
@@ -433,7 +405,7 @@ def award_invite_reward(invitation_id, request_id):
         customer_account_id=buyer_id, business_cycle=buyer_cycle,
         amount__gt=0, is_gift_snapshot=False, source_order_id__isnull=True,
     )
-    orders = list(candidates.select_for_update().order_by('pk').prefetch_related('direct_payment', 'store_card_payment'))
+    orders = list(candidates.select_for_update().order_by('pk').prefetch_related('store_card_payment'))
     if first_card := next((order for order in orders if is_card_principal_order(order)), None):
         try:
             lock_existing_order_money()

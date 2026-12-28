@@ -92,12 +92,12 @@ class DashboardRefundRealJourneyTest(LiveServerTestCase):
         after_second, days = snapshot()
         self.assertEqual((after_second['today_refund_amount'],after_second['today_refund_orders'],after_second['today_refund_operations']),(3000,1,2))
         self.assertEqual(days[historical_day]['net_amount'],7000)
-        matching = self.ok(self.client.get('/api/admin/orders/', {'refund_day': today, 'exclude_direct_test': '1'}))
+        matching = self.ok(self.client.get('/api/admin/orders/', {'refund_day': today}))
         self.assertEqual([row['id'] for row in matching['list']], [order.pk])
         self.assertEqual((matching['list'][0]['refund_day_amount'], matching['list'][0]['refund_day_count']), (3000, 2))
         self.assertEqual(matching['refund_day_applied'], {'date': today, 'timezone': after_second['timezone']})
         self.assertEqual(matching['refund_day_order'], 'latest_desc')
-        earlier = self.ok(self.client.get('/api/admin/orders/', {'refund_day': historical_day, 'exclude_direct_test': '1'}))
+        earlier = self.ok(self.client.get('/api/admin/orders/', {'refund_day': historical_day}))
         self.assertEqual(earlier['list'], [])
         # Re-date the first real refund in the isolated test database to check
         # that each day's amount is independent of the lifetime refund total.
@@ -107,8 +107,8 @@ class DashboardRefundRealJourneyTest(LiveServerTestCase):
         historical_refund_time = created + timedelta(hours=3)
         self.assertEqual(timezone.localdate(historical_refund_time).isoformat(), historical_day)
         order.refund_records.filter(pk=first_refund.pk).update(created_at=historical_refund_time)
-        old_day = self.ok(self.client.get('/api/admin/orders/', {'refund_day': historical_day, 'exclude_direct_test': '1'}))
-        current_day = self.ok(self.client.get('/api/admin/orders/', {'refund_day': today, 'exclude_direct_test': '1'}))
+        old_day = self.ok(self.client.get('/api/admin/orders/', {'refund_day': historical_day}))
+        current_day = self.ok(self.client.get('/api/admin/orders/', {'refund_day': today}))
         self.assertEqual([row['id'] for row in old_day['list']], [order.pk])
         self.assertEqual([row['id'] for row in current_day['list']], [order.pk])
         self.assertEqual((old_day['list'][0]['refund_day_amount'], old_day['list'][0]['refund_day_count']), (2500, 1))
@@ -122,7 +122,7 @@ class DashboardRefundRealJourneyTest(LiveServerTestCase):
         self.ok(self.client.post(f'/api/admin/orders/{gift_id}/refund/', {'refund_amount': 500,
             'reason': '隔离礼物退款排序', 'client_request_id': 'cohort-gift-refund',
             'plan_token': gift_preview['plan_token']}, format='json'))
-        sorted_orders = self.ok(self.client.get('/api/admin/orders/', {'refund_day': today, 'exclude_direct_test': '1'}))
+        sorted_orders = self.ok(self.client.get('/api/admin/orders/', {'refund_day': today}))
         self.assertEqual([row['id'] for row in sorted_orders['list']], [gift_id, order.pk])
         self.assertEqual((sorted_orders['list'][0]['refund_day_amount'], sorted_orders['list'][0]['refund_day_count']), (500, 1))
         self.assertTrue(sorted_orders['list'][0]['refund_day_latest'])

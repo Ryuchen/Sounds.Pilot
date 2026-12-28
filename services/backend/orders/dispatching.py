@@ -58,15 +58,6 @@ def _eligible_timing(order, *, lock=False):
         raise ValueError('该订单由客服派单，不进入接单频道')
     if order.requires_boss_selection:
         raise ValueError('老板选人订单不进入普通抢单群发')
-    from .direct_payment_models import DirectPaymentIntent
-    from .direct_payment_quote import quote_matches_intent
-    if 'direct_payment' in order._state.fields_cache:
-        intent = order._state.fields_cache['direct_payment']
-    else:
-        intent = DirectPaymentIntent.objects.filter(order=order).first()
-    if intent and (intent.status != DirectPaymentIntent.Status.PAID or intent.evidence_risk_at
-                   or not quote_matches_intent(intent, order)):
-        raise ValueError('支付证据待核对，不能发单')
     if order.provider_id or order.provider_account_id:
         raise ValueError('订单已经指定打手')
     if pool_group and order.providers.filter(released_at__isnull=True).exists():

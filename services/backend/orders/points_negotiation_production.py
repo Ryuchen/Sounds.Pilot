@@ -76,10 +76,8 @@ def require_order_locked(order_id, *, phase, refund_equivalent_units=None):
         account_type=ClubAccount.AccountType.BOSS, business_cycle=order.business_cycle).first()
     if not account:
         raise ValidationError('订单老板账号或业务周期待核对')
-    from .direct_payment_models import DirectPaymentIntent
     from .models import OrderPlatformSubsidy
-    if (DirectPaymentIntent.objects.filter(order=order).exists()
-            or OrderPlatformSubsidy.objects.filter(order=order).exists()):
+    if (OrderPlatformSubsidy.objects.filter(order=order).exists()):
         raise ValidationError('订单付款类型不在积分协商范围')
     receipt = OrderPointsRedemption.objects.select_for_update().filter(order=order).first()
     from .points_service_payment import MARKER

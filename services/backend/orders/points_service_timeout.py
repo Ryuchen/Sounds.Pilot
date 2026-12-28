@@ -84,7 +84,6 @@ def _refund_unassigned_locked(order, *, customer_cancel, operator=None, operator
             or persisted.aftersales.exists()):
         raise SettlementError('积分订单状态或历史需要核对')
     from engagement.models import ConsumptionConfirmation, PointLedger
-    from .direct_payment_models import DirectPaymentIntent
     from .grab_pool_models import OrderGrabPoolSnapshot, OrderGrabTeamRoundState, OrderGrabSingleRoundState
     from wallet.models import ProviderReport
     pool = OrderGrabPoolSnapshot.objects.filter(order_id=order.pk).first()
@@ -105,7 +104,6 @@ def _refund_unassigned_locked(order, *, customer_cancel, operator=None, operator
     if (ConsumptionConfirmation.objects.filter(order_id=order.pk).exists()
             or PointLedger.objects.filter(order_id=order.pk, event_key=f'order:{order.pk}:points').exists()
             or ProviderReport.objects.filter(order_id=order.pk).exists()
-            or DirectPaymentIntent.objects.filter(order_id=order.pk).exists()
             or (pool and not allowed_pool)):
         raise SettlementError('积分订单履约或实销记录需要核对')
     lock_order_money()

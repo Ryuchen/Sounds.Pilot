@@ -18,7 +18,7 @@ from console.models import AdminMembership
 from console.payroll import aftersale_cycles
 from console.payroll_models import (OperatingCost, PayrollEventBarrier, PayrollRun, SalaryAssignment, SalaryPlan)
 from engagement.models import ClubOperationConfig, PointFundingLot
-from orders.models import (AfterSale, DirectPaymentIntent, Order, OrderPlatformSubsidy,
+from orders.models import (AfterSale, Order, OrderPlatformSubsidy,
                           OrderPlatformSubsidyShare, OrderProvider, OrderRefund, OrderStatusLog)
 from orders.tests.factories import make_console_user, make_order, make_provider, make_service, make_user, make_wallet
 from wallet.models import IdempotencyKey, RechargeRecord, Transaction, get_platform_wallet
@@ -645,19 +645,6 @@ class PayrollWorkflowTest(APITestCase):
         self.assertEqual((roi['provider_cost_fen'], roi['subsidy_cost_fen'], roi['total_cost_fen']), (0, 8000, 8000))
         self.assertEqual(roi['roi'], -1)
 
-    def test_simulation_direct_payment_order_is_excluded_from_sources_and_roi(self):
-        self.assign(self.plan(base_fen=0))
-        order = self.dispatch_order(status='COMPLETED', completed_at=moment())
-        DirectPaymentIntent.objects.create(order=order, account=self.boss, client_request_id='sim-only',
-            request_fingerprint='0' * 64, merchant_order_no='PAYROLL_SIM_ORDER', appid='sim-app', mchid='sim-merchant',
-            openid='sim-openid', amount_fen=10000)
-        self.ok(self.cost(0))
-        roi = self.roi()
-        self.assertEqual(roi['roas']['net_consumption_fen'], 0)
-        self.assertEqual(roi['operating']['order_count'], 0)
-        self.assertEqual(self.activity(source=order).status_code, 404)
-        sources = self.ok(self.client.get('/api/admin/payroll/sources/', {'kind': 'DISPATCH', 'source_id': order.pk}))
-        self.assertEqual(sources['total'], 0)
 
     def test_realized_shop_income_includes_reversal_but_excludes_deposit_topup(self):
         self.assign(self.plan(base_fen=0))

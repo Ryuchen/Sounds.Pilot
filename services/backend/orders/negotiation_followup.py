@@ -147,11 +147,9 @@ def _preview_followup_locked(case_id, *, refund_units):
     if (order.source_order_id or Order.objects.filter(source_order_id=order.pk, is_gift_snapshot=False).exists()
             or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()):
         raise ValidationError('关联服务或转单后的追加协商尚待核对')
-    from .direct_payment_models import DirectPaymentIntent
     from .points_service_payment import needs_integrated_processing
     from .models import OrderPlatformSubsidy
-    if (DirectPaymentIntent.objects.filter(order=order).exists() or needs_integrated_processing(order)
-            or OrderPlatformSubsidy.objects.filter(order=order).exists()):
+    if ((needs_integrated_processing(order) or OrderPlatformSubsidy.objects.filter(order=order).exists())):
         raise ValidationError('该订单资金类型的追加协商尚待核对')
     result = provider_refund_burden(refund_equivalent_units=refund_units,
                                     original_price_weights={provider.provider_account_id: 1}) if refund_units else None

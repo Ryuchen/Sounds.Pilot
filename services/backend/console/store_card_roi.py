@@ -14,7 +14,7 @@ from .roi_period import CARD_PRINCIPAL_ORDER
 def card_cost_orders(order_ids, start, end):
     credits = Transaction.objects.filter(order_id=OuterRef('pk'), created_at__gte=start, created_at__lt=end,
                                          tx_type__in=('INCOME', 'SHOP_INCOME'))
-    return Order.objects.filter(CARD_PRINCIPAL_ORDER, direct_payment__isnull=True, is_gift_snapshot=False).filter(
+    return Order.objects.filter(CARD_PRINCIPAL_ORDER, is_gift_snapshot=False).filter(
         Q(pk__in=order_ids) | Q(settled_at__gte=start, settled_at__lt=end) | Q(Exists(credits)))
 
 

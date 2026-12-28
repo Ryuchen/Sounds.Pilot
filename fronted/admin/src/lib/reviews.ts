@@ -193,7 +193,7 @@ export function reviewDescriptor(
   const config = path.match(/\/config\/([^/]+)\/?$/)
   if (config && method === "PUT")
     return {
-      description: `${({ commission: "默认抽成", withdraw: "提现规则", "deposit-rules": "押金规则", "provider-pass": "通行证", checkin: "签到规则", "order-timeout": "待接单时限", "payment-fee": "试算费率", "kook-dispatch": "群派单配置", "reservation-deadlines": "预约时限" } as Record<string, string>)[config[1] ?? ""] || "后台配置"}保存`,
+      description: `${({ commission: "默认抽成", withdraw: "提现规则", "deposit-rules": "押金规则", "provider-pass": "通行证", checkin: "签到规则", "order-timeout": "待接单时限", "reservation-deadlines": "预约时限" } as Record<string, string>)[config[1] ?? ""] || "后台配置"}保存`,
       path:
         (
           {
@@ -203,8 +203,6 @@ export function reviewDescriptor(
             "provider-pass": "/provider-passes",
             checkin: "/checkin",
             "order-timeout": "/orders",
-            "payment-fee": "/payment-fee",
-            "kook-dispatch": "/kook-dispatch",
             "reservation-deadlines": "/dictionaries?section=checklist",
           } as Record<string, string>
         )[config[1] ?? ""] || "/dashboard",
@@ -243,7 +241,6 @@ export function reviewDescriptor(
     "vip-tiers": ["VIP 权益", "/vip-tiers"],
     lotteries: ["转盘活动", "/lotteries"],
     "audition-links": ["试音招募", "/audition-links"],
-    "external-points": ["外部积分登记", "/external-points"],
     "club-config": ["运营设置", "/member-settings"],
     "dictionary-items": ["业务字典", "/dictionaries"],
   }

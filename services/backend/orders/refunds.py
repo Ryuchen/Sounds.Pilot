@@ -413,9 +413,6 @@ def build_refund_plan(order,*,refund_amount=None,lock=False,exclude_refund_id=No
     reject_legacy_refund(order)
     if any(case.affected_provider_account_ids for case in order.aftersales.filter(status='OPEN')):
         raise RefundError('指定陪玩的售后退款分摊尚待核对，暂不能执行退款', code='REFUND_SCOPED_ALLOCATION_REQUIRED')
-    from .direct_payment_models import DirectPaymentIntent
-    if DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-        raise RefundError('微信支付订单的渠道退款尚未开放', code='REFUND_CHANNEL_UNSUPPORTED')
     persisted = Order.objects.values('status','payment_status','settled_at').get(pk=order.pk)
     prior_rows = list(OrderRefund.objects.filter(order=order).exclude(pk=exclude_refund_id).order_by('pk'))
     prior = sum(row.amount for row in prior_rows)
@@ -866,14 +863,12 @@ def schedule_refund_notices(order, amount, *, partial, original_card=False):
                            f'订单「{order.order_no}」退款，推荐收益变化请查看钱包流水。', False))
     from site_messages.order_refund_notice import enabled as refund_notice_enabled, prepare as prepare_refund_notice
     from .points_service_payment import needs_integrated_processing
-    from .direct_payment_models import DirectPaymentIntent
     from .early_completion_returns import is_completion_refund
     from engagement.default_funding_refunds import requires_staff_prestart_proof
     from .main_order_waiver import waiver_evidence
     exact_notice = latest and (is_completion_refund(latest) or waiver_evidence(latest)
                                or requires_staff_prestart_proof(latest, order))
-    recovery = (not original_card and (refund_notice_enabled() or exact_notice) and not needs_integrated_processing(order)
-                and not DirectPaymentIntent.objects.filter(order=order).exists())
+    recovery = (not original_card and (refund_notice_enabled() or exact_notice) and not needs_integrated_processing(order))
     source = prepare_refund_notice(order, latest, amount) if recovery else None
     seen_users, seen_accounts = set(), set()
     for user_id, account_id, preview, can_open_order in recipients:

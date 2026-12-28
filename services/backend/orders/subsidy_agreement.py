@@ -57,9 +57,8 @@ def calculate(order, case, scope, refund_units, requested_terms):
             and OrderRoomObjection.objects.filter(room=room, status='OPEN').exists()):
         raise ValidationError('已完成订单仍有房间异议，请先核对')
     verify_coupon(order)
-    from .direct_payment_models import DirectPaymentIntent
     from .segment_financial_capture import transfer_settlement_pending
-    if DirectPaymentIntent.objects.filter(order=order).exists() or transfer_settlement_pending(order):
+    if transfer_settlement_pending(order):
         raise ValidationError('该订单的支付或转单凭证尚需核对')
     from wallet.models import Transaction
     payments = list(Transaction.objects.filter(order=order, tx_type='PAY', status='SUCCESS').select_related('wallet'))

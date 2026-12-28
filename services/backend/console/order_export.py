@@ -40,7 +40,7 @@ _FILTER_DIGEST_SALT = 'pilot.order-export.filters.v1'
 
 _AUDIT_FILTER_KEYS = (
     'order_kind', 'status', 'payment_status', 'dispatch_route',
-    'exclude_direct_test', 'overdue_pending', 'legacy_team',
+    'overdue_pending', 'legacy_team',
     'aftersale_open', 'actionable_staff', 'created_day', 'refund_day',
 )
 

@@ -1260,8 +1260,6 @@ class ProviderReportViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             .exclude(status=ProviderReport.Status.DRAFT)
             .order_by("-created_at")
         )
-        if self.request.query_params.get("exclude_direct_test") == "1":
-            qs = qs.filter(Q(order__isnull=True) | Q(order__direct_payment__isnull=True))
         status_filter = self.request.query_params.get("status")
         if status_filter:
             qs = qs.filter(status=status_filter.upper())
@@ -1320,8 +1318,6 @@ class ProviderReportViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
 
     def list(self, request, *args, **kwargs):
         response = super().list(request, *args, **kwargs)
-        if request.query_params.get("exclude_direct_test") == "1" and response.data.get("code") == 0:
-            response.data["data"]["exclude_direct_test_applied"] = True
         return response
 
     def _manual_approval_result(self, report, credit, *, replayed=False):

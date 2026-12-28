@@ -29,7 +29,6 @@ import {
   type Row,
 } from "../ui"
 import { rewardTerms } from "./community-shared"
-import { PointsKookCard } from "./PointsKookCard"
 import { PointsClaimsSection, PointsLedgerSection } from "./PointsRecordsSections"
 import { PointsShopSection } from "./PointsShopSection"
 
@@ -44,19 +43,17 @@ export function PointsPage() {
     [intent, setIntent] = useState<Intent | null>(() =>
       readIntent("redemption")
     ),
-    [binding, setBinding] = useState<Row | null>(null),
     { busy, run } = useAction(),
     { confirm, dialog } = useConfirm()
   const load = useLoad(async () => {
-    const [points, rewards, claims, kook] = await Promise.all([
+    const [points, rewards, claims] = await Promise.all([
       api.get<any>(queryUrl("/club/points/", { before: ledgerBefore })),
       api.get<any>("/club/rewards/"),
       api.get<any>(
         queryUrl("/club/claims/", { page_size: 20, before: claimBefore })
       ),
-      api.get<any>("/club/kook-binding/"),
     ])
-    return { points, rewards: rows(rewards), claims, kook }
+    return { points, rewards: rows(rewards), claims }
   }, [claimBefore, ledgerBefore])
   async function redeem(original: Intent) {
     try {
@@ -189,28 +186,6 @@ export function PointsPage() {
                 </div>
               </div>
             </section>
-            {data.kook && (
-              <PointsKookCard
-                kook={data.kook}
-                binding={binding}
-                busy={busy}
-                disabled={busy || load.loading || !!load.error}
-                onBind={() =>
-                  void run(async () => {
-                    const result = await api.post<any>(
-                      "/club/kook-binding/",
-                      {}
-                    )
-                    setBinding({
-                      ...result,
-                      expires_at: new Date(
-                        Date.now() + result.expires_in * 1000
-                      ).toISOString(),
-                    })
-                  }, "").catch(() => {})
-                }
-              />
-            )}
             <div
               className="boss-points-tabs"
               role="tablist"

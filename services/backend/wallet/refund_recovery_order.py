@@ -135,7 +135,6 @@ def reserve(profile, order, *, allow_in_service=False):
     valid_status = order.status == order.Status.GRABBED
     if allow_in_service and order.status == order.Status.IN_SERVICE:
         from orders.models import OrderParticipationSegment, OrderSegmentFinancialCoverage, OrderPlatformSubsidy
-        from orders.direct_payment_models import DirectPaymentIntent
         from orders.segment_financial_capture import TRANSFER_RATE_REVIEW
         from orders.segment_settlement import enabled as segment_settlement_enabled
         valid_status = bool(segment_settlement_enabled() and order.in_service_at and not order.settled_at
@@ -144,7 +143,6 @@ def reserve(profile, order, *, allow_in_service=False):
                 attribution__status='ACTIVE', status='REVIEW', review_reason=TRANSFER_RATE_REVIEW,
                 source='WALLET_NO_POINTS', deal_amount=order.amount).exists()
             and not order.refund_records.exists() and not OrderPlatformSubsidy.objects.filter(order=order).exists()
-            and not DirectPaymentIntent.objects.filter(order=order).exists()
             and order.service_clock_version is not None and order.service_freeze_hours is not None
             and order.service_aftersale_hours is not None
             and OrderParticipationSegment.objects.filter(attribution__order=order,

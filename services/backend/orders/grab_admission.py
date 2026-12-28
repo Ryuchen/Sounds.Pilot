@@ -53,9 +53,6 @@ def check_candidate(pool_id, account_id, *, round_id=None, locked_profile=None):
         raise GrabAdmissionError('订单已离开自动抢单池')
     if pool.required_provider_count not in (1, 2) or pool.required_provider_count != order.required_provider_count:
         raise GrabAdmissionError('订单陪玩人数快照不一致，请先核对')
-    from .direct_payment_models import DirectPaymentIntent
-    if DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-        raise GrabAdmissionError('网页直付订单尚未接入自动抢单')
     if not scope_enabled() or not OrderPaidServiceScope.objects.filter(order=order).exists():
         raise GrabAdmissionError('订单原服务范围尚未核对，不能自动抢单')
     if not protection_enabled():

@@ -1,7 +1,7 @@
 """Existing provider pool visibility shared by listing and order consultation."""
 from datetime import datetime, timedelta
 from typing import NamedTuple
-from django.db.models import Exists, F, OuterRef, Q, Subquery, Value
+from django.db.models import Exists, OuterRef, Q, Subquery, Value
 from django.db import DatabaseError, InterfaceError
 from django.utils import timezone
 from rest_framework.exceptions import APIException
@@ -122,13 +122,6 @@ def visible_provider_pool(account, *, order_id=None):
     else:
         now = visible_now = timezone.now()
     visible_before = visible_now - timedelta(seconds=delay)
-    from .direct_payment import test_domain_available
-    payment_candidate = Q(direct_payment__isnull=True)
-    if test_domain_available():
-        payment_candidate |= Q(direct_payment__status='PAID',
-            direct_payment__fee_quote__contract_version='FEE_QUOTE_V2',
-            direct_payment__fee_quote__service_units=F('amount'),
-            direct_payment__fee_quote__total_fen=F('direct_payment__amount_fen'))
     from .grab_single_flow import ADMISSION_STATES, enabled as single_enabled
     from .grab_team_flow import enabled as team_enabled
     from .grab_round_facts import latest_status_for_pool
@@ -144,7 +137,7 @@ def visible_provider_pool(account, *, order_id=None):
         source_order__isnull=True, status=Order.Status.PENDING, payment_status=Order.PaymentStatus.PAID,
     ).filter(Q(dispatch_route=Order.DispatchRoute.PUBLIC)
              | Q(dispatch_route=Order.DispatchRoute.STAFF, grab_pool_snapshot__isnull=False)
-    ).filter(Q(provider_gender='ANY') | Q(provider_gender=profile.gender)).exclude(is_gift_snapshot=True).filter(payment_candidate)
+    ).filter(Q(provider_gender='ANY') | Q(provider_gender=profile.gender)).exclude(is_gift_snapshot=True)
     if order_id is not None:
         orders = orders.filter(pk=order_id)
     # Both audition sizes use buyer selection. Automatic orders need an admitting round.

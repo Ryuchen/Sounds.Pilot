@@ -40,7 +40,7 @@ def supports_wallet_receipt(order):
         and not order.is_gift_snapshot and not order.requires_boss_selection and not order.source_order_id
         and not order.in_service_at and not order.settled_at and not order.consumption_confirmed_at
         and not hasattr(order, 'reservation') and not hasattr(order, 'platform_subsidy')
-        and not hasattr(order, 'points_redemption') and not hasattr(order, 'direct_payment')
+        and not hasattr(order, 'points_redemption')
         and not hasattr(order, 'grab_review_cancellation'))
 
 

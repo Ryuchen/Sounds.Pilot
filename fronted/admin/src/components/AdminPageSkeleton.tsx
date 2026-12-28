@@ -439,42 +439,6 @@ const prototypeLayouts = {
       <Skeleton className="h-[450px] rounded-xl" />
     </div>
   ),
-  "payment-fee-config": () => (
-    <div
-      role="status"
-      data-admin-skeleton="payment-fee-config"
-      className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(320px,2fr)]"
-      aria-label="正在读取试算费率配置"
-    >
-      <Skeleton className="h-[440px] rounded-xl" />
-      <Skeleton className="h-[440px] rounded-xl" />
-    </div>
-  ),
-  "payment-fee-preview": () => (
-    <div
-      role="status"
-      data-admin-skeleton="payment-fee-preview"
-      className="space-y-3 rounded-xl bg-muted/40 p-4"
-      aria-label="正在试算手续费"
-    >
-      <Skeleton className="h-4 w-28" />
-      <Skeleton className="h-8 w-full" />
-      <Skeleton className="h-8 w-full" />
-      <Skeleton className="h-10 w-full" />
-    </div>
-  ),
-  "payment-fee-history": () => (
-    <div
-      role="status"
-      data-admin-skeleton="payment-fee-history"
-      className="space-y-3 border-t p-4"
-      aria-label="正在加载费率变更记录"
-    >
-      {[0, 1, 2].map((item) => (
-        <Skeleton key={item} className="h-14 w-full" />
-      ))}
-    </div>
-  ),
   "chat-sessions": () => (
     <div
       role="status"
@@ -564,8 +528,6 @@ const extensionSources = {
   "coupon-claims": "reports",
   "vip-tiers": "levels",
   "provider-namings": "broadcast-records",
-  "kook-config": "operation-config",
-  "kook-status": "operation-config",
   evaluations: "reports",
   messages: "broadcast-records",
   "financial-detail": "report-detail",

@@ -15,7 +15,6 @@ from .settlement import SettlementError, compute_split
 
 
 def _basis(order, scope, amount, *, posting=False, historical=False, lock=True):
-    from .direct_payment_models import DirectPaymentIntent
     from .models import OrderOriginalShareTransfer, OrderPlatformSubsidy
     from .service_settlement import verify_legacy_service_reports
     from .services import missing_report_evidence
@@ -34,8 +33,7 @@ def _basis(order, scope, amount, *, posting=False, historical=False, lock=True):
             or order.addon_intents.filter(payment__isnull=False).exists()
             or order.prestart_handoffs.exists() or order.status_logs.filter(action='TRANSFER').exists()
             or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
-            or OrderPlatformSubsidy.objects.filter(order=order).exists()
-            or DirectPaymentIntent.objects.filter(order=order).exists()):
+            or OrderPlatformSubsidy.objects.filter(order=order).exists()):
         raise ValidationError('仅支持已完成的同店单陪原卡首笔部分退款')
     if not historical and (order.payment_status != order.PaymentStatus.PAID or order.settled_at
             or order.consumption_confirmed_at or order.funding_benefits_resolved_at

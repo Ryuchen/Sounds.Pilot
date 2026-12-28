@@ -401,16 +401,11 @@ def _can_schedule_exact_gift_hold(hold_id, clock):
 def _due_income_candidates(now, limit, *, wallet_id=None):
     clock = require_clock(now, scoped_datetime=True)
     now = clock.at
-    # Direct-payment settlement and trustworthy channel-clearing evidence are
-    # not implemented. Exclude all such holds before the limit so they cannot
-    # starve ordinary balance-funded or orderless historical income.
     from orders.models import AfterSale, Order
     from orders.aftersale_scope import applies_to
     from .refund_deposit import enabled, protection_enabled
     ordering = ('release_at', 'pk') if protection_enabled() else ('wallet_id', 'pk')
     candidates = IncomeHold.objects.filter(
-        Q(income_transaction__order__isnull=True)
-        | Q(income_transaction__order__direct_payment__isnull=True),
         released_at__isnull=True, cancelled_at__isnull=True, release_at__lte=now,
     ).annotate(_open_case=Exists(AfterSale.objects.filter(
         order_id=OuterRef('income_transaction__order_id'), status='OPEN'))).exclude(
@@ -547,8 +542,7 @@ def _due_income_candidates(now, limit, *, wallet_id=None):
 
 def _direct_income_blocked(order_id):
     # Caller has already locked the order. Intent is next in the lock order.
-    from orders.direct_payment_models import DirectPaymentIntent
-    return DirectPaymentIntent.objects.select_for_update().filter(order_id=order_id).exists()
+    return False
 
 
 def _converted_deferred_hold(hold, order, profile, wallet):

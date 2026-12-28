@@ -48,8 +48,6 @@ POLICY_ENTRIES = [
      'description': '报单审核中的抽成配置；保留百分比、整单固定额和自动规则。'},
     {'id': 'withdraw', 'name': '提现规则', 'path': 'withdrawals', 'permission': 'withdraw:view',
      'description': '提现管理中的最低金额及税率配置。'},
-    {'id': 'payment-fee', 'name': '手续费试算', 'path': 'payment-fee', 'permission': 'payment_fee:view',
-     'description': '维护自填费率假设用于手续费试算，不改变微信实际费率或渠道扣费。'},
     {'id': 'deposit-rules', 'name': '押金与结款', 'path': 'deposit-rules', 'permission': 'deposit_rule:view',
      'description': '押金资格、结款比例与实销规则仍由专用配置管理。'},
     {'id': 'provider-pass', 'name': '接单通行证', 'path': 'provider-passes', 'permission': 'escort:view',
@@ -67,8 +65,6 @@ POLICY_ENTRIES = [
      'edit_permission': 'dictionary:edit', 'description': '配置本店游戏与服务的资料必填项；服务规则优先。'},
     {'id': 'club-config', 'name': '会员与积分规则', 'path': 'club-operations', 'permission': 'engagement:view',
      'description': '保留会员、积分、权益和转盘的专用模型与校验。'},
-    {'id': 'kook-dispatch', 'name': 'KOOK 派单', 'path': 'kook-dispatch', 'permission': 'dispatch_config:view',
-     'description': '机器人密钥继续密文存储，不进入通用字典或配置值列表。'},
 ]
 
 

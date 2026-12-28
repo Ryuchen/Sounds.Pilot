@@ -97,7 +97,7 @@ def original_basis(order, share, receipt, *, settled_partial_waiver=False):
             or LicenseConsumptionPointsDecision.objects.filter(order=order).exists()
             or PointLedger.objects.filter(
                 Q(order=order, kind='CONSUMPTION') | Q(event_key=f'order:{order.pk}:points')).exists()
-            or hasattr(order, 'reservation') or hasattr(order, 'platform_subsidy') or hasattr(order, 'direct_payment')
+            or hasattr(order, 'reservation') or hasattr(order, 'platform_subsidy')
             or order.used_coupons.exists() or order.addon_intents.filter(payment__isnull=False).exists()
             or OrderPrestartHandoff.objects.filter(order=order).exists()
             or (not settled_partial_waiver and OrderPointsSettlement.objects.filter(order=order).exists())

@@ -56,14 +56,9 @@ def legacy_report_clock_chain_enabled(order):
                 refund__recovered_coin_units_per_coin=COIN_HUNDREDTHS).exists():
             return False
     from .models import OrderOriginalShareTransfer, OrderPlatformSubsidy, OrderSegmentSettlementManifest
-    from .direct_payment_models import DirectPaymentIntent
     from .points_service_payment import needs_integrated_processing
 
-    other_paths = [query.order_by().values_list('pk') for query in (
-        OrderPlatformSubsidy.objects.filter(order=order),
-        OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order),
-        OrderSegmentSettlementManifest.objects.filter(order=order),
-        DirectPaymentIntent.objects.filter(order=order))]
+    other_paths = [query.order_by().values_list('pk') for query in (OrderPlatformSubsidy.objects.filter(order=order), OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order), OrderSegmentSettlementManifest.objects.filter(order=order))]
     return not (other_paths[0].union(*other_paths[1:], all=True).exists() or needs_integrated_processing(order))
 
 

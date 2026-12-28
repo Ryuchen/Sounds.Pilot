@@ -7,7 +7,6 @@ from identifiers.serializers import EntityNumberListSerializer
 from identifiers.services import prime_entity_numbers
 
 from club_accounts.models import LegacyAccountMap
-from orders.direct_payment_models import DirectPaymentIntent
 from orders.models import (NegotiationExecution, OrderOrdinaryRefundAddonSettlementEvidence,
                            OrderPlatformSubsidyShare, OrderProvider, OrderRefund, OrderSegmentPersonSettlement,
                            OrderSegmentSettlementManifest, refund_summary_prefetch_queryset)
@@ -107,13 +106,9 @@ def prepare_order_settlement_display(orders, *, points_prepared=False, order_lis
         if getattr(settings, 'VIP_SAFE_BOX_SUBSIDY_ENABLED', False):
             for item in OrderPlatformSubsidyShare.objects.filter(subsidy__order_id__in=[order.pk for order in chunk]).select_related('subsidy', 'expense_transaction__wallet__user', 'income_transaction'):
                 subsidies[item.subsidy.order_id][item.assignment_id] = item
-        direct_ids = {order.pk for order in chunk if order._state.fields_cache.get('direct_payment') is not None}
-        uncached_ids = {order.pk for order in chunk if 'direct_payment' not in order._state.fields_cache}
-        if uncached_ids:
-            direct_ids.update(DirectPaymentIntent.objects.filter(order_id__in=uncached_ids).values_list('order_id', flat=True))
-        eligible_ids = {order.pk for order in chunk if order.pk not in direct_ids and order.payment_status == 'PAID'}
-        refunded_ids = {order.pk for order in chunk if order.pk not in direct_ids
-                        and order.payment_status in ('PARTIALLY_REFUNDED', 'REFUNDED')}
+        eligible_ids = {order.pk for order in chunk if order.payment_status == 'PAID'}
+        refunded_ids = {order.pk for order in chunk
+                        if order.payment_status in ('PARTIALLY_REFUNDED', 'REFUNDED')}
         completion_return_ids = set()
         no_precise_evidence_ids = set()
         no_cutover_refund_ids = set()
@@ -200,7 +195,6 @@ def prepare_order_settlement_display(orders, *, points_prepared=False, order_lis
                 del order._display_precise_refunded_share
             if hasattr(order, '_display_cutover_refund'):
                 del order._display_cutover_refund
-            order._display_has_direct = order.pk in direct_ids
             order._display_shares = shares[order.pk]
             order._display_entries = entries[order.pk]
             order._display_has_refund = order.pk in refund_ids
@@ -276,7 +270,7 @@ class ReportSettlementListSerializer(EntityNumberListSerializer):
 
 
 def order_settlement_status(order):
-    if hasattr(order, '_display_has_direct'):
+    if hasattr(order, '_display_shares'):
         if getattr(order, '_display_order_only', False) and (order.status != 'PENDING' or order.settled_at):
             prepare_order_settlement_display([order])
         return _order_settlement_status(order)
@@ -284,7 +278,7 @@ def order_settlement_status(order):
     try:
         return _order_settlement_status(order)
     finally:
-        for name in ('_display_has_direct', '_display_shares', '_display_entries', '_display_has_refund', '_display_legacy_accounts', '_display_subsidies', '_display_points_evidence', '_display_order_only', '_display_segment_cutover_manifest'):
+        for name in ('_display_shares', '_display_entries', '_display_has_refund', '_display_legacy_accounts', '_display_subsidies', '_display_points_evidence', '_display_order_only', '_display_segment_cutover_manifest'):
             delattr(order, name)
 
 
@@ -667,12 +661,6 @@ def _order_settlement_status(order):
         from orders.points_settlement import verified_order_settlement_display
         return verified_order_settlement_display(order)
     # Test-domain paid records are not evidence of live channel settlement.
-    cache = order._state.fields_cache
-    has_direct = (order._display_has_direct if hasattr(order, '_display_has_direct')
-                  else cache['direct_payment'] is not None if 'direct_payment' in cache
-                  else DirectPaymentIntent.objects.filter(order_id=order.pk).exists())
-    if has_direct:
-        return REVIEW
     if order._display_subsidies:
         from .reporting import subsidy_agreement_evidence_valid
         if not subsidy_agreement_evidence_valid(order):
@@ -822,10 +810,10 @@ def _report_settlement_status(read):
         # has already been credited. Verify that share and its actual ledger
         # before presenting it as settled; do not infer from an order status.
         if order.service_clock_version is not None and not order.settled_at and share and share.settled_at:
-            if not hasattr(order, '_display_has_direct'):
+            if not hasattr(order, '_display_shares'):
                 prepare_order_settlement_display([order])
             if (report.status != report.Status.APPROVED or report.payout_amount != share.provider_income
-                    or order._display_has_direct or order._display_has_refund
+                    or order._display_has_refund
                     or (share.provider_account_id and order._display_legacy_accounts.get(share.provider_id)
                         != share.provider_account_id)):
                 return REVIEW

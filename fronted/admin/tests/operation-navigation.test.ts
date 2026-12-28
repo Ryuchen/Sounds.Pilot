@@ -16,12 +16,11 @@ test("fulfillment staff find their queue under service without gaining configura
   assert.equal(resolveOperationLocation("?tab=settings", only("engagement:fulfill")), null)
 })
 
-test("external point operators can register points without seeing VIP or integration settings", () => {
-  const menu = menuFor("engagement:points")
-  assert.deepEqual(menu.map(domain => domain.id), ["customers"])
-  assert.deepEqual(searchNavigation(menu, "").map(page => page.path), ["external-points"])
+test("first-release external KOOK points and integration pages are not exposed", () => {
+  assert.equal(operationPages.some(page => page.section === "external" || page.section === "kook"), false)
   assert.equal(resolveOperationLocation("?tab=kook", only("engagement:points")), null)
-  assert.equal(resolveOperationLocation("", only("engagement:points"))?.pathname, "/external-points")
+  assert.equal(resolveOperationLocation("?tab=external", only("engagement:points")), null)
+  assert.equal(resolveOperationLocation("", only("engagement:points")), null)
 })
 
 test("the store follower list uses its dedicated permission under membership", () => {

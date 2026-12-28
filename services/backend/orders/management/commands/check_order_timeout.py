@@ -9,7 +9,6 @@
 from django.core.management.base import BaseCommand
 import logging
 
-from orders.notifier import notify_order_update
 from wallet.book_write_gate import WalletBookWritePaused
 
 logger = logging.getLogger(__name__)
@@ -35,25 +34,6 @@ class Command(BaseCommand):
                 outcome = (resolve_single if single else resolve_team)(order.pk)
                 cancelled += int(outcome == 'CANCELLED')
                 paused += int(outcome == 'WALLET_BOOK_WRITE_PAUSED')
-                continue
-            from orders.direct_payment_models import DirectPaymentIntent
-            if DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-                from orders.points_service_payment import needs_integrated_processing
-                if needs_integrated_processing(order):
-                    logger.error('超时订单同时存在直付与积分支付证据，需人工核对 order_id=%s', order.pk)
-                    continue
-                from orders.timeout import reserve_expired_direct_refund
-                try:
-                    updated = reserve_expired_direct_refund(order.pk)
-                except Exception:
-                    logger.exception('超时直付订单退款预留失败，需核对 order_id=%s', order.pk)
-                    continue
-                if updated is not None:
-                    cancelled += 1
-                    try:
-                        notify_order_update(updated)
-                    except Exception:
-                        logger.exception('超时直付订单通知失败 order_id=%s', order.pk)
                 continue
             try:
                 cancelled += int(cancel_expired_wallet_order(order.pk) is not None)

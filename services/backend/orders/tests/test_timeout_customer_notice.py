@@ -14,7 +14,6 @@ from club_accounts.tokens import issue_account_tokens
 from orders.models import Order
 from orders.tasks import auto_cancel_pending_order
 from orders.tests.factories import make_order, make_service, make_user, make_wallet
-from orders.tests.test_direct_timeout import DirectTimeoutFixture
 from site_messages.models import Message
 from wallet.models import Transaction, Wallet
 
@@ -92,35 +91,3 @@ class TimeoutCustomerNoticeTest(APITransactionTestCase):
         self.assertEqual(Order.objects.get(pk=order_id).status, 'PENDING')
         self.assertFalse(Message.objects.filter(related_order_id=order_id).exists())
         self.assertEqual(Wallet.objects.get(user=self.boss).balance, 40000)
-
-
-@override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
-class DirectTimeoutNoticeTest(DirectTimeoutFixture, APITransactionTestCase):
-    def test_test_domain_refund_reservation_is_not_reported_as_wallet_refund(self):
-        intent, wallet = self.make_paid_direct_order()
-        self.assertEqual(auto_cancel_pending_order.run(intent.order_id), 'refund_reserved')
-        call_command('check_order_timeout', stdout=StringIO())
-        order = Order.objects.get(pk=intent.order_id)
-        self.assertEqual((order.status, order.payment_status), ('CANCELLED', 'PAID'))
-        self.assertIsNone(order.refunded_at)
-        wallet.refresh_from_db()
-        self.assertEqual(wallet.balance, 50000)
-        self.assertFalse(Message.objects.filter(related_order_id=order.pk).exists())
-
-    def test_disabled_gate_does_not_mark_valid_quote_as_conflict_and_can_recover(self):
-        intent, wallet = self.make_paid_direct_order()
-        with override_settings(WECHAT_DIRECT_DOMAIN_TESTING=False):
-            self.assertEqual(auto_cancel_pending_order.run(intent.order_id), 'skip')
-            with self.assertLogs('orders.management.commands.check_order_timeout', level='ERROR'):
-                call_command('check_order_timeout', stdout=StringIO())
-            intent.refresh_from_db()
-            self.assertEqual((intent.status, intent.review_reason), ('PAID', ''))
-            self.assertEqual(Order.objects.get(pk=intent.order_id).status, 'PENDING')
-            self.assertFalse(intent.channel_refunds.exists())
-        # Re-enabling the isolated test domain preserves the genuine next step.
-        self.assertEqual(auto_cancel_pending_order.run(intent.order_id), 'refund_reserved')
-        intent.refresh_from_db()
-        self.assertNotEqual(intent.review_reason, 'FEE_QUOTE_SNAPSHOT_CONFLICT')
-        self.assertEqual(intent.channel_refunds.count(), 1)
-        wallet.refresh_from_db()
-        self.assertEqual(wallet.balance, 50000)

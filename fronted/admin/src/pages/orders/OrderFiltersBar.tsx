@@ -228,7 +228,6 @@ export function OrderFiltersBar({
             {[
               ["overdue_pending", "已超时待接单"],
               ["legacy_team", "旧双陪履约待核对"],
-              ["exclude_direct_test", "排除直接支付测试单"],
             ].map(([key = "", label = ""]) => (
               <label key={key} className="flex min-h-10 items-center gap-2 text-sm">
                 <input

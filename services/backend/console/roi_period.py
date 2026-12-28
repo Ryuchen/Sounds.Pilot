@@ -162,8 +162,7 @@ def _unlinked_native_addon_refund_orders(start, end, linked_ids):
     deposit_orders = Transaction.objects.filter(order__isnull=False, tx_type=Transaction.TxType.DEPOSIT_INCOME,
         status=Transaction.Status.SUCCESS, created_at__gte=start, created_at__lt=end, remark__startswith='加购退款 ',
         remark__endswith=' 直接扣陪玩押金').exclude(pk__in=deposit_ids).values_list('order_id', flat=True)
-    return {order.pk for order in Order.objects.filter(Q(order_no__in=numbers) | Q(pk__in=deposit_orders),
-                                                      direct_payment__isnull=True)
+    return {order.pk for order in Order.objects.filter(Q(order_no__in=numbers) | Q(pk__in=deposit_orders))
             if uses_native_payment(order)}
 
 
@@ -185,7 +184,7 @@ def _card_revenue(start, end):
     checkout_in_period = Exists(card_buyer_checkout_log().filter(created_at__gte=start, created_at__lt=end))
     missing_debit = Q(store_card_payment__isnull=True, payment_status__in=Order.PAYMENT_HISTORY_STATES) & (
         Q(created_at__gte=start, created_at__lt=end) | Q(checkout_in_period))
-    orders = Order.objects.filter(direct_payment__isnull=True, is_gift_snapshot=False).filter(
+    orders = Order.objects.filter(is_gift_snapshot=False).filter(
         CARD_PRINCIPAL_ORDER
     ).annotate(refund_observed=refund_in_period | approval_in_period).filter(
         debit_in_period | posting_in_period | Q(refund_observed=True) | missing_debit
@@ -222,8 +221,7 @@ def period_revenue(start, end):
     customer coin income. Add-ons have independent payment/refund receipts.
     """
     payment_kind = Q(tx_type='PAY', order__is_gift_snapshot=False) | Q(tx_type='GIFT', order__is_gift_snapshot=True)
-    payments = list(Transaction.objects.filter(payment_kind, order__isnull=False, order__direct_payment__isnull=True,
-        status='SUCCESS', reversal_of__isnull=True, amount__lt=0, created_at__gte=start, created_at__lt=end)
+    payments = list(Transaction.objects.filter(payment_kind, order__isnull=False, status='SUCCESS', reversal_of__isnull=True, amount__lt=0, created_at__gte=start, created_at__lt=end)
         .select_related('order', 'wallet'))
     from .payroll_refund_performance import refund_event_queryset
     from orders.main_order_waiver import WAIVER_REFUND_QUERY, is_waiver_refund, read_waiver_credit, verify_posted_waiver
@@ -236,24 +234,22 @@ def period_revenue(start, end):
     card_payments, card_returns, card_review = _card_revenue(start, end)
     card_ids = set(card_payments) | set(card_returns) | card_review
     refund_candidates = list(refund_event_queryset(
-        OrderRefund.objects.filter(order__direct_payment__isnull=True).exclude(order_id__in=card_ids),
+        OrderRefund.objects.all().exclude(order_id__in=card_ids),
         points_only=points_only).filter(
             Q(payroll_refund_time__gte=start, payroll_refund_time__lt=end)
             | (receipt_time_check & Q(created_at__gte=start, created_at__lt=end))).select_related('order'))
     refunds = [row for row in refund_candidates if start <= row.payroll_refund_time < end]
-    refund_transactions = list(Transaction.objects.filter(order__isnull=False, order__direct_payment__isnull=True,
-        wallet__account_id=F('order__customer_account_id'), tx_type='REFUND', status='SUCCESS', amount__gt=0,
-        created_at__gte=start, created_at__lt=end).values_list('order_id', flat=True))
+    refund_transactions = list(Transaction.objects.filter(order__isnull=False, wallet__account_id=F('order__customer_account_id'), tx_type='REFUND', status='SUCCESS', amount__gt=0, created_at__gte=start, created_at__lt=end).values_list('order_id', flat=True))
     from orders.addon_payment import addon_payment_period, unlinked_addon_debit_orders
     from orders.precise_addon import mixed_refund_movements
     from orders.precise_addon_store_funding import PAYMENT_SCOPE, PRINCIPAL_SOURCES
 
     funded_orders = OrderAddonPayment.objects.filter(PAYMENT_SCOPE).values('intent__order_id')
-    addons = list(OrderAddonPayment.objects.filter(intent__order__direct_payment__isnull=True).filter(
+    addons = list(OrderAddonPayment.objects.all().filter(
         Q(buyer_transaction__created_at__gte=start, buyer_transaction__created_at__lt=end)
         | (Q(intent__order_id__in=funded_orders) & addon_payment_period(start=start, end=end))
     ).select_related('intent__order', 'buyer_transaction__wallet'))
-    addon_refunds = list(OrderAddonRefund.objects.filter(order__direct_payment__isnull=True).filter(
+    addon_refunds = list(OrderAddonRefund.objects.all().filter(
         Q(buyer_transaction__created_at__gte=start, buyer_transaction__created_at__lt=end)
         | (Q(order_id__in=funded_orders) & mixed_refund_movements(start=start, end=end))
     ).select_related('payment__intent', 'payment__buyer_transaction__wallet', 'buyer_transaction__wallet'))
@@ -261,17 +257,13 @@ def period_revenue(start, end):
     from orders.precise_addon import unlinked_mixed_refund_orders
     unlinked_addons.update(unlinked_mixed_refund_orders(start, end))
     unlinked_addons.update(unlinked_addon_debit_orders(start, end))
-    points_refunds = list(OrderPointsRefund.objects.filter(refund__order__direct_payment__isnull=True,
-        points_ledger__created_at__gte=start, points_ledger__created_at__lt=end)
+    points_refunds = list(OrderPointsRefund.objects.filter(points_ledger__created_at__gte=start, points_ledger__created_at__lt=end)
         .select_related('redemption__order', 'refund', 'points_ledger'))
     from engagement.models import PointLedger
     from orders.models import OrderOriginalShareTransfer
     from orders.points_service_payment import NATIVE_WALLET_MARKER
     transfer_orders = OrderOriginalShareTransfer.objects.values('previous_segment__attribution__order_id')
-    unlinked_points = set(PointLedger.objects.filter(order_id__in=transfer_orders,
-        order__direct_payment__isnull=True, order__funding_terms__has_key=NATIVE_WALLET_MARKER,
-        kind='ORDER_POINTS_RETURN', service_points_refund__isnull=True,
-        created_at__gte=start, created_at__lt=end).order_by().values_list('order_id', flat=True))
+    unlinked_points = set(PointLedger.objects.filter(order_id__in=transfer_orders, order__funding_terms__has_key=NATIVE_WALLET_MARKER, kind='ORDER_POINTS_RETURN', service_points_refund__isnull=True, created_at__gte=start, created_at__lt=end).order_by().values_list('order_id', flat=True))
     ids = ({row.order_id for row in payments} | {row.order_id for row in refund_candidates}
            | set(refund_transactions) | {row.intent.order_id for row in addons}
            | {row.order_id for row in addon_refunds} | unlinked_addons | unlinked_points
@@ -582,12 +574,9 @@ def unverified_points_waiver_arrivals(start, end):
     ) & (
         Q(points_refund__points_ledger__isnull=False) | Q(points_refund__coin_transaction__isnull=False)
     ) & (Q(benefit_effects__source=SOURCE) | Q(Exists(approval)))
-    candidates = OrderRefund.objects.filter(
-        Q(**{f'benefit_effects__{POINTS_PROOF}__has_key': PARTIAL_EQUIVALENT})
+    candidates = OrderRefund.objects.filter(Q(**{f'benefit_effects__{POINTS_PROOF}__has_key': PARTIAL_EQUIVALENT})
         | Q(benefit_effects__has_key=POINTS_PROOF, points_refund__is_final=False)
-        | linked_partial_waiver,
-        order__direct_payment__isnull=True,
-    ).filter(
+        | linked_partial_waiver).filter(
         Q(Exists(movements))
         | Q(order__settled_at__gte=start, order__settled_at__lt=end)
         | Q(order__points_settlement__finalized_at__gte=start, order__points_settlement__finalized_at__lt=end)

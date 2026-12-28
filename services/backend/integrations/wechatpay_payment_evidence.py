@@ -11,13 +11,28 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING
 
 from .wechatpay_gateway import WeChatPayGateway, WeChatPayInputError, WeChatPayOutcomeUnknown
 from .wechatpay_v3 import VerifiedNotification
 
-if TYPE_CHECKING:
-    from orders.direct_payment import VerifiedPayment
+
+@dataclass(frozen=True)
+class VerifiedPayment:
+    """Evidence constructed only by a trusted, signature-verifying gateway."""
+    merchant_order_no: str
+    transaction_id: str
+    appid: str
+    mchid: str
+    openid: str
+    amount_fen: int
+    currency: str
+    paid_at: datetime
+    payer_total_fen: int | None = None
+    payer_currency: str | None = None
+    promotion_detail: list | None = None
+
+
+
 
 
 _TIME = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})\Z')
@@ -67,7 +82,6 @@ def _payment(payload, *, allow_refund_state=False):
         raise WeChatPayOutcomeUnknown('Missing or invalid payment success time') from exc
     if paid_at.tzinfo is None or paid_at.utcoffset() is None:
         raise WeChatPayOutcomeUnknown('Missing or invalid payment success time')
-    from orders.direct_payment import VerifiedPayment
     return VerifiedPayment(
         merchant_order_no=_field(payload, 'out_trade_no', 32),
         transaction_id=_field(payload, 'transaction_id', 32),

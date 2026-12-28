@@ -182,11 +182,9 @@ def apply_zero(case_id, proposal_id, *, operator, legacy_operator, request_id):
         raise ValidationError('协商终止时间或结算规则待核对')
     if order.source_order_id or Order.objects.filter(source_order_id=order.pk, is_gift_snapshot=False).exists():
         raise ValidationError('有关联服务订单，须先核对加购或续单')
-    from .direct_payment_models import DirectPaymentIntent
     from .models import OrderPlatformSubsidy
     from .points_service_payment import needs_integrated_processing
-    if (DirectPaymentIntent.objects.filter(order=order).exists()
-            or OrderPlatformSubsidy.objects.filter(order=order).exists() or needs_integrated_processing(order)):
+    if ((OrderPlatformSubsidy.objects.filter(order=order).exists() or needs_integrated_processing(order))):
         raise ValidationError('该订单资金类型尚不支持零退款协商终止')
     allocations = []
     for row in order.providers.select_for_update().order_by('pk'):

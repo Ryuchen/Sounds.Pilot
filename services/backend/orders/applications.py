@@ -118,13 +118,6 @@ def public_order(order):
     check_application_intake(order)
 
 
-def _direct_payment_evidence_pending(order):
-    from .direct_payment_models import DirectPaymentIntent
-    from .direct_payment_quote import quote_matches_intent
-    intent = DirectPaymentIntent.objects.filter(order=order).first()
-    return bool(intent and (intent.status != DirectPaymentIntent.Status.PAID or not quote_matches_intent(intent, order)))
-
-
 def _registration_closed(order):
     return bool(order.status != Order.Status.PENDING or order.dispatch_route != Order.DispatchRoute.PUBLIC or not order.requires_boss_selection
         or order.provider_id or order.provider_account_id or order.source_order_id
@@ -135,7 +128,7 @@ def _registration_closed(order):
 
 def application_intake_open(order):
     """Single source for the intake guard and the read-only registration flag."""
-    return not _direct_payment_evidence_pending(order) and not _registration_closed(order)
+    return not _registration_closed(order)
 
 
 def application_registration_ended(order):
@@ -150,9 +143,7 @@ def application_registration_ended(order):
 
 
 def check_application_intake(order):
-    """Check order state and direct payment evidence without entering an assignment scope."""
-    if _direct_payment_evidence_pending(order):
-        raise ApplicationError('支付证据待核对，订单暂停报名')
+    """Check order state without entering an assignment scope."""
     if _registration_closed(order):
         raise ApplicationError('订单已结束报名，请刷新订单')
 

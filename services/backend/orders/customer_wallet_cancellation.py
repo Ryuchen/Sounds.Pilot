@@ -61,7 +61,7 @@ def supports_receipt(order, *, for_new=True):
     snapshot = getattr(order, 'default_points_snapshot', None)
     return (bool(order.amount and order.customer_account_id and snapshot)
             and order.funding_terms is None and not order.is_gift_snapshot
-            and not hasattr(order, 'direct_payment') and not hasattr(order, 'points_redemption')
+            and not hasattr(order, 'points_redemption')
             and not hasattr(order, 'platform_subsidy') and not pool_exists(order.pk)
             and (not for_new or not OrderGrabPoolOpeningIntent.objects.filter(order=order).exists())
             and snapshot.sources.exists() and not snapshot.sources.exclude(kind='PREPAID').exists())

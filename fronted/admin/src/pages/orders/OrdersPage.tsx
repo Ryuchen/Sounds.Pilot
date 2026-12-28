@@ -28,7 +28,6 @@ import {
 } from "@/pages/NegotiationProposal"
 import OrderConfig from "@/pages/OrderConfig"
 import DispatchDialog from "@/pages/OrderDispatch"
-import OrderMessages from "@/pages/OrderMessages"
 import { RecordHeading as PageHeader } from "@/pages/OrderRecordVisual"
 import RefundDialog from "@/pages/OrderRefund"
 import { NegotiationCaseDialog } from "./NegotiationCaseDialog"
@@ -328,12 +327,6 @@ export default function OrdersPage() {
             <DispatchDialog
               onClose={closeOperation}
               onSaved={afterMutation}
-            />
-          )}
-          {operation?.kind === "message" && (
-            <OrderMessages
-              order={operation.row!}
-              onClose={() => setOperation(null)}
             />
           )}
           {operation?.kind === "negotiation-case" && (

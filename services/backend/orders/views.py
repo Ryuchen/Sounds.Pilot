@@ -108,9 +108,6 @@ from .delta_personal_commission import mixed_funding_unavailable
 from .delta_personal_commission import points_funding_available
 from .delta_personal_commission import verify_formal_points_checkout
 from .direct_gift_refund import COMPAT_REASON_PREFIX
-from .direct_payment import DirectPaymentCancellationUnconfirmed
-from .direct_payment import require_cancel_channel_confirmation
-from .direct_payment_models import DirectPaymentIntent
 from .discount_recommendation import service_discount_options
 from .discount_selection import lock_selected_discount
 from .discount_selection import signed_option
@@ -756,20 +753,7 @@ class OrderListView(APIView):
         is_pool = context.get("_provider_pool_view", False)
         orders = orders.annotate(order_source=order_source_expression())
         orders = (
-            orders.select_related(
-                "customer",
-                "customer__boss_type",
-                "provider",
-                "service",
-                "source_order",
-                "service__service_category",
-                "service__gameplay",
-                "service__game_category",
-                "service__required_level",
-                "support_contact",
-                "reservation",
-                "direct_payment__fee_quote",
-            )
+            orders.select_related("customer", "customer__boss_type", "provider", "service", "source_order", "service__service_category", "service__gameplay", "service__game_category", "service__required_level", "support_contact", "reservation")
             .prefetch_related(
                 "evaluations",
                 Prefetch(
@@ -3198,7 +3182,6 @@ class CancelOrderView(APIView):
             return request_cancellation(request, order_id, request_key=request.data.get("client_request_id"))
         if raw_reason is not None and not isinstance(raw_reason, str):
             return error_from_status(400, "取消原因必须为文本")
-        external = book_enabled and DirectPaymentIntent.objects.filter(order_id=order_id).exists()
         refund_fact = {}
         stored_response = None
         record_receipt = False
@@ -3218,8 +3201,6 @@ class CancelOrderView(APIView):
                 and not current_owner(request.account, order)
             ):
                 raise IllegalTransitionError("老板门店账号或订单周期已变化，请重新登录")
-            if external and not DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-                raise IllegalTransitionError("订单原付款渠道待核对")
             if order.status != Order.Status.PENDING:
                 raise IllegalTransitionError("订单已被接单，无法取消")
             # The opening worker uses this same order lock. Its round may have
@@ -3234,7 +3215,6 @@ class CancelOrderView(APIView):
                 order=order, state="REVIEW", order__grab_pool_snapshot__isnull=True
             ).exists():
                 raise GrabCancellationReroute("review")
-            require_cancel_channel_confirmation(order)
 
         def side_effect(order):
             points_paid = needs_integrated_processing(order)
@@ -3266,7 +3246,7 @@ class CancelOrderView(APIView):
 
         try:
             with transaction.atomic(), ExitStack() as stack:
-                if book_enabled and not external:
+                if book_enabled:
                     admit_wallet_write()
                 lock_payroll_if_enabled()
                 locked = Order.objects.select_for_update().get(pk=order_id)
@@ -3315,8 +3295,6 @@ class CancelOrderView(APIView):
             return request_cancellation(request, order_id, request_key=request.data.get("client_request_id"))
         except Order.DoesNotExist:
             return error_from_status(404, "订单不存在")
-        except DirectPaymentCancellationUnconfirmed as exc:
-            return error_response(409, "DIRECT_PAYMENT_CANCELLATION_UNCONFIRMED", str(exc))
         except (WalletBookWritePaused, CancellationReceiptConflict):
             replay = recover_cancellation(request, order_id, key, reason)
             if replay is not None:

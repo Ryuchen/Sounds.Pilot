@@ -423,8 +423,7 @@ class SalaryActivityViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             # avoiding inversion with an exclusive month closeout.
             from .payroll_event_barrier import lock_payment_refund_events
             lock_payment_refund_events()
-            locked_order = get_object_or_404(Order.objects.select_for_update().filter(
-                direct_payment__isnull=True), pk=data.get('source_id'))
+            locked_order = get_object_or_404(Order.objects.select_for_update(), pk=data.get('source_id'))
         costing_lock()
         if not employee_is_payroll_eligible(data['account']):
             raise PayrollConflict('该员工已结清或不再符合薪资核算条件')
@@ -440,7 +439,7 @@ class SalaryActivityViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         cycle_key = data.pop('cycle_key', None)
         values = {'source_snapshot': {}}
         if kind == 'DISPATCH':
-            order = locked_order or get_object_or_404(Order.objects.filter(direct_payment__isnull=True), pk=source_id)
+            order = locked_order or get_object_or_404(Order.objects.all(), pk=source_id)
             performed = dispatch_time(order)
             refund_accounting = refund_accounting_enabled()
             if not performed or (not refund_accounting and order.payment_status not in Order.PAID_STATES):
@@ -461,7 +460,7 @@ class SalaryActivityViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                                            'buyer_account_id': recharge.account_id,
                                            'time_basis': '本金钱包到账时间'})
         elif kind == 'AFTERSALE':
-            row = get_object_or_404(AfterSale.objects.select_related('order').filter(order__direct_payment__isnull=True), pk=source_id)
+            row = get_object_or_404(AfterSale.objects.select_related('order'), pk=source_id)
             cycle = next((item for item in aftersale_cycles(row) if item['cycle_key'] == cycle_key), None)
             if not cycle:
                 raise serializers.ValidationError('请选择真实已完成售后周期，不能将处理中售后计次')
@@ -685,8 +684,7 @@ def confirm_payroll_locked(month, supplied, *, local_actor=None, platform_id=Non
     if refund_accounting_enabled():
         sources = (Q(salary_activities__is_void=False) | Q(refund_records__created_at__lt=end)
                    | Q(created_at__gte=start, created_at__lt=end)
-                   | Q(payment_status__in=Order.PAYMENT_HISTORY_STATES,
-                       direct_payment__isnull=True, is_gift_snapshot=False))
+                   | Q(payment_status__in=Order.PAYMENT_HISTORY_STATES, is_gift_snapshot=False))
     else:
         sources = (Q(salary_activities__is_void=False, salary_activities__performed_at__gte=start,
                      salary_activities__performed_at__lt=end) | Q(created_at__gte=start, created_at__lt=end))
@@ -892,8 +890,7 @@ class PayrollSourcesView(APIView):
         rows = []
         if kind == 'DISPATCH':
             states = Order.PAYMENT_HISTORY_STATES if refund_accounting_enabled() else Order.PAID_STATES
-            qs = Order.objects.filter(payment_status__in=states, direct_payment__isnull=True,
-                                      is_gift_snapshot=False)
+            qs = Order.objects.filter(payment_status__in=states, is_gift_snapshot=False)
             if keyword:
                 qs = qs.filter(Q(order_no__icontains=keyword) | Q(customer_account__nickname__icontains=keyword))
             if source_id:
@@ -915,7 +912,7 @@ class PayrollSourcesView(APIView):
                              'performed_at': row.recharge_tx.created_at.isoformat(), 'source_amount_fen': row.paid_fen,
                              'attributed': f'RECHARGE:{row.pk}' in attributed})
         else:
-            qs = AfterSale.objects.filter(order__direct_payment__isnull=True).select_related('order')
+            qs = AfterSale.objects.all().select_related('order')
             if keyword:
                 qs = qs.filter(order__order_no__icontains=keyword)
             if source_id:

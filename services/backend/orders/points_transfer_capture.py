@@ -33,7 +33,6 @@ def locked_deal(order, coverage=None, *, allow_existing_allocations=False, allow
     from .models import (OrderPlatformSubsidy, OrderPointsFundingAllocation,
                          OrderPointsRedemption, OrderPointsSettlement,
                          OrderSegmentSettlementManifest)
-    from .direct_payment_models import DirectPaymentIntent
     from .points_service_payment import MARKER
     from .points_service_refund import _plan
     from wallet.models import Transaction
@@ -62,7 +61,6 @@ def locked_deal(order, coverage=None, *, allow_existing_allocations=False, allow
             or OrderPointsSettlement.objects.filter(order=order).exists()
             or (not allow_segment_records and OrderSegmentSettlementManifest.objects.filter(order=order).exists())
             or OrderPlatformSubsidy.objects.filter(order=order).exists()
-            or DirectPaymentIntent.objects.filter(order=order).exists()
             or (not (allow_existing_allocations or refunded_transfer) and (
                 OrderPointsFundingAllocation.objects.filter(redemption__order=order).exists()
                 or OrderPointsFundingAllocation.objects.filter(service_order=order).exists()))

@@ -71,12 +71,11 @@ def required_for_refund(order, refund_amount):
     from .refund_math import proportional_targets
     from .refunds import RefundError, posted_settlement
     from .points_service_payment import needs_integrated_processing
-    from .direct_payment_models import DirectPaymentIntent
     from .models import OrderOriginalShareTransfer, OrderPrestartHandoff
     from engagement.confirmation import refund_within_aftersale_window
     if (not posted_settlement(order) or order.payment_status not in (Order.PaymentStatus.PAID, Order.PaymentStatus.PARTIALLY_REFUNDED)
             or order.status != Order.Status.COMPLETED
-            or needs_integrated_processing(order) or DirectPaymentIntent.objects.filter(order=order).exists()
+            or needs_integrated_processing(order)
             or not refund_within_aftersale_window(order)
             or order.addon_intents.exists() or order.transfer_limit_seats.filter(transfer_count__gt=0).exists()
             or OrderPrestartHandoff.objects.filter(order=order).exists()

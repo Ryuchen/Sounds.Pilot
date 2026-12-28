@@ -100,11 +100,6 @@ def transition(
                                      or permits(order, phase='checkout', kind='service')):
                 raise IllegalTransitionError('积分派单上下文与订单不一致')
             points_assignment = True
-        from .direct_payment_models import DirectPaymentIntent
-        from .direct_payment_quote import quote_matches_intent
-        intent = DirectPaymentIntent.objects.filter(order=order).first()
-        if intent and (intent.status != DirectPaymentIntent.Status.PAID or not quote_matches_intent(intent, order)):
-            raise IllegalTransitionError('支付证据待核对，不能接单或派单')
     if to_status == Order.Status.IN_SERVICE:
         from .points_service_payment import needs_integrated_processing
         if needs_integrated_processing(order):

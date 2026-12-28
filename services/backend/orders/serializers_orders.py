@@ -39,7 +39,7 @@ class OrderListSerializer(EntityNumberListSerializer):
             row for row in rows if account and account.account_type == "BOSS" and row.customer_account_id == account.pk
         ]
         if owned:
-            prefetch_related_objects(owned, "direct_payment")
+            prefetch_related_objects(owned)
             # A lost marker must not hide a points payment. Batch evidence on
             # lists so old ordinary orders do not incur schema checks per row.
             from engagement.models import PointLedger
@@ -297,11 +297,7 @@ class OrderSerializer(EntityNumberModelSerializer):
         account = getattr(self.context.get("request"), "account", None)
         if not account or account.account_type != "BOSS" or obj.customer_account_id != account.pk:
             return None
-        try:
-            intent = obj.direct_payment
-        except ObjectDoesNotExist:
-            return None
-        return {"kind": "DIRECT_TEST", "state": "REVIEW" if intent.status == "REVIEW" else "UNCONFIRMED"}
+        return None
 
     def get_points_payment(self, obj):
         """Expose only the customer's verified original redemption, never a guess."""
@@ -344,11 +340,6 @@ class OrderSerializer(EntityNumberModelSerializer):
             )
         if not receipt:
             return review
-        try:
-            if obj.direct_payment is not None:
-                return review
-        except ObjectDoesNotExist:
-            pass
         from engagement.models import PointLedger
         from wallet.models import Transaction
         from club_accounts.models import LegacyAccountMap
@@ -1514,17 +1505,8 @@ class OrderSerializer(EntityNumberModelSerializer):
                         # A malformed direct-payment quote can pass the pool's
                         # coarse SQL filter. Do not offer an action that the
                         # locked transition/application check will refuse.
-                        from .direct_payment_models import DirectPaymentIntent
-                        from .direct_payment_quote import quote_matches_intent
 
-                        try:
-                            intent = obj.direct_payment
-                        except ObjectDoesNotExist:
-                            intent = None
-                        if intent is None or (
-                            intent.status == DirectPaymentIntent.Status.PAID and quote_matches_intent(intent, obj)
-                        ):
-                            actions.append("GRAB")
+                        actions.append("GRAB")
             assignment_owner = Q(provider_account=account)
             participant = owns_order_party(obj, request, "provider") or (
                 any(row.provider_account_id == account.pk for row in obj.active_participants)

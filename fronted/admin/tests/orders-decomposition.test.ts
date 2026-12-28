@@ -237,7 +237,7 @@ test("OrderDetailAside and OrderAftersaleAndLogSections gate actions by authorit
     ),
   )
   assert.match(allPermsHtml, /核实派单业绩/)
-  assert.match(allPermsHtml, /一键发单/)
+  assert.doesNotMatch(allPermsHtml, /一键发单/)
   assert.match(allPermsHtml, /转单/)
   assert.match(allPermsHtml, /完成服务/)
   assert.match(allPermsHtml, /退款试算/)

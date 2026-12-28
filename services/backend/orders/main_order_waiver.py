@@ -152,7 +152,7 @@ def _original_shares(order, history=None, *, dual=False, points=False):
             or order.consumption_confirmed_at or posted_settlement(order)
             or (not history and (order.refunded_at or order.refund_records.exists()))
             or (not points and hasattr(order, 'points_redemption')) or hasattr(order, 'reservation')
-            or hasattr(order, 'platform_subsidy') or hasattr(order, 'direct_payment') or order.used_coupons.exists()
+            or hasattr(order, 'platform_subsidy') or order.used_coupons.exists()
             or order.addon_intents.filter(payment__isnull=False).exists()
             or order.status_logs.filter(action__in=(['GRAB'] if dual else ['GRAB', 'TRANSFER'])).exists()
             or not order.status_logs.filter(action='START', to_status=Order.Status.IN_SERVICE).exists()
@@ -629,7 +629,7 @@ def _ordinary_refund_prefix(order, refund):
             or order.escort_mode != Order.EscortMode.SINGLE or order.dispatch_route != Order.DispatchRoute.PUBLIC
             or order.requires_boss_selection or order.source_order_id or order.inviter_account_id
             or order.inviter_id or order.inviter_commission or order.promotion_id
-            or hasattr(order, 'points_redemption') or hasattr(order, 'direct_payment')
+            or hasattr(order, 'points_redemption')
             or hasattr(order, 'store_card_payment') or hasattr(order, 'reservation') or hasattr(order, 'platform_subsidy')
             or set(basis) != {'coin_units_per_coin', 'plan_id', 'share_id', 'scope', 'payment_id', 'wallet_id',
                               'started_at', 'snapshot_id', 'sources', 'partial_refund'}

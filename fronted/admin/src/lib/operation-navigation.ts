@@ -11,8 +11,6 @@ export const operationPages = [
   { section: "feed", path: "broadcasts", title: "播报与陪玩动态", permission: "engagement:view", keywords: ["公开播报", "动态审核", "评价审核"] },
   { section: "namings", path: "provider-namings", title: "陪玩冠名", permission: "engagement:view", keywords: ["冠名权益", "有效期", "展示"] },
   { section: "content", path: "club-content", title: "运营内容", permission: "engagement:view", keywords: ["活动海报", "下单须知", "售后标准", "积分规则"] },
-  { section: "external", path: "external-points", title: "外部积分登记", permission: "engagement:points", keywords: ["积分来源", "登记", "外部流水"] },
-  { section: "kook", path: "kook-points-status", title: "KOOK 积分状态", permission: "engagement:view", keywords: ["外部集成", "连接", "频道", "心跳"] },
   { section: "settings", path: "member-settings", title: "会员与积分设置", permission: "engagement:view", keywords: ["消费积分", "生日倍率", "VIP开关", "赛季", "积分抵扣"] },
 ] as const
 

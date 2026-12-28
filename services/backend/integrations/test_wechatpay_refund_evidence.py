@@ -11,10 +11,10 @@ from integrations.wechatpay_gateway import (
     TransportResponse, WeChatPayGateway, WeChatPayInputError, WeChatPayOutcomeUnknown,
 )
 from integrations.wechatpay_refund_evidence import (
+    VerifiedRefund,
     parse_refund_notification, query_refund_evidence, submit_refund_evidence,
 )
 from integrations.wechatpay_v3 import WeChatPayProtocolError, WeChatPayV3
-from orders.direct_refund import VerifiedRefund
 
 
 class FakeTransport:

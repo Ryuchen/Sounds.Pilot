@@ -98,7 +98,7 @@ class TeamGiftWorkflowTest(LiveServerTestCase):
         self.assertEqual((dashboard['order_amount_total'], dashboard['gift_order_net_amount']), (24200, 4200))
         day = dashboard['daily_new_orders'][-1]['date']
         for kind, ids in [('SERVICE', {order_id}), ('GIFT', {gift_order.pk, direct_order.pk})]:
-            rows = ok(clients[-1].get('/api/admin/orders/', {'created_day': day, 'order_kind': kind, 'exclude_direct_test': '1'}))
+            rows = ok(clients[-1].get('/api/admin/orders/', {'created_day': day, 'order_kind': kind}))
             self.assertEqual(rows['order_kind_applied'], kind)
             self.assertEqual({row['id'] for row in rows['list']}, ids)
         preview = ok(clients[-1].get(f'/api/admin/orders/{gift_order.pk}/refund-preview/', {'refund_amount': 500}))

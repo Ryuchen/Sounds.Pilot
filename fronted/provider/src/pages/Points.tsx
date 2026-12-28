@@ -35,16 +35,6 @@ import {
   type Failure,
 } from "@/lib/provider"
 
-type Binding = {
-  enabled: boolean
-  connected: boolean
-  bound: boolean
-  nickname: string
-  online_seconds: number
-  online_points: number
-  checked_in: boolean
-  rules: string
-}
 type Reward = {
   id: number
   name: string
@@ -181,7 +171,6 @@ export function PointsPage() {
     [details, setDetails] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(""),
-    [code, setCode] = useState(""),
     [pointBefore, setPointBefore] = useState<number | null>(null),
     [claimBefore, setClaimBefore] = useState<number | null>(null),
     [editing, setEditing] = useState<Claim | null>(null),
@@ -190,7 +179,7 @@ export function PointsPage() {
     [conflict, setConflict] = useState(false),
     [editNotice, setEditNotice] = useState("")
   const data = useLoad(async () => {
-    const [points, binding, rewards, claimPage, focused, editingLatest] =
+    const [points, rewards, claimPage, focused, editingLatest] =
       await Promise.all([
         pointPages.readExpanded(
           "points",
@@ -204,7 +193,6 @@ export function PointsPage() {
           },
           pointBefore
         ),
-        api<Binding>("/club/kook-binding/"),
         api<Reward[]>("/club/rewards/"),
         claimPages.readExpanded(
           "claims",
@@ -220,7 +208,7 @@ export function PointsPage() {
           : Promise.resolve(null),
       ])
     points.list = points.items
-    return { points, binding, rewards, claimPage, focused, editingLatest }
+    return { points, rewards, claimPage, focused, editingLatest }
   }, [pointBefore, claimBefore, focus])
   // 已加载过的更早分页（id 前缀已由控制器合并去重）。翻页时由渲染期补齐，不在 effect 里回写 state。
   const [pointExtra, setPointExtra] = useState<PointRow[] | null>(null)
@@ -278,26 +266,6 @@ export function PointsPage() {
     "reward_catalog_update",
     "provider_tags_update",
   ])
-  async function bind() {
-    setBusy(true)
-    try {
-      const value = await api<{ code: string }>("/club/kook-binding/", {
-        method: "POST",
-        data: {},
-      })
-      setCode(value.code)
-      try {
-        await navigator.clipboard.writeText(`绑定 ${value.code}`)
-        setNotice("绑定码已复制，发给KOOK机器人完成绑定。")
-      } catch {
-        setNotice("请手动复制下方绑定码。")
-      }
-    } catch (cause) {
-      setNotice(message(cause))
-    } finally {
-      setBusy(false)
-    }
-  }
   async function send(item: Pending) {
     const currentView = guardView()
     setBusy(true)
@@ -438,7 +406,7 @@ export function PointsPage() {
           <RefreshCw className={`size-4 ${data.loading ? "animate-spin" : ""}`} />
         </Button>
       </PageHeader>
-      <Notice tone={["兑换已提交", "交付资料已保存", "绑定码已复制，发给KOOK机器人完成绑定。"].includes(notice) ? "success" : "info"}>{notice}</Notice>
+      <Notice tone={["兑换已提交", "交付资料已保存"].includes(notice) ? "success" : "info"}>{notice}</Notice>
       {pending && (
         <Panel className="border-primary/40">
           <h2 className="text-sm font-semibold">待核对兑换：{pending.name}</h2>
@@ -674,34 +642,6 @@ export function PointsPage() {
             </section>
           )}
         </LoadState>
-        {data.data?.binding && (
-          <Panel>
-            <h2 className="text-sm font-semibold">KOOK积分绑定</h2>
-            <p className="text-xs text-muted-foreground">
-              {data.data.binding.bound
-                ? `已绑定 ${data.data.binding.nickname} · ${data.data.binding.connected ? "在线" : "当前离线"}`
-                : data.data.binding.enabled
-                  ? "绑定后按实际在线规则累计积分。"
-                  : "当前未启用KOOK积分能力"}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {data.data.binding.rules}
-            </p>
-            {data.data.binding.enabled && !data.data.binding.bound && (
-              <Button
-                className="justify-self-start"
-                disabled={busy}
-                variant="outline"
-                onClick={() => void bind()}
-              >
-                获取绑定码
-              </Button>
-            )}
-            {code && (
-              <code className="rounded-md bg-muted p-2">绑定 {code}</code>
-            )}
-          </Panel>
-        )}
       </SnapshotGate>
       <Confirm
         open={!!reward}

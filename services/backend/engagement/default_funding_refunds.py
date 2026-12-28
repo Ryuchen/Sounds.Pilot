@@ -124,7 +124,7 @@ def requires_staff_prestart_proof(refund, order=None, *, include_legacy=False, f
     """Identify the ordinary staff return even if one of its unit markers is missing."""
     order = order or refund.order
     if (order.funding_terms is not None or order.is_gift_snapshot or hasattr(order, 'points_redemption')
-            or hasattr(order, 'platform_subsidy') or hasattr(order, 'direct_payment')):
+            or hasattr(order, 'platform_subsidy')):
         return False
     if include_legacy and ((order.status == order.Status.CANCELLED and not order.in_service_at and not order.settled_at)
             or order.status_logs.filter(Q(action='REFUND', from_status__in=['PENDING', 'GRABBED'])

@@ -6,7 +6,6 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db.models import BigIntegerField, Count, Exists, F, OuterRef, Q
 from django.db.models.functions import Cast
 
-from orders.direct_payment_models import DirectPaymentIntent
 from orders.models import Order, OrderRefund
 from wallet.models import Transaction
 
@@ -33,7 +32,6 @@ class Command(BaseCommand):
         more = len(rows) > limit
         rows = rows[:limit]
         ids = [r['id'] for r in rows]
-        direct = set(DirectPaymentIntent.objects.filter(order_id__in=ids).values_list('order_id', flat=True))
         refunds = set(OrderRefund.objects.filter(order_id__in=ids).values_list('order_id', flat=True))
         reversals = Transaction.objects.filter(reversal_of_id=OuterRef('pk'))
         pay = (Transaction.objects.filter(order_id__in=ids, tx_type=Transaction.TxType.PAY)
@@ -52,7 +50,7 @@ class Command(BaseCommand):
                 reversed=Count('pk', filter=Q(reversal_of__isnull=False) | Q(has_reversal=True)),
             ))
         evidence = {r['order_id']: r for r in pay}
-        counts = Counter({key: 0 for key in ('direct_excluded', 'gift_excluded', 'balance_candidates',
+        counts = Counter({key: 0 for key in ('gift_excluded', 'balance_candidates',
                                                'zero_amount', 'needs_review', 'no_issue_detected')})
         reasons = Counter({key: 0 for key in ('missing_pay', 'multiple_pay', 'amount_mismatch',
             'wallet_user_mismatch', 'wallet_account_mismatch', 'wallet_account_unverified', 'pay_not_success',
@@ -60,9 +58,6 @@ class Command(BaseCommand):
         review_orders = []
         for order in rows:
             pk = order['id']
-            if pk in direct:
-                counts['direct_excluded'] += 1
-                continue
             if order['is_gift_snapshot'] or order['service__service_category__is_gift']:
                 counts['gift_excluded'] += 1
                 continue
@@ -93,7 +88,7 @@ class Command(BaseCommand):
                 counts['no_issue_detected'] += 1
         result = {
             'notice': '只读筛查，非一致性快照；并发变化可能影响统计，结果仅供人工核查，不证明资金真实或异常。',
-            'scope': '已完成、付款状态 PAID、未结算的订单；直付及快照或当前分类为礼物的订单排除，未检查转单提前入账。原因可重叠，数量不能相加。',
+            'scope': '已完成、付款状态 PAID、未结算的订单；快照或当前分类为礼物的订单排除，未检查转单提前入账。原因可重叠，数量不能相加。',
             'scanned': len(rows), 'has_more': more, 'next_after_id': rows[-1]['id'] if rows else None,
             'counts': dict(counts), 'review_reasons': dict(reasons),
         }

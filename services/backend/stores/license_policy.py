@@ -37,8 +37,6 @@ FEATURE_DEFAULTS = {
     'PAYROLL': ('OFF', 'BASIC', 'FULL'),
     'OPERATING_COST_ROI': ('OFF', 'BASIC', 'FULL'),
     'AUDIT_LOG_VIEW': ('RECENT', 'FULL', 'FULL'),
-    'ADVANCED_ANALYTICS': ('OFF', 'FULL', 'FULL'),
-    'WHITE_LABEL_API': ('OFF', 'OFF', 'FULL'),
     PREPAID_CARD_FEATURE: ('OFF', 'OFF', 'OFF'),
 }
 CORE_ACTIONS = frozenset({

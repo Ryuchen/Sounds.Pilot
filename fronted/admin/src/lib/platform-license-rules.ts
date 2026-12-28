@@ -24,8 +24,6 @@ export type LicenseFeature =
   | "PAYROLL"
   | "OPERATING_COST_ROI"
   | "AUDIT_LOG_VIEW"
-  | "ADVANCED_ANALYTICS"
-  | "WHITE_LABEL_API"
   | "PREPAID_CARD"
 
 export const LICENSE_TIER_LABELS: Record<LicenseTier, string> = {
@@ -43,8 +41,7 @@ export const FEATURE_MODE_LABELS: Record<FeatureMode, string> = {
 export const LICENSE_FEATURES: readonly LicenseFeature[] = [
   "PROMOTIONS", "VIP_GROWTH", "POINTS_SHOP", "LOTTERY", "CHECKIN",
   "ACHIEVEMENTS_RANKINGS", "GIFTS", "PROVIDER_PASS", "CONTENT_OPERATIONS",
-  "PAYROLL", "OPERATING_COST_ROI", "AUDIT_LOG_VIEW", "ADVANCED_ANALYTICS",
-  "WHITE_LABEL_API", "PREPAID_CARD",
+  "PAYROLL", "OPERATING_COST_ROI", "AUDIT_LOG_VIEW", "PREPAID_CARD",
 ]
 type FeatureDefinition = {
   label: string
@@ -64,8 +61,6 @@ const FEATURE_DEFINITIONS: Record<LicenseFeature, FeatureDefinition> = {
   PAYROLL: { label: "薪资管理", modes: ["OFF", "READ_ONLY", "BASIC", "FULL"] },
   OPERATING_COST_ROI: { label: "经营成本与ROI", modes: ["OFF", "READ_ONLY", "BASIC", "FULL"] },
   AUDIT_LOG_VIEW: { label: "审计日志", modes: ["OFF", "RECENT", "READ_ONLY", "FULL"] },
-  ADVANCED_ANALYTICS: { label: "高级分析", modes: ALL_MODES },
-  WHITE_LABEL_API: { label: "白标 API", modes: ALL_MODES },
   PREPAID_CARD: { label: "预付卡", modes: ALL_MODES },
 }
 

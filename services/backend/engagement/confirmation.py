@@ -339,9 +339,6 @@ def _process_order(order_id, *, lifecycle=None, locked=None):
     # Direct payment has no trusted settlement/benefit accounting yet. Even
     # a COMPLETION-mode order bypassing its usual transition cannot mature
     # consumption or issue VIP benefits until that integration exists.
-    from orders.direct_payment_models import DirectPaymentIntent
-    if DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-        return False
     account = order.customer_account
     from orders.financial_lock import lock_order_money
     lock_order_money()

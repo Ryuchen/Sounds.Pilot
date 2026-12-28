@@ -1,13 +1,10 @@
-import { rmb as settingsRmb } from "@/lib/payroll"
-import { UsersRound, KeyRound, History, ShieldCheck, Store, FileClock } from "@/components/ui/icons"
+import { UsersRound, KeyRound, History, ShieldCheck } from "@/components/ui/icons"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FinancialHeader as PageHeader, FinancialSection } from "./Financials"
 import { COIN_UNIT, coinText, coinUnit, formatRmb, type CoinUnitsPerCoin } from "@pilot/shared"
-import { AdminPageSkeleton } from "@/components/AdminPageSkeleton"
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router"
-import { parseRmbFen } from "@pilot/shared"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,7 +12,6 @@ import {
   Clock3,
   ReceiptText,
   LockKeyhole,
-  Calculator,
 } from "@/components/ui/icons"
 import { Input } from "@/components/ui/input"
 import { AdminFilters } from "@/components/AdminFilters"
@@ -46,7 +42,7 @@ import {
   type FormField,
   type Row,
 } from "@/components/business"
-import { request, type PageResult } from "@/api/request"
+import { request } from "@/api/request"
 import { GroupAccessDialog } from "@/components/GroupAccessDialog"
 import { useAdminAuth } from "@/lib/auth"
 import { canReadStoreOrderExportAudit } from "@/lib/order-export-audit"
@@ -96,7 +92,7 @@ export function MembersPage() {
               </Button>
             )}
           </PageHeader>
-          
+
           <Feedback message={list.error} retry={list.reload} />
           <div className="fin-records-group"><DataTable
             toolbar={<AdminFilters primary={<div className="min-w-64 max-w-sm space-y-2">
@@ -1208,7 +1204,7 @@ export function PassesPage() {
           </fieldset>
         </form>}
         </DataRegion></FinancialSection>
-      
+
       <Feedback message={list.error} retry={list.reload} />
       <div className="fin-records-group"><DataTable
             toolbar={<AdminFilters primary={<>
@@ -1311,280 +1307,3 @@ export function PassesPage() {
 }
 
 // 服务端费率配置 → 表单草稿，等同于原来在 effect 里回填的表单值。
-function feeForm(data: Row | null): Row {
-  return {
-    merchant_id: data?.merchant_id || "",
-    appid: data?.appid || "",
-    rate_percent: data?.rate_percent || "",
-    fee_basis: data?.fee_basis || "",
-    rounding: data?.rounding || "",
-  }
-}
-export function PaymentFeePage() {
-  const auth = useAdminAuth()
-  const config = useLoad(
-    async () => (await request<Row>({ url: "/config/payment-fee/" })).data
-  )
-  const [historyPage, setHistoryPage] = useState(1)
-  const history = useLoad(
-    async () =>
-      (
-        await request<PageResult<Row>>({
-          url: "/config/payment-fee/history/",
-          params: { page: historyPage, page_size: 10 },
-        })
-      ).data,
-    [historyPage, config.data?.revision]
-  )
-  const [amount, setAmount] = useState("")
-  // 试算结果跟随基础配置与待核对的保存结果：基座一变，旧试算自动作废，等同原来在 effect 里清空。
-  const [previewState, setPreviewState] = useState<{ basis: object | null; value: Row | null; busy: boolean } | null>(null)
-  const [needsRefresh, setNeedsRefresh] = useState(false)
-  const configLocked = config.loading || !config.data || !!config.error || needsRefresh
-  const configured = config.data?.configured
-  const configReadState = typeof configured === "boolean" ? undefined : !config.data && config.loading ? "loading" : !config.data && config.error ? "error" : "unread"
-  // 试算代次用对象承载：每次清空或重开试算都换一个新代次，回包按代次判断是否仍有效。
-  const [previewGeneration, setPreviewGeneration] = useState<object>({})
-  const previewBasis = config.data || null
-  const preview = previewState && previewState.basis === previewBasis ? previewState.value : null
-  const previewBusy = !!previewState && previewState.basis === previewBasis && previewState.busy
-  const setPreview = (value: Row | null) => setPreviewState({ basis: previewBasis, value, busy: previewBusy })
-  const setPreviewBusy = (busy: boolean) => setPreviewState({ basis: previewBasis, value: preview, busy })
-  const [error, setError] = useState("")
-  const [confirming, setConfirming] = useState(false)
-  // 表单草稿与读取到的版本绑定：版本一变就回落到服务端值，等同原来在 effect 里回填。
-  // 已回填的版本不再保存草稿，所以重新读取后 needsRefresh 自然解除。
-  const [formDraft, setFormDraft] = useState<{ source: unknown; form: Row } | null>(null)
-  const savedForm = formDraft && config.data && formDraft.source === config.data ? formDraft.form : feeForm(config.data)
-  const form = savedForm
-  const setForm = (update: (old: Row) => Row) => setFormDraft({ source: config.data, form: update(savedForm) })
-  const fields: FormField[] = [
-    { key: "merchant_id", label: "微信商户号", required: true, maxLength: 32, hint: "仅保存商户标识，不保存支付密钥" },
-    { key: "appid", label: "应用 AppID", required: true, maxLength: 32 },
-    { key: "rate_percent", label: "商户费率（%）", required: true, maxLength: 8, hint: "填写自填费率假设（0–100，最多四位小数），仅用于试算，不修改微信签约费率" },
-    {
-      key: "fee_basis",
-      label: "手续费计算基数",
-      type: "select",
-      hint: "用于向老板报价，不代表渠道实际计费口径",
-      options: [
-        ["SERVICE_AMOUNT", "服务成交金额"],
-        ["PAYMENT_TOTAL", "支付总额"],
-      ],
-    },
-    {
-      key: "rounding",
-      label: "手续费取整方式",
-      type: "select",
-      full: true,
-      options: [
-        ["DOWN", "不足一分舍去"],
-        ["UP", "不足一分进一分"],
-        ["HALF_UP", "四舍五入到分"],
-      ],
-    },
-  ]
-  return (
-    <DataPageState
-      loading={config.loading}
-      hasSnapshot={!!config.data}
-      error={config.error}
-      retry={config.reload}
-      skeleton="payment-fee-config"
-    >
-      {
-        <div className="fin-page space-y-4">
-          <PageHeader
-            tone="feature"
-            tag="支付配置"
-            metrics={[
-              { label: "当前版本", value: configured === false ? "未配置" : configured === true && config.data?.revision != null ? `v${config.data.revision}` : "—" },
-              { label: "商户费率", value: configured === false ? "未配置" : configured === true && config.data?.rate_percent != null ? `${config.data.rate_percent}%` : "—" },
-              { label: "取整方式", value: <span className="fin-fee-rounding">{config.data?.configured ? ({ DOWN: "舍去不足一分", UP: "进一分", HALF_UP: "四舍五入" } as Row)[config.data.rounding] || config.data.rounding : "—"}</span> },
-            ]}
-            title="支付手续费试算"
-            description="记录自填费率假设并试算手续费；仅作估算参考，不改变微信商户实际费率，也不发起真实支付。"
-          >
-            <RefreshButton loading={config.loading} reload={config.reload} />
-          </PageHeader>
-          <Feedback message={config.error} retry={config.reload} />
-            <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(320px,2fr)]">
-              <FinancialSection title="商户与费率" icon={Store} description={<Status readState={configReadState} value={configured ? "ACTIVE" : "UNCONFIGURED"} label={configured ? "已配置" : "未配置"} />} action={<Badge variant="outline">{auth.hasPerm("payment_fee:edit") ? "可编辑" : "只读权限"}</Badge>} className="fin-payment-config">
-                {!config.data && <DataRegion label="商户与费率" loading={config.loading} hasSnapshot={false} error={config.error} retry={config.reload}>{null}</DataRegion>}
-                <div className="grid grid-cols-2 gap-4">
-                  {fields.map((field) => (
-                    <Field
-                      key={field.key}
-                      field={field}
-                      value={form[field.key]}
-                      disabled={
-                        !auth.hasPerm("payment_fee:edit") || configLocked
-                      }
-                      onChange={(value) => {
-                        setForm((old) => ({ ...old, [field.key]: value }))
-                        setPreview(null)
-                      }}
-                    />
-                  ))}
-                </div>
-                <div className="fin-payment-savebar"><p>保存会生成新版本，历史版本不会被覆盖。</p><div><RefreshButton loading={config.loading} reload={config.reload} />{auth.hasPerm("payment_fee:edit") && <Button disabled={!config.data || configLocked} onClick={() => setConfirming(true)}>核对并保存费率</Button>}</div></div>
-              </FinancialSection>
-              <FinancialSection title="手续费试算" icon={Calculator} description={<DataValue known={!configReadState} loading={config.loading}>{configured ? "仅使用已保存的规则，金额以人民币元计" : "保存首个费率版本后即可试算"}</DataValue>} className="fin-payment-preview">
-                <DataRegion label="手续费试算配置" loading={config.loading} hasSnapshot={!!config.data} error={config.error} retry={config.reload}>
-                {configReadState ? <Status readState={configReadState} /> : !configured ? (
-                  <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed p-6 text-center">
-                    <Calculator className="size-7 text-muted-foreground" />
-                    <h2 className="mt-4 text-sm font-semibold">
-                      暂无可试算配置
-                    </h2>
-                    <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                      完整填写商户、费率和计算规则并保存，再进行金额试算。
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    <Feedback message={error} />
-                    <div className="flex items-end gap-3">
-                      <Field
-                        field={{
-                          key: "fee-preview-amount",
-                          label: "服务成交金额（元）",
-                          type: "number",
-                          min: 0.01,
-                          step: 0.01,
-                        }}
-                        value={amount}
-                        disabled={configLocked || previewBusy}
-                        onChange={(value) => {
-                          setAmount(String(value))
-                          setPreview(null)
-                        }}
-                      />
-                      <Button
-                        variant="outline"
-                        disabled={
-                          configLocked ||
-                          previewBusy ||
-                          !amount ||
-                          !config.data?.configured
-                        }
-                        onClick={async () => {
-                          if (
-                            configLocked ||
-                            previewBusy ||
-                            !config.data?.configured
-                          )
-                            return
-                          const generation = {}
-                          setPreviewGeneration(generation)
-                          setError("")
-                          setPreview(null)
-                          setPreviewBusy(true)
-                          try {
-                            const fen = parseRmbFen(amount)
-                            if (!(fen > 0))
-                              throw new Error("请输入有效的服务成交金额。")
-                            const result = (
-                              await request<Row>({
-                                url: "/config/payment-fee/preview/",
-                                method: "POST",
-                                data: { service_fen: fen },
-                              })
-                            ).data
-                            if (generation === previewGeneration)
-                              setPreview(result)
-                          } catch (cause: any) {
-                            setError(cause.message)
-                          } finally {
-                            if (generation === previewGeneration)
-                              setPreviewBusy(false)
-                          }
-                        }}
-                      >
-                        {previewBusy ? "正在试算…" : error ? "重试试算" : "开始试算"}
-                      </Button>
-                    </div>
-                    <section className="fin-fee-result" role="status" aria-busy={previewBusy || undefined}>
-                      <div><h3>预计支付明细</h3>{preview && !configLocked && !previewBusy && <Badge variant="outline">版本 {preview.revision}</Badge>}</div>
-                      <dl>
-                        <div><dt>服务金额</dt><dd><DataValue known={!!preview && !configLocked && !previewBusy} loading={previewBusy}>{settingsRmb(preview?.service_fen)}</DataValue></dd></div>
-                        <div><dt>预计手续费</dt><dd className="text-primary"><DataValue known={!!preview && !configLocked && !previewBusy} loading={previewBusy}>+ {settingsRmb(preview?.fee_fen)}</DataValue></dd></div>
-                        <div><dt>预计合计</dt><dd><DataValue known={!!preview && !configLocked && !previewBusy} loading={previewBusy}>{settingsRmb(preview?.total_fen)}</DataValue></dd></div>
-                      </dl>
-                      <p>{configLocked ? "旧试算结果已隐藏，刷新核对当前配置后可重新试算。" : previewBusy ? "正在按已保存规则试算，请稍候。" : preview ? "仅为当前已保存规则的报价试算，不会发起真实支付。" : "输入服务成交金额并开始试算，结果仅供核对，不会发起真实支付。"}</p>
-                    </section>
-                  </>
-                )}
-                </DataRegion>
-              </FinancialSection>
-            </div>
-          <Feedback message={history.error} retry={history.reload} />
-          <DataTable
-            title="费率变更记录"
-            titleIcon={FileClock}
-            minWidth={1040}
-            loadingSkeleton={<AdminPageSkeleton page="payment-fee-history" />}
-            description="按版本倒序核对商户、费率与操作人"
-            error={history.error || ""}
-            retry={history.reload}
-            loading={history.loading}
-            snapshotAvailable={!!history.data}
-            rows={history.data?.list || []}
-            columns={[
-              { key: "revision", label: "版本与时间", render: row => <div><div className="flex items-center gap-2"><strong>版本 {row.revision}</strong>{row.revision === config.data?.revision && <Badge variant="outline">当前</Badge>}</div><p className="mt-1 text-xs text-muted-foreground">{formatDateTime(row.created_at)}</p></div> },
-              { key: "merchant", label: "商户号 / AppID", render: row => <div><p>{row.merchant_id}</p><p className="mt-1 text-xs text-muted-foreground">{row.appid}</p></div> },
-              { key: "rate_percent", label: "费率 / 计算基数", align: "right", render: row => <div><strong>{row.rate_percent}%</strong><p className="mt-1 text-xs text-muted-foreground">{({ SERVICE_AMOUNT: "服务成交金额", PAYMENT_TOTAL: "服务金额及手续费总额" } as Row)[row.fee_basis] || row.fee_basis}</p></div> },
-              { key: "rounding", label: "取整方式", render: row => ({ DOWN: "不足一分舍去", UP: "不足一分进一分", HALF_UP: "四舍五入到分" } as Row)[row.rounding] || row.rounding },
-              { key: "operator_name", label: "操作人" },
-            ]}
-          />
-          <Pagination
-            page={historyPage}
-            total={history.data?.total || 0}
-            snapshotAvailable={!!history.data}
-            onChange={setHistoryPage}
-            loading={history.loading}
-          />
-          {confirming && config.data && (
-            <MutationDialog
-              title="确认费率配置"
-              description={`商户 ${form.merchant_id} · AppID ${form.appid} · 费率 ${form.rate_percent}% · 版本 ${config.data.revision}。`}
-              onClose={() => setConfirming(false)}
-              readOnly={configLocked}
-              onSubmit={async () => {
-                if (
-                  !/^[0-9]{8,32}$/.test(form.merchant_id) ||
-                  !/^[A-Za-z0-9_-]{1,32}$/.test(form.appid) ||
-                  !/^(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,4})?$/.test(
-                    form.rate_percent
-                  ) ||
-                  Number(form.rate_percent) > 100 ||
-                  (form.fee_basis === "PAYMENT_TOTAL" &&
-                    Number(form.rate_percent) === 100)
-                )
-                  throw new Error("请核对商户号、AppID 与费率范围。")
-                try {
-                  await request({
-                    url: "/config/payment-fee/",
-                    method: "PUT",
-                    data: { revision: config.data?.revision, ...form },
-                  })
-                } catch (cause: any) {
-                  if (
-                    !cause.status ||
-                    cause.status >= 500 ||
-                    [408, 409, 429].includes(cause.status)
-                  )
-                    setNeedsRefresh(true)
-                  throw cause
-                }
-                toast.success("费率配置已保存")
-                void config.reload()
-              }}
-            />
-          )}
-        </div>
-      }
-    </DataPageState>
-  )
-}

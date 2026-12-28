@@ -674,8 +674,6 @@ class Order(models.Model):
     def service_transfer_error(self):
         if self.status != self.Status.IN_SERVICE:
             return '仅服务中的订单可转单'
-        if getattr(self, 'direct_payment', None):
-            return '微信支付订单转单及结算尚未开放'
         if self.completion_block_reason():
             return '售后处理中，请先处理售后再转单'
         return self.transfer_block_reason()
@@ -1920,15 +1918,6 @@ def refund_summary_prefetch_queryset():
     )
 
 
-from .direct_payment_models import DirectPaymentIntent  # noqa: E402,F401
-from .direct_payment_quote_models import DirectPaymentQuote  # noqa: E402,F401
-from .direct_payment_delivery_models import DirectPaymentInbox, DirectPaymentInboxConflict, DirectPaymentInboxObservation, DirectPaymentOutbox  # noqa: E402,F401
-from .direct_refund_models import DirectPaymentRefund  # noqa: E402,F401
-from .direct_refund_delivery_models import DirectRefundInbox, DirectRefundInboxConflict, DirectRefundInboxObservation  # noqa: E402,F401
-from .direct_payment_session_models import DirectPaymentSession, DirectPaymentSessionObservation, DirectPaymentTestQuery, DirectPaymentTestClose  # noqa: E402,F401
-from .direct_callback_models import DirectCallbackQuarantine, DirectCallbackQuarantineObservation, DirectCallbackEnvelope, DirectCallbackEnvelopeBody  # noqa: E402,F401
-from .direct_clearing_models import DirectClearingBatch, DirectClearingLine  # noqa: E402,F401
-from .payment_fee_policy_models import PaymentFeePolicy, PaymentFeePolicyHistory  # noqa: E402,F401
 from .grab_clock_models import GrabClockDiagnosticState, GrabClockDiagnosticObservation  # noqa: E402,F401
 from .grab_pool_models import (OrderGrabReviewCancellation, OrderGrabPoolOpeningIntent, OrderGrabPoolSnapshot, OrderGrabPoolPassSnapshot, OrderGrabRound, OrderGrabRoundOpeningEvidence, OrderGrabCutoffWatermark,  # noqa: E402,F401
     OrderGrabTeamDraft, OrderGrabTeamDraftMember, OrderGrabRoundSeat, OrderGrabReceiptProbe,  # noqa: E402,F401

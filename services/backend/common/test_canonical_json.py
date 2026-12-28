@@ -221,9 +221,6 @@ class MigratedCallersByteEquivalenceTest(SimpleTestCase):
         from common.compliance import rules_sha256, serialize_rules
         from console.middleware import _content_sha256
         from engagement.h5_publishing import snapshot_digest
-        from integrations.wechatpay_test_callback import _content_valid
-        from orders.direct_payment_inbox import _canonical as payment_canonical
-        from orders.direct_refund_inbox import _canonical as refund_canonical
         from orders.grab_receipt_probe import _payload as grab_payload
         from stores.database_identity import identity_fingerprint
         from stores.guarantee import _fingerprint as guarantee_fp
@@ -248,12 +245,6 @@ class MigratedCallersByteEquivalenceTest(SimpleTestCase):
         self.assertEqual(wallet_closure_digest(payload), utf8_digest)
         self.assertEqual(_content_sha256(payload), utf8_digest)
         self.assertEqual(_content_sha256('纯文本内容'), hashlib.sha256('纯文本内容'.encode('utf-8')).hexdigest())
-        self.assertTrue(_content_valid(payload, utf8_digest))
-        self.assertEqual(
-            payment_canonical(payload),
-            json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8'),
-        )
-        self.assertEqual(refund_canonical(payload), payment_canonical(payload))
         self.assertEqual(
             grab_payload('SINGLE', {}, 42),
             json.dumps({'kind': 'SINGLE', 'payload': {}}, ensure_ascii=True, sort_keys=True, separators=(',', ':')),

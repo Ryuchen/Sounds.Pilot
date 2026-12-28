@@ -167,14 +167,3 @@ class PointsServiceTimeoutTests(TestCase):
             OrderGrabSingleRoundState.objects.create(round=round_, status='OPEN')
             self.assertEqual(auto_cancel_pending_order.run(self.order.pk), 'wait')
         self.assert_unmodified()
-
-    def test_conflicting_direct_and_points_evidence_blocks_both_timeout_paths(self):
-        from orders.direct_payment_models import DirectPaymentIntent
-        intent = DirectPaymentIntent.objects.create(order=self.order, account=self.account,
-            client_request_id='test-conflict', request_fingerprint='test', merchant_order_no='test-conflict',
-            appid='test', mchid='test', openid='test', amount_fen=97)
-        self.assertEqual(auto_cancel_pending_order.run(self.order.pk), 'skip')
-        call_command('check_order_timeout', stdout=StringIO())
-        intent.refresh_from_db()
-        self.assertEqual(intent.status, DirectPaymentIntent.Status.AWAITING)
-        self.assert_unmodified()

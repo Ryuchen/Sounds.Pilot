@@ -13,7 +13,6 @@ const catalog: QuickCatalog = {
     { id: "provider-capacity", can_view: true, permission: "order:view" },
     { id: "withdraw", can_view: true, permission: "withdraw:view" },
     { id: "commission", can_view: true, permission: "report:view" },
-    { id: "payment-fee", can_view: false, permission: "payment_fee:view" },
   ],
 }
 const only = (...permissions: string[]) => (permission: string) => permissions.includes(permission)
@@ -25,7 +24,7 @@ test("category shortcuts open distinct editors, and catalog denials are respecte
   const links = items.flatMap(item => "to" in item ? [item.to] : [])
   assert.ok(links.includes("/service-items?config=games") && links.includes("/service-items?config=categories"))
   assert.ok(links.includes("/member-settings") && !links.includes("/dictionaries?section=points"))
-  assert.ok(!links.includes("/payment-fee"))
+  assert.ok(!entries(false, only("service:view")).some(item => "editor" in item && item.editor === "withdraw"))
 })
 
 test("view-only users retain the product list and scoped points without financial actions", () => {

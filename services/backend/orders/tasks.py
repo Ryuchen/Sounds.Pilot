@@ -4,7 +4,6 @@
 - check_pending_timeouts：兜底任务（Celery beat 定时调用，扫描所有过期 PENDING 订单）
 """
 from celery import shared_task
-from stores.db import transaction
 from django.conf import settings
 from django.utils import timezone
 
@@ -85,12 +84,7 @@ def auto_cancel_pending_order(self, order_id: int) -> str:
     if OrderGrabPoolOpeningIntent.objects.filter(order_id=order_id, order__grab_pool_snapshot__isnull=True).exists():
         return 'pending_grab_opening'
     from wallet.book_write_gate import WalletBookWritePaused
-    from .state_machine import IllegalTransitionError
-    from .notifier import notify_order_update
-    from .direct_payment_models import DirectPaymentIntent
-    from .direct_payment import DirectPaymentError
-    from .direct_refund import DirectRefundError
-    from .timeout import cancel_expired_wallet_order, reserve_expired_direct_refund
+    from .timeout import cancel_expired_wallet_order
 
     try:
         current = Order.objects.only('id', 'status', 'auto_cancel_at').get(id=order_id)
@@ -106,18 +100,6 @@ def auto_cancel_pending_order(self, order_id: int) -> str:
         delta = (current.auto_cancel_at - timezone.now()).total_seconds()
         raise self.retry(countdown=max(1, int(delta)))
 
-    if DirectPaymentIntent.objects.filter(order_id=order_id).exists():
-        from .points_service_payment import needs_integrated_processing
-        if needs_integrated_processing(current):
-            return 'skip'
-        try:
-            order = reserve_expired_direct_refund(order_id)
-        except (Order.DoesNotExist, DirectPaymentError, DirectRefundError, IllegalTransitionError):
-            return 'skip'
-        if order is None:
-            return 'skip'
-        transaction.on_commit(lambda: notify_order_update(order))
-        return 'refund_reserved'
 
     try:
         return 'cancelled' if cancel_expired_wallet_order(order_id) else 'skip'

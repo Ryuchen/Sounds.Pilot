@@ -80,7 +80,7 @@
 | [packages/money](packages/money/) | 账本单位与金额转换 | [业务验收清单](docs/development/32-业务开发与验收清单.md) |
 | [deploy](deploy/README.md) | 本机容器、依赖和环境检查 | [测试与回滚](docs/development/10-测试发布与回滚.md) |
 
-根目录使用 pnpm 9，`fronted/` 单独使用 npm 锁文件。日常改动从 `develop` 建立 `feature/*` 分支，经 PR 回到 `develop`。发布前从 `develop` 向 `main` 提交 PR。并发、跨店隔离和真实渠道另有验收条件。
+根目录使用 pnpm 9，`fronted/` 单独使用 npm 锁文件。日常改动从 `develop` 建立 `feature/*` 分支，经 PR 回到 `develop`。发布前从 `develop` 向 `main` 提交 PR。并发、跨店隔离和微信/短信外部服务另有验收条件。
 
 ## 交付进度与文档
 

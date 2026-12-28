@@ -1,8 +1,5 @@
-from importlib import import_module
-from types import SimpleNamespace
 from unittest import skipUnless
 
-from django.apps import apps
 from django.conf import settings
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
@@ -42,18 +39,6 @@ class ProviderNamePrefixTest(TestCase):
                 invalid = StoreUpdateSerializer(self.xinan, data={'provider_name_prefix': value}, partial=True)
                 self.assertFalse(invalid.is_valid())
 
-    def test_seed_only_confirmed_store_slugs_and_never_overwrites_existing_choice(self):
-        extra = Store.objects.create(slug='third-store', name='第三店', database_alias='store_c')
-        Store.objects.filter(pk__in=[self.shenglang.pk, self.xinan.pk]).update(provider_name_prefix='')
-        seed = import_module('stores.migrations.0011_store_provider_name_prefix').seed_known_store_names
-        schema = SimpleNamespace(connection=SimpleNamespace(alias='default'))
-        seed(apps, schema)
-        self.shenglang.refresh_from_db(); self.xinan.refresh_from_db(); extra.refresh_from_db()
-        self.assertEqual((self.shenglang.provider_name_prefix, self.xinan.provider_name_prefix, extra.provider_name_prefix), ('SL', 'XA', ''))
-        self.xinan.provider_name_prefix = 'ZZ'; self.xinan.save(update_fields=['provider_name_prefix'])
-        seed(apps, schema)
-        self.xinan.refresh_from_db()
-        self.assertEqual(self.xinan.provider_name_prefix, 'ZZ')
 
     @integration_gates.ordinary_settlement
     def test_server_message_label_is_scoped_and_does_not_rewrite_name(self):

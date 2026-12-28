@@ -6,7 +6,6 @@ No business payment, report, aftersale or payroll calculation is mocked.
 import calendar
 import time
 from datetime import timedelta
-from importlib import import_module
 from unittest import skipUnless
 
 from django.apps import apps
@@ -25,18 +24,10 @@ from wallet.models import ProviderReport, RechargeRecord, Transaction, Wallet
 
 
 def seed_payroll_fixture():
-    """Restore canonical seed data inside this test's selected-store transaction.
-
-    --keepdb preserves migration records, while TransactionTestCase flushes the
-    rows created by RunPython. A repeatable workflow fixture therefore loads the
-    real migration seeds explicitly when those fixture tables are empty.
-    """
+    """幂等恢复核心种子数据（--keepdb 下种子行可能被前序事务测试清空）。"""
+    from console.initial_seed import seed_core_lookups
     from stores.db import connection as business_connection
-    editor = business_connection.schema_editor(atomic=False)
-    if not BusinessDictionaryItem.objects.filter(type='SALARY_POSITION').exists():
-        import_module('console.migrations.0018_business_dictionaries').seed(apps, editor)
-    if not SalaryPlan.objects.exists():
-        import_module('console.migrations.0019_payroll').seed_salary_plans(apps, editor)
+    seed_core_lookups(apps, business_connection.schema_editor(atomic=False))
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
@@ -89,24 +80,15 @@ class OperatingWorkflowTest(APITransactionTestCase):
     def post(self, path, data):
         return self.ok(self.client.post('/api/' + path, data, format='json'))
 
-    def test_owner_permissions_preserve_salary_privacy_for_existing_roles(self):
-        owner = AdminRole.objects.create(code='bootstrap_payroll_owner', name='核算初始化负责人',
-            permissions=['admin:edit', 'role:edit', 'audit:view'])
-        restricted = AdminRole.objects.create(code='bootstrap_payroll_limited', name='受限初始化成员',
-            permissions=['audit:view'])
-        support = AdminRole.objects.create(code='receipt_support', name='收款客服', permissions=['wallet:view'])
-        support_before = list(support.permissions)
-        migration = import_module('console.migrations.0020_operations_owner_permissions')
-        # This RunPython only updates role rows and reads the editor's alias;
-        # no schema operation is performed by this data-only migration.
-        migration.grant_owner_permissions(apps, connection.schema_editor(atomic=False))
-        owner.refresh_from_db()
-        restricted.refresh_from_db()
-        support.refresh_from_db()
-        self.assertIn('salary:confirm', owner.permissions)
-        self.assertIn('dictionary:edit', owner.permissions)
-        self.assertNotIn('salary:view', restricted.permissions)
-        self.assertEqual(support.permissions, support_before)
+
+    def test_initial_super_admin_has_salary_and_dictionary_permissions(self):
+        perms = AdminRole.objects.get(code='super_admin').permissions
+        self.assertIn('salary:confirm', perms)
+        self.assertIn('dictionary:edit', perms)
+        for code in ('support', 'operator'):
+            limited = AdminRole.objects.get(code=code).permissions
+            self.assertNotIn('salary:confirm', limited)
+            self.assertNotIn('salary:view', limited)
 
     @skipUnless(connection.vendor == 'mysql',
                 '全旅程含单人抢单（须陪玩生命周期 MySQL 行锁）＋正式结算＋工资屏障，SQLite 无法承载（18-盘点工资屏障/订单售后资金组合待联调）')

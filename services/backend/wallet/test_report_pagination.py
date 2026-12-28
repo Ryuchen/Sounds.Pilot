@@ -14,7 +14,6 @@ class ReportPaginationTest(TransactionTestCase):
     def test_missing_migrated_points_receipt_table_blocks_unsafe_report_choices(self):
         from unittest.mock import patch
         from django.db import DatabaseError
-        from django.db.migrations.recorder import MigrationRecorder
         from orders.models import OrderPointsRedemption
         from orders.points_service_payment import needs_integrated_processing, display_has_points
         from stores.db import connection
@@ -25,7 +24,6 @@ class ReportPaginationTest(TransactionTestCase):
         provider.escort_profile.save(update_fields=['account'])
         order = make_order(boss, provider=provider, provider_account=account, status='GRABBED')
         client = APIClient(HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
-        MigrationRecorder.Migration.objects.get_or_create(app='orders', name='0117_orderpointsredemption')
         tables = [name for name in connection.introspection.table_names()
                   if name != OrderPointsRedemption._meta.db_table]
         from common.mysql_test_support import simulate_missing_related_table

@@ -78,7 +78,7 @@ CapabilityBoundingSet=~CAP_SYS_TIME
 | 前端定向测试（相对 `fronted/`，可列多个文件） | `./deploy/dev.sh TestFrontend shared/tests/store-domains.test.ts admin/src/lib/order-export.test.ts` |
 | 前端测试、类型检查、三端构建 | `./deploy/dev.sh TestFrontend` |
 | 后端静态检查（未使用导入/变量、重复定义、未定义名） | `./deploy/dev.sh LintBackend` |
-| MySQL 常规套件或完整迁移专项 | `./deploy/dev.sh TestUnit [测试路径]` · `./deploy/dev.sh TestMigrations [测试路径]` |
+| MySQL 常规套件或初始迁移专项 | `./deploy/dev.sh TestUnit [测试路径]` · `./deploy/dev.sh TestMigrations [测试路径]` |
 | MySQL 单库与双店专项 | `./deploy/dev.sh TestMySQL [测试路径]` · `./deploy/dev.sh TestMulti [双店专项路径]` |
 | MySQL 独立控制面与物理店库拓扑 | `./deploy/dev.sh TestIsolated [测试路径]`（`config.isolated_control_test_settings`） |
 | 查日志、停止本项目 | `./deploy/dev.sh Logs [服务…]` · `./deploy/dev.sh Down` |

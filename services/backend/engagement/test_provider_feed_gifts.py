@@ -12,8 +12,6 @@ from PIL import Image
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, connections
-from django.db.migrations.exceptions import IrreversibleError
-from django.db.migrations.executor import MigrationExecutor
 from django.db.models import F
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase, TransactionTestCase, override_settings
@@ -364,21 +362,6 @@ class ProviderFeedGiftMySQLTests(GiftAssertions, TransactionTestCase):
         self.assertEqual(refused.status_code, 404, refused.content)
         self.assert_unpaid(self.store)
 
-    def test_reverse_migration_refuses_to_delete_a_paid_publication_link(self):
-        payload = _payload()
-        paid = _send(self.buyer, payload)
-        self.assertEqual(paid.data['code'], 0, paid.content)
-        connection = connections[self.store.database_alias]
-        executor = MigrationExecutor(connection)
-        migration_key = ('engagement', '0071_provider_feed_gift')
-        migration = executor.loader.get_migration(*migration_key)
-        prior_state = executor.loader.project_state([('engagement', '0070_provider_feed_evaluation_review')])
-        # Exercise 0071 alone; never reverse a test database's downstream migrations.
-        with self.assertRaisesMessage(IrreversibleError, '已有动态赠礼原发布关联'):
-            executor.unapply_migration(prior_state, migration)
-        self.assertIn(migration_key, executor.recorder.applied_migrations())
-        self.assertEqual(_receipt(self.buyer, payload).data['data']['fundResult'], paid.data)
-        self.assert_paid(self.store, paid.data, payload, income=1680, shop=420)
 
     def _race(self, first, second, *, held_model, held_pk, mode='for update', probe_wallet=False):
         """Pause the first real request after its lock, until the other connection waits on this author."""

@@ -9,8 +9,8 @@ from rest_framework.test import APITestCase
 from common import integration_gates
 from club_accounts.models import ClubAccount
 from club_accounts.tokens import issue_account_tokens
-from console.permissions import ALL_PERMISSION_SET
 from console import test_operating_workflow as operating
+from console.permissions import ALL_PERMISSION_SET
 from orders.tests import test_release_flow as flow
 from stores.context import resolve_store, store_context
 from stores.models import Store
@@ -52,27 +52,16 @@ class SecondStoreMixin:
                 self.assertEqual(model.objects.count(), 0, model._meta.label)
 
 
+
+class SecondStoreOperatingWorkflowTest(SecondStoreMixin, operating.OperatingWorkflowTest):
+    pass
+
 class SecondStoreReleaseFlowTest(SecondStoreMixin, flow.ReleaseFlowTest):
     @integration_gates.ordinary_settlement
     def test_rejected_report_can_be_corrected_and_resubmitted(self):
         super().test_rejected_report_can_be_corrected_and_resubmitted()
 
 
-class SecondStoreOperatingWorkflowTest(SecondStoreMixin, operating.OperatingWorkflowTest):
-    def test_owner_permissions_preserve_salary_privacy_for_existing_roles(self):
-        # The historical test explicitly uses django.db.connection, so verify
-        # migration data through the selected store connection here instead.
-        from django.apps import apps
-        from django.db import connections
-        from importlib import import_module
-        from console.models import AdminRole
-        owner = AdminRole.objects.create(code='bootstrap_xinan_owner', name='南岸负责人',
-            permissions=['admin:edit', 'role:edit', 'audit:view'])
-        migration = import_module('console.migrations.0020_operations_owner_permissions')
-        migration.grant_owner_permissions(apps, connections['store_b'].schema_editor(atomic=False))
-        owner.refresh_from_db()
-        self.assertIn('salary:confirm', owner.permissions)
-        self.assertIn('dictionary:edit', owner.permissions)
 
 
 @override_settings(LOGIN_OTP_REQUIRED=False, LEGACY_FORCE_AUTH_COMPAT=False)

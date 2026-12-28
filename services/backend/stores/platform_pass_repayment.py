@@ -93,11 +93,7 @@ def _points_operation_table_exists():
     tables = db_schema.table_names(connections['default'])
     if PlatformPointsFundingOperation._meta.db_table in tables:
         return True
-    from django.db.migrations.recorder import MigrationRecorder
-    if ('django_migrations' not in tables or MigrationRecorder.Migration.objects.using('default').filter(
-            app='stores', name='0015_platformpointsfundingoperation').exists()):
-        raise DatabaseError('积分补资操作表缺失，须先核对数据库')
-    return False
+    raise DatabaseError('积分补资操作表缺失，须先核对数据库')
 
 
 def _has_pending(store):

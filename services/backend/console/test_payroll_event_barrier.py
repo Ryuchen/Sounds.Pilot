@@ -1,13 +1,11 @@
 """MySQL tests for preseeded per-store payroll event locks."""
 from concurrent.futures import ThreadPoolExecutor
-from importlib import import_module
 from unittest.mock import Mock
 from threading import Event
 from types import SimpleNamespace
 from unittest import skipUnless
 
 from django.db import close_old_connections, connection, connections, router
-from django.db.migrations.executor import MigrationExecutor
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from common.mysql_test_support import require_disposable_mysql
 from console.payroll_event_barrier import (PayrollEventBarrierError, lock_payment_refund_events,
@@ -20,12 +18,13 @@ from stores.db import transaction
 class PayrollEventBarrierGuardTest(SimpleTestCase):
     @override_settings(ISOLATED_CONTROL_PLANE=True, DATABASE_ROUTERS=['stores.router.StoreRouter'])
     def test_control_database_skips_table_and_data_migration(self):
-        migration = import_module('console.migrations.0030_payrolleventbarrier').Migration
+        from django.db import migrations as dj_migrations
+        from console.initial_seed import seed_initial_data
         self.assertFalse(router.allow_migrate('default', 'console', model_name='payrolleventbarrier'))
         self.assertTrue(router.allow_migrate('store_b', 'console', model_name='payrolleventbarrier'))
         state = Mock()
         editor = SimpleNamespace(connection=SimpleNamespace(alias='default'))
-        migration.operations[-1].database_forwards('console', editor, state, state)
+        dj_migrations.RunPython(seed_initial_data).database_forwards('console', editor, state, state)
         state.apps.get_model.assert_not_called()
 
     @override_settings(ISOLATED_CONTROL_PLANE=True)
@@ -121,25 +120,9 @@ class PayrollEventBarrierMySQLTest(TransactionTestCase):
             with transaction.atomic():
                 lock_payroll_events()
 
-    def _control_database_migration_emits_no_sql(self):
-        migration = import_module('console.migrations.0030_payrolleventbarrier').Migration
-        previous = MigrationExecutor(connection).loader.project_state([('console', '0029_payrollrefunddeduction_addon_refund_and_more')])
-        after_create = previous.clone()
-        create, seed = migration.operations
-        create.state_forwards('console', after_create)
-        statements = []
-
-        def record(execute, sql, params, many, context):
-            statements.append(sql)
-            return execute(sql, params, many, context)
-
-        with override_settings(ISOLATED_CONTROL_PLANE=True), connection.schema_editor() as editor:
-            with connection.execute_wrapper(record):
-                create.database_forwards('console', editor, previous, after_create)
-                seed.database_forwards('console', editor, after_create, after_create)
-        self.assertEqual(statements, [], 'Control database must not create or seed the tenant barrier')
 
     def test_barrier_isolation_and_fail_closed(self):
-        self._control_database_migration_emits_no_sql()
+        with override_settings(ISOLATED_CONTROL_PLANE=True, DATABASE_ROUTERS=['stores.router.StoreRouter']):
+            self.assertFalse(router.allow_migrate('default', 'console', model_name='payrolleventbarrier'))
         self._shared_writers_coexist_exclusive_waits_and_other_store_proceeds()
         self._exclusive_blocks_writer_and_failure_never_creates_a_row()

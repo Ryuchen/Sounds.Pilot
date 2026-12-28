@@ -1,14 +1,10 @@
 import os
-from importlib import import_module
 from io import BytesIO
 from datetime import timedelta
-from types import SimpleNamespace
 from unittest import skipUnless
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from django.apps import apps
-from django.db import connections
 from django.test import override_settings
 from django.utils import timezone
 from PIL import Image
@@ -175,24 +171,3 @@ class ProviderWechatGateTests(APITestCase):
         self.assertEqual(response.status_code, 503)
         self.profile.refresh_from_db()
         self.assertIsNone(self.profile.wechat_avatar_verified_at)
-
-    def test_migration_exempts_only_bound_previously_accepted_non_gift_providers(self):
-        self.bind()
-        customer, service = make_user(), make_service()
-        make_order(customer, service=service, provider=self.provider, provider_account=self.account, status=Order.Status.COMPLETED)
-        another = make_provider(deposit_mode='EARNINGS')
-        another_account = get_or_create_account_for_legacy_user(another)
-        another_account.is_openid_bound = True
-        another_account.openid = 'another-bound'
-        another_account.save(update_fields=['is_openid_bound', 'openid'])
-        another_profile = another.escort_profile
-        another_profile.account = another_account
-        another_profile.save(update_fields=['account'])
-        make_order(customer, service=service, provider=another, provider_account=another_account, status=Order.Status.PENDING)
-        migration = import_module('users.migrations.0039_legacy_wechat_avatar_exemption')
-        migration.preserve_verified_legacy_providers(apps, SimpleNamespace(connection=connections['default']))
-        self.profile.refresh_from_db()
-        another_profile.refresh_from_db()
-        self.assertTrue(self.profile.wechat_avatar_legacy_exempt)
-        self.assertIsNone(self.profile.wechat_avatar_verified_at)
-        self.assertFalse(another_profile.wechat_avatar_legacy_exempt)

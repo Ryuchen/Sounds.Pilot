@@ -23,6 +23,7 @@ from users.models import BossRegistrationChallenge, CustomUser, PasswordLoginCha
 from wallet.book_write_gate import lock_wallet_book_gate
 from wallet.models import Wallet, WalletBookWriteGate
 from wallet.precision_upgrade import convert_live_wallets, pause_wallet_writes, resume_wallet_writes
+from common.mysql_test_support import skip_unless_isolated_store_topology
 
 
 @skipUnless('store_b' in settings.DATABASES and connections['store_b'].vendor == 'mysql',
@@ -32,6 +33,8 @@ from wallet.precision_upgrade import convert_live_wallets, pause_wallet_writes, 
                    PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'],
                    DEBUG=True, WECHAT_H5_APPID='wx-isolated-test', WECHAT_H5_SECRET='isolated-only',
                    WECHAT_H5_ALLOWED_ORIGINS=['http://sl.esports.club', 'http://xa.esports.club'])
+@skip_unless_isolated_store_topology()
+@skip_unless_isolated_store_topology()
 class AccountOpeningCutoverTests(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'} & settings.DATABASES.keys()
 

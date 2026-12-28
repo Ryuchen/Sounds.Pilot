@@ -381,13 +381,16 @@ class KookCertificateTests(TestCase):
 
 
 @skipUnlessDBFeature('has_select_for_update')
-@override_settings(FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
+@override_settings(FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True, LICENSE_BENEFIT_ENFORCEMENT_ENABLED=False)
 class KookConcurrencyTests(TransactionTestCase):
     def setUp(self):
+        from engagement.models import ClubOperationConfig, KookOnlineRuleVersion
+        ClubOperationConfig.objects.get_or_create(pk=1)
+        KookOnlineRuleVersion.objects.get_or_create(pk=0, defaults={'revision': 0, 'window_ms': 7200000, 'points': 1})
         self.now=timezone.now();self.account=mapped(make_user())
         KookPointsConfig.objects.create(enabled=True,guild_id='guild',checkin_channel_id='hall',voice_channel_ids=['voice'],started_at=self.now-timedelta(seconds=1))
         MemberProfile.objects.create(account=self.account)
-        self.binding=KookBinding.objects.create(account=self.account,user_id='kook-user',channel_id='voice',accounted_at=self.now,online_milliseconds=7190000)
+        self.binding=KookBinding.objects.create(account=self.account,user_id='kook-user',business_cycle=self.account.business_cycle,channel_id='voice',accounted_at=self.now,online_milliseconds=7190000)
     def race(self,function):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier

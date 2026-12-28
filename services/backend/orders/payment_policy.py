@@ -22,7 +22,8 @@ def sandbox_enabled():
             or (settings.ISOLATED_CONTROL_PLANE and store.database_alias == 'default')):
         return False
     connection = connections[store.database_alias]
-    return connection.vendor == 'sqlite' and connection.is_in_memory_db()
+    from common.sqlite_test_domain import is_isolated_test_database
+    return is_isolated_test_database(connection)
 
 
 def _require_sandbox(order):

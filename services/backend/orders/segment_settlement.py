@@ -16,6 +16,7 @@ from .settlement import SettlementError
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from wallet.settlement_clocks import (clock_scope, receipt, record, require_clock,
                                       validate_receipt, verify as verify_clock)
+from .verification_cache import with_verification_scope
 
 
 def enabled(order=None):
@@ -942,6 +943,7 @@ def _verify_points_manifest(order, manifest, terms, *, finalized=False, created=
         verify_manifest_locked(order, manifest, terms, prior)
 
 
+@with_verification_scope
 def verify_finalized(order, manifest):
     """Reconcile finalized credits with one current store-DB observation."""
     with _wallet_cutover_read_scope(order, manifest), clock_scope(require_clock()):

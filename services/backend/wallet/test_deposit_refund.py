@@ -260,8 +260,8 @@ class DepositRefundApiTest(APITestCase):
     def test_unbound_profile_returns_403(self):
         """未绑定业务账户的陪玩不允许退押金。
 
-        测试环境开着 ``LEGACY_FORCE_AUTH_COMPAT``，后台鉴权兼容层会在**每次**
-        请求里跑 ``migrate_legacy_test_fixtures()``，把全站 legacy 用户统统补上
+        测试桥接器（``common.test_legacy_bridge``）会在**每次**
+        请求鉴权前跑 ``migrate_test_fixtures()``，把全站 legacy 用户统统补上
         ClubAccount 并回填 ``EscortProfile.account`` —— 也就是说在测试库里
         「未绑定」这个状态活不过一次请求。生产环境该兼容层是关的，视图这道
         前置分支仍是真实防线，因此这里用打桩的 ``get_object`` 精确驱动该分支，

@@ -256,7 +256,7 @@ class PointsTransferRevisionTests(TestCase):
                         # The fast test runner synchronizes models without recording this migration.
                         MigrationRecorder(connection).migration_qs.get_or_create(
                             app='orders', name='0141_orderpointstransferfundingrevision_and_more')
-                        with patch.object(connection.introspection, 'table_names', return_value=tables):
+                        with patch('common.db_schema.table_names', return_value=tables):
                             with self.assertRaises(DatabaseError):
                                 receipt_points_used_locked(receipt)
                         transaction.set_rollback(True)
@@ -380,7 +380,8 @@ class PointsTransferRevisionTests(TestCase):
                 from orders.services import settle_order
                 future = timezone.now() + timedelta(hours=100)
                 def settle():
-                    with patch('django.utils.timezone.now', return_value=future), transaction.atomic():
+                    from common.mysql_test_support import business_time_at
+                    with business_time_at(future), transaction.atomic():
                         return settle_order(Order.objects.select_for_update().get(pk=order.pk))
                 self.assertEqual(settle(), [order.providers.get(provider_account=old).provider_id])
                 self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
@@ -391,7 +392,8 @@ class PointsTransferRevisionTests(TestCase):
                 manifest = OrderSegmentSettlementManifest.objects.get(order=order)
                 self.assertEqual(sum(item['amount'] for item in manifest.plan['points_funding']['allocations']), 560)
                 self.assertEqual(OrderSegmentPersonSettlement.objects.filter(manifest=manifest).count(), 2)
-                with patch('django.utils.timezone.now', return_value=future):
+                from common.mysql_test_support import business_time_at
+                with business_time_at(future):
                     self.assertTrue(process_order(order.pk))
                     self.assertFalse(process_order(order.pk))
                 self.assertEqual(ConsumptionConfirmation.objects.get(order=order).amount, 4000)

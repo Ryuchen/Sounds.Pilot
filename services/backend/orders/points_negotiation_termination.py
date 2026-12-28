@@ -14,6 +14,7 @@ from .models import (AfterSale, Order, OrderParticipationSegment, OrderPointsFun
 from .negotiation_proposals import _lock_case, enabled as proposals_enabled
 from .points_checkout import require_isolated_checkout
 from .points_negotiation_execution import post_locked, require_execution, verify_posting_locked
+from common import db_schema
 
 
 def enabled():
@@ -74,13 +75,12 @@ def transfer_endpoint_enabled():
         OrderProvider, OrderRefund, OrderStatusLog, PointsNegotiationPostingShare, PointsNegotiationTerms)
     from stores.db import connection
     from django.db import connections
-    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
+    from common.sqlite_test_domain import is_isolated_test_database
     directory = connections['default']
-    if (directory.settings_dict.get('ENGINE') != 'django.db.backends.sqlite3'
-            or not is_isolated_sqlite_memory_name(directory.settings_dict.get('NAME'), alias='default')):
+    if not is_isolated_test_database(directory):
         return False
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     required_models = (TransferRefundPointsConsumptionEvidence, ClubOperationConfig, ConsumptionConfirmation,
         MemberProfile, OrderFundingAllocation, PointFundingLot, PointLedger, EscortProfile, PassRefundRepaymentReceipt,
         Transaction, Wallet, AdminAuditLog, RefundDepositDeficit, RefundDepositIncomeApplication, RefundDepositRecoveryPermit,
@@ -101,7 +101,7 @@ def transfer_endpoint_enabled():
     from stores.models import (PlatformAccount, PlatformAuditEvent, PlatformPassRepaymentClaim,
                                PlatformPassRepaymentOperation, PlatformPointsFundingOperation, PlatformRoleGrant)
     with directory.cursor() as cursor:
-        directory_tables = set(directory.introspection.table_names(cursor))
+        directory_tables = set(db_schema.table_names(directory, cursor))
     return {model._meta.db_table for model in (PlatformAccount, PlatformAuditEvent, PlatformPassRepaymentClaim,
             PlatformPassRepaymentOperation, PlatformPointsFundingOperation, PlatformRoleGrant)}.issubset(directory_tables)
 

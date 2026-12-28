@@ -14,6 +14,7 @@ from orders.settlement import SettlementError
 from orders.tests import test_negotiation_termination as termination_fixture
 from wallet.models import ProviderReport, ProviderReportImage, Transaction, get_platform_wallet
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
@@ -455,6 +456,7 @@ class NegotiationSettlementTest(APITestCase):
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class NegotiatedReportQueueStoreTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     account = termination_fixture.NegotiationTerminationTests.account

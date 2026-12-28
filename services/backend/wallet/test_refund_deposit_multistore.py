@@ -8,10 +8,12 @@ from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from wallet.models import RefundDepositDeficit, RefundDepositIncomeApplication, get_platform_wallet
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @skipUnless('store_b' in settings.DATABASES, '需要两套隔离测试数据库')
 @override_settings(REFUND_DEPOSIT_DEFICIT_ENABLED=True, REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=True)
+@align_store_pks_case
 class RefundDepositMultiStoreTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

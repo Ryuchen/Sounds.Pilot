@@ -19,6 +19,7 @@ from stores.models import Store
 from stores.tests_hosts import xinan_store
 from site_messages.models import AddonRefundProposalNotice
 from wallet.models import Transaction, Wallet
+from common.test_pk_alignment import align_store_pks_method
 
 
 @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
@@ -238,6 +239,7 @@ class AddonRefundStoresTests(TransactionTestCase):
                 require_disposable_mysql(connections[alias])
         super().setUpClass()
 
+    @align_store_pks_method
     def test_same_identifiers_keep_refund_proposals_in_their_own_store(self):
         if settings.ISOLATED_CONTROL_PLANE:
             Store.objects.update_or_create(slug='shenglang', defaults={

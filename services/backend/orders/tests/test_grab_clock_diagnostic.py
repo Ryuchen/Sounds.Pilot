@@ -16,6 +16,7 @@ from stores.context import resolve_store, store_context
 from stores.db import transaction
 from stores.tests_hosts import xinan_store
 from wallet.test_deposit_lifecycle_mysql import require_isolated
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 class GrabClockIntervalTest(SimpleTestCase):
@@ -43,6 +44,8 @@ class GrabClockIntervalTest(SimpleTestCase):
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires two isolated MySQL stores')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class GrabClockDiagnosticMySQLTest(TransactionTestCase):
     databases = {'default', 'store_b'}
 

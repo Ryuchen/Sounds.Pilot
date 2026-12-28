@@ -291,6 +291,7 @@ class TransferredTeamConcurrencyTest(TransferredFixtures, APITransactionTestCase
         return lambda:client.post(f'/api/admin/orders/{order.pk}/refund/',{'refund_amount':amount,
             'client_request_id':key,'reason':'正式转单MySQL退款','plan_token':token},format='json').data
 
+    @integration_gates.segment_transfer
     def test_same_key_refund_replays_once_for_all_three_original_credits(self):
         order = self.transferred()
         token = self.preview_amount(order,2500)['plan_token']
@@ -300,6 +301,7 @@ class TransferredTeamConcurrencyTest(TransferredFixtures, APITransactionTestCase
         self.assertEqual(OrderRefund.objects.filter(order=order).count(),1)
         self.assertEqual(self.recovered(order),[400,875,600,625])
 
+    @integration_gates.segment_transfer
     def test_old_provider_release_racing_partial_refund_preserves_other_holds(self):
         foreign, foreign_holds = self.foreign()
         order = self.transferred()
@@ -319,6 +321,7 @@ class TransferredTeamConcurrencyTest(TransferredFixtures, APITransactionTestCase
         self.assertEqual(self.recovered(order),[1600,3500,2400,2500])
         self.assertEqual(list(IncomeHold.objects.filter(income_transaction__order=foreign).order_by('pk').values()),foreign_holds)
 
+    @integration_gates.segment_transfer
     def test_in_service_transfer_racing_full_refund_cannot_leave_orphan_income(self):
         order = self.in_service()
         token = self.preview_amount(order)['plan_token']
@@ -333,6 +336,7 @@ class TransferredTeamConcurrencyTest(TransferredFixtures, APITransactionTestCase
         self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
         self.assertEqual(order.transactions.filter(tx_type='REFUND').count(),1)
 
+    @integration_gates.segment_transfer
     def test_transfer_waits_before_wallet_while_cross_order_refund_owns_profile(self):
         settled = self.transferred()
         pending = self.in_service()
@@ -359,6 +363,7 @@ class TransferredTeamConcurrencyTest(TransferredFixtures, APITransactionTestCase
         self.assertEqual(refund['code'],0,refund); self.assertEqual(moved['code'],0,moved)
         self.assertEqual(self.recovered(settled),[400,875,600,625])
 
+    @integration_gates.segment_transfer
     def test_cross_order_transfer_racing_old_income_release_does_not_touch_other_two_holds(self):
         settled = self.transferred()
         pending = self.in_service()
@@ -376,6 +381,7 @@ class TransferredTeamConcurrencyTest(TransferredFixtures, APITransactionTestCase
             wallet=self.provider_wallet).order_by('pk').values()),other_holds)
         self.assertFalse(pending.transactions.filter(tx_type='INCOME').exists())
 
+    @integration_gates.segment_transfer
     def test_transfer_locks_old_profile_before_wallet_against_official_cash_deposit_refund(self):
         order = self.in_service()
         profile = self.provider.escort_profile

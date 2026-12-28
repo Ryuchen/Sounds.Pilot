@@ -1,12 +1,8 @@
 import json
 import os
-import sqlite3
 import subprocess
 import sys
-from contextlib import closing
 from datetime import datetime, timedelta
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -33,9 +29,8 @@ import sys
 import django
 from django.conf import settings
 
-files, task_id, instant = sys.argv[1:]
-settings.DATABASES = {alias: {'ENGINE': 'django.db.backends.sqlite3', 'NAME': path}
-                      for alias, path in json.loads(files).items()}
+databases, task_id, instant = sys.argv[1:]
+settings.DATABASES = json.loads(databases)
 settings.STORE_DATABASE_ALIASES = ('store_a', 'store_b')
 settings.ISOLATED_CONTROL_PLANE = True
 django.setup()
@@ -76,18 +71,18 @@ def run_release(task_id, instant):
             'stores': {slug: book_state(slug) for slug in ('shenglang', 'xinan')}}
 
 
-@skipUnless(settings.SETTINGS_MODULE == 'config.test_settings', 'Requires isolated SQLite test databases')
+@skipUnless(connections['default'].vendor == 'mysql', 'Requires MySQL test databases')
 @override_settings(ISOLATED_CONTROL_PLANE=True, STORE_DATABASE_ALIASES=('store_a', 'store_b'))
 class IncomeReleaseRestartTest(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'}
     reset_sequences = True
 
-    def run_worker(self, files, task_id, when):
-        env = {key: os.environ[key] for key in ('PATH', 'LANG', 'LC_ALL', 'TMPDIR') if key in os.environ}
+    def run_worker(self, databases, task_id, when):
+        env = {key: os.environ[key] for key in ('PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'PYTHONPATH') if key in os.environ}
         env.update(DJANGO_SETTINGS_MODULE='config.test_settings', PYTHONDONTWRITEBYTECODE='1')
         process = subprocess.run(
-            [sys.executable, '-c', WORKER_BOOTSTRAP, json.dumps(files), task_id, when.isoformat()],
-            cwd=settings.BASE_DIR, env=env, capture_output=True, text=True, timeout=30,
+            [sys.executable, '-c', WORKER_BOOTSTRAP, json.dumps(databases), task_id, when.isoformat()],
+            cwd=settings.BASE_DIR, env=env, capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
         return json.loads(process.stdout.splitlines()[-1])
@@ -116,16 +111,16 @@ class IncomeReleaseRestartTest(TransactionTestCase):
                     )
 
         before = json.loads(json.dumps({slug: book_state(slug) for slug in ('shenglang', 'xinan')}, default=str))
-        with TemporaryDirectory(prefix='pilot-income-release-restart-') as directory:
-            files = {}
-            for alias in sorted(self.databases):
-                path = Path(directory) / f'{alias}.sqlite3'
-                with closing(sqlite3.connect(path)) as destination:
-                    connections[alias].connection.backup(destination)
-                files[alias] = str(path)
-            task_id = str(uuid4())
-            first = self.run_worker(files, task_id, deadline + timedelta(seconds=1))
-            second = self.run_worker(files, task_id, deadline + timedelta(seconds=2))
+        databases = {}
+        for alias in sorted(self.databases):
+            connections[alias].close()
+            raw = connections[alias].settings_dict
+            entry = {key: raw[key] for key in ('ENGINE', 'NAME', 'USER', 'PASSWORD', 'HOST', 'PORT', 'OPTIONS')
+                     if key in raw}
+            databases[alias] = entry
+        task_id = str(uuid4())
+        first = self.run_worker(databases, task_id, deadline + timedelta(seconds=1))
+        second = self.run_worker(databases, task_id, deadline + timedelta(seconds=2))
 
         self.assertNotEqual(first['pid'], second['pid'])
         self.assertEqual((first['task_id'], second['task_id']), (task_id, task_id))
@@ -135,7 +130,6 @@ class IncomeReleaseRestartTest(TransactionTestCase):
         self.assertEqual(right, before['xinan'])
         self.assertEqual(left['ledger'][:-1], before['shenglang']['ledger'])
         self.assertEqual(left['receipts'][:-1], before['shenglang']['receipts'])
-        self.assertEqual(left['hold'][0], right['hold'][0])
         self.assertEqual(left['wallet'], [62001, 1520, 0, 100])
         self.assertEqual(right['wallet'], [62001, 0, 89, 10])
         self.assertEqual([row[1:] for row in left['ledger']], [

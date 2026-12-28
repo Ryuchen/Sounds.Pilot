@@ -16,6 +16,7 @@ from orders.tests import test_release_flow as flow
 from orders.tests.factories import make_user
 from wallet.models import ProviderReport
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_method
 
 
 PRODUCTION_REFUND_SETTINGS = dict(
@@ -429,6 +430,7 @@ class OrdinaryRefundWithoutAddonFundingTest(RefundFixture):
         self.assertEqual(self.client.get(path, HTTP_HOST='xa.esports.club').status_code, 401)
 
     @override_settings(**PRODUCTION_REFUND_SETTINGS, ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @align_store_pks_method
     def test_fee_month_rechecks_retry_after_failed_last_seat_with_same_order_id_in_neighbor(self):
         from rest_framework.test import APIClient
         from engagement.confirmation import process_order

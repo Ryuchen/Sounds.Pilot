@@ -17,6 +17,7 @@ from wallet.models import CashDepositTopup, Transaction, Wallet, get_platform_wa
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, coin_amount_limit, convert_coin_units
 from wallet.services import WalletAddressingError, claim_fund_write, get_wallet, normalize_request_id
 from common.api_envelope import error_from_status
+from common import db_schema
 
 
 class CashGapReconciliationError(ValueError):
@@ -195,7 +196,7 @@ def register_topup(request, profile_id):
             # balance. Reconcile the same audited receipt before committing.
             from wallet.refund_deposit import apply_cash_topup_locked, protection_enabled
             connection = transaction.get_connection()
-            tables = set(connection.introspection.table_names())
+            tables = set(db_schema.table_names(connection))
             if RefundDepositDeficit._meta.db_table in tables:
                 if (RefundDepositDeficit.objects.filter(profile=profile, remaining__gt=0).exists()
                         and not {RefundDepositCashRepayment._meta.db_table,

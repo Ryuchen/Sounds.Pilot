@@ -475,6 +475,19 @@ def verified_refunds_locked(order_id):
 
 
 def verified_history_locked(order_id):
+    from copy import deepcopy
+    from .verification_cache import verification_scope
+    key = (verified_history_locked, order_id)
+    with verification_scope() as vrun:
+        if vrun is not None and vrun.active() and key in vrun.cache:
+            return deepcopy(vrun.cache[key])
+        result = _verified_history_locked(order_id)
+        if vrun is not None and vrun.active():
+            vrun.cache[key] = deepcopy(result)
+        return result
+
+
+def _verified_history_locked(order_id):
     if not transaction.get_connection().in_atomic_block:
         raise ValidationError('积分退款凭证必须在门店事务内核对')
     from .points_addon_receipt_usage import locked_proofs

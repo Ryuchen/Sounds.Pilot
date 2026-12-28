@@ -329,6 +329,18 @@ def _verify_posting_core_locked(posting):
 
 
 def verify_posting_locked(posting):
+    from .verification_cache import verification_scope
+    key = ('verify_posting_locked_obj', posting.pk, posting.proposal_id)
+    with verification_scope() as vrun:
+        if vrun is not None and vrun.active() and posting._state.db == vrun.alias and key in vrun.cache:
+            return vrun.cache[key]
+        result = _verify_posting_locked_impl(posting)
+        if vrun is not None and vrun.active() and posting._state.db == vrun.alias:
+            vrun.cache[key] = result
+        return result
+
+
+def _verify_posting_locked_impl(posting):
     """Check the actual asset returns and every affected provider's debit."""
     from .points_receipt_usage import prelock_posting_receipts
     prelock_posting_receipts(posting)

@@ -85,12 +85,12 @@ class FirstOpenTests(TransactionTestCase):
                 'provider_deposit_targets': {'cash_target': 40000, 'earnings_target': 80000, 'version': 1},
                 f'order_account_fields_game_{game.pk}': {'version': 1, 'fields': []}}
             for key, value in values.items():
-                SystemConfig.objects.create(key=key, value=json.dumps(value))
+                SystemConfig.objects.update_or_create(key=key, defaults={'value': json.dumps(value)})
             for key, value in {'provider_deposit_income_percent':'0', 'min_withdraw_amount':'1000',
                                'withdraw_balance_threshold':'5000', 'withdraw_tax_rate':'0',
                                PASS_SALES_ENABLED_KEY: '0',
                                f'{PASS_DELAY_SECONDS_KEY_PREFIX}NONE': '3600'}.items():
-                SystemConfig.objects.create(key=key, value=value)
+                SystemConfig.objects.update_or_create(key=key, defaults={'value': value})
         # 本店真实入口与可读开业材料：Logo、背景及证照原件。
         from io import BytesIO
         from uuid import uuid4
@@ -154,6 +154,8 @@ class FirstOpenTests(TransactionTestCase):
             next_grant = self.activate_opening_license(store, owner.pk, kind='CHANGE', tier='BASIC',
                                                       starts_at=boundary, ends_at=end)
         initial_updated_at = store.updated_at
+        with store_context(store):
+            snapshots_before = list(StoreRoutingSnapshot.objects.values_list('pk', 'payload', 'signature').order_by('pk'))
         clock = now + timedelta(minutes=1)
         url = f'/api/admin/platform/store-management/{store.pk}/setup/readiness'
         latest_revision = routing_snapshot.latest_revision
@@ -181,7 +183,9 @@ class FirstOpenTests(TransactionTestCase):
             self.assertFalse(opened_events.exists())
             self.assertFalse(StoreRoutingRevision.objects.filter(store=store).exists())
             with store_context(store):
-                self.assertFalse(StoreRoutingSnapshot.objects.exists())
+                self.assertEqual(
+                    list(StoreRoutingSnapshot.objects.values_list('pk', 'payload', 'signature').order_by('pk')),
+                    snapshots_before)
             if replacement:
                 retry = self.client.post(url, {'confirm': True}, format='json')
                 self.assertEqual(retry.status_code, 200, retry.data)

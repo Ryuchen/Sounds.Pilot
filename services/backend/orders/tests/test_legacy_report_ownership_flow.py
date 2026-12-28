@@ -15,6 +15,7 @@ from orders.tests import test_release_flow as flow
 from orders.tests.factories import make_provider
 from orders.models import Order
 from wallet.models import ProviderReport
+from users.models import EscortProfile
 
 
 @override_settings(ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
@@ -83,7 +84,8 @@ class LegacyReportOwnershipFlowTest(APITransactionTestCase):
         partner.escort_profile.account = self.accounts[partner.pk]
         partner.escort_profile.save(update_fields=['account'])
         self.service.billing_provider_count = 2
-        self.service.save(update_fields=['billing_provider_count'])
+        self.service.fulfillment_provider_count = 2
+        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count'])
         self.ok(self.recharge())
         self.login(self.boss)
         order = self.ok(self.client.post('/api/orders/create/', {
@@ -141,11 +143,13 @@ class LegacyReportOwnershipFlowTest(APITransactionTestCase):
     @skipUnless(connection.vendor == 'mysql', 'Requires real MySQL order row locks')
     def test_two_team_members_submit_each_stage_concurrently_once(self):
         partner = make_provider(display_name='搭档')
+        EscortProfile.objects.filter(user__in=[self.provider, partner]).update(deposit_paid=40000)
         self.accounts[partner.pk] = get_or_create_account_for_legacy_user(partner)
         partner.escort_profile.account = self.accounts[partner.pk]
         partner.escort_profile.save(update_fields=['account'])
         self.service.billing_provider_count = 2
-        self.service.save(update_fields=['billing_provider_count'])
+        self.service.fulfillment_provider_count = 2
+        self.service.save(update_fields=['billing_provider_count', 'fulfillment_provider_count'])
         self.ok(self.recharge())
         self.login(self.boss)
         order_id = self.ok(self.client.post('/api/orders/create/', {

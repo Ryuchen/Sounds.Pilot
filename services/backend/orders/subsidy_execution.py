@@ -9,6 +9,7 @@ from stores.db import transaction
 from common.canonical_json import digest
 from .financial_lock import lock_payroll_if_enabled
 from .models import Order, OrderPlatformSubsidyShare, SubsidyAgreementExecution
+from common import db_schema
 
 
 def _digest(shares):
@@ -18,7 +19,7 @@ def _digest(shares):
 def table_available():
     connection = transaction.get_connection()
     with connection.cursor() as cursor:
-        return SubsidyAgreementExecution._meta.db_table in connection.introspection.table_names(cursor)
+        return SubsidyAgreementExecution._meta.db_table in db_schema.table_names(connection, cursor)
 
 
 def _room_snapshot(order):

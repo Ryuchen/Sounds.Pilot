@@ -211,9 +211,25 @@ class OrderTimeoutConfigTest(APITestCase):
                          pool.original_total_deadline)
 
 
-@override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
+@override_settings(LEGACY_FORCE_AUTH_COMPAT=False,
+                   GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_SINGLE_WINDOW_ENABLED=True,
+                   GRAB_TEAM_WINDOW_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True,
+                   PRESTART_SCOPE_SNAPSHOT_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENFORCE_ENABLED=True)
 @skipUnlessDBFeature('has_select_for_update')
 class OrderTimeoutConfigRaceTest(TransactionTestCase):
+
+    def setUp(self):
+        super().setUp()
+        from engagement.services import config as membership_config
+        from console.grab_config import save_grab_window
+        from console.capacity_config import save_capacity
+        from orders.capacity import current_capacity_rules
+        from wallet.models import SystemConfig, DEFAULT_PASS_DELAY_SECONDS, PASS_DELAY_SECONDS_KEY_PREFIX, PASS_TIER_NONE
+        membership_config()
+        save_grab_window(30, 0, lambda *args: None)
+        save_capacity(3, current_capacity_rules()['version'], lambda *args: None)
+        for tier in DEFAULT_PASS_DELAY_SECONDS:
+            SystemConfig.objects.update_or_create(key=f'{PASS_DELAY_SECONDS_KEY_PREFIX}{tier or PASS_TIER_NONE}', defaults={'value': '0'})
     def test_concurrent_first_writes_never_overwrite_revision(self):
         staff = make_console_user(['order:view', 'order:timeout'])
         account = get_or_create_account_for_legacy_user(staff)
@@ -241,6 +257,8 @@ class OrderTimeoutConfigRaceTest(TransactionTestCase):
         boss = make_user()
         boss_account = get_or_create_account_for_legacy_user(boss)
         make_wallet(boss, balance=100000)
+        from engagement.models import PointFundingLot
+        PointFundingLot.objects.create(account=boss_account, source_key='timeout-race-prepaid', remaining=100000)
         staff = make_console_user(['order:view', 'order:timeout'])
         staff_account = get_or_create_account_for_legacy_user(staff)
         staff.admin_membership.account = staff_account

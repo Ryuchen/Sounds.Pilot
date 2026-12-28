@@ -12,9 +12,11 @@ from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from users.models import ProviderRegistration, RecruitmentPosition, RecruitmentResult
 from wallet.models import IdempotencyKey
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(ALLOWED_HOSTS=['admin.esports.club'], LEGACY_FORCE_AUTH_COMPAT=False)
+@align_store_pks_case
 class RecruitmentResultStoreTests(TestCase):
     databases = {'default', 'store_b'}
 

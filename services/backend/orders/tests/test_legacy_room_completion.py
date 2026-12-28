@@ -11,6 +11,7 @@ from rest_framework.test import APIClient, APITestCase
 from orders.models import LegacyRoomCompletion, Order, OrderRoom
 from orders.tests import test_negotiation_termination as fixture
 from wallet.models import ProviderReport, Transaction, Wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
@@ -166,6 +167,7 @@ class LegacyRoomCompletionMoneyFlowTest(APITestCase):
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], ORIGINAL_ATTRIBUTION_ENABLED=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
+@align_store_pks_case
 class LegacyRoomCompletionStoreTests(APITestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

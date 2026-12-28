@@ -74,6 +74,7 @@ class SettlementClockSourceTest(SimpleTestCase):
         identity = '01234567-89ab-cdef-8123-456789abcdef'
         fake = _Connection('mysql', row=(instant, identity, 42))
         with (patch('wallet.settlement_clocks.connection', fake),
+              patch('wallet.settlement_clocks._mysql_test_enabled', return_value=False),
               patch('wallet.settlement_clocks.timezone.now', side_effect=AssertionError('application clock fallback'))):
             observed = sample()
         self.assertEqual(observed.at, instant.replace(tzinfo=dt_timezone.utc))
@@ -85,6 +86,7 @@ class SettlementClockSourceTest(SimpleTestCase):
     def test_mysql_failure_never_falls_back_to_application_or_sqlite_time(self):
         fake = _Connection('mysql', error=RuntimeError('store DB disconnected'))
         with (patch('wallet.settlement_clocks.connection', fake),
+              patch('wallet.settlement_clocks._mysql_test_enabled', return_value=False),
               patch('wallet.settlement_clocks.timezone.now', side_effect=AssertionError('application clock fallback')),
               patch('wallet.settlement_clocks.trusted_test_clock', side_effect=AssertionError('SQLite fallback'))):
             with self.assertRaises(ClockUnavailable):

@@ -8,11 +8,13 @@ from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from wallet.models import SystemConfig
 from wallet.settlement_clocks import CONFIG_KEY, current_rules
+from common.test_pk_alignment import align_store_pks_method
 
 
 class GiftClockIsolationTest(TestCase):
     databases = {'default', 'store_b'}
 
+    @align_store_pks_method
     def test_store_configuration_and_order_snapshots_do_not_cross(self):
         stores = (resolve_store(), xinan_store())
         rules = ((12, 24), (48, 72))

@@ -17,6 +17,7 @@ from stores.context import store_context
 from stores.db import transaction
 from stores.models import PlatformAuditEvent
 from stores import test_platform_store_payroll
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 @skipUnless(connection.vendor == 'mysql', 'Requires independently isolated MySQL')
@@ -36,6 +37,7 @@ class PlatformStorePayrollConfirmMySQLTests(test_platform_store_payroll.Platform
             with store_context(store):
                 PayrollEventBarrier.objects.get_or_create(pk=1)
 
+    @skip_unless_django_test_module('console.test_platform_payroll_mysql_settings')
     def test_confirm_and_duplicate_wait_for_real_refund_writer_then_commit_once(self):
         # The independent test-only settings pin two unique schemas and one
         # temporary loopback MySQL process; refuse any other test connection.

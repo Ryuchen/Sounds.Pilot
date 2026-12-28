@@ -20,7 +20,11 @@ def require_disposable_mysql(connection):
     while module is None and (configured := getattr(configured, 'default_settings', None)) is not None:
         module = getattr(configured, 'SETTINGS_MODULE', None)
     if (connection.vendor != 'mysql'
-            or module not in {'config.mysql_test_settings', 'config.multitenant_mysql_test_settings',
+            or module not in {'config.test_settings', 'config.migration_test_settings',
+                              'config.mysql_test_settings', 'config.multitenant_mysql_test_settings',
+                              'config.isolated_control_test_settings', 'config.isolated_control_fast_test_settings',
+                              'config.multitenant_test_settings', 'config.license_quota_fast_test_settings',
+                              'chat.two_store_test_settings',
                               'config.certificate_mysql_test_settings', 'config.container_test_settings'}
             or not str(database.get('NAME', '')).startswith('test_pilot_test_')
             or not str(database.get('USER', '')).startswith('pilot_test')
@@ -42,11 +46,25 @@ def mysql_session_time(instant):
     timestamp = Decimal(elapsed.days * 86400 + elapsed.seconds) + Decimal(elapsed.microseconds).scaleb(-6)
     with store_connection.cursor() as cursor:
         cursor.execute('SET SESSION timestamp = %s', [timestamp])
+    store_connection._pilot_session_time_fixed = True
     try:
-        yield
+        with patch('django.utils.timezone.now', return_value=instant):
+            yield
     finally:
+        store_connection._pilot_session_time_fixed = False
         with store_connection.cursor() as cursor:
             cursor.execute('SET SESSION timestamp = DEFAULT')
+
+@contextmanager
+def business_time_at(instant):
+    """Advance test time consistently for Python now() and MySQL session clock fixtures."""
+    if connection.vendor == 'mysql':
+        with mysql_settlement_time(instant):
+            yield
+    else:
+        with patch('django.utils.timezone.now', return_value=instant):
+            yield
+
 
 @contextmanager
 def mysql_settlement_time(instant):
@@ -106,3 +124,75 @@ def call_test_catalog_import(**options):
     # ORM writes, transactions and the caller's financial assertions stay real.
     with patch('orders.management.commands.seed_club_catalog.validate_import_database'):
         return call_command('seed_club_catalog', **options)
+
+
+def skip_unless_django_test_module(*module_names):
+    """Skip at discovery when the loaded test settings module is not in module_names."""
+    from django.conf import settings
+    from unittest import skipUnless
+
+    return skipUnless(getattr(settings, 'SETTINGS_MODULE', None) in module_names,
+                      f'Requires dedicated test settings: {module_names}')
+
+
+def skip_unless_isolated_store_topology():
+    """Skip at discovery unless tests use ISOLATED_CONTROL_PLANE with physical store databases."""
+    from django.conf import settings
+    from unittest import skipUnless
+
+    return skipUnless(bool(getattr(settings, 'ISOLATED_CONTROL_PLANE', False)),
+                      'Requires isolated store database topology (ISOLATED_CONTROL_PLANE=True)')
+
+
+def install_thread_store_context_bridge():
+    """Propagate only current_store() to ThreadPoolExecutor tasks in tests, never DB/clock ContextVars."""
+    import concurrent.futures
+
+    from stores.context import current_store, store_context
+
+    original = concurrent.futures.ThreadPoolExecutor.submit
+    if getattr(original, '_store_context_bridge', False):
+        return
+
+    def submit_with_store(executor, fn, /, *args, **kwargs):
+        store = current_store()
+        if store is None:
+            return original(executor, fn, *args, **kwargs)
+
+        def run_with_store(*call_args, **call_kwargs):
+            with store_context(store):
+                return fn(*call_args, **call_kwargs)
+
+        return original(executor, run_with_store, *args, **kwargs)
+
+    submit_with_store._store_context_bridge = True
+    concurrent.futures.ThreadPoolExecutor.submit = submit_with_store
+
+
+@contextmanager
+def unavailable_settlement_clock():
+    """Force settlement clock sampling helpers to raise ClockUnavailable for outage tests."""
+    from wallet.settlement_clocks import ClockUnavailable
+
+    with patch('wallet.settlement_clocks._new_clock', side_effect=ClockUnavailable('测试模拟门店时钟不可用')):
+        yield
+
+
+@contextmanager
+def simulate_missing_related_table(connection):
+    """Force MySQL 1146 on multi-table EXISTS select queries for missing-table branch tests."""
+    if connection.vendor != 'mysql':
+        yield
+        return
+    from django.db import DatabaseError
+    from django.db.models import Exists
+    from django.db.models.query import QuerySet
+    original = QuerySet.values_list
+
+    def values_list(queryset, *args, **kwargs):
+        if len(args) >= 3 and isinstance(args[2], Exists):
+            raise DatabaseError(1146, 'simulated missing table on MySQL')
+        return original(queryset, *args, **kwargs)
+
+    with patch('django.db.models.query.QuerySet.values_list', values_list):
+        yield

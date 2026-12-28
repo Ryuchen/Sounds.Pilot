@@ -25,6 +25,7 @@ from orders.tests.test_points_recharge_closure import POINTS_RECHARGE_SETTINGS
 from stores.context import store_context
 from stores.db import transaction
 from wallet.models import IdempotencyKey, Transaction, Wallet, WalletBookWriteGate
+from common.test_pk_alignment import align_store_pks_method
 
 
 POINTS_WAIVER_SETTINGS = {
@@ -703,6 +704,7 @@ class PointsMainOrderWaiverTest(waiver.WaiverFixture, APITransactionTestCase):
                     self.assertEqual(damaged, self.books(order))
 
     @override_settings(ORDER_PLATFORM_SERVICE_FEE_ENABLED=True)
+    @align_store_pks_method
     def test_t236_first_full_waiver_and_original_number_in_both_stores(self):
         identities = []
         foreign = None

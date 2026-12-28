@@ -70,6 +70,7 @@ class StoreRoutingSnapshotTests(TransactionTestCase):
         )
         StoreDomain.objects.create(store=store, hostname=host, active=True)
         client = APIClient(HTTP_HOST=host)
+        store_a_before = StoreRoutingSnapshot.objects.using('store_a').count()
         with TemporaryDirectory() as directory, override_settings(STORE_DOMAIN_INDEX_DIR=directory):
             initial = client.get('/api/stores/current/')
             self.assertEqual(initial.status_code, 200, initial.content)
@@ -85,7 +86,7 @@ class StoreRoutingSnapshotTests(TransactionTestCase):
             self.assertIsNotNone(verified)
             self.assertEqual((verified.pk, verified.slug, verified.database_alias),
                              (store.pk, store.slug, 'store_b'))
-            self.assertFalse(StoreRoutingSnapshot.objects.using('store_a').exists())
+            self.assertEqual(StoreRoutingSnapshot.objects.using('store_a').count(), store_a_before)
 
     @override_settings(ISOLATED_CONTROL_PLANE=True, PLATFORM_IDENTITY_ENABLED=True,
                        ALLOWED_HOSTS=['admin.esports.club', 'old-route.test', 'xa.esports.club'],

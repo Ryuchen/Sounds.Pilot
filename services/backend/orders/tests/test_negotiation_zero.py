@@ -1,3 +1,4 @@
+import re
 """Zero-refund negotiation evidence and feature-gated termination tests."""
 from unittest.mock import patch
 from unittest import skipUnless
@@ -15,6 +16,7 @@ from orders.negotiation_zero import apply_zero, verify_zero_execution
 from orders.tests import test_negotiation_termination as termination_fixture
 from wallet.models import Transaction
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
@@ -640,7 +642,7 @@ class ZeroNegotiationPreparationTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data['data']['execution_id'], receipt.pk)
         receipt_queries = [row['sql'].lower() for row in queries.captured_queries
-                           if 'from "orders_negotiationexecution"' in row['sql'].lower()]
+                           if re.search(r'\bfrom\s+[`\"]?orders_negotiationexecution[`\"]?', row['sql'].lower())]
         self.assertTrue(receipt_queries)
         self.assertTrue(all('zero_order_id' not in sql and 'zero_request_id' not in sql
                             and 'zero_allocation' not in sql for sql in receipt_queries))
@@ -650,6 +652,7 @@ class ZeroNegotiationPreparationTests(APITestCase):
                    NEGOTIATION_ZERO_EXECUTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class ZeroNegotiationStoreTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

@@ -22,6 +22,7 @@ from stores.tests_hosts import xinan_store
 from users.models import EscortProfile
 from wallet.models import Wallet
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 def seed_principal_balance(wallet, amount):
@@ -40,6 +41,7 @@ def seed_principal_balance(wallet, amount):
     SERVICE_POINTS_ASSIGN_TESTING=True, ORIGINAL_ATTRIBUTION_ENABLED=True,
     SEGMENT_ECONOMICS_CAPTURE_ENABLED=True, CELERY_TASK_ALWAYS_EAGER=False,
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
+@align_store_pks_case
 class ReservationPointsStoresTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

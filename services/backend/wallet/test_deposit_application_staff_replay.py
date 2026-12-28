@@ -16,6 +16,7 @@ from stores.context import store_context
 from stores.db import connection
 from wallet import test_deposit_clearance, test_wallet_precision_audit
 from wallet.models import CashDepositTopup, DepositRefundApplication, IdempotencyKey, Transaction, Wallet
+from common.test_pk_alignment import align_store_pks_method
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False)
@@ -83,6 +84,7 @@ class DepositApplicationStaffReplayTest(APITransactionTestCase):
         later_debit = Transaction.objects.get(deposit_pair=later_refund)
         return later_topup, later_refund, later_debit
 
+    @align_store_pks_method
     def test_staff_reads_original_pair_and_rejects_later_same_amount(self):
         neighbour, target = test_wallet_precision_audit.WalletPrecisionAuditTests.make_stores(self)
         other_staff, other_path, other_response, other, _ = self.open_store(neighbour, 'sl.esports.club', legacy=False)
@@ -198,6 +200,7 @@ class DepositApplicationStaffReplayTest(APITransactionTestCase):
                 bad_debit.update(balance_after=later_debit.balance_after)
                 self.assertEqual(self.book(store), book)
 
+    @align_store_pks_method
     def test_owner_replay_requires_original_refund_evidence(self):
         neighbour, target = test_wallet_precision_audit.WalletPrecisionAuditTests.make_stores(self)
         _, _, _, other, _ = self.open_store(neighbour, 'sl.esports.club', legacy=False)

@@ -12,7 +12,7 @@ from console.dictionary_models import BusinessDictionaryItem
 from console.models import AdminMembership
 from console.payroll_models import PayrollRefundDeduction, PayrollRefundPerformanceAdjustment, SalaryPlan
 from engagement.models import PointFundingLot
-from orders.models import AfterSale, OrderStatusLog
+from orders.models import AfterSale, OrderAddonRefund, OrderStatusLog
 from orders.tests import test_addon_refund_execution, test_addon_intents, test_negotiation_execution
 from orders.tests.test_addon_configuration import staff_client
 from orders.tests.factories import make_console_user, make_order, make_user
@@ -150,6 +150,20 @@ class AddonPayrollFlowTest(TestCase):
         payment.paid_at = self.salary.original_time
         payment.save(update_fields=['paid_at'])
         Transaction.objects.filter(pk=payment.buyer_transaction_id).update(created_at=self.salary.original_time)
+        buyer = make_user()
+        account = get_or_create_account_for_legacy_user(buyer)
+        current_order = make_order(buyer, amount=5000, customer_account=account, payment_status='PAID')
+        current_wallet = get_wallet(user=buyer, account=account)
+        Transaction.objects.create(wallet=current_wallet, order=current_order, tx_type='PAY', amount=-5000,
+                                   balance_before=5000, balance_after=0)
+        OrderStatusLog.objects.create(order=current_order, action='CREATE', operator_account=self.salary.worker)
+        current = self.salary.client.post('/api/admin/salary-activities/', {'kind': 'DISPATCH',
+            'account': self.salary.worker.pk, 'source_id': current_order.pk, 'reason': '核实当月派单'}, format='json')
+        self.assertEqual(current.status_code, 201, current.data)
+        confirmed = self.salary.confirm(self.salary.current_text)
+        self.assertEqual(confirmed['totals']['performance_fen'], 650)
+        # The refund posts after this month's confirmation and before the next
+        # month's confirmation, so late dispatch attribution must charge it once.
         AfterSale.objects.create(order=other.order, account=other.boss, reason='加购退款')
         staff = staff_client(['order:refund'])
         admin_url = f'/api/admin/orders/{other.order.pk}/addons/payments/{payment.pk}/refund-proposals/'
@@ -163,18 +177,6 @@ class AddonPayrollFlowTest(TestCase):
         refund = staff.post(admin_url + f'{proposal_id}/execute/', {}, format='json')
         self.assertEqual(refund.status_code, 200, refund.data)
 
-        buyer = make_user()
-        account = get_or_create_account_for_legacy_user(buyer)
-        current_order = make_order(buyer, amount=5000, customer_account=account, payment_status='PAID')
-        current_wallet = get_wallet(user=buyer, account=account)
-        Transaction.objects.create(wallet=current_wallet, order=current_order, tx_type='PAY', amount=-5000,
-                                   balance_before=5000, balance_after=0)
-        OrderStatusLog.objects.create(order=current_order, action='CREATE', operator_account=self.salary.worker)
-        current = self.salary.client.post('/api/admin/salary-activities/', {'kind': 'DISPATCH',
-            'account': self.salary.worker.pk, 'source_id': current_order.pk, 'reason': '核实当月派单'}, format='json')
-        self.assertEqual(current.status_code, 201, current.data)
-        confirmed = self.salary.confirm(self.salary.current_text)
-        self.assertEqual(confirmed['totals']['performance_fen'], 650)
         late = self.salary.client.post('/api/admin/salary-activities/', {'kind': 'DISPATCH',
             'account': self.salary.worker.pk, 'source_id': other.order.pk, 'reason': '补核原订单派单'}, format='json')
         self.assertEqual(late.status_code, 201, late.data)
@@ -280,14 +282,25 @@ class LateAddonPayrollFlowTest(TestCase):
 
     def test_same_original_month_refund_reduces_late_addon_without_double_deduction(self):
         self.refund(500)
+        refund = OrderAddonRefund.objects.get(payment_id=self.payment_id)
         result = self.salary.confirm(self.next_text)
         owner = next(line for line in result['lines'] if line['account'] == self.salary.worker.pk)
         manager = next(line for line in result['lines'] if line['account'] == self.manager.pk)
         late = owner['late_addon_sources'][0]
-        self.assertEqual((late['commission_fen'], late['performance_fen']), (100, 100))
-        self.assertEqual(manager['late_addon_sources'][0]['performance_fen'], 100)
+        manager_late = manager['late_addon_sources'][0]
+        self.assertEqual((late['commission_fen'], late['performance_fen']), (100, 150))
+        self.assertEqual(manager_late['performance_fen'], 150)
+        owner_plan, manager_plan = owner['refund_deduction_plan'], manager['refund_deduction_plan']
+        owner_entry, = owner_plan['entries']
+        manager_entry, = manager_plan['entries']
+        self.assertEqual((owner_entry['kind'], owner_entry['refund_origin'], owner_entry['refund_id'],
+                          owner_entry['amount_fen']), ('PERFORMANCE', 'ADDON', refund.pk, 50))
+        self.assertEqual((manager_entry['kind'], manager_entry['refund_origin'], manager_entry['refund_id'],
+                          manager_entry['amount_fen']), ('PERFORMANCE', 'ADDON', refund.pk, 50))
+        self.assertEqual((owner_plan['deducted_fen'], manager_plan['deducted_fen']), (50, 50))
+        self.assertEqual((late['performance_fen'] - owner_plan['deducted_fen'],
+                          manager_late['performance_fen'] - manager_plan['deducted_fen']), (100, 100))
         self.assertEqual(result['totals']['total_fen'], 1300)
-        self.assertEqual(owner['refund_deduction_plan']['deducted_fen'], 0)
 
     def test_refund_after_late_addon_wage_is_recovered_from_following_period(self):
         next_time = timezone.make_aware(timezone.datetime.combine(
@@ -370,13 +383,18 @@ class LateStorePaymentPayrollTest(TestCase):
             methodName='test_posts_boss_refund_wallet_and_cash_deposit_once_in_one_transaction')
         flow.setUp()
         case, proposal = flow.accepted(1000)
-        flow.execute(case, proposal)
+        receipt = flow.execute(case, proposal)
         next_month = (salary.current.replace(day=28) + timedelta(days=4)).replace(day=1)
         next_text = next_month.strftime('%Y-%m')
         salary.assign(next_text)
         result = salary.confirm(next_text)
         source = result['lines'][0]['late_store_order_sources'][0]
-        self.assertEqual((source['order_id'], source['performance_fen']), (flow.order.pk, 900))
+        self.assertEqual((source['order_id'], source['performance_fen']), (flow.order.pk, 1000))
+        plan = result['lines'][0]['refund_deduction_plan']
+        entry, = plan['entries']
+        self.assertEqual((entry['kind'], entry['refund_origin'], entry['refund_id'], entry['amount_fen']),
+                         ('PERFORMANCE', 'ORDER', receipt.refund_id, 100))
+        self.assertEqual((plan['deducted_fen'], source['performance_fen'] - plan['deducted_fen']), (100, 900))
         self.assertEqual(result['totals']['total_fen'], 1900)
         self.assertEqual(salary.preview(salary.current_text)['totals'], original['totals'])
         self.assertEqual(salary.preview(next_text)['totals']['total_fen'], 1900)

@@ -77,15 +77,25 @@ class BenefitAutomationTest(APITestCase):
 
     def completed(self, amount=300000, age=73, submitted_age=73, service=None, **kwargs):
         service = service or self.service()
+        kwargs.setdefault('service_aftersale_hours', 24)
         order = Order.objects.create(customer=self.boss, customer_account=self.account,
             provider=self.provider, provider_account=self.provider_account, service=service,
             amount=amount, status='COMPLETED', payment_status='PAID',
             completed_at=self.now-timedelta(hours=age), settled_at=self.now,
             consumption_confirmed_at=self.now, funding_benefits_resolved_at=self.now,
             settlement_mode='COMPLETION', **kwargs)
-        ProviderReport.objects.create(provider=self.provider, provider_account=self.provider_account,
+        from django.db import transaction
+        from orders.service_settlement import legacy_report_next_subject_id
+        from orders.tests.test_release_flow import settlement_time
+        from wallet.settlement_clocks import record, sample
+        submitted = self.now - timedelta(hours=submitted_age)
+        report = ProviderReport.objects.create(provider=self.provider, provider_account=self.provider_account,
             order=order, game_name='测试', amount=max(1,amount), status='APPROVED',
-            submitted_at=self.now-timedelta(hours=submitted_age))
+            submitted_at=submitted, audited_at=submitted, auditor_account=self.staff)
+        with transaction.atomic(), settlement_time(submitted):
+            subject = legacy_report_next_subject_id(order, report.pk)
+            record(order, 'SUBMISSION', subject, 'SUBMIT', sample())
+            record(order, 'SUBMISSION', subject, 'REVIEW', sample())
         return order
 
     def tiers(self):

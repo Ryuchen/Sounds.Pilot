@@ -14,6 +14,8 @@ class DoubleHourPackageTest(APITestCase):
     def setUp(self):
         self.admin=make_superuser()
         self.boss=make_user()
+        from club_accounts.services import get_or_create_account_for_legacy_user
+        self.boss_account=get_or_create_account_for_legacy_user(self.boss)
         make_wallet(self.boss,balance=100000)
         self.providers=[make_provider(),make_provider()]
         self.gameplay=Gameplay.objects.create(name='双陪一小时测试',code='double-hour-test',theme='companion')
@@ -22,10 +24,15 @@ class DoubleHourPackageTest(APITestCase):
             commission_rate=20,allows_discount_coupons=False,purchase_mode='CONSULT',
             gameplay=self.gameplay,platform='PC',security_level='CONFIDENTIAL')
 
+    @staticmethod
+    def provider_account_id(user):
+        from club_accounts.services import get_or_create_account_for_legacy_user
+        return get_or_create_account_for_legacy_user(user).pk
+
     def dispatch(self,**overrides):
         self.client.force_authenticate(self.admin)
-        payload={'customer_id':self.boss.pk,'service_id':self.service.pk,'escort_mode':'DOUBLE',
-            'game_rounds':1,'providers':[{'provider_id':p.pk} for p in self.providers]}
+        payload={'customer_id':self.boss_account.pk,'service_id':self.service.pk,'escort_mode':'DOUBLE',
+            'game_rounds':1,'providers':[{'provider_id':self.provider_account_id(p)} for p in self.providers]}
         payload.update(overrides)
         return self.client.post('/api/admin/orders/dispatch/',payload,format='json')
 
@@ -68,7 +75,7 @@ class DoubleHourPackageTest(APITestCase):
         self.assertEqual(Wallet.objects.get(user=self.boss).balance,100000)
 
     def test_double_package_rejects_single_assignment_before_payment(self):
-        response=self.dispatch(escort_mode='SINGLE',providers=[{'provider_id':self.providers[0].pk}])
+        response=self.dispatch(escort_mode='SINGLE',providers=[{'provider_id':self.provider_account_id(self.providers[0])}])
         self.assertEqual(response.data['code'],400,response.data)
         self.assertFalse(Order.objects.exists())
         self.assertEqual(Wallet.objects.get(user=self.boss).balance,100000)

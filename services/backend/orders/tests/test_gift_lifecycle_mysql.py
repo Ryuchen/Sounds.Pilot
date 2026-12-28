@@ -25,12 +25,15 @@ from stores.db import transaction
 from stores.tests_hosts import xinan_store
 from wallet.models import IdempotencyKey, Transaction, Wallet
 from wallet.services import get_wallet
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires two isolated MySQL stores')
 @override_settings(PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=True, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
     LICENSE_BENEFIT_ENFORCEMENT_ENABLED=False, LEGACY_FORCE_AUTH_COMPAT=False, LOGIN_OTP_REQUIRED=False,
     ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class GiftLifecycleMySQLTest(TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True

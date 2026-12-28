@@ -15,11 +15,13 @@ from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from users.models import ProviderRegistration, RecruitmentAdmission, RecruitmentPosition, RecruitmentResult
 from users.recruitment_reentry import review_prior_recruitment
+from common.test_pk_alignment import align_store_pks_case
 
 
 REVIEW_FACTS = {'identity_hash': 'b' * 64, 'position_code': 'reentry-coach', 'application_revision': 1}
 
 
+@align_store_pks_case
 class RecruitmentReentryTests(TestCase):
     databases = {'default', 'store_b'}
 

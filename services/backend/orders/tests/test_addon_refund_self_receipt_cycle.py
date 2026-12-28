@@ -19,12 +19,14 @@ from orders.tests import test_addon_refund_receipt_access
 from stores.context import store_context
 from stores.models import Store
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
 @override_settings(ADDON_PAYMENT_INTERNAL_TESTING=True, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], CELERY_TASK_ALWAYS_EAGER=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@align_store_pks_case
 class AddonRefundSelfReceiptCycleTests(TransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     if settings.ISOLATED_CONTROL_PLANE:

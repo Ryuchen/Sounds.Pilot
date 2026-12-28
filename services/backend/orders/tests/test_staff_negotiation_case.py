@@ -10,6 +10,7 @@ from orders.aftersale_scope import applies_to
 from orders.models import AfterSale, Order, OrderProvider
 from orders.tests.factories import make_console_user, make_order, make_provider, make_service, make_user
 from wallet.models import Transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
@@ -123,6 +124,7 @@ class StaffNegotiationCaseTests(APITestCase):
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class StaffNegotiationCaseStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

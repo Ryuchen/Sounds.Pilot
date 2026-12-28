@@ -1,10 +1,13 @@
 from .settings import *  # noqa: F403
+import os
+
+from django.core.exceptions import ImproperlyConfigured
+
 from .test_isolation import (
-    fast_migration_modules,
     in_memory_celery_settings,
     in_memory_channel_backend,
     in_memory_channel_layers,
-    sqlite_memory_databases,
+    mysql_test_databases,
 )
 
 
@@ -23,12 +26,21 @@ STORE_HOST_BINDINGS = {'sl.esports.club': 'shenglang', 'xa.esports.club': 'xinan
                        'testserver': 'shenglang', 'localhost': 'shenglang',
                        '127.0.0.1': 'shenglang'}
 
-# Unit tests and the default CI job run without a database or Redis service.
-# Migration/MySQL settings override DATABASES for their separate checks.
-DATABASES = sqlite_memory_databases('default', 'store_a', 'store_b', 'store_new')
+# 测试统一在一次性隔离 MySQL 库执行（与生产同引擎与行锁语义），Django 映射到 test_pilot_test_ 库。
+_test_db_name = os.environ.get('PILOT_TEST_MYSQL_DATABASE', 'pilot_test_release')
+if not _test_db_name.startswith('pilot_test_') or not _test_db_name.replace('_', '').isalnum():
+    raise ImproperlyConfigured('PILOT_TEST_MYSQL_DATABASE must start with pilot_test_')
+_test_schemas = {'default': _test_db_name, **{a: f'{_test_db_name}_{a}' for a in ('store_a', 'store_b', 'store_new')}}
+DATABASES = mysql_test_databases(
+    _test_schemas,
+    user=os.environ.get('PILOT_TEST_MYSQL_USER', 'pilot_test'),
+    password=os.environ.get('PILOT_TEST_MYSQL_PASSWORD', ''),
+    host=os.environ.get('PILOT_TEST_MYSQL_HOST', '127.0.0.1'),
+    port=os.environ.get('PILOT_TEST_MYSQL_PORT', '13306'),
+)
 # 宿主机可能导出 PILOT_STORE_DATABASES，使基础 settings 注入门店别名；
 # 单测无门店库服务，必须随 DATABASES 一并重置，否则系统检查找不到连接。
-STORE_DATABASE_ALIASES = ()
+STORE_DATABASE_ALIASES = ('store_a', 'store_b', 'store_new')
 # 单测不连 Redis：默认层与门店层都用内存，否则 STORE_CHANNEL_LAYER 会继承
 # 生产 settings 的 Redis 后端，任何打开门店 Channel 的用例都会去连 Redis。
 STORE_CHANNEL_LAYER = in_memory_channel_backend()
@@ -57,16 +69,13 @@ REST_FRAMEWORK = {
     },
 }
 
-# Fast unit tests sync current local-app models. Migration and MySQL settings
-# separately exercise the complete migration chain against an empty database.
-MIGRATION_MODULES = fast_migration_modules()
+# 常规测试在隔离 MySQL 上使用真实完整迁移 schema，配合 --keepdb 复用。
+MIGRATION_MODULES = {}
 
-# Most historical API tests use DRF's force_authenticate(CustomUser).  Keep
-# that fixture style working while production accepts business-account JWTs
-# only; the permission layer lazily mirrors and links the fixture account.
-LEGACY_FORCE_AUTH_COMPAT = True
 REQUIRE_ORDER_EVIDENCE_IMAGES = False
 REQUIRE_RECHARGE_PROOF = False
+# 仅测试桥接器读取（挂载于测试 runner）；生产代码无此开关。
+LEGACY_FORCE_AUTH_COMPAT = True
 # 历史回归场景继续验证已上线旧订单的完成结算口径；新链路用例显式启用审核结算。
 ORDER_SETTLEMENT_MODE = 'COMPLETION'
 

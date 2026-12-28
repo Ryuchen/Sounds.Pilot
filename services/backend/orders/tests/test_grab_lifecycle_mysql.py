@@ -24,6 +24,7 @@ from stores.context import store_context
 from stores.db import transaction
 from stores.tests_hosts import xinan_store
 from wallet.test_deposit_lifecycle_mysql import require_isolated
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 def _from_record_intent():
@@ -41,6 +42,8 @@ def _from_record_intent():
     REFUND_DEPOSIT_DEFICIT_ENFORCE_ENABLED=True, GAME_COMMISSION_PAYMENT_ENABLED=False,
     LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False,
     WECOM_DISPATCH_ENABLED=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class GrabTeamLifecycleMySQLTest(TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True
@@ -194,6 +197,8 @@ class GrabTeamLifecycleMySQLTest(TransactionTestCase):
     REFUND_DEPOSIT_DEFICIT_ENFORCE_ENABLED=True, GAME_COMMISSION_PAYMENT_ENABLED=False,
     LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False,
     WECOM_DISPATCH_ENABLED=False, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class GrabSingleLifecycleMySQLTest(TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True

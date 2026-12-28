@@ -18,6 +18,13 @@ from wallet.models import Transaction
 from users.models import EscortProfile
 
 
+def _provider_account_id(user):
+    from club_accounts.services import get_or_create_account_for_legacy_user
+    account = get_or_create_account_for_legacy_user(user)
+    EscortProfile.objects.filter(user=user).update(account=account)
+    return account.pk
+
+
 class SelectedProviderOrderFlowTest(APITestCase):
     def setUp(self):
         self.customer = make_user()
@@ -37,7 +44,7 @@ class SelectedProviderOrderFlowTest(APITestCase):
     def test_selected_provider_order_is_assigned_immediately(self):
         response = self.client.post('/api/orders/create/', {
             'service_id': self.service.id,
-            'provider_id': self.provider.id,
+            'provider_id': _provider_account_id(self.provider),
             'client_request_id': 'cross-end-selected-1',
         })
         self.assertEqual(response.data['code'], 0)
@@ -57,7 +64,7 @@ class SelectedProviderOrderFlowTest(APITestCase):
         self.provider.escort_profile.save(update_fields=['status'])
         response = self.client.post('/api/orders/create/', {
             'service_id': self.service.id,
-            'provider_id': self.provider.id,
+            'provider_id': _provider_account_id(self.provider),
             'client_request_id': 'cross-end-busy-1',
         })
         self.assertEqual(response.data['code'], 0, response.data)
@@ -68,7 +75,7 @@ class SelectedProviderOrderFlowTest(APITestCase):
         self.provider.escort_profile.save(update_fields=['status'])
         response = self.client.post('/api/orders/create/', {
             'service_id': self.service.id,
-            'provider_id': self.provider.id,
+            'provider_id': _provider_account_id(self.provider),
             'client_request_id': 'cross-end-offline-1',
         })
         self.assertEqual(response.data['code'], 400)

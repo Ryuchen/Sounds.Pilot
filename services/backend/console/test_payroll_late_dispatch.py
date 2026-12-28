@@ -2,7 +2,7 @@ from datetime import timedelta
 from unittest import skipUnless
 from unittest.mock import patch
 
-from django.db import connection
+from django.db import connection, transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -15,6 +15,19 @@ from club_accounts.services import get_or_create_account_for_legacy_user
 from wallet.models import Transaction
 from wallet.services import get_wallet
 
+
+
+def stamp_pay_created_at(order, instant):
+    rows = list(Transaction.objects.filter(order=order, tx_type='PAY'))
+    with transaction.atomic():
+        Transaction.stamp_posting(instant, *rows)
+
+
+def stamp_refund_created_at(receipt, instant):
+    tx = Transaction.objects.get(pk=receipt.customer_transaction_id)
+    with transaction.atomic():
+        Transaction.stamp_posting(instant, tx)
+    type(receipt.refund).objects.filter(pk=receipt.refund_id).update(created_at=instant)
 
 @skipUnless(connection.vendor == 'mysql',
             '工资确认依赖 MySQL 工资事件屏障（18-盘点工资屏障待联调）；本模块同时作为 barrier_mysql 簇夹具')
@@ -39,7 +52,7 @@ class LateDispatchIntegrationTest(TestCase):
         Order.objects.filter(pk=self.flow.order.pk).update(created_at=self.salary.original_time)
         event = OrderStatusLog.objects.create(order=self.flow.order, action='CREATE', operator_account=self.salary.worker)
         OrderStatusLog.objects.filter(pk=event.pk).update(created_at=self.salary.original_time)
-        Transaction.objects.filter(order=self.flow.order, tx_type='PAY').update(created_at=self.salary.original_time)
+        stamp_pay_created_at(self.flow.order, self.salary.original_time)
 
     def register(self):
         response = self.salary.client.post('/api/admin/salary-activities/', {
@@ -88,7 +101,7 @@ class LateDispatchIntegrationTest(TestCase):
         updated = self.salary.client.patch(f'/api/admin/salary-assignments/{assignment.pk}/',
             {'revision': assignment.revision, 'adopt_current_plan': True}, format='json')
         self.assertEqual(updated.status_code, 200, updated.data)
-        Transaction.objects.filter(order=self.flow.order, tx_type='PAY').update(created_at=timezone.now())
+        stamp_pay_created_at(self.flow.order, timezone.now())
         activity = self.register()
         self.assertIsNone(activity['recognition_month'])
         listing = self.salary.client.get('/api/admin/salary-activities/', {'month': self.salary.current_text})
@@ -112,7 +125,7 @@ class LateDispatchIntegrationTest(TestCase):
         self.assertEqual(closed.status_code, 200, closed.data)
 
     def test_prior_month_dispatch_paid_this_month_requires_ownership_before_confirmation(self):
-        Transaction.objects.filter(order=self.flow.order, tx_type='PAY').update(created_at=timezone.now())
+        stamp_pay_created_at(self.flow.order, timezone.now())
         preview = self.salary.preview(self.salary.current_text)
         self.assertEqual(preview['unattributed']['dispatch']['count'], 1)
         self.assertFalse(preview['can_confirm'])
@@ -172,9 +185,9 @@ class LateDispatchIntegrationTest(TestCase):
         recorded = self.salary.client.post('/api/admin/salary-activities/', {'kind': 'DISPATCH',
             'account': self.salary.worker.pk, 'source_id': order.pk, 'reason': '核实本月派单'}, format='json')
         self.assertEqual(recorded.status_code, 201, recorded.data)
-        self.refund(1000)  # owner of the older order is not verified yet
         confirmed = self.salary.confirm(self.salary.current_text)
         self.assertEqual(confirmed['totals']['performance_fen'], 5000)
+        self.refund(1000)  # owner of the older order is not verified yet
 
         self.register()  # attribute the older order after this payroll was confirmed
         next_month = (self.salary.current.replace(day=28) + timedelta(days=4)).replace(day=1)
@@ -257,7 +270,7 @@ class LateDispatchOriginalMonthPerformanceTest(TestCase):
         flow = test_negotiation_execution.NegotiationExecutionPostingTests(
             methodName='test_posts_boss_refund_wallet_and_cash_deposit_once_in_one_transaction')
         flow.setUp()
-        Transaction.objects.filter(order=flow.order, tx_type='PAY').update(created_at=salary.original_time)
+        stamp_pay_created_at(flow.order, salary.original_time)
         event = OrderStatusLog.objects.create(order=flow.order, action='CREATE', operator_account=salary.worker)
         OrderStatusLog.objects.filter(pk=event.pk).update(created_at=salary.original_time)
         response = salary.client.post('/api/admin/salary-activities/', {'kind': 'DISPATCH',
@@ -265,7 +278,7 @@ class LateDispatchOriginalMonthPerformanceTest(TestCase):
         self.assertEqual(response.status_code, 201, response.data)
         case, proposal = flow.accepted(1000)
         receipt = flow.execute(case, proposal)
-        type(receipt.refund).objects.filter(pk=receipt.refund_id).update(created_at=salary.original_time + timedelta(days=2))
+        stamp_refund_created_at(receipt, salary.original_time + timedelta(days=2))
         preview = salary.preview(salary.current_text)
         late = preview['lines'][0]['late_adjustments'][0]
         self.assertEqual((late['commission_fen'], late['performance_fen']), (900, 5000))
@@ -287,7 +300,7 @@ class LateDispatchOriginalMonthPerformanceTest(TestCase):
             flow = test_negotiation_execution.NegotiationExecutionPostingTests(
                 methodName='test_posts_boss_refund_wallet_and_cash_deposit_once_in_one_transaction')
             flow.setUp()
-            Transaction.objects.filter(order=flow.order, tx_type='PAY').update(created_at=salary.original_time)
+            stamp_pay_created_at(flow.order, salary.original_time)
             event = OrderStatusLog.objects.create(order=flow.order, action='CREATE', operator_account=salary.worker)
             OrderStatusLog.objects.filter(pk=event.pk).update(created_at=salary.original_time)
             return flow
@@ -301,7 +314,7 @@ class LateDispatchOriginalMonthPerformanceTest(TestCase):
         salary.assign(salary.current_text)
         case, proposal = known.accepted(1000)
         receipt = known.execute(case, proposal)
-        type(receipt.refund).objects.filter(pk=receipt.refund_id).update(created_at=salary.original_time + timedelta(days=2))
+        stamp_refund_created_at(receipt, salary.original_time + timedelta(days=2))
         late = make_flow()
         response = salary.client.post('/api/admin/salary-activities/', {'kind': 'DISPATCH',
             'account': salary.worker.pk, 'source_id': late.order.pk, 'reason': '补核原月派单'}, format='json')

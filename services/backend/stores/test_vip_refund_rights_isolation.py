@@ -11,8 +11,10 @@ from orders.tests.factories import make_boss_type, make_order, make_service, mak
 from stores.context import resolve_store, store_context
 from stores.db import transaction
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
+@align_store_pks_case
 class VipRefundRightsIsolationTest(TestCase):
     databases = {'default', 'store_b'}
 

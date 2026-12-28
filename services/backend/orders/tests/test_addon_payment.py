@@ -126,7 +126,7 @@ class AddonPaymentTests(TestCase):
         missing = [name for name in tables if name != OrderAddonPayment._meta.db_table]
         MigrationRecorder.Migration.objects.using(connection.alias).create(
             app='orders', name='0175_orderaddonfundingallocation_orderaddonpayment_and_more')
-        with patch.object(connection.introspection, 'table_names', return_value=missing):
+        with patch('common.db_schema.table_names', return_value=missing):
             with self.assertRaises(DatabaseError):
                 addon_payment.guard_main_settlement(self.fixture.order)
 
@@ -140,7 +140,7 @@ class AddonPaymentTests(TestCase):
         missing = [name for name in tables if name != OrderAddonPayment._meta.db_table]
         MigrationRecorder.Migration.objects.using(connection.alias).filter(
             app='orders', name='0175_orderaddonfundingallocation_orderaddonpayment_and_more').delete()
-        with patch.object(connection.introspection, 'table_names', return_value=missing), \
+        with patch('common.db_schema.table_names', return_value=missing), \
                 override_settings(ADDON_PAYMENT_INTERNAL_TESTING=False):
             with self.assertRaises(SettlementError):
                 addon_payment.guard_main_settlement(self.fixture.order)

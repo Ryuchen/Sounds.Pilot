@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from club_accounts.models import ClubAccount
+from common.test_pk_alignment import align_store_pks_case
 from club_accounts.services import get_or_create_account_for_legacy_user, link_legacy_relations
 from club_accounts.tokens import issue_account_tokens
 from engagement.models import ClubOperationConfig, PointFundingLot
@@ -21,6 +22,7 @@ from users.test_voice_recordings import audio_file
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated databases')
+@align_store_pks_case
 @override_settings(ALLOWED_HOSTS=['*'], LEGACY_FORCE_AUTH_COMPAT=False,
                    CELERY_TASK_ALWAYS_EAGER=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class VoiceRecordingStoreIsolationTests(TransactionTestCase):

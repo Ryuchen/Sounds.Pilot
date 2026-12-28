@@ -17,6 +17,7 @@ from orders.models import Order, OrderPointsRefund, OrderRefund
 from orders.tests import test_points_service_refund as refund_fixture
 from orders.tests.factories import make_user
 from wallet.models import Transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
@@ -136,13 +137,12 @@ class PointsServiceOwnerCancelTests(TestCase):
         self.assertIsNone(serializer.get_points_payment(self.order))
 
     def test_missing_receipt_table_displays_review_without_querying_it(self):
-        from stores.db import transaction
         from orders.models import OrderPointsRedemption
-        connection = transaction.get_connection()
-        names = connection.introspection.table_names
-        with patch.object(connection.introspection, 'table_names',
-                          side_effect=lambda cursor=None, **kwargs: [name for name in names(cursor, **kwargs)
-                              if name != OrderPointsRedemption._meta.db_table]):
+        from common import db_schema
+        real_table_names = db_schema.table_names
+        with patch('common.db_schema.table_names',
+                   side_effect=lambda *args, **kwargs: [name for name in real_table_names(*args, **kwargs)
+                       if name != OrderPointsRedemption._meta.db_table]):
             detail = self.client.get(f'/api/orders/orders/{self.order.pk}/')
             self.assertEqual(detail.data['data']['points_payment'], {'state':'REVIEW'})
             listing = self.client.get('/api/orders/orders/?role=customer')
@@ -222,6 +222,7 @@ class PointsServiceOwnerCancelTests(TestCase):
 @override_settings(SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
                    SERVICE_ORDER_POINTS_CANCEL_TESTING=True, LEGACY_FORCE_AUTH_COMPAT=False)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class PointsServiceOwnerCancelStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

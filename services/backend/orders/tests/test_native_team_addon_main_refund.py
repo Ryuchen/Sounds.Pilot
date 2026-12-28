@@ -32,6 +32,7 @@ from support.models import SupportContactCard
 from wallet.models import ProviderReport, SystemConfig, Transaction, WALLET_COIN_UNITS_KEY, Wallet, get_platform_wallet
 from wallet.settlement_clocks import CONFIG_KEY
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_method
 
 
 @skipUnless({'default', 'store_a', 'store_b'} <= settings.DATABASES.keys(), 'Requires two isolated stores')
@@ -208,6 +209,7 @@ class NativeTeamAddonMainRefundTest(APITransactionTestCase):
         self.ok(player.post(f'/api/orders/orders/{order.pk}/complete/',
                             {'completion_image': flow.screenshot()}, format='multipart'))
 
+    @align_store_pks_method
     def test_refund_first_seat_and_keep_other_seat_paid_addon(self):
         target, host = self.routes['shenglang']
         other, other_host = self.routes['xinan']

@@ -17,6 +17,7 @@ from . import test_platform_closure_frozen_wechat_recheck as freeze_fixtures
 from . import test_platform_closure_returns as closure_fixtures
 from .context import store_context
 from .db import transaction
+from common.mysql_test_support import skip_unless_isolated_store_topology
 
 
 TERMS = {'coin_units_per_coin': 100, 'expected_wallet_units': 2009, 'expected_principal_units': 1929}
@@ -158,6 +159,7 @@ class MixedCashClosureReturnTest(TransactionTestCase):
                     )
                     transaction.set_rollback(True)
 
+    @skip_unless_isolated_store_topology()
     def test_late_signed_refund_blocks_mixed_payout_and_preserves_original_prepare(self):
         store = self.second
         account, wechat, cash = self._posted_mixed_balance(store)

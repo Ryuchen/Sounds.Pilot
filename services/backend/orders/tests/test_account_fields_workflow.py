@@ -11,6 +11,7 @@ from console.models import AdminAuditLog
 from orders.models import GameCategory, Order, Reservation
 from orders.tests.factories import make_console_user
 from orders.tests.test_reservation_api import LIST_URL, ReservationApiTestBase
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
@@ -147,6 +148,7 @@ class AccountFieldsWorkflowTest(ReservationApiTestBase):
 
 @override_settings(ALLOWED_HOSTS=['*'], LEGACY_FORCE_AUTH_COMPAT=False)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class AccountFieldsStoreIsolationTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

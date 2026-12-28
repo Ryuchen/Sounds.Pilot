@@ -12,10 +12,13 @@ from rest_framework.test import APIClient
 from wallet.test_deposit_lifecycle_mysql import require_isolated
 from .models import PlatformAccount, PlatformAuditEvent, PlatformRoleGrant, PlatformSalaryAdjustment
 from .platform_auth import issue_tokens
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires disposable MySQL')
 @override_settings(PLATFORM_IDENTITY_ENABLED=True, ALLOWED_HOSTS=['*'])
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class PlatformSalaryAdjustmentMySQLTests(TransactionTestCase):
     databases = {'default', 'store_b'}
 

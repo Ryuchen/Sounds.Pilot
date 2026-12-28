@@ -10,6 +10,7 @@ from .financial_lock import lock_order_money, lock_payroll_if_enabled
 from .models import Order, OrderPointsTransferFollowupFundingRevision, PointsNegotiationPosting
 from .negotiation_proposals import _lock_case
 from .points_checkout import require_isolated_checkout
+from common import db_schema
 
 
 def _guard():
@@ -47,7 +48,7 @@ def endpoint_enabled():
     from .models import OrderPointsTransferFollowupFundingRevision, OrderSegmentSettlementRevision
     connection = transaction.get_connection()
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     return {OrderPointsTransferFollowupFundingRevision._meta.db_table,
             OrderSegmentSettlementRevision._meta.db_table}.issubset(tables)
 

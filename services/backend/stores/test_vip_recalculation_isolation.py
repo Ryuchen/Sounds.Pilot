@@ -11,8 +11,10 @@ from engagement.vip_recalculation_plan import plan_changes, read_store_snapshot
 from orders.tests.factories import make_boss_type, make_order, make_user
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
+@align_store_pks_case
 class VipRecalculationIsolationTest(TestCase):
     databases = {'default', 'store_b'}
 

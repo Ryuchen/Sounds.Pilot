@@ -21,14 +21,12 @@ def _require_isolated():
     from .ordinary_transfer_capability import enabled as production_enabled
     if production_enabled():
         return
-    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
-    database = transaction.get_connection().settings_dict
+    from common.sqlite_test_domain import is_isolated_test_database
+    connection = transaction.get_connection()
     if (not getattr(settings, 'ORDINARY_TRANSFER_REFUND_PREVIEW_INTERNAL_TESTING', False)
             or os.environ.get('DJANGO_SETTINGS_MODULE') not in ('config.test_settings', 'config.migration_test_settings',
                                                                'config.multitenant_test_settings')
-            or database.get('ENGINE') != 'django.db.backends.sqlite3'
-            or not any(is_isolated_sqlite_memory_name(database.get('NAME'), alias=alias)
-                       for alias in ('default', 'store_b'))):
+            or not is_isolated_test_database(connection)):
         raise ValidationError('普通转单协商退款核对尚未开放')
 
 

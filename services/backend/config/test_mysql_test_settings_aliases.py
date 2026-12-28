@@ -21,7 +21,7 @@ class TestSettingsAliasCompletenessTests(SimpleTestCase):
             with self.subTest(module=module.__name__):
                 self.assertEqual(set(module.DATABASES), set(ALIASES))
                 self.assertIn('stores.router.StoreRouter', module.DATABASE_ROUTERS)
-                expected = ALIASES[1:] if module is mysql_test_settings else ()
+                expected = ALIASES[1:] if module.DATABASES['default']['ENGINE'] == 'django.db.backends.mysql' else ()
                 self.assertEqual(module.STORE_DATABASE_ALIASES, expected)
         self.assertEqual(set(settings.DATABASES), set(ALIASES))
         self.assertIn('stores.router.StoreRouter', settings.DATABASE_ROUTERS)

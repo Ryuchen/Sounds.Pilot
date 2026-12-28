@@ -14,6 +14,7 @@ from orders.tests import test_game_commission_payment as game_fixture
 from orders.tests.factories import make_console_user
 from users.models import EscortLevel
 from wallet.models import Transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(PRESTART_HANDOFF_ENABLED=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
@@ -162,6 +163,7 @@ class PaidScopeStaffTest(APITransactionTestCase):
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
 @override_settings(PRESTART_SCOPE_SNAPSHOT_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@align_store_pks_case
 class PaidScopeStoreTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

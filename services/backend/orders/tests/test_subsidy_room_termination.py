@@ -17,6 +17,7 @@ from orders.negotiation_proposals import decide
 from orders.tests.factories import make_console_user
 from orders.tests.test_subsidy_agreement import SubsidyAgreementFixture
 from wallet.models import Transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 class RoomFixture(SubsidyAgreementFixture):
@@ -194,6 +195,7 @@ class SubsidyRoomTerminationRaceTest(RoomFixture, TransactionTestCase):
                    NEGOTIATION_PROPOSAL_ENABLED=True, ROOM_COMPLETION_REVIEW_ENABLED=True,
                    ROOM_BOSS_CONFIRMATION_ENABLED=True, ORIGINAL_ATTRIBUTION_ENABLED=False,
                    LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@align_store_pks_case
 class SubsidyRoomTerminationStoresTest(RoomFixture, TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

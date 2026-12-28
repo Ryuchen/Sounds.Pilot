@@ -16,6 +16,7 @@ from site_messages.models import Message
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from wallet.models import Transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], ORIGINAL_ATTRIBUTION_ENABLED=False)
@@ -105,6 +106,7 @@ class RoomObjectionTests(APITestCase):
 
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], ORIGINAL_ATTRIBUTION_ENABLED=False)
+@align_store_pks_case
 class RoomObjectionStoresTest(APITestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

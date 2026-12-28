@@ -212,8 +212,8 @@ class GrabSingleFlowTest(APITransactionTestCase):
         Wallet.objects.filter(pk__in=[*payout_ids, shop.pk]).update(coin_units_per_coin=100)
         Wallet.objects.filter(pk=self.wallet.pk).update(coin_units_per_coin=100, balance=1000000)
 
-    def prepare_precise_public_single(self):
-        self.prepare()
+    def prepare_precise_public_single(self, *, window_seconds=1):
+        self.prepare(window_seconds=window_seconds)
         self.configure_precise_single_wallets()
         self.auth(self.boss_account)
         created = self.create(dispatch_mode='AUTO_GRAB', client_request_id='precise-public-order')
@@ -291,14 +291,15 @@ class GrabSingleFlowTest(APITransactionTestCase):
         from orders.precise_settlement_models import OrderPreciseSettlement
         from wallet.models import Transaction
 
-        order = self.prepare_precise_public_single()
+        order = self.prepare_precise_public_single(window_seconds=5)
         self.auth(self.accounts[0])
         result = self.client.post(f'/api/orders/orders/{order.pk}/grab/',
             {'team_size': 1, 'client_request_id': 'precise-grab-review'}, format='json')
         self.assertEqual((result.data['code'], result.data['data']['status']), (0, 'PENDING'), result.data)
         Transaction.objects.filter(order=order, tx_type='PAY').update(coin_units_per_coin=10)
         DefaultPaymentPointsSnapshot.objects.filter(order=order).update(coin_units_per_coin=10)
-        time.sleep(1.05)
+        round_row = OrderGrabRound.objects.get(pool__order=order)
+        time.sleep(max(0.1, (round_row.deadline - timezone.now()).total_seconds() + 0.2))
         self.assertEqual(resolve(order.pk), 'REVIEW')
         order.refresh_from_db()
         self.assertEqual((order.status, order.payment_status, order.provider_account_id), ('PENDING', 'PAID', None))
@@ -314,7 +315,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
         from orders.tests.factories import make_console_user
         from wallet.models import IdempotencyKey
 
-        self.prepare()
+        self.prepare(window_seconds=6)
         self.configure_precise_single_wallets()
         staff = make_console_user(['order:view', 'order:dispatch'])
         staff_account = self.link(staff)
@@ -356,7 +357,8 @@ class GrabSingleFlowTest(APITransactionTestCase):
         admitted = self.client.post(f'/api/orders/orders/{order.pk}/grab/',
             {'client_request_id': 'staff-precise-grab'}, format='json')
         self.assertEqual((admitted.data['code'], admitted.data['data']['status']), (0, 'PENDING'), admitted.data)
-        time.sleep(1.05)
+        round_row = OrderGrabRound.objects.get(pool__order=order)
+        time.sleep(max(0.1, (round_row.deadline - timezone.now()).total_seconds() + 0.2))
         self.assertEqual(resolve(order.pk), 'ASSIGNED')
         plan = OrderPreciseSettlement.objects.get(order=order)
         share = plan.shares.get()
@@ -392,7 +394,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
     def test_precise_paid_public_single_reopened_round_uses_the_original_payment(self):
         from orders.precise_settlement_models import OrderPreciseSettlement
 
-        order = self.prepare_precise_public_single()
+        order = self.prepare_precise_public_single(window_seconds=4)
         payment = order.transactions.get(tx_type='PAY')
         first_round = OrderGrabRound.objects.get(pool__order=order)
         self.wallet.refresh_from_db()
@@ -417,7 +419,7 @@ class GrabSingleFlowTest(APITransactionTestCase):
         # The equal-metrics leader has a proved earlier receipt and then loses eligibility.
         profile.status = 'OFFLINE'
         profile.save(update_fields=['status'])
-        time.sleep(1.05)
+        time.sleep(max(0.1, (first_round.deadline - timezone.now()).total_seconds() + 0.2))
         self.assertEqual(resolve(order.pk, expected_round_id=first_round.pk), 'REOPENED')
         first_state = first_round.single_state
         snapshot = first_state.ranking_snapshot
@@ -443,7 +445,8 @@ class GrabSingleFlowTest(APITransactionTestCase):
         self.assertEqual((second.data['code'], second.data['data']['status']), (0, 'PENDING'), second.data)
         new_receipt = reopened.receipt_probes.get(pk=second.data['data']['receipt_id'])
         self.assertEqual(new_receipt.request_key, 'precise-second-grab')
-        time.sleep(1.05)
+        reopened.refresh_from_db()
+        time.sleep(max(0.1, (reopened.deadline - timezone.now()).total_seconds() + 0.2))
         self.assertEqual(resolve(order.pk, expected_round_id=reopened.pk), 'ASSIGNED')
         share = OrderPreciseSettlement.objects.get(order=order).shares.get()
         self.assertEqual((share.settlement.payment_id, share.provider_account_id, share.provider_income),

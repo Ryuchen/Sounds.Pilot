@@ -28,6 +28,7 @@ from .models import (PlatformAuditEvent, PlatformPassRepaymentClaim, PlatformPas
                      PlatformPointsFundingOperation, Store)
 from .platform_auth import IsPlatformAuthenticated, PlatformAuthentication, account_for_token
 from .platform_permissions import platform_may
+from common import db_schema
 
 ACTION = 'pass_refund_repayment:register'
 
@@ -89,7 +90,7 @@ def _locked_finance(token, slug):
 def _points_operation_table_exists():
     # Older deployments lack the points-operation table. Once present, errors
     # reading it must fail closed, not hide an unresolved shared receipt use.
-    tables = connections['default'].introspection.table_names()
+    tables = db_schema.table_names(connections['default'])
     if PlatformPointsFundingOperation._meta.db_table in tables:
         return True
     from django.db.migrations.recorder import MigrationRecorder

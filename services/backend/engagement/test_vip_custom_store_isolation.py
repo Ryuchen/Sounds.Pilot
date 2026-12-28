@@ -13,10 +13,12 @@ from orders.tests.factories import make_boss_type, make_console_user, make_order
 from rest_framework.test import APIClient
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(VIP_THRESHOLD_RECALC_ENABLED=True, VIP_TERMS_FREEZE_ENABLED=True,
                    VIP_MONTHLY_DECISIONS_ENABLED=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@align_store_pks_case
 class CustomVipStoreIsolationTest(TestCase):
     databases = {'default', 'store_b'}
 

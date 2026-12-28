@@ -278,7 +278,7 @@ class SettlementBreakdownTest(APITransactionTestCase):
                 page = self.ok(self.client.get('/api/orders/orders/', {'status': 'completed', 'page': 1}))
             read_only_prefixes = ('SELECT', 'BEGIN', 'COMMIT', 'SAVEPOINT', 'RELEASE', 'ROLLBACK')
             self.assertTrue(queries.captured_queries)
-            self.assertTrue(all(query['sql'].lstrip().upper().startswith(read_only_prefixes)
+            self.assertTrue(all(query['sql'].lstrip(' (\t\r\n').upper().startswith(read_only_prefixes)
                                 for query in queries.captured_queries), queries.captured_queries)
             item = next(row for row in page['list'] if row['id'] == order.pk)
             for endpoint, summary in (('detail', detail), ('page', item)):
@@ -850,7 +850,7 @@ class SettlementBreakdownTest(APITransactionTestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(queries.captured_queries)
         read_only_prefixes = ('SELECT', 'BEGIN', 'COMMIT', 'SAVEPOINT', 'RELEASE', 'ROLLBACK')
-        self.assertTrue(all(query['sql'].lstrip().upper().startswith(read_only_prefixes)
+        self.assertTrue(all(query['sql'].lstrip(' (\t\r\n').upper().startswith(read_only_prefixes)
                             for query in queries.captured_queries),
                         [query['sql'] for query in queries.captured_queries])
         order.refresh_from_db()

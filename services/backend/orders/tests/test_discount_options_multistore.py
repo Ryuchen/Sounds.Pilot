@@ -9,9 +9,11 @@ from orders.discount_recommendation import service_discount_options
 from orders.tests.factories import make_service, make_user
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class DiscountStoreIsolationTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

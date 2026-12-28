@@ -35,7 +35,9 @@ class AccountOnlyCouponConcurrencyTest(LiveServerTestCase):
 
         duplicate = Coupon.objects.create(name='双设备优惠券', discount_type='DIRECT', amount=100, total_qty=10)
         replies = race(duplicate, [first_token, first_token])
-        self.assertEqual(sum(status == 200 and body['code'] == 0 for status, body in replies), 1, replies)
+        self.assertTrue(all(status == 200 and body['code'] == 0 for status, body in replies), replies)
+        self.assertEqual(sum(not body['data']['replayed'] for _, body in replies), 1, replies)
+        self.assertEqual(len({body['data']['id'] for _, body in replies}), 1, replies)
         self.assertTrue(all(status < 500 for status, _ in replies), replies)
         duplicate.refresh_from_db()
         self.assertEqual((duplicate.claimed_qty, UserCoupon.objects.filter(account=first, coupon=duplicate).count()), (1, 1))

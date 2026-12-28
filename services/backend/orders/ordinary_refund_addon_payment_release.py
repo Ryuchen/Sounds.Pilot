@@ -145,6 +145,18 @@ def digest(run, value):
 
 
 def verify(run, *, witness_receipt_id=None):
+    from .verification_cache import verification_scope
+    key = ('refund_addon_payment_verify', run.pk, witness_receipt_id)
+    with verification_scope() as vrun:
+        if vrun is not None and vrun.active() and run._state.db == vrun.alias and key in vrun.cache:
+            return vrun.cache[key]
+        result = _verify_refund_addon_payment(run, witness_receipt_id=witness_receipt_id)
+        if vrun is not None and vrun.active() and run._state.db == vrun.alias:
+            vrun.cache[key] = result
+        return result
+
+
+def _verify_refund_addon_payment(run, *, witness_receipt_id=None):
     value = facts(run, witness_receipt_id=witness_receipt_id)
     if run.ordinary_refund_snapshot != value or run.ordinary_refund_hash != digest(run, value):
         raise ValidationError('退款后加购付款资金版本不一致')

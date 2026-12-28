@@ -49,7 +49,7 @@ def setup_store(name, alias, host, fingerprint):
     store.save(update_fields=['initialized_at'])
     with store_context(store):
         roles = {
-            'super_admin': AdminRole.objects.create(code='super_admin', name='门店超管', permissions=['admin:edit']),
+            'super_admin': AdminRole.objects.get_or_create(code='super_admin', defaults={'name': '门店超管', 'permissions': ['admin:edit']})[0],
             'editor': AdminRole.objects.create(code='editor', name='内容编辑', permissions=['engagement:edit', 'content:view']),
         }
         for pk, role in ((FIRST, 'super_admin'), (OTHER_ADMIN, 'super_admin'), (REVIEWER, 'editor')):

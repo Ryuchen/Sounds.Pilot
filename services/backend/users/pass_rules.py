@@ -33,12 +33,12 @@ def lock_pass_config():
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError('通行证规则锁须在事务内使用')
     key = 'provider_pass_config_lock'
-    # A read-then-insert get_or_create can deadlock on an absent unique key
-    # when two first purchases run in MySQL's repeatable-read transactions.
-    # Insert directly and tolerate an existing key before taking the row lock.
-    SystemConfig.objects.bulk_create(
-        [SystemConfig(key=key, value='', remark='通行证配置并发锁')], ignore_conflicts=True,
-    )
+    # Only insert when a plain read misses: INSERT IGNORE on an existing row
+    # takes a shared lock that deadlocks when upgrading to FOR UPDATE.
+    if not SystemConfig.objects.filter(key=key).exists():
+        SystemConfig.objects.bulk_create(
+            [SystemConfig(key=key, value='', remark='通行证配置并发锁')], ignore_conflicts=True,
+        )
     return SystemConfig.objects.select_for_update().get(key=key)
 
 

@@ -56,7 +56,6 @@ class LateActivityPayrollTest(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         return response.data['data']
 
-    @override_settings(PAYROLL_REFUND_ACCOUNTING_ENABLED=False)
     def test_inactive_employee_late_exam_can_be_closed_without_order_exposure(self):
         self.assign(self.original_text)
         original = self.confirm(self.original_text)
@@ -85,8 +84,9 @@ class LateActivityPayrollTest(TestCase):
             'account': self.worker.pk, 'plan': self.plan.pk}, format='json')
         self.assertEqual(rejected.status_code, 400, rejected.data)
 
-    @override_settings(PAYROLL_REFUND_ACCOUNTING_ENABLED=False)
     def test_closeout_rejects_order_exposure_without_refund_accounting(self):
+        from console.payroll_calculation import fingerprint
+        from console.payroll_models import PayrollSeparationSettlement
         self.plan.dispatch_day_bps = 100
         self.plan.save(update_fields=['dispatch_day_bps'])
         self.assign(self.original_text)
@@ -96,10 +96,23 @@ class LateActivityPayrollTest(TestCase):
         payload = {'run_id': final['run_id'], 'account_id': self.worker.pk,
                    'settled_fen': final['lines'][0]['total_fen'], 'all_wages_settled': True,
                    'note': '核实工资结清'}
+        with override_settings(PAYROLL_REFUND_ACCOUNTING_ENABLED=False):
+            disabled = self.client.post('/api/admin/payroll/separation-settlements/', payload, format='json')
+        self.assertEqual(disabled.status_code, 400, disabled.data)
+        self.assertIn('离职结清需要启用退款工资核算', str(disabled.data))
+        # A historical confirmed snapshot without a refund ledger must still
+        # reject order-linked exposure when the gate is enabled.
+        run = PayrollRun.objects.get(pk=final['run_id'])
+        snapshot = {**run.snapshot}
+        snapshot['lines'] = [{key: value for key, value in line.items()
+                              if key != 'refund_deduction_plan'} for line in snapshot['lines']]
+        snapshot['fingerprint'] = fingerprint({key: value for key, value in snapshot.items()
+                                               if key != 'fingerprint'})
+        run.snapshot, run.fingerprint = snapshot, snapshot['fingerprint']
+        run.save(update_fields=['snapshot', 'fingerprint'])
         response = self.client.post('/api/admin/payroll/separation-settlements/', payload, format='json')
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIn('订单提成或绩效', str(response.data))
-        from console.payroll_models import PayrollSeparationSettlement
         self.assertFalse(PayrollSeparationSettlement.objects.filter(account=self.worker).exists())
 
     def test_confirmed_month_late_exam_and_aftersale_paid_once_using_original_terms(self):
@@ -173,6 +186,8 @@ class LateActivityPayrollTest(TestCase):
             self.assertEqual(response.data['code'], 0, response.data)
             record = RechargeRecord.objects.get(trade_no=f'late-recharge-{index}')
             RechargeRecord.objects.filter(pk=record.pk).update(created_at=self.original_time)
+            from wallet.models import Transaction as WalletTransaction
+            WalletTransaction.objects.filter(pk=record.recharge_tx_id).update(created_at=self.original_time)
             records.append(record)
         activities = []
         for index, record in enumerate(records):

@@ -21,6 +21,7 @@ from orders.tests import test_safebox_transfer_agreement_execution as execution_
 from orders.tests.test_release_flow import screenshot, settlement_time
 from wallet.models import Transaction, get_platform_wallet
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_NEGOTIATION_ENABLED=True,
@@ -131,7 +132,9 @@ class SafeBoxTransferAgreementSettlementTest(TestCase):
     PRESTART_HANDOFF_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
     LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False,
     WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
-class SafeBoxTransferAgreementSettlementStoresTest(TestCase):
+@align_store_pks_case
+class SafeBoxTransferAgreementSettlementStoresTest(TransactionTestCase):
+    reset_sequences = True
     databases={'default','store_b'} if 'store_b' in settings.DATABASES else {'default'}
     client_for=staticmethod(capture_fixture.SafeBoxSegmentCaptureStoresTest.client_for)
     ok=coupon_workflow.CouponAvailabilityWorkflowTest.ok

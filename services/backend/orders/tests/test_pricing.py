@@ -278,7 +278,11 @@ class CreateOrderPricingTest(APITestCase):
         profile.level = level
         profile.save(update_fields=['level'])
         service = make_service(price=10000, commission_rate=30)
-        res = self._create(service, provider_id=provider.id)
+        from club_accounts.services import get_or_create_account_for_legacy_user
+        account = get_or_create_account_for_legacy_user(provider)
+        profile.account = account
+        profile.save(update_fields=['level', 'account'])
+        res = self._create(service, provider_id=account.pk)
         self.assertEqual(res.data['code'], 0)
         order = Order.objects.get(id=res.data['data']['id'])
         self.assertEqual(order.commission_rate, 10)  # 等级覆盖商品级 30

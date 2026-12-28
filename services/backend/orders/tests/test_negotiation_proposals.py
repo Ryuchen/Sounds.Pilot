@@ -8,6 +8,7 @@ from orders.models import AfterSale, NegotiationDecision, NegotiationProposal, O
 from orders.negotiation_proposals import create, decide
 from orders.tests import test_staff_negotiation_case
 from wallet.models import Transaction, Wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
@@ -190,10 +191,9 @@ class NegotiationProposalTests(APITestCase):
     def test_enabled_feature_with_missing_schema_cannot_silently_resolve(self):
         from unittest.mock import patch
         from orders.tests.factories import make_console_user
-        from stores.db import connection
         resolver = self.account(make_console_user(['order:view', 'order:settle']))
         case = self.case()
-        with patch.object(connection.introspection, 'table_names', return_value=[]):
+        with patch('common.db_schema.table_names', return_value=[]):
             result = self.client_for(resolver).post(f'/api/admin/aftersales/{case.pk}/resolve/',
                 {'resolution':'已核实普通售后'}, format='json')
         self.assertNotEqual(result.data.get('code', 400), 0, result.data)
@@ -554,6 +554,7 @@ class NegotiationActualOrderTests(APITransactionTestCase):
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class NegotiationStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

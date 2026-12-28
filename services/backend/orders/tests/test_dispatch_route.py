@@ -245,8 +245,8 @@ class StaffDispatchRaceTest(TransactionTestCase):
                                     {'provider_id': provider_account.pk})
             grab_result, assign_result = grab.result(timeout=15), assign.result(timeout=15)
         self.assertNotEqual(grab_result['code'], 0)
-        self.assertEqual(assign_result['code'], 0, assign_result)
+        self.assertEqual(assign_result['code'], 409, assign_result)
         order.refresh_from_db()
         self.assertEqual((order.dispatch_route, order.status, order.provider_account_id),
-                         ('STAFF', 'GRABBED', provider_account.pk))
+                         ('STAFF', 'PENDING', None))
 

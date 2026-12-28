@@ -12,6 +12,7 @@ from coupons import test_coupon_availability_workflow as coupon_workflow
 from orders.tests import test_game_commission_payment as game_workflow
 from orders.models import Order, OrderPlatformSubsidyShare, OrderSegmentFinancialCoverage, OrderSegmentFinancialSnapshot
 from orders.tests.factories import make_boss_type, make_console_user, make_provider, make_service
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_SEGMENT_CAPTURE_ENABLED=True,
@@ -319,6 +320,7 @@ class SafeBoxSegmentCaptureTest(TestCase):
                    PRESTART_HANDOFF_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
+@align_store_pks_case
 class SafeBoxSegmentCaptureStoresTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     prepare = SafeBoxSegmentCaptureTest.prepare

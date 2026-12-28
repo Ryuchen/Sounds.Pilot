@@ -185,6 +185,18 @@ def verify_creation_audit(handover, *, hundredths_only=False):
 
 
 def verify(handover):
+    from .verification_cache import verification_scope
+    key = ('team_handover_verify', handover.pk)
+    with verification_scope() as vrun:
+        if vrun is not None and vrun.active() and handover._state.db == vrun.alias and key in vrun.cache:
+            return vrun.cache[key]
+        result = _verify_handover_obj(handover)
+        if vrun is not None and vrun.active() and handover._state.db == vrun.alias:
+            vrun.cache[key] = result
+        return result
+
+
+def _verify_handover_obj(handover):
     if handover.previous_id:
         from .ordinary_team_later_handover import verify as verify_later
         return verify_later(handover)
@@ -280,6 +292,18 @@ def verify(handover):
 
 
 def verified_handovers(order, *, main_at=None):
+    from .verification_cache import verification_scope
+    key = ('verified_handovers_bool', order.pk, main_at)
+    with verification_scope() as vrun:
+        if vrun is not None and vrun.active() and order._state.db == vrun.alias and key in vrun.cache:
+            return vrun.cache[key]
+        result = _verified_handovers_bool(order, main_at=main_at)
+        if vrun is not None and vrun.active() and order._state.db == vrun.alias:
+            vrun.cache[key] = result
+        return result
+
+
+def _verified_handovers_bool(order, *, main_at=None):
     from django.db.models import Exists, OuterRef
     from rest_framework.exceptions import ValidationError as RestValidationError
     from .models import OrderAddonHandover, OrderPointsFundingAllocation

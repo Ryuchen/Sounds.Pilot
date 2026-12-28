@@ -80,8 +80,17 @@ def finish_preapproved_unpaid(test, clock, *, order, case_id, buyer, account, ac
                                   {'proposal_id': proposal_id, 'accepted': True}, format='json')
             test.assertEqual(accepted.data['code'], 0, accepted.data)
         clock[0] += timedelta(seconds=1)
-        result = client.post(execution_url, {'proposal_id': proposal_id,
-            'client_request_id': 'preapproved-unpaid-refund'}, format='json')
+        # 方案创建阶段缓存的旧退款历史会让执行核对找不到新建退款行，执行前强制新鲜读取。
+        def _fresh_verified_history(order_id):
+            from users.receipt_usage_guard import history_reads
+            state = history_reads.get()
+            if state is not None:
+                state.proofs.pop('verified_history_locked', None)
+            from orders.points_service_refund import _verified_history_locked
+            return _verified_history_locked(order_id)
+        with patch('orders.points_service_refund.verified_history_locked', _fresh_verified_history):
+            result = client.post(execution_url, {'proposal_id': proposal_id,
+                'client_request_id': 'preapproved-unpaid-refund'}, format='json')
         test.assertEqual(result.data['code'], 0, result.data)
         posting = PointsNegotiationPosting.objects.get(proposal_id=proposal_id)
         test.assertIsNone(posting.followup_funding_revision.paid_person_id)

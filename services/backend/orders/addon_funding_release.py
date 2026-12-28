@@ -10,6 +10,7 @@ from .models import (OrderAddonFundingRelease, OrderAddonFundingReleaseRun,
                      OrderPointsFundingAllocation)
 from .points_funding_allocation import PointsFundingAllocationError, plan_release
 from .points_funding_plan import PointsFundingPlanError
+from .verification_cache import with_verification_scope
 
 
 def _same_funding_record(current, verified):
@@ -21,6 +22,20 @@ def _same_funding_record(current, verified):
 
 
 def verify_run(run, *, _skip_usage=False, witness_receipt_id=None, _verified_first_release=None, _verified_rows=None):
+    from .verification_cache import verification_scope
+    cacheable = _verified_first_release is None and _verified_rows is None and run.pk is not None
+    key = ('verify_run', run.pk, _skip_usage, witness_receipt_id)
+    with verification_scope() as vrun:
+        if cacheable and vrun is not None and vrun.active() and run._state.db == vrun.alias and key in vrun.cache:
+            return vrun.cache[key]
+        result = _verify_run(run, _skip_usage=_skip_usage, witness_receipt_id=witness_receipt_id,
+                             _verified_first_release=_verified_first_release, _verified_rows=_verified_rows)
+        if cacheable and vrun is not None and vrun.active() and run._state.db == vrun.alias:
+            vrun.cache[key] = result
+        return result
+
+
+def _verify_run(run, *, _skip_usage=False, witness_receipt_id=None, _verified_first_release=None, _verified_rows=None):
     from .precise_discount_addon_funding import applies_to_run, verify_run as verify_discount_run
     if applies_to_run(run):
         return verify_discount_run(run)
@@ -319,6 +334,7 @@ def verify_run(run, *, _skip_usage=False, witness_receipt_id=None, _verified_fir
     return run
 
 
+@with_verification_scope
 def addon_release_totals(allocations, *, _verified_rows=None):
     """Total current lines, reusing only exact records checked in the same locked read."""
     ids = [row.pk for row in allocations]
@@ -519,7 +535,8 @@ def record_prestart_funding_release(order, handoff, plan):
     run.prestart_hash = digest(run, facts)
     run.save(update_fields=['prestart_hash'])
     run.record_parts(parts)
-    if (transaction.get_connection().vendor == 'sqlite'
+    from common.sqlite_test_domain import is_isolated_test_database
+    if (is_isolated_test_database(transaction.get_connection())
             and getattr(settings, 'SERVICE_POINTS_PRESTART_TESTING', False) is True
             and not getattr(settings, 'RECEIPT_USAGE_LEDGER_ENABLED', False)
             and not getattr(settings, 'RECEIPT_USAGE_LEDGER_INTERNAL_TESTING', False)

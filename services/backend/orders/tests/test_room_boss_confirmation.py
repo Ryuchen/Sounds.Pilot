@@ -21,6 +21,7 @@ from orders.tests import test_release_flow
 from orders.tests.test_release_flow import screenshot
 from site_messages.models import RoomConfirmationNotice
 from wallet.models import ProviderReport, Transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], ORIGINAL_ATTRIBUTION_ENABLED=False,
@@ -220,6 +221,7 @@ class RoomBossConfirmationMoneyFlowTest(APITestCase):
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], ORIGINAL_ATTRIBUTION_ENABLED=False,
                    ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', ROOM_COMPLETION_REVIEW_ENABLED=True,
                    ROOM_BOSS_CONFIRMATION_ENABLED=True)
+@align_store_pks_case
 class RoomBossConfirmationStoreTests(APITestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

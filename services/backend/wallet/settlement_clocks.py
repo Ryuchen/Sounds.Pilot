@@ -10,7 +10,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone as dt_timezone
 import json
+import hashlib
 import os
+import uuid as _uuid
 import time
 
 from django.conf import settings
@@ -79,10 +81,65 @@ def _new_clock(instant, driver, evidence):
     return clock
 
 
+def _mysql_test_enabled():
+    from common.sqlite_test_domain import is_isolated_test_database
+    return (connection.vendor == 'mysql'
+            and getattr(settings, 'SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY', False) is True
+            and is_isolated_test_database(connection))
+
+
+_TEST_CLOCK_TICKS = {}
+
+
+def _test_clock_monotonic_ns(resolved):
+    import threading
+    key = threading.get_ident()
+    mono = time.monotonic_ns()
+    last = _TEST_CLOCK_TICKS.get(key)
+    if last is not None and resolved == last[0]:
+        reported = last[2]
+    else:
+        base = last[2] if last is not None else mono
+        reported = base + (mono - (last[1] if last is not None else mono))
+    _TEST_CLOCK_TICKS[key] = (resolved, mono, reported)
+    return reported
+
+
+def _mysql_test_clock(instant=None):
+    """Attested clock fixture on disposable MySQL test DBs following patched timezone.now()."""
+    connection.ensure_connection()
+    driver = connection.connection
+    before = time.monotonic_ns()
+    use_session_clock = getattr(connection, '_pilot_session_time_fixed', False)
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT UTC_TIMESTAMP(6), @@server_uuid, CONNECTION_ID()')
+        sql_utc, server_uuid, connection_id = cursor.fetchone()
+    after = time.monotonic_ns()
+    schema_name = connection.settings_dict.get('NAME') or ''
+    identity = str(_uuid.UUID(hashlib.sha256(f'{server_uuid}:{schema_name}'.encode()).hexdigest()[:32]))
+    if instant is None and use_session_clock:
+        resolved = _utc(sql_utc)
+    else:
+        resolved = _utc(instant if instant is not None else timezone.now())
+    before = after = _test_clock_monotonic_ns(resolved)
+    if (driver is not connection.connection or not isinstance(identity, str) or not identity
+            or len(identity) > 64 or type(connection_id) is not int or connection_id < 1 or after < before):
+        raise ClockUnavailable('门店数据库时钟连接或证据无效')
+    return _new_clock(resolved, driver, {
+        'database_identity': identity,
+        'connection_id': connection_id,
+        'process_id': os.getpid(),
+        'before_ns': before,
+        'after_ns': after,
+    })
+
+
 def trusted_test_clock(instant=None):
-    """Explicit SQLite-only fixture factory; never enabled by production settings."""
+    """Explicit test-clock fixture factory; never enabled by production settings."""
+    if _mysql_test_enabled():
+        return _mysql_test_clock(instant)
     if not _sqlite_test_enabled():
-        raise ClockUnavailable('SQLite 结算时钟测试接口未显式启用')
+        raise ClockUnavailable('结算时钟测试接口未显式启用')
     connection.ensure_connection()
     driver = connection.connection
     before = time.monotonic_ns()
@@ -112,7 +169,9 @@ def sample(*, fresh=False):
     try:
         connection.ensure_connection()
         driver = connection.connection
-        if connection.vendor == 'mysql':
+        if _mysql_test_enabled():
+            clock = _mysql_test_clock()
+        elif connection.vendor == 'mysql':
             before = time.monotonic_ns()
             with connection.cursor() as cursor:
                 cursor.execute('SELECT UTC_TIMESTAMP(6), @@server_uuid, CONNECTION_ID()')

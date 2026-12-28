@@ -20,6 +20,7 @@ from .models import PlatformAuditEvent, PlatformPassRepaymentClaim, PlatformPass
 from .platform_auth import IsPlatformAuthenticated, PlatformAuthentication
 from .platform_pass_repayment import (RepaymentError, _checked_action, _claimed_receipt, _has_pending,
                                       _locked_finance, _points_operation_table_exists, _sha)
+from common import db_schema
 
 
 def _pages(query, *, chronological=None):
@@ -79,7 +80,7 @@ def reconciliation_snapshot(store):
                 point_allocations = {a.pk: a for a in _pages(allocation_points_qs)}
                 connection = tenant_transaction.get_connection()
                 with connection.cursor() as cursor:
-                    action_table_exists = OrderPointsFundingAction._meta.db_table in connection.introspection.table_names(cursor)
+                    action_table_exists = OrderPointsFundingAction._meta.db_table in db_schema.table_names(connection, cursor)
                 if action_table_exists:
                     action_points_qs = OrderPointsFundingAction.objects.all()
                     point_actions = {a.pk: a for a in _pages(action_points_qs)}

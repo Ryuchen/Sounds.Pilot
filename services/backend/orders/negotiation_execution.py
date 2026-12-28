@@ -242,6 +242,19 @@ def verify_execution_request(execution):
 
 def verify_execution(execution, *, team_period_end=None, waiver_receipt_read=False):
     """Fail closed when persisted refund evidence no longer matches its agreement."""
+    from .verification_cache import verification_scope
+    key = ('verify_execution', execution.pk, team_period_end, waiver_receipt_read)
+    with verification_scope() as run:
+        if run is not None and run.active() and execution._state.db == run.alias and key in run.cache:
+            return list(run.cache[key])
+        rows = _verify_execution(execution, team_period_end=team_period_end,
+                                 waiver_receipt_read=waiver_receipt_read)
+        if run is not None and run.active() and execution._state.db == run.alias and isinstance(rows, list):
+            run.cache[key] = tuple(rows)
+        return rows
+
+
+def _verify_execution(execution, *, team_period_end=None, waiver_receipt_read=False):
     from .negotiation_proposals import _decisions, _verified
     if execution.refund_id and not execution.customer_transaction_id and execution.store_card_return_id:
         from .store_card_refund import verify_execution as verify_card_execution

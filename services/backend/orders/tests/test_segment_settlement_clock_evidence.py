@@ -19,6 +19,7 @@ from orders.tests import test_segment_settlement_plan as fixture
 from stores.db import transaction
 from wallet.models import SettlementClockEvidence, Transaction
 from wallet.settlement_clocks import ClockConflict, ClockUnavailable
+from common.mysql_test_support import unavailable_settlement_clock
 
 
 @override_settings(
@@ -111,7 +112,7 @@ class SegmentSettlementClockEvidenceTest(APITransactionTestCase):
         self.assertEqual({row.observed_at for row in receipts}, {deadline})
         self.assertEqual(len({json.dumps(row.clock_evidence, sort_keys=True) for row in receipts}), 1)
 
-        with patch('django.utils.timezone.now', return_value=deadline + timedelta(seconds=1)):
+        with transaction.atomic(), patch('django.utils.timezone.now', return_value=deadline + timedelta(seconds=1)):
             verify_finalized(order, manifest)
         with override_settings(SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=False):
             self.assertEqual(self.settle(order), [])
@@ -122,7 +123,7 @@ class SegmentSettlementClockEvidenceTest(APITransactionTestCase):
         SettlementClockEvidence.objects.filter(pk=final.pk).update(
             clock_evidence={**final.clock_evidence, 'database_identity': 'another-store-database'})
         with patch('django.utils.timezone.now', return_value=deadline + timedelta(seconds=2)):
-            with self.assertRaises(ClockConflict):
+            with transaction.atomic(), self.assertRaises(ClockConflict):
                 verify_finalized(order, manifest)
 
     def test_clock_unavailable_posts_nothing_and_same_facts_can_retry(self):
@@ -130,7 +131,7 @@ class SegmentSettlementClockEvidenceTest(APITransactionTestCase):
         self.submit_and_approve(order, old, self.provider)
         self.submit_and_approve(order, current, replacement)
         deadline = self.deadline(order)
-        with override_settings(SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=False):
+        with unavailable_settlement_clock():
             with self.assertRaises(ClockUnavailable):
                 self.settle_at(order, deadline)
         self.assertFalse(Transaction.objects.filter(order=order, tx_type='INCOME').exists())

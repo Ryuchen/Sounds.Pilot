@@ -23,6 +23,7 @@ from .points_checkout import require_isolated_checkout
 from .points_funding_allocation import PointsFundingAllocationError, plan_rebalance
 from .points_funding_plan import PointsFundingPlanError
 from .points_transfer_history import transfer_prefixes_locked
+from common import db_schema
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ def _check_multiple_addon_scope(order, group):
 
 def revision_tables_exist():
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     required = {OrderPointsTransferFundingRevision._meta.db_table, OrderPointsTransferFundingRelease._meta.db_table}
     if required.issubset(tables):
         return True
@@ -157,6 +158,10 @@ def _verify_revisions_locked(order, *, allow_missing_last, locked_receipt_ids=No
             groups[-1].append(event)
         else:
             groups.append([event])
+    from .models import OrderAddonRefund
+    addon_refund_times = list(OrderAddonRefund.objects.filter(order=order).values_list('created_at', flat=True))
+    receipt_rows_cache = {}
+    verified_run_ids = set()
     used_revisions, released_before, previous = set(), {}, 0
     pending = None
     histories = None
@@ -165,8 +170,7 @@ def _verify_revisions_locked(order, *, allow_missing_last, locked_receipt_ids=No
         _check_multiple_addon_scope(order, group)
         present = [item for item in allocations if item.created_at <= end.created_at]
         revision = by_event.get(end.pk)
-        from .models import OrderAddonRefund
-        has_prior_addon_refund = OrderAddonRefund.objects.filter(order=order, created_at__lt=end.created_at).exists()
+        has_prior_addon_refund = any(ts is not None and ts < end.created_at for ts in addon_refund_times)
         if present or has_prior_addon_refund:
             if any(completed_at[item.pk] > end.created_at for item in present):
                 raise PointsFundingPlanError('转单前平台分配尚未完成')
@@ -174,9 +178,10 @@ def _verify_revisions_locked(order, *, allow_missing_last, locked_receipt_ids=No
                 boundaries = [previous, *(batch[-1].pk for batch in groups[index:])]
                 histories = transfer_prefixes_locked(order.pk, boundaries, allow_recorded=True)
             before, after = histories[previous], histories[end.pk]
-            from .addon_funding_history import combined_at
-            before_funding = combined_at(order, before.funding, end.created_at, segment_shares=before.segment_shares)
-            after_funding = combined_at(order, after.funding, end.created_at, segment_shares=after.segment_shares)
+            from .addon_funding_history import combine, load_addons_at
+            evidence = load_addons_at(order, end.created_at, _receipt_rows_cache=receipt_rows_cache)
+            before_funding = combine(before.funding, before.segment_shares, evidence)
+            after_funding = combine(after.funding, after.segment_shares, evidence)
             from .models import OrderAddonFundingRelease
             from .addon_funding_release import verify_run
             addon_releases = list(OrderAddonFundingRelease.objects.filter(
@@ -184,8 +189,11 @@ def _verify_revisions_locked(order, *, allow_missing_last, locked_receipt_ids=No
             for run in {item.run_id: item.run for item in addon_releases}.values():
                 if run.created_at == end.created_at:
                     raise PointsFundingPlanError('加购补资释放与转单时序无法区分')
+                if run.pk in verified_run_ids:
+                    continue
                 try:
                     verify_run(run)
+                    verified_run_ids.add(run.pk)
                 except ValidationError as exc:
                     raise PointsFundingPlanError('加购补资释放凭证待核对') from exc
             addon_before = {}

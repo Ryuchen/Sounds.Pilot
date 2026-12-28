@@ -178,8 +178,8 @@ class FollowupPreviewTests(APITestCase):
         customer = self.client_for(self.boss_account)
         url = f'/api/orders/orders/{self.order.pk}/aftersale/'
         tables = connection.introspection.table_names
-        with patch.object(connection.introspection, 'table_names',
-                          side_effect=lambda cursor=None, **kwargs: [name for name in tables(cursor, **kwargs)
+        with patch('common.db_schema.table_names',
+                          side_effect=lambda conn=None, cursor=None, **kwargs: [name for name in tables(cursor, **kwargs)
                               if name != NegotiationExecution._meta.db_table]):
             self.assertEqual(customer.get(url).data['data']['confirmed_termination_provider_ids'], [])
         describe = connection.introspection.get_table_description

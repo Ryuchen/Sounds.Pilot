@@ -42,6 +42,7 @@ from wallet.money import LEGACY_COIN_UNITS, coin_amount_limit, convert_coin_unit
 from wallet.notifier import notify_wallet_update
 from wallet.receipts import fund_success, recover_fund_result
 from wallet.services import WalletAddressingError, claim_fund_write, get_wallet, peek_fund_write
+from engagement.db_conflict import api_lock_conflict
 
 
 class UpdateEscortStatusView(APIView):
@@ -291,6 +292,7 @@ class ProviderPassView(APIView):
             return error_response(503, "WALLET_BOOK_READ_UNAVAILABLE", "钱包账本暂不可核对，请稍后重试")
         return Response({"code": 0, "data": self._data(request, profile, wallet=wallet)})
 
+    @api_lock_conflict
     @recover_fund_result("provider.pass")
     def post(self, request):
         profile = self._profile(request)

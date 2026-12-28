@@ -231,6 +231,7 @@ class MultiTransferredConcurrencyTest(MultiFixtures,APITransactionTestCase):
         return lambda:client.post(f'/api/admin/orders/{order.pk}/refund/',{'refund_amount':amount,
             'client_request_id':key,'reason':'多次转单MySQL退款','plan_token':token},format='json').data
 
+    @integration_gates.segment_transfer
     def test_concurrent_different_seats_can_transfer_without_losing_a_historical_row(self):
         order = self.staged(steps=3)
         a,b = self.race(lambda:self.move(order,1,4,60,client=self.client_for(self.admin_account)).data,
@@ -242,6 +243,7 @@ class MultiTransferredConcurrencyTest(MultiFixtures,APITransactionTestCase):
         self.ok(self.pay_refund(order,2000))
         self.assertEqual(self.recovered(order),[140,420,450,210,280,500])
 
+    @integration_gates.segment_transfer
     def test_duplicate_outgoing_after_reentry_commits_only_one_replacement(self):
         order = self.staged(steps=2)
         a,b = self.race(lambda:self.move(order,0,3,25,client=self.client_for(self.admin_account)).data,
@@ -254,6 +256,7 @@ class MultiTransferredConcurrencyTest(MultiFixtures,APITransactionTestCase):
         self.ok(self.pay_refund(order))
         self.assertEqual(self.recovered(order),[700,3500,1200,2100,2500])
 
+    @integration_gates.segment_transfer
     def test_same_key_partial_refund_commits_once_for_all_five_recipients(self):
         order = self.multi()
         token = self.preview_amount(order,2500)['plan_token']
@@ -262,6 +265,7 @@ class MultiTransferredConcurrencyTest(MultiFixtures,APITransactionTestCase):
         self.assertEqual(OrderRefund.objects.filter(order=order).count(),1)
         self.assertEqual(self.recovered(order),[175,525,300,525,350,625])
 
+    @integration_gates.segment_transfer
     def test_different_keys_cannot_reuse_the_same_six_source_refund_plan(self):
         order = self.multi()
         token = self.preview_amount(order,4000)['plan_token']
@@ -271,6 +275,7 @@ class MultiTransferredConcurrencyTest(MultiFixtures,APITransactionTestCase):
         self.ok(self.pay_refund(order))
         self.assertEqual(self.recovered(order),[700,2100,1200,2100,1400,2500])
 
+    @integration_gates.segment_transfer
     def test_released_historical_middle_provider_release_racing_partial_refund(self):
         foreign,foreign_holds = self.foreign_multi()
         order = self.multi()
@@ -289,6 +294,7 @@ class MultiTransferredConcurrencyTest(MultiFixtures,APITransactionTestCase):
         self.assertEqual(self.recovered(order),[700,2100,1200,2100,1400,2500])
         self.assertEqual(list(IncomeHold.objects.filter(income_transaction__order=foreign).order_by('pk').values()),foreign_holds)
 
+    @integration_gates.segment_transfer
     def test_multi_recipient_refund_and_withdrawal_cannot_spend_protected_funds(self):
         foreign,foreign_holds = self.foreign_multi()
         order = self.multi(amount=100000,hold=0)

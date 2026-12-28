@@ -80,6 +80,23 @@ class ParallelRunnerSupportTests(SimpleTestCase):
         result.addSuccess(case)
         self.assertEqual(calls[-1], 'ok\n')
 
+    def test_parallel_build_suite_splits_large_class_without_losing_tests(self):
+        from unittest.mock import patch as mock_patch
+        cases = []
+        for i in range(60):
+            name = f'test_chunk_item_{i:03d}'
+            cls = type('ChunkTestCase', (unittest.TestCase,), {name: lambda self: None})
+            cases.append(cls(name))
+        runner = StoreContextRunner(verbosity=0, parallel=8)
+        with mock_patch('config.test_runner.DiscoverRunner.build_suite', return_value=unittest.TestSuite(cases)):
+            suite = runner.build_suite([])
+        self.assertIsInstance(suite, StoreParallelTestSuite)
+        self.assertEqual(runner.parallel, 8)
+        self.assertGreater(len(suite.subsuites), 8)
+        names = [t._testMethodName for sub in suite.subsuites for t in sub]
+        self.assertEqual(len(names), 60)
+        self.assertEqual(len(set(names)), 60)
+
     def test_parallel_worker_init_runs_store_hook_installation(self):
         import config.test_runner as mod
         with patch.object(mod, '_django_init_worker') as base_init, \

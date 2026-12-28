@@ -277,7 +277,10 @@ class CashAndPermitClockTests(TestCase):
              Transaction.objects.count(), RefundDepositCashRepayment.objects.count()), before,
         )
         observed = trusted_test_clock(timezone.now() + timedelta(minutes=5))
-        with patch('wallet.settlement_clocks.trusted_test_clock', return_value=observed):
+        from django.db import connection
+        from common.mysql_test_support import mysql_settlement_time
+        with (mysql_settlement_time(observed.at) if connection.vendor == 'mysql'
+              else patch('wallet.settlement_clocks.trusted_test_clock', return_value=observed)):
             result = self.post(**body)
         self.assertEqual(result.data['code'], 0, result.data)
         first.refresh_from_db(); second.refresh_from_db(); permit.refresh_from_db()

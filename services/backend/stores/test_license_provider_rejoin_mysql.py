@@ -45,6 +45,9 @@ class ProviderReentryQuotaMySQLTest(TransactionTestCase):
                     ClubAccount(username=f'quota-race-{i}', account_type='PROVIDER', account_no=f'QR-{i}')
                     for i in range(499)
                 ])
+        from club_accounts.models import LicenseQuotaLock
+        active_now = ClubAccount.objects.filter(account_type='PROVIDER', license_membership_active=True).count()
+        LicenseQuotaLock.objects.filter(account_type='PROVIDER').update(active_count=active_now)
         start = Barrier(2)
 
         def attempt(kind):

@@ -16,6 +16,7 @@ from orders.tasks import auto_cancel_pending_order
 from orders.tests import test_points_service_refund as refund_fixture
 from site_messages.models import Message
 from wallet.models import Transaction
+from django.db.models.query import QuerySet
 
 
 @override_settings(SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
@@ -109,11 +110,20 @@ class PointsServiceTimeoutTests(TestCase):
         with transaction.atomic():
             MigrationRecorder.Migration.objects.using(connection.alias).filter(
                 app='orders', name='0117_orderpointsredemption').delete()
-            with patch.object(connection.introspection, 'table_names', return_value=['django_migrations']):
-                self.assertFalse(needs_integrated_processing(other))
-            with patch.object(connection.introspection, 'table_names', return_value=[]):
-                with self.assertRaises(DatabaseError):
-                    needs_integrated_processing(other)
+            from contextlib import nullcontext
+            from django.db.models import Exists
+            orig_values_list = QuerySet.values_list
+            def fake_values_list(self_qs, *args, **kwargs):
+                if connection.vendor == 'mysql' and len(args) >= 3 and isinstance(args[2], Exists):
+                    raise DatabaseError(1146, 'simulated missing receipt table')
+                return orig_values_list(self_qs, *args, **kwargs)
+            mq_context = patch('django.db.models.query.QuerySet.values_list', fake_values_list) if connection.vendor == 'mysql' else nullcontext()
+            with mq_context:
+                with patch('common.db_schema.table_names', return_value=['django_migrations']):
+                    self.assertFalse(needs_integrated_processing(other))
+                with patch('common.db_schema.table_names', return_value=[]):
+                    with self.assertRaises(DatabaseError):
+                        needs_integrated_processing(other)
             transaction.set_rollback(True)
 
     def test_test_gate_checks_active_tenant_connection(self):

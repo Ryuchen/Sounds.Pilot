@@ -373,6 +373,8 @@ class DirectPaymentDeliveryTest(TestCase):
 @skipUnlessDBFeature('has_select_for_update')
 class DirectPaymentDeliveryConcurrencyTest(TransactionTestCase):
     def setUp(self):
+        from engagement.models import ClubOperationConfig
+        ClubOperationConfig.objects.get_or_create(pk=1)
         self.user = make_user()
         self.account = get_or_create_account_for_legacy_user(self.user)
         self.account.openid, self.account.wechat_appid, self.account.is_openid_bound = 'test-openid', 'wx-test', True

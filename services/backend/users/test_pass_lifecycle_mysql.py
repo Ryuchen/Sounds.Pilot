@@ -30,6 +30,7 @@ from users.models import EscortProfile, ProviderPassPurchase, ProviderPassRefund
 from users.pass_rules import lock_pass_config
 from wallet.models import SystemConfig, Transaction, Wallet
 from wallet.services import get_wallet
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 @skipUnless(connection.vendor == 'mysql' and 'store_b' in connections, 'Requires two isolated MySQL stores')
@@ -37,6 +38,8 @@ from wallet.services import get_wallet
     POINTS_USAGE_SWITCHES_ENABLED=True, LICENSE_ACCOUNT_ADMISSION_ENABLED=False,
     LEGACY_FORCE_AUTH_COMPAT=False, LOGIN_OTP_REQUIRED=False, ALLOWED_HOSTS=['*'],
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
+@skip_unless_django_test_module('config.ordinary_followup_mysql_test_settings')
 class PassLifecycleMySQLTest(TransactionTestCase):
     databases = {'default', 'store_b'}
     reset_sequences = True

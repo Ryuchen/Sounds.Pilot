@@ -9,6 +9,7 @@ from orders.tests.factories import make_console_user
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from wallet.models import RechargeGiftApproval, RechargeRecord, Transaction, Wallet
+from common.test_pk_alignment import align_store_pks_method
 
 
 @override_settings(ALLOWED_HOSTS=['*'], LEGACY_FORCE_AUTH_COMPAT=False, REQUIRE_RECHARGE_PROOF=False)
@@ -63,6 +64,7 @@ class RechargePricingIsolationTest(TestCase):
                               HTTP_HOST='xa.esports.club', HTTP_AUTHORIZATION=credentials[0]['HTTP_AUTHORIZATION'])
         self.assertNotEqual(mismatch.status_code, 200)
 
+    @align_store_pks_method
     def test_approval_with_same_record_ids_cannot_cross_stores(self):
         stores = [(resolve_store(), 'sl.esports.club', 10000), (xinan_store(), 'xa.esports.club', 25000)]
         credentials, managers, ids = [], [], []

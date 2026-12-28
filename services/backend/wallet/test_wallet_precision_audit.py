@@ -15,11 +15,14 @@ from stores.context import resolve_store, store_context
 from stores.models import Store
 from stores.tests_hosts import xinan_store
 from wallet.models import IncomeHold, Transaction, Wallet, WithdrawRequest
+from common.mysql_test_support import skip_unless_isolated_store_topology
 
 
 @skipUnless('store_b' in settings.DATABASES and connections['store_b'].vendor == 'mysql',
             'Requires two disposable MySQL stores')
 @override_settings(WALLET_HUNDREDTHS_API_ENABLED=True)
+@skip_unless_isolated_store_topology()
+@skip_unless_isolated_store_topology()
 class WalletPrecisionCutoverAuditTests(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'} & settings.DATABASES.keys()
 

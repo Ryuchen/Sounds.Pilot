@@ -206,7 +206,9 @@ class ProviderIncomeHoldClockTest(TestCase):
               patch('wallet.income.sample', side_effect=ClockUnavailable('store DB disconnected'))):
             self.assertEqual(release_due_income(), 0)
         self.assert_still_frozen()
-        with patch('django.utils.timezone.now', return_value=self.deadline):
+        from common.mysql_test_support import mysql_settlement_time
+        with (mysql_settlement_time(self.deadline) if connection.vendor == 'mysql'
+              else patch('django.utils.timezone.now', return_value=self.deadline)):
             self.assertEqual(release_due_income(), 1)
             self.assertEqual(release_due_income(), 0)
         self.wallet.refresh_from_db()

@@ -31,11 +31,10 @@ def _guard():
         return
     require_isolated_checkout()
     from django.db import connections
-    from common.sqlite_test_domain import is_isolated_sqlite_memory_name
-    directory = connections['default'].settings_dict
+    from common.sqlite_test_domain import is_isolated_test_database
+    directory = connections['default']
     if (not transaction.get_connection().in_atomic_block
-            or directory.get('ENGINE') != 'django.db.backends.sqlite3'
-            or not is_isolated_sqlite_memory_name(directory.get('NAME'), alias='default')
+            or not is_isolated_test_database(directory)
             or not getattr(settings, 'SERVICE_POINTS_TRANSFER_FOLLOWUP_REVISION_TESTING', False)):
         raise ValidationError('转单追加退款的资金版本尚未开放')
 

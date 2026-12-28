@@ -25,6 +25,7 @@ from .points_negotiation_preview import funding_after_refund
 from .points_service_refund import _plan as payment_refund_plan
 from .refund_math import RefundCalculationError, provider_refund_burden
 from .settlement import SettlementError
+from .verification_cache import with_verification_scope
 
 
 def funding_coin_units(order):
@@ -74,6 +75,7 @@ def require_preview_scope_locked(order=None):
         raise ValidationError('积分转单售后核对尚未开放')
 
 
+@with_verification_scope
 def preview_locked(case_id, *, refund_equivalent_units):
     from .points_transfer_refund_access import permits
     require_preview_scope_locked()

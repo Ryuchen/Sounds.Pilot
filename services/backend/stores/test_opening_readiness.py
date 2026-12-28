@@ -126,7 +126,7 @@ class OpeningReadinessTests(TransactionTestCase):
                 game_category=game, service_category=category, provider_kind='RANK')
             GameCommissionProfile.objects.create(game_category=game, game='VALORANT',
                                                   rules={'companion': 20, 'grind': 30})
-            OrderTimeoutConfig.objects.create(minutes=30, revision=1)
+            OrderTimeoutConfig.objects.update_or_create(id=1, defaults={'minutes': 30, 'revision': 1})
         rows = self.rows()
         self.assertEqual(rows['license']['status'], 'READY')
         self.assertEqual(rows['store_admin']['status'], 'BLOCKED')

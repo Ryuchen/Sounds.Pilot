@@ -26,6 +26,7 @@ from stores.models import StoreDomain
 from wallet.book_write_gate import lock_wallet_book_gate
 from wallet.models import Transaction, Wallet, WalletBookWriteGate
 from wallet.precision_upgrade import convert_live_wallets, pause_wallet_writes, resume_wallet_writes
+from common.mysql_test_support import skip_unless_isolated_store_topology
 
 
 @skipUnless('store_b' in settings.DATABASES and connections['store_b'].vendor == 'mysql',
@@ -33,6 +34,8 @@ from wallet.precision_upgrade import convert_live_wallets, pause_wallet_writes, 
 @override_settings(WALLET_BOOK_WRITE_GATE_ENABLED=True, WALLET_HUNDREDTHS_API_ENABLED=True,
                    LICENSE_ACCOUNT_ADMISSION_ENABLED=False, LICENSE_BENEFIT_ENFORCEMENT_ENABLED=False,
                    LEGACY_FORCE_AUTH_COMPAT=False)
+@skip_unless_isolated_store_topology()
+@skip_unless_isolated_store_topology()
 class CouponWalletCutoverTests(TransactionTestCase):
     databases = {'default', 'store_a', 'store_b'} & settings.DATABASES.keys()
     path = '/api/coupons/mine/'

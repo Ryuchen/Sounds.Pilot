@@ -206,7 +206,7 @@ def _rows(order_id, alias, source, load):
         return list(load())
     if source not in proofs:
         proofs[source] = list(load())
-    return deepcopy(proofs[source])
+    return list(proofs[source])
 
 
 def refund_ids(order):

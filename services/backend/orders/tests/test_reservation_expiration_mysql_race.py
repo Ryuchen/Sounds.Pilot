@@ -24,6 +24,8 @@ from common.mysql_test_support import mysql_locking_statements
 class ReservationExpirationMySQLRaceTest(TransactionTestCase):
     def test_confirm_and_convert_waiting_on_lock_expire_without_debit(self):
         save_deadlines(30, 60, 0, lambda *_: None)
+        from engagement.models import ClubOperationConfig
+        ClubOperationConfig.objects.get_or_create(pk=1)
         boss, provider = make_user(), make_provider(deposit_mode='EARNINGS')
         boss_account, provider_account = (get_or_create_account_for_legacy_user(user) for user in (boss, provider))
         for user, account in ((boss, boss_account), (provider, provider_account)):
@@ -143,7 +145,7 @@ class ReservationExpirationMySQLRaceTest(TransactionTestCase):
         # for the wallet; recheck the deadline immediately before the debit.
         late_id = make_appointment(6)
         self.assertEqual(clients[1].post(f'/api/orders/reservations/{late_id}/confirm/', {}, format='json').data['code'], 0)
-        deadline = timezone.now() + timedelta(seconds=2)
+        deadline = timezone.now() + timedelta(seconds=12)
         Reservation.objects.filter(pk=late_id).update(payment_deadline=deadline)
         observer = connections['default'].copy()
         try:
@@ -158,7 +160,7 @@ class ReservationExpirationMySQLRaceTest(TransactionTestCase):
                             break
                         sleep(.02)
                     else:
-                        self.fail('conversion did not wait for the wallet lock')
+                        self.fail(f'conversion did not wait for the wallet lock; done={future.done()} result={future.result() if future.done() else None}')
                     while timezone.now() <= deadline:
                         sleep(.02)
                 result = future.result(timeout=20)

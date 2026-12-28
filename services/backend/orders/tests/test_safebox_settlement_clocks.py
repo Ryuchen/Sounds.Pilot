@@ -284,7 +284,8 @@ class SafeBoxSettlementRaceTest(SafeBoxSettlementFixture, TransactionTestCase):
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, REQUIRE_ORDER_EVIDENCE_IMAGES=False,
                    ORIGINAL_ATTRIBUTION_ENABLED=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
-class SafeBoxSettlementStoresTest(TestCase):
+class SafeBoxSettlementStoresTest(TransactionTestCase):
+    reset_sequences = True
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
     def test_same_order_ids_use_only_current_store_funds_and_clocks(self):

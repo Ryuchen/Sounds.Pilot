@@ -2,8 +2,9 @@
 from collections import defaultdict
 from datetime import timedelta
 
+from django.utils import timezone
 
-from .payroll_calculation import round_ratio
+from .payroll_calculation import month_bounds, round_ratio
 from .payroll_models import PayrollRun, PayrollSeparationSettlement
 from .payroll_refund_performance import monthly_payment_refund_events
 
@@ -41,7 +42,15 @@ def derive_late_store_orders(month, cutoff, late_addons):
                         and event['occurred_at'] > original.confirmed_at]
         if not new_payments:
             continue
-        for line in original.snapshot.get('lines', []):
+        later_refunds = [event for event in events if event['kind'] == 'REFUND'
+                         and event['occurred_at'] > original.confirmed_at]
+        lines = original.snapshot.get('lines', [])
+        from .payroll_reemployment_refund_waiver import reemployment_refund_waivers
+        _, source_end = month_bounds(original_month)
+        waivers = reemployment_refund_waivers(
+            later_refunds, {line['account'] for line in lines},
+            period_end=source_end, cutoff=cutoff or timezone.now())
+        for line in lines:
             plan, account_id = line['plan_snapshot'], line['account']
             if plan['target_scope'] != 'STORE' or not plan['performance_fen']:
                 continue
@@ -72,6 +81,10 @@ def derive_late_store_orders(month, cutoff, late_addons):
                 continue
             if target != month:
                 continue
+            waived = {(event['origin'], event['id']) for _, event in waivers.get(account_id, [])}
+            refunds = [event for event in later_refunds if (event['origin'], event['id']) not in waived
+                       and (not closeout or event['occurred_at'] < closeout.confirmed_at)
+                       and not any(event['occurred_at'] >= started for started in reentry_times)]
             basis = line['performance_basis_fen']
             for source in prior_addons:
                 if (source['original_run_id'] == original.pk and source['account_id'] == account_id
@@ -81,7 +94,12 @@ def derive_late_store_orders(month, cutoff, late_addons):
             for source in recognized_orders.values():
                 if source['original_run_id'] == original.pk and source['account_id'] == account_id:
                     basis += source['original_period_net_fen']
-            for event in pending:
+            timeline = sorted([*refunds, *pending],
+                key=lambda row: (row['occurred_at'], row['origin'], row['kind'], row['id']))
+            for event in timeline:
+                if event['kind'] == 'REFUND':
+                    basis += event['amount_fen']
+                    continue
                 net = event['amount_fen']
                 amount = _performance(basis + net, plan) - _performance(basis, plan)
                 source = {'payment_id': event['id'], 'order_id': event['order_id'],

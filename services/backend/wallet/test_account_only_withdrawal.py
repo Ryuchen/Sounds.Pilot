@@ -20,6 +20,7 @@ class AccountOnlyWithdrawalConcurrencyTest(TransactionTestCase):
         account = ClubAccount.objects.create_account(username='native-withdraw-race', account_type='PROVIDER')
         wallet = Wallet.objects.create(account=account, balance=50000)
         payee = WithdrawalAccount.objects.create(account=account, payee_method='WECHAT',
+            business_cycle=account.business_cycle,
             payee_account='synthetic-no-external-transfer', payee_name='隔离测试陪玩')
         token, _ = issue_account_tokens(account)
         barrier = Barrier(2)

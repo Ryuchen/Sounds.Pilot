@@ -4,6 +4,7 @@ from rest_framework.test import APIClient
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from orders.tests.factories import make_provider
+from common.test_pk_alignment import align_store_pks_method
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 
@@ -24,6 +25,7 @@ class ProviderSelfProfileScopeTests(TestCase):
             client = APIClient(HTTP_HOST=host, HTTP_AUTHORIZATION='Bearer ' + issue_account_tokens(account)[0])
             return account, client
 
+    @align_store_pks_method
     def test_self_preferences_do_not_follow_caller_supplied_account_or_cross_store_host(self):
         first, second = resolve_store(), xinan_store()
         self_account, self_client = self.seed(first, 'sl.esports.club', '声浪本人', 'own-example')

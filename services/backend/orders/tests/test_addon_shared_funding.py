@@ -632,6 +632,9 @@ class AddonPlatformFundingTests(TestCase):
                         process_order(order_id)
                 transaction.set_rollback(True)
 
+    @override_settings(BOSS_FUNDING_SELECTION_ENABLED=True, ORDINARY_SERVICE_FUNDING_ENABLED=True,
+                       ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+                       PLATFORM_IDENTITY_ENABLED=True, PLATFORM_PASS_REPAYMENT_ENABLED=True)
     def test_platform_finance_allocates_and_verifies_the_whole_order(self):
         from orders.points_funding_evidence import verify_order_funding
 

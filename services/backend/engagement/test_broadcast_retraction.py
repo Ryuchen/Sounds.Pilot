@@ -37,17 +37,25 @@ class BroadcastRetractionTests(TransactionTestCase):
         self.first, self.second = resolve_store(), xinan_store()
         self.now = timezone.now()
         self.enterContext(patch('django.utils.timezone.now', side_effect=lambda: self.now))
+        from django.db.models import Max
+        max_pks = []
+        for alias in self.databases:
+            if alias in ('default', 'store_b'):
+                max_pks.append(Broadcast.objects.using(alias).aggregate(m=Max('pk'))['m'] or 0)
+        self._feed_pk_base = max(max_pks) + 100
 
     def seed_feed(self, store, count, *, expires_in=timedelta(hours=1)):
         with store_context(store):
             account = ClubAccount.objects.create_account(username='retraction-boss', account_type='BOSS')
             token = issue_account_tokens(account)[0]
-            records = Broadcast.objects.bulk_create([
-                Broadcast(kind='REVIEW', event_key=f'retraction-review:{i}', content=f'{store.slug} 合成喜报 {i}',
+            keys = [f'retraction-review:{i}' for i in range(count)]
+            Broadcast.objects.bulk_create([
+                Broadcast(pk=self._feed_pk_base + i, kind='REVIEW', event_key=key, content=f'{store.slug} 合成喜报 {i}',
                           starts_at=self.now - timedelta(minutes=10), published_at=self.now - timedelta(minutes=5),
                           expires_at=self.now + expires_in, notified_at=self.now if i else None)
-                for i in range(count)
+                for i, key in enumerate(keys)
             ])
+            records = list(Broadcast.objects.filter(event_key__in=keys).order_by('pk'))
         return token, records[0]
 
     def staff(self, permissions):

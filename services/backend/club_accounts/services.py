@@ -1,4 +1,3 @@
-from django.conf import settings
 from stores.db import transaction
 
 from .models import ClubAccount, LegacyAccountMap
@@ -10,26 +9,6 @@ LEGACY_ROLE_TO_ACCOUNT_TYPE = {
     'CUSTOMER': ClubAccount.AccountType.BOSS,
     'PROVIDER': ClubAccount.AccountType.PROVIDER,
 }
-
-
-def _sync_legacy_fixture_fields(legacy_user, account):
-    if not getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False):
-        return
-    updates = []
-    for field in ('boss_type_id', 'inviter_commission_rate'):
-        value = getattr(legacy_user, field)
-        if getattr(account, field) != value:
-            setattr(account, field, value)
-            updates.append(field)
-    if legacy_user.inviter_id:
-        inviter_account = get_or_create_account_for_legacy_user(
-            legacy_user.inviter,
-        )
-        if account.inviter_id != inviter_account.id:
-            account.inviter = inviter_account
-            updates.append('inviter')
-    if updates:
-        account.save(update_fields=[*updates, 'updated_at'])
 
 
 def authenticate_account(username, password, account_type=None):
@@ -68,8 +47,7 @@ def get_or_create_account_for_legacy_user(legacy_user, *, create_only=False):
     if mapping:
         if create_only:
             return None
-        _sync_legacy_fixture_fields(legacy_user, mapping.account)
-        return mapping.account
+        return _backfill_inviter_relation(mapping.account, legacy_user)
 
     account_type = LEGACY_ROLE_TO_ACCOUNT_TYPE.get(
         getattr(legacy_user, 'role', ''),
@@ -113,19 +91,20 @@ def get_or_create_account_for_legacy_user(legacy_user, *, create_only=False):
         account=account,
         legacy_role=legacy_user.role,
     )
-    _sync_legacy_fixture_fields(legacy_user, account)
+    return _backfill_inviter_relation(account, legacy_user)
+
+
+def _backfill_inviter_relation(account, legacy_user):
+    if account.inviter_id is None and getattr(legacy_user, 'inviter_id', None) and legacy_user.inviter_id != legacy_user.pk:
+        inviter_account = get_or_create_account_for_legacy_user(legacy_user.inviter)
+        if inviter_account is not None and inviter_account.pk != account.pk:
+            account.inviter = inviter_account
+            account.save(update_fields=['inviter', 'updated_at'])
     return account
 
 
 def link_legacy_relations(legacy_user, account):
-    """Backfill dual-write relation columns for one historical account.
-
-    This is deliberately enabled only in the test compatibility mode.  It
-    lets the pre-migration regression fixtures exercise the post-migration
-    views without weakening production token authentication.
-    """
-    if not getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False):
-        return
+    """Backfill dual-write relation columns for a legacy user and business account."""
 
     from django.apps import apps
 
@@ -149,16 +128,3 @@ def link_legacy_relations(legacy_user, account):
                 f'{account_field}__isnull': True,
                 legacy_field: legacy_user,
             }).update(**{account_field: account})
-
-
-def migrate_legacy_test_fixtures():
-    """Mirror all historical users for legacy regression tests only."""
-    if not getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False):
-        return
-    from django.contrib.auth import get_user_model
-
-    mapped_ids = LegacyAccountMap.objects.values_list('legacy_user_id', flat=True)
-    for legacy_user in get_user_model().objects.exclude(id__in=mapped_ids):
-        account = get_or_create_account_for_legacy_user(legacy_user)
-        if account is not None:
-            link_legacy_relations(legacy_user, account)

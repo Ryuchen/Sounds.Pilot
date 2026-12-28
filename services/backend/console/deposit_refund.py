@@ -187,8 +187,7 @@ def preview_deposit_refund(profile):
 def _direct_refund_allowed(request):
     from wallet.deposit_applications import can_process_as
 
-    return (getattr(settings, 'LEGACY_FORCE_AUTH_COMPAT', False)
-            and getattr(request.user, 'is_superuser', False)) or can_process_as(request.account)
+    return can_process_as(request.account)
 
 
 def verify_return_receipt(profile, request, data):

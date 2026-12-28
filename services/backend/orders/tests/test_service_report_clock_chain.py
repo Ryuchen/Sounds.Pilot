@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.test import override_settings
 from django.utils import timezone
-from rest_framework.test import APIClient, APITestCase
+from rest_framework.test import APIClient, APITransactionTestCase
 
 from club_accounts.services import get_or_create_account_for_legacy_user
 from engagement.confirmation import process_order
@@ -22,6 +22,8 @@ from wallet.models import (
 )
 from wallet.services import get_wallet
 from wallet.settlement_clocks import ClockConflict, ClockUnavailable
+from common.mysql_test_support import unavailable_settlement_clock
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(
@@ -30,7 +32,9 @@ from wallet.settlement_clocks import ClockConflict, ClockUnavailable
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
     SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True,
 )
-class LegacyReportClockChainTest(APITestCase):
+@align_store_pks_case
+class LegacyReportClockChainTest(APITransactionTestCase):
+    reset_sequences = True
     databases = {'default', 'store_b'}
     login = flow.ReleaseFlowTest.login
     ok = flow.ReleaseFlowTest.ok
@@ -123,7 +127,7 @@ class LegacyReportClockChainTest(APITestCase):
         self.ok(self.client.post(f'/api/wallet/reports/{report.pk}/images/', {
             'kind': 'RESULT', 'image': flow.screenshot(),
         }, format='multipart'))
-        with override_settings(SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=False):
+        with unavailable_settlement_clock():
             denied = self.client.post(f'/api/wallet/reports/{report.pk}/submit/', {}, format='json')
         self.assertEqual(denied.status_code, 503, denied.content)
         report.refresh_from_db()
@@ -134,7 +138,7 @@ class LegacyReportClockChainTest(APITestCase):
         report.refresh_from_db()
         submitted_at = report.submitted_at
         self.login(self.admin)
-        with override_settings(SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=False):
+        with unavailable_settlement_clock():
             denied = self.client.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json')
         self.assertEqual(denied.status_code, 503, denied.content)
         report.refresh_from_db()
@@ -338,8 +342,7 @@ class LegacyReportClockChainTest(APITestCase):
         provider_wallet = get_wallet(account=account)
         before = (platform.balance, provider_wallet.balance)
 
-        with patch('wallet.refund_recovery_order.require_clock',
-                   side_effect=ClockUnavailable('zero service close disconnected'), create=True):
+        with unavailable_settlement_clock():
             with self.assertRaises(ClockUnavailable):
                 self.process_at(order, deadline)
         order.refresh_from_db()

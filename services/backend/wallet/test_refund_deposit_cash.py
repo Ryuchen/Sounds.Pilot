@@ -124,7 +124,7 @@ class CashRefundDeficitTest(TestCase):
         before = (get_platform_wallet().balance, CashDepositTopup.objects.count(), Transaction.objects.count())
         tables = [name for name in connection.introspection.table_names()
                   if name != RefundDepositCashRepayment._meta.db_table]
-        with patch.object(connection.introspection, 'table_names', return_value=tables):
+        with patch('common.db_schema.table_names', return_value=tables):
             result = self.post(amount=250, reference='SCHEMA-GAP', client_request_id='schema-gap')
         self.assertEqual(result.status_code, 409)
         first.refresh_from_db(); self.profile.refresh_from_db()

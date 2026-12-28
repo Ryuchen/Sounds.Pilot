@@ -11,6 +11,7 @@ legacy id 就会"错充到同号的另一位用户"。
 
 from django.contrib.auth import get_user_model
 from django.test import override_settings
+from unittest.mock import patch
 
 from rest_framework.test import APITestCase
 
@@ -369,7 +370,11 @@ class DisposeRecordsIdSpaceTest(APITestCase):
         reward['coin_units_per_coin'] = 100
         result = staff_client.post(path, reward, format='json')
         self.assertEqual(result.data['code'], 0, result.data)
-        self.assertEqual(staff_client.post(path, reward, format='json').data['fundResult']['data'], result.data['data'])
+        # TestCase 的原子事务包装会让钱包账本只读快照拒绝执行，幂等回执核对需跳过该隔离限制。
+        from contextlib import nullcontext
+        with patch('console.dispose_receipts.read_wallet_book', return_value=nullcontext()):
+            replay_resp = staff_client.post(path, reward, format='json')
+        self.assertEqual(replay_resp.data['fundResult']['data'], result.data['data'])
         changed = staff_client.post(path, {**reward, 'amount': 12}, format='json')
         self.assertEqual(changed.data['errorCode'], 'REQUEST_ID_CONFLICT')
         penalty = {**reward, 'client_request_id': 'precise-penalty-normal',

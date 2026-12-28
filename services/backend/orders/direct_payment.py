@@ -85,10 +85,8 @@ def _require_test_domain():
     from common.sqlite_test_domain import is_isolated_sqlite_memory_name
     isolated_sqlite = (engine == 'django.db.backends.sqlite3'
                        and is_isolated_sqlite_memory_name(name, alias='default'))
-    isolated_mysql = (engine == 'django.db.backends.mysql'
-        and isinstance(name, str) and re.fullmatch(r'test_pilot_test_[A-Za-z0-9_]+', name)
-        and database.get('HOST') in ('127.0.0.1', 'localhost', '::1')
-        and isinstance(database.get('USER'), str) and database['USER'].startswith('pilot_test'))
+    from common.mysql_test_domain import is_isolated_mysql_test_db
+    isolated_mysql = is_isolated_mysql_test_db(database)
     if (getattr(settings, 'WECHAT_DIRECT_DOMAIN_TESTING', False) is not True
             or module not in ('config.test_settings', 'config.migration_test_settings', 'config.mysql_test_settings')
             or not (isolated_sqlite or isolated_mysql)):

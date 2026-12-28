@@ -12,6 +12,7 @@ from orders.models import GameCategory, ServiceAddonConfiguration
 from orders.tests.factories import make_console_user, make_service, make_service_category
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
 def staff_client(permissions):
@@ -128,6 +129,7 @@ class AddonConfigurationTests(APITestCase):
 
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
+@align_store_pks_case
 class AddonConfigurationStoreTests(APITestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

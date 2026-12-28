@@ -7,7 +7,19 @@ from .models import OrderAddonRefund, OrderAddonRefundParticipant
 
 
 def deductions_at(order, *, before=None):
-    refunds = OrderAddonRefund.objects.filter(order=order, main_pending_deduction__gt=0).select_related('payment__intent')
+    from .verification_cache import verification_scope
+    key = (deductions_at, order.pk, before)
+    with verification_scope() as run:
+        if run is not None and run.active() and order._state.db == run.alias and key in run.cache:
+            return dict(run.cache[key])
+        result = _deductions_at(order, before=before)
+        if run is not None and run.active() and order._state.db == run.alias:
+            run.cache[key] = dict(result)
+        return result
+
+
+def _deductions_at(order, *, before=None):
+    refunds = OrderAddonRefund.objects.filter(order=order, main_pending_deduction__gt=0).select_related('payment__intent__order', 'payment__buyer_transaction__wallet')
     if before is not None:
         if refunds.filter(created_at=before).exists():
             raise ValidationError('加购退款与主单退款时序无法区分')

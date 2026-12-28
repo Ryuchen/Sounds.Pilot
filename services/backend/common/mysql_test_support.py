@@ -46,9 +46,12 @@ def mysql_session_time(instant):
     timestamp = Decimal(elapsed.days * 86400 + elapsed.seconds) + Decimal(elapsed.microseconds).scaleb(-6)
     with store_connection.cursor() as cursor:
         cursor.execute('SET SESSION timestamp = %s', [timestamp])
+    store_connection._pilot_session_time_fixed = True
     try:
-        yield
+        with patch('django.utils.timezone.now', return_value=instant):
+            yield
     finally:
+        store_connection._pilot_session_time_fixed = False
         with store_connection.cursor() as cursor:
             cursor.execute('SET SESSION timestamp = DEFAULT')
 
@@ -164,3 +167,32 @@ def install_thread_store_context_bridge():
 
     submit_with_store._store_context_bridge = True
     concurrent.futures.ThreadPoolExecutor.submit = submit_with_store
+
+
+@contextmanager
+def unavailable_settlement_clock():
+    """Force settlement clock sampling helpers to raise ClockUnavailable for outage tests."""
+    from wallet.settlement_clocks import ClockUnavailable
+
+    with patch('wallet.settlement_clocks._new_clock', side_effect=ClockUnavailable('测试模拟门店时钟不可用')):
+        yield
+
+
+@contextmanager
+def simulate_missing_related_table(connection):
+    """Force MySQL 1146 on multi-table EXISTS select queries for missing-table branch tests."""
+    if connection.vendor != 'mysql':
+        yield
+        return
+    from django.db import DatabaseError
+    from django.db.models import Exists
+    from django.db.models.query import QuerySet
+    original = QuerySet.values_list
+
+    def values_list(queryset, *args, **kwargs):
+        if len(args) >= 3 and isinstance(args[2], Exists):
+            raise DatabaseError(1146, 'simulated missing table on MySQL')
+        return original(queryset, *args, **kwargs)
+
+    with patch('django.db.models.query.QuerySet.values_list', values_list):
+        yield

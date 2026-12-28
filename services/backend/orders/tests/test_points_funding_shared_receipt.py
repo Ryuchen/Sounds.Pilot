@@ -56,7 +56,7 @@ class SharedOfflineReceiptTests(TestCase):
             tables = [name for name in connection.introspection.table_names()
                       if name != OrderPointsFundingAllocation._meta.db_table]
             MigrationRecorder.Migration.objects.filter(app='orders', name='0124_orderpointsfundingallocation').delete()
-            with patch.object(connection.introspection, 'table_names', return_value=tables):
+            with patch('common.db_schema.table_names', return_value=tables):
                 allocate(actor='finance-1', request_key='old-schema', receipt_id=receipt.pk,
                          refund_id=refund.pk, amount=100)
                 MigrationRecorder.Migration.objects.create(app='orders', name='0124_orderpointsfundingallocation')

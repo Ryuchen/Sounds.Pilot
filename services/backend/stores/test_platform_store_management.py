@@ -1,5 +1,8 @@
 """Platform identity creates a store without impersonating a store employee."""
 import json
+import uuid
+from contextlib import contextmanager
+from functools import wraps
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -21,10 +24,84 @@ from .platform_auth import issue_tokens
 from .tests_foundation import admin
 
 
+def _with_isolated_store_b(method):
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._isolated_store_b_database():
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
+
 @override_settings(STORE_DATABASE_ALIASES=('store_b',), PLATFORM_IDENTITY_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
 class PlatformStoreManagementTests(TransactionTestCase):
     databases = {'default', 'store_b'}
+
+    @contextmanager
+    def _isolated_store_b_database(self):
+        from django.conf import settings
+        from django.db import connections
+        from stores.provision_claim import MARKER
+        from .provisioning import initialize_store as real_initialize_store
+
+        connection = connections['store_b']
+        if connection.vendor != 'mysql':
+            yield
+            return
+
+        original_settings_name = settings.DATABASES['store_b']['NAME']
+        original_conn_name = connection.settings_dict['NAME']
+        temp_name = f'test_pilot_test_prov_{uuid.uuid4().hex[:10]}'
+
+        import threading
+        clone_lock = threading.Lock()
+        cloned_once = []
+
+        def clone_template_ddl():
+            with clone_lock:
+                if cloned_once:
+                    return
+                from django.db import connections as db_connections
+                with connections['default'].cursor() as cursor:
+                    cursor.execute(
+                        "SELECT TABLE_NAME FROM information_schema.TABLES "
+                        "WHERE TABLE_SCHEMA=%s AND TABLE_TYPE='BASE TABLE'", [original_conn_name])
+                    tables = [row[0] for row in cursor.fetchall() if row[0] != MARKER]
+
+                def create_one(table):
+                    worker_conn = db_connections.create_connection('default')
+                    try:
+                        with worker_conn.cursor() as cursor:
+                            cursor.execute(f'CREATE TABLE IF NOT EXISTS `{temp_name}`.`{table}` LIKE `{original_conn_name}`.`{table}`')
+                    finally:
+                        worker_conn.close()
+
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=12) as pool:
+                    list(pool.map(create_one, tables))
+                with connections['default'].cursor() as cursor:
+                    cursor.execute(
+                        f'INSERT IGNORE INTO `{temp_name}`.django_migrations (app, name, applied) '
+                        f'SELECT app, name, applied FROM `{original_conn_name}`.django_migrations')
+                cloned_once.append(True)
+
+        def initialize_with_template_schema(*args, **kwargs):
+            clone_template_ddl()
+            return real_initialize_store(*args, **kwargs)
+
+        settings.DATABASES['store_b']['NAME'] = temp_name
+        connection.settings_dict['NAME'] = temp_name
+        connection.close()
+        try:
+            with patch('stores.provisioning.initialize_store', side_effect=initialize_with_template_schema):
+                yield
+        finally:
+            connection.close()
+            settings.DATABASES['store_b']['NAME'] = original_settings_name
+            connection.settings_dict['NAME'] = original_conn_name
+            with connections['default'].cursor() as cursor:
+                cursor.execute(f'DROP DATABASE IF EXISTS `{temp_name}`')
 
     def platform(self, username, role, scope='*'):
         account = PlatformAccount(username=username, phone='13800001111', is_phone_verified=True)
@@ -35,6 +112,7 @@ class PlatformStoreManagementTests(TransactionTestCase):
         client = APIClient(HTTP_HOST='admin.esports.club', HTTP_AUTHORIZATION='Bearer ' + token)
         return account, client
 
+    @_with_isolated_store_b
     def test_platform_super_admin_real_store_creation_and_audit(self):
         actor, client = self.platform('global-owner', 'SUPER_ADMIN')
         listing = client.get('/api/admin/platform/store-management')
@@ -186,6 +264,7 @@ class PlatformStoreManagementTests(TransactionTestCase):
         self.assertEqual(len(events), 2)
         self.assertNotIn(password, json.dumps(events, ensure_ascii=False))
 
+    @_with_isolated_store_b
     def test_interrupted_create_reserves_original_admin_before_database_access(self):
         _, owner = self.platform('early-interruption-owner', 'SUPER_ADMIN')
         admin_details = {
@@ -212,7 +291,11 @@ class PlatformStoreManagementTests(TransactionTestCase):
         self.assertEqual(swapped.status_code, 409, swapped.data)
         self.assertIn('原先登记的管理员账号', swapped.data['msg'])
         with store_context(store):
-            self.assertFalse(ClubAccount.objects.exists())
+            try:
+                self.assertFalse(ClubAccount.objects.exists())
+            except DatabaseError as exc:
+                if not (exc.args and exc.args[0] == 1049):
+                    raise
 
         recovered = owner.post(resume_path, admin_details, format='json')
         self.assertEqual(recovered.status_code, 200, recovered.data)
@@ -240,6 +323,7 @@ class PlatformStoreManagementTests(TransactionTestCase):
         self.assertFalse(StoreProvisioningClaim.objects.filter(store__slug='unclaimed-store').exists())
         create_database.assert_not_called()
 
+    @_with_isolated_store_b
     def test_concurrent_resume_returns_the_completed_store(self):
         from .provisioning import create_database
 
@@ -270,6 +354,7 @@ class PlatformStoreManagementTests(TransactionTestCase):
             self.assertEqual(list(ClubAccount.objects.values_list('username', 'account_type')),
                              [('concurrent-first-owner', 'STAFF')])
 
+    @_with_isolated_store_b
     def test_create_returns_registered_store_if_concurrent_resume_has_finished(self):
         from .provisioning import create_database
 

@@ -10,6 +10,7 @@ from orders.notifier import notify_order_update
 from wallet.book_write_gate import admit_wallet_write
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS
 from .models import ConsumptionConfirmation
+from orders.verification_cache import with_verification_scope
 
 
 def notify_committed_order(order_id):
@@ -111,6 +112,7 @@ def service_reports_mature(order, *, now=None, clock=None):
     return all(not report_wait_reason(order, row, now) for row in reports)
 
 
+@with_verification_scope
 def process_order(order_id):
     lifecycle = None
     if getattr(settings, 'PROVIDER_LIFECYCLE_INTEGRATION_ENABLED', False):

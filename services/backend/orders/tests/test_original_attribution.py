@@ -14,6 +14,7 @@ from orders.tests import test_release_flow as flow
 from orders.tests import test_staff_team_dispatch as team_fixture
 from orders.tests import test_game_commission_payment as game_fixture
 from wallet.models import Transaction, Wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
@@ -222,7 +223,7 @@ class OriginalAttributionFlowTest(APITransactionTestCase):
             self.login(self.provider)
             self.ok(self.client.post(f'/api/orders/orders/{order.pk}/start/', {'entry_image':flow.screenshot()}, format='multipart'))
         writes = [query['sql'].lower() for query in captured.captured_queries
-                  if not query['sql'].lstrip().lower().startswith(('select', 'with'))]
+                  if not query['sql'].lstrip(' (\t\r\n').lower().startswith(('select', 'with'))]
         sql = ' '.join(writes)
         self.assertNotIn('orders_orderoriginalattribution', sql)
         self.assertNotIn('orders_orderparticipationsegment', sql)
@@ -525,6 +526,7 @@ class OriginalAttributionStaffDispatchTest(APITransactionTestCase):
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False,
                    ALLOWED_HOSTS=['*'], KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@align_store_pks_case
 class OriginalAttributionStoreTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

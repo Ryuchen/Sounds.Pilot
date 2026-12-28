@@ -1396,7 +1396,9 @@ class MaturedSettlementRealTest(APITestCase):
         self.login(self.boss)
         path = f'/api/orders/orders/{order.pk}/aftersale/'
         body = {'reason': '期内确认本次服务', 'client_request_id': 'database-clock-opening'}
-        with patch('orders.refunds.timezone.now', return_value=order.completed_at - timedelta(seconds=1)):
+        from common.mysql_test_support import mysql_session_time
+        with mysql_session_time(order.completed_at + timedelta(minutes=5)), \
+                patch('orders.refunds.timezone.now', return_value=order.completed_at - timedelta(seconds=1)):
             opened = self.ok(self.client.post(path, body, format='json'))
             self.assertEqual(self.ok(self.client.post(path, body, format='json')), opened)
         case = order.aftersales.get()
@@ -1945,7 +1947,7 @@ class MaturedSettlementRealTest(APITestCase):
                     debit = Transaction.objects.create(wallet=shop, order=order, amount=-1,
                         coin_units_per_coin=100, balance_before=1, balance_after=0, tx_type=Transaction.TxType.DEPOSIT_INCOME,
                         remark=f'加购退款 {refund.pk} 直接扣陪玩押金')
-                    Transaction.objects.filter(pk=debit.pk).update(created_at=debit_start)
+                    Transaction.stamp_posting(debit_start, debit)
                     account = self.accounts[self.provider.pk]
                     gap = RefundDepositDeficit.objects.create(addon_refund=refund, profile=self.provider.escort_profile,
                         account=account, account_business_cycle=account.business_cycle, amount=1, remaining=1,

@@ -22,6 +22,7 @@ from stores.display import provider_display_name
 from stores.tests_hosts import xinan_store
 from users.models import EscortLevel, EscortProfile, EscortSchedule
 from wallet.models import SystemConfig, WALLET_COIN_UNITS_KEY, Wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(
@@ -30,6 +31,7 @@ from wallet.models import SystemConfig, WALLET_COIN_UNITS_KEY, Wallet
     PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=False,
     PROVIDER_WECHAT_GATE_ENABLED=False,
 )
+@align_store_pks_case
 class ReservationReplacementCandidateTests(APITestCase):
     databases = {'default', 'store_b'}
     base_account_id = 810000

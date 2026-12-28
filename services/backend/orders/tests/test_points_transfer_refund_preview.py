@@ -224,7 +224,7 @@ class PointsTransferRefundPreviewTests(TestCase):
                     with connection.cursor() as cursor:
                         tables = connection.introspection.table_names(cursor)
                     incomplete = [table for table in tables if table != TransferRefundPointsConsumptionEvidence._meta.db_table]
-                    with patch.object(connection.introspection, 'table_names', return_value=incomplete):
+                    with patch('common.db_schema.table_names', return_value=incomplete):
                         self.assertFalse(transfer_endpoint_enabled())
                     with patch.dict('os.environ', {'DJANGO_SETTINGS_MODULE': 'config.settings'}):
                         self.assertFalse(transfer_endpoint_enabled())

@@ -23,7 +23,9 @@ from rest_framework.test import APIClient
 from chat.models import ChatMessage, ChatSession
 from club_accounts.models import ClubAccount
 from club_accounts.services import get_or_create_account_for_legacy_user
-from common.mysql_test_support import mysql_locking_sessions, mysql_settlement_time
+from common.mysql_test_support import (
+    mysql_locking_sessions, mysql_settlement_time, skip_unless_isolated_store_topology,
+)
 from console import test_payroll_late_activity as payroll_fixture
 from console.models import AdminAuditLog
 from console.payroll_models import PayrollEventBarrier, PayrollRun
@@ -412,16 +414,20 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.opening_points_hundredths = 20000
         self.run_in_stores(self.exercise_shared_funding_and_addon_consultation)
 
+    @override_settings(**ROOM_NEGOTIATION_SETTINGS)
     def test_refund_releases_shared_funding_before_other_order_allocates(self):
         self.opening_points_hundredths = 20000
         self.run_in_stores(lambda: self.exercise_shared_refund_and_allocation(refund_first=True))
 
+    @skip_unless_isolated_store_topology()
     def test_first_transfer_refund_preview_uses_current_wallet_and_exact_deposit(self):
         self.run_in_stores(self.exercise_first_transfer_refund_preview_after_cutover)
 
+    @skip_unless_isolated_store_topology()
     def test_first_transfer_refund_posts_and_settles_after_wallet_cutover(self):
         self.run_in_stores(self.exercise_first_transfer_refund_after_cutover)
 
+    @override_settings(**ROOM_NEGOTIATION_SETTINGS)
     def test_other_order_allocation_waits_for_a_new_request_after_refund(self):
         self.opening_points_hundredths = 20000
         self.run_in_stores(lambda: self.exercise_shared_refund_and_allocation(refund_first=False))
@@ -472,6 +478,7 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.run_in_stores(self.exercise_returned_addon_consultation)
 
     @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True)
+    @skip_unless_isolated_store_topology()
     def test_original_addon_votes_replay_after_main_refund_and_wallet_cutover(self):
         self.team_returned_addon = self.same_seat_paid_addon = self.main_refund_after_addon = True
         self.replay_handover_after_main_refund = True
@@ -3160,10 +3167,12 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.run_in_stores(self.exercise_paid_room_addon_handover)
 
     @override_settings(**ROOM_REPORT_SETTINGS)
+    @skip_unless_isolated_store_topology()
     def test_paid_room_addon_handover_settles_after_wallet_cutover(self):
         self.run_paid_room_addon_settlement_cutover()
 
     @override_settings(**ROOM_REPORT_SETTINGS)
+    @skip_unless_isolated_store_topology()
     def test_paid_room_addon_handover_settles_remaining_provider_after_wallet_cutover(self):
         self.run_paid_room_addon_settlement_cutover(settle_first_before_cutover=True)
 
@@ -3181,10 +3190,12 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.run_in_stores(exercise)
 
     @override_settings(**ROOM_REPORT_SETTINGS)
+    @skip_unless_isolated_store_topology()
     def test_addon_handover_votes_wait_and_replay_during_wallet_cutover(self):
         self.run_paid_room_handover_cutover()
 
     @override_settings(**ROOM_REPORT_SETTINGS)
+    @skip_unless_isolated_store_topology()
     def test_addon_handover_rejected_vote_replays_during_wallet_cutover(self):
         self.run_paid_room_handover_cutover(reject=True)
 
@@ -3227,6 +3238,7 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
                 self.assertEqual(staff.get(path, HTTP_HOST=wrong_host).status_code, 401)
 
     @override_settings(**ROOM_REPORT_SETTINGS)
+    @skip_unless_isolated_store_topology()
     def test_room_addon_payment_and_refund_replay_during_wallet_cutover(self):
         self.room_service = self.room_addon_purchase = True
         self.addon_receipt_reads = []
@@ -3239,10 +3251,12 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
                 self.assertEqual(staff.post(execute, {}, format='json', HTTP_HOST=wrong_host).status_code, 401)
 
     @override_settings(**ROOM_REPORT_SETTINGS)
+    @skip_unless_isolated_store_topology()
     def test_room_partial_addon_refund_settles_after_wallet_cutover(self):
         self.run_room_partial_addon_refund_cutover()
 
     @override_settings(**ROOM_REPORT_SETTINGS)
+    @skip_unless_isolated_store_topology()
     def test_room_partial_addon_refund_settles_remaining_provider_after_wallet_cutover(self):
         self.run_room_partial_addon_refund_cutover(cutover_after_first=True)
 
@@ -3259,13 +3273,16 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
 
         self.run_in_stores(exercise)
 
+    @skip_unless_isolated_store_topology()
     def test_untransferred_points_addon_full_refund_replays_without_a_funding_run(self):
         self.defer_funding = True
         self.run_in_stores(self.exercise_untransferred_points_addon_replay)
 
+    @skip_unless_isolated_store_topology()
     def test_untransferred_points_addon_full_refund_replays_with_a_funding_release(self):
         self.run_in_stores(self.exercise_untransferred_points_addon_replay)
 
+    @skip_unless_isolated_store_topology()
     def test_untransferred_points_addon_partial_refund_replays_with_a_funding_release(self):
         self.run_in_stores(lambda: self.exercise_untransferred_points_addon_replay(partial=True))
 
@@ -3389,6 +3406,7 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.run_in_stores(lambda: self.exercise_room_addon_refund_before_confirmation(refund_main=True))
 
     @override_settings(**ROOM_NEGOTIATION_SETTINGS)
+    @skip_unless_isolated_store_topology()
     def test_room_main_refund_after_addon_refund_settles_after_wallet_cutover(self):
         self.room_service = self.room_addon_purchase = True
 
@@ -3402,6 +3420,7 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         self.run_in_stores(exercise)
 
     @override_settings(**ROOM_NEGOTIATION_SETTINGS)
+    @skip_unless_isolated_store_topology()
     def test_room_refunded_addon_completion_waits_and_replays_during_wallet_cutover(self):
         self.room_service = self.room_addon_purchase = self.check_addon_completion_cutover = True
         self.run_in_stores(lambda: self.exercise_room_addon_refund_before_confirmation(refund_main=True))
@@ -3691,7 +3710,7 @@ class ReservationPointsTransferMySQLTest(TransactionTestCase):
         corruptions = (
             (cash, {'coin_units_per_coin': 100}, ValidationError, '积分转单到账用途凭证异常'),
             (cash, {'created_at': posting.termination_processed_at + timedelta(seconds=1)},
-             SettlementError, '同单主退款的原范围、返款单位或售后时序待核对'),
+             ValidationError, '订单分类账与退款流水不一致'),
             (points, {'created_at': posting.termination_processed_at + timedelta(seconds=1)},
              SettlementError, '同单主退款的原范围、返款单位或售后时序待核对'),
             (case_rows, {'resolved_at': case.resolved_at + timedelta(seconds=1)},

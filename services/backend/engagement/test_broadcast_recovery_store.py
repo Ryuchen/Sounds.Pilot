@@ -11,8 +11,10 @@ from engagement.tasks import drain_broadcast_outbox, publish_broadcast
 from stores.channels import StoreChannelLayer
 from stores.context import current_store, resolve_store, store_context
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
+@align_store_pks_case
 class BroadcastRecoveryStoreTests(TestCase):
     databases = {'default', 'store_b'}
 

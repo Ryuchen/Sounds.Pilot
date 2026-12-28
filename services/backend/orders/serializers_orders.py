@@ -12,6 +12,8 @@ from club_accounts.models import ClubAccount
 from wallet.money import COIN_HUNDREDTHS, LEGACY_COIN_UNITS, convert_coin_units
 from .models import Order, OrderStatusLog
 from .serializers_catalog import ServiceItemSerializer
+from common import db_schema
+from .verification_cache import with_verification_scope
 
 
 class OrderListSerializer(EntityNumberListSerializer):
@@ -333,7 +335,7 @@ class OrderSerializer(EntityNumberModelSerializer):
 
             connection = transaction.get_connection()
             with connection.cursor() as cursor:
-                if OrderPointsRedemption._meta.db_table not in connection.introspection.table_names(cursor):
+                if OrderPointsRedemption._meta.db_table not in db_schema.table_names(connection, cursor):
                     return review
             receipt = (
                 OrderPointsRedemption.objects.filter(pk=marker["receipt_id"], order_id=obj.pk)
@@ -1389,6 +1391,7 @@ class OrderSerializer(EntityNumberModelSerializer):
         # field for old clients while withdrawing the action consistently.
         return False
 
+    @with_verification_scope
     def get_allowed_actions(self, obj):
         """后端给出当前登录人可执行动作，三端只负责按此渲染按钮。"""
         request = self.context.get("request")

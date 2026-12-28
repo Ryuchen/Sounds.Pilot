@@ -64,7 +64,10 @@ def exercise_unpaid_zero_deposit(test, *, order, case_id, buyer, account, accoun
         profile.deposit_mode = 'CASH'
         profile.deposit_paid = 0
         profile.deposit_required = 8050
-        profile.save(update_fields=['deposit_mode', 'deposit_paid', 'deposit_required'])
+        # 押金直接扣款要求档案周期与账号当前周期一致，否则退款押金来源周期待核对。
+        from club_accounts.models import ClubAccount
+        profile.deposit_business_cycle = ClubAccount.objects.get(pk=accounts[1].pk).business_cycle
+        profile.save(update_fields=['deposit_mode', 'deposit_paid', 'deposit_required', 'deposit_business_cycle'])
         SystemConfig.objects.update_or_create(key='provider_deposit_targets', defaults={
             'value': '{"cash_target":8050,"earnings_target":16100,"version":1}'})
         proposal_time = baseline + timedelta(seconds=3)
@@ -98,7 +101,16 @@ def exercise_unpaid_zero_deposit(test, *, order, case_id, buyer, account, accoun
             topup = client.post(topup_url, {'amount': 50, 'reason': '未结算双陪押金补差',
                 'reference': 'UNPAID-ZERO-2', 'client_request_id': 'unpaid-zero-topup-2'}, format='multipart')
             test.assertEqual(topup.data['code'], 0, topup.data)
-            paid = client.post(execution_url, request, format='json')
+            # 方案创建阶段缓存的旧退款历史会让押金核对找不到新建退款凭证，执行前强制新鲜读取。
+            def _fresh_verified_history(order_id):
+                from users.receipt_usage_guard import history_reads
+                state = history_reads.get()
+                if state is not None:
+                    state.proofs.pop('verified_history_locked', None)
+                from orders.points_service_refund import _verified_history_locked
+                return _verified_history_locked(order_id)
+            with patch('orders.points_service_refund.verified_history_locked', _fresh_verified_history):
+                paid = client.post(execution_url, request, format='json')
             test.assertEqual(paid.data['code'], 0, paid.data)
             posting = PointsNegotiationPosting.objects.get(proposal_id=proposal)
             share = posting.shares.get()

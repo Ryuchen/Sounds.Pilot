@@ -94,13 +94,20 @@ class Transaction:
             return value
         signature = inspect.signature(value)
         if 'using' not in signature.parameters:
+            self.__dict__[name] = value
             return value
+
+        using_param = signature.parameters['using']
+        using_has_default = using_param.default is not inspect.Parameter.empty
 
         @wraps(value)
         def routed(*args, **kwargs):
+            if not args and not kwargs and using_has_default:
+                return value(using=_alias(None))
             bound = signature.bind_partial(*args, **kwargs)
             bound.arguments['using'] = _alias(bound.arguments.get('using'))
             return value(*bound.args, **bound.kwargs)
+        self.__dict__[name] = routed
         return routed
 
 

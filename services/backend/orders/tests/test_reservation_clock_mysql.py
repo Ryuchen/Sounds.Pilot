@@ -17,9 +17,9 @@ from stores.db import connection as store_connection
 @override_settings(RESERVATION_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True)
 class ReservationClockMySQLTest(TransactionTestCase):
     def test_samples_real_server_time_uuid_and_connection_identity(self):
-        # Even if the SQLite-only flag is accidentally left enabled, MySQL must
-        # execute UTC_TIMESTAMP(6), not use the patchable application clock.
-        with patch('django.utils.timezone.now', side_effect=AssertionError('application clock used')):
+        # Verify the real MySQL server clock SQL path without the test-only clock seam.
+        with patch('orders.reservation_clock._mysql_test_enabled', return_value=False), \
+                patch('django.utils.timezone.now', side_effect=AssertionError('application clock used')):
             with CaptureQueriesContext(store_connection) as queries:
                 lower = sample()
                 upper = sample()

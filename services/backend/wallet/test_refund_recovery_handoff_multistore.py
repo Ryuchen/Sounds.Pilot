@@ -12,6 +12,7 @@ from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from wallet.models import RefundDepositRecoveryPermit, get_platform_wallet
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @skipUnless('store_b' in settings.DATABASES, '需要两套隔离测试数据库')
@@ -19,6 +20,7 @@ from wallet.services import get_wallet
                    PRESTART_HANDOFF_ENABLED=True, ORDER_SETTLEMENT_MODE='REPORT_APPROVAL',
                    LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
                    CELERY_TASK_ALWAYS_EAGER=False)
+@align_store_pks_case
 class RefundRecoveryHandoffMultiStoreTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

@@ -12,6 +12,7 @@ from rest_framework.exceptions import ValidationError
 from stores.db import transaction
 from .negotiation_posting import credit_followup_locked, debit_provider_locked, lock_original_payment
 from .settlement import SettlementError
+from .verification_cache import with_verification_scope
 
 
 def post_locked(case_id, proposal_id, *, operator, legacy_operator, request_id):
@@ -233,6 +234,7 @@ def _verify_zero_current(order, current, economics, prior_paid):
     return shares
 
 
+@with_verification_scope
 def verify_posting_locked(link):
     """Verify both money receipts and retain the already-paid person's evidence."""
     if not transaction.get_connection().in_atomic_block:

@@ -28,7 +28,8 @@ class ReportPaginationTest(TransactionTestCase):
         MigrationRecorder.Migration.objects.get_or_create(app='orders', name='0117_orderpointsredemption')
         tables = [name for name in connection.introspection.table_names()
                   if name != OrderPointsRedemption._meta.db_table]
-        with patch.object(connection.introspection, 'table_names', return_value=tables):
+        from common.mysql_test_support import simulate_missing_related_table
+        with simulate_missing_related_table(connection), patch('common.db_schema.table_names', return_value=tables):
             with self.assertRaises(DatabaseError):
                 needs_integrated_processing(order)
             self.assertTrue(display_has_points(order))

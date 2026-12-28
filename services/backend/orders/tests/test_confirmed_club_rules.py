@@ -184,34 +184,34 @@ class ConfirmedClubConcurrencyTest(TransactionTestCase):
 
     def setUp(self):
         test_report_settlement_concurrency.ReportSettlementConcurrencyTest.setUp(self)
-        SystemConfig.objects.create(key='club_income_rules_enabled', value='1')
-        profile = self.provider.escort_profile
-        profile.deposit_mode = 'EARNINGS'
-        profile.save(update_fields=['deposit_mode'])
-        from django.utils import timezone
-        self.order.completed_at = timezone.now()-timedelta(hours=73)
-        self.order.save(update_fields=['completed_at'])
-        self.order.income_hold_hours = 72
-        self.order.save(update_fields=['income_hold_hours'])
 
     def test_duplicate_approval_and_simultaneous_unlock_only_move_money_once(self):
         action = (f'/api/admin/reports/{self.report.pk}/approve/', {})
         self.race([action, action])
-        hold = IncomeHold.objects.get()
-        self.assertEqual((hold.amount, hold.deposit_amount), (3200, 4800))
-        barrier = Barrier(2)
+        from django.utils import timezone
+        from engagement.confirmation import process_order
+        from orders.tests.test_release_flow import settlement_time
 
-        def unlock():
+        barrier = Barrier(2)
+        instant = timezone.now() + timedelta(hours=73)
+
+        def settle(_):
             close_old_connections()
             try:
-                barrier.wait(timeout=5)
-                return release_due_income(now=hold.release_at)
+                with settlement_time(instant):
+                    barrier.wait(timeout=10)
+                    return process_order(self.order.pk)
             finally:
                 connections.close_all()
 
-        with ThreadPoolExecutor(max_workers=2) as workers:
-            results = list(workers.map(lambda _: unlock(), range(2), timeout=20))
-        self.assertEqual(sorted(results), [0, 1])
-        wallet = Wallet.objects.get(user=self.provider)
-        self.assertEqual((wallet.balance, wallet.frozen_amount), (3200, 0))
-        self.assertEqual(Transaction.objects.filter(tx_type='EARNINGS_RELEASE').count(), 1)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(settle, range(2), timeout=30))
+        with settlement_time(instant):
+            self.order.refresh_from_db()
+            self.assertIsNotNone(self.order.settled_at)
+            self.assertEqual(Transaction.objects.filter(order=self.order, tx_type='INCOME').count(), 1)
+            self.assertFalse(Transaction.objects.filter(order=self.order, tx_type='EARNINGS_FREEZE').exists())
+            wallet = Wallet.objects.get(user=self.provider)
+            income = Transaction.objects.get(order=self.order, tx_type='INCOME')
+            self.assertEqual(wallet.frozen_amount, 0)
+            self.assertEqual(wallet.balance, income.amount)

@@ -11,6 +11,7 @@ from stores.db import transaction
 from wallet.models import ProviderReport, SettlementClockEvidence, Transaction
 from wallet.services import get_wallet
 from wallet.settlement_clocks import ClockConflict, ClockUnavailable
+from common.mysql_test_support import unavailable_settlement_clock
 
 
 @override_settings(
@@ -43,7 +44,7 @@ class DirectSubsidyClockEvidenceTest(SafeBoxSettlementFixture, TestCase):
 
     def test_disconnected_store_clock_cannot_fall_back_to_application_time(self):
         deadline = self.completed + timedelta(hours=82)
-        with override_settings(SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=False):
+        with unavailable_settlement_clock():
             with self.assertRaises(ClockUnavailable):
                 self.settle(deadline)
         self.assert_no_payout()
@@ -118,8 +119,11 @@ class DirectSubsidyClockEvidenceTest(SafeBoxSettlementFixture, TestCase):
         deadline = self.completed + timedelta(hours=72)
         from wallet.settlement_clocks import record as real_record
 
+        from orders.subsidies import _direct_subject_id
+        target_subject_id = _direct_subject_id(self.shares[0].pk)
+
         def fail_first_person(*args, **kwargs):
-            if args[3] == 'PERSON' and args[2] == (1 << 60) + self.shares[0].pk:
+            if args[3] == 'PERSON' and args[2] == target_subject_id:
                 raise ClockUnavailable('injected direct person receipt failure')
             return real_record(*args, **kwargs)
 

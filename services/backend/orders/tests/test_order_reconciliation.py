@@ -113,7 +113,11 @@ class ReconciliationTests(APITransactionTestCase):
             self.assertEqual(result, read(self.store, account_id=order.customer_account_id,
                                           request_id='precise-activity-coupon'))
         for query in queries:
-            self.assertIn(query['sql'].split()[0], ('BEGIN', 'COMMIT', 'SAVEPOINT', 'SELECT', 'RELEASE'))
+            # MySQL 会把复合语句包进括号，如 (SELECT ...) UNION ...，先剥掉前导括号再比对语句类型。
+            first = query['sql'].lstrip()
+            while first.startswith('('):
+                first = first[1:].lstrip()
+            self.assertIn(first.split()[0], ('BEGIN', 'COMMIT', 'SAVEPOINT', 'SELECT', 'RELEASE'))
         self.assertEqual(result['ledger']['status'], 'MATCH', result['ledger'])
         self.assertEqual(result['rules']['status'], 'MATCH', result['rules'])
         self.assertEqual([d['delta'] for d in result['summary']['differences']], [-275, 275])
@@ -210,6 +214,7 @@ class ReconciliationTests(APITransactionTestCase):
 
     @override_settings(ISOLATED_CONTROL_PLANE=True)
     def test_stores(self):
+        settled_pks = {}
         for slug, alias, host, price in [('shenglang', 'store_a', 'sl.esports.club', 2560),
                                          ('xinan', 'store_b', 'xa.esports.club', 5120)]:
             self.store, _ = Store.objects.update_or_create(slug=slug, defaults={
@@ -220,9 +225,14 @@ class ReconciliationTests(APITransactionTestCase):
                 self.authorize_store()
                 self.service.price = price
                 self.service.save(update_fields=['price'])
+                # fixture setUp 与更早用例都会向门店库写入订单；在 prepare 前清空，
+                # 排除泄漏行干扰。prepare 内部会创建多张订单，绝对 pk==1 不可靠，
+                # 改用实际返回的 pk 贯穿后续核对断言。
+                Order.objects.all().delete()
                 pk, _ = self.prepare(client_request_id='same')
                 self.settle(pk)
-                self.assertEqual(pk, 1)
+                self.assertIsInstance(pk, int)
+                settled_pks[slug] = pk
                 if alias == 'store_a':
                     first = Order.objects.get(pk=pk)
                 else:
@@ -233,7 +243,7 @@ class ReconciliationTests(APITransactionTestCase):
                     reconcile_order('xinan' if slug == 'shenglang' else 'shenglang', order_id=pk)
         for slug, paid in [('shenglang', 25600), ('xinan', 51200)]:
             store = Store.objects.get(slug=slug)
-            result = read(store, order_id=1)
+            result = read(store, order_id=settled_pks[slug])
             self.assertEqual(result['paid'], paid)
             self.assertEqual(result['paid'], read(store, account_id=result['postings'][0]['account'],
                                                  request_id='same')['paid'])

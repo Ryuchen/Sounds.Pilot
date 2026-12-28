@@ -17,10 +17,12 @@ from wallet.models import Transaction, Wallet, WithdrawalPlatformEvent, Withdraw
 from wallet.services import get_wallet
 from wallet.withdraw_notice_recovery import recover_withdrawal_messages
 from wallet.withdraw_notifications import withdrawal_message
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(ALLOWED_HOSTS=['*'], WITHDRAWAL_NOTICE_RECOVERY_ENABLED=True,
                    PROVIDER_LIFECYCLE_INTEGRATION_ENABLED=False)
+@align_store_pks_case
 class WithdrawalNoticeRecoveryTest(TestCase):
     databases = {'default', 'store_b'}
 

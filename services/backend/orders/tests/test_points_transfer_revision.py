@@ -256,7 +256,7 @@ class PointsTransferRevisionTests(TestCase):
                         # The fast test runner synchronizes models without recording this migration.
                         MigrationRecorder(connection).migration_qs.get_or_create(
                             app='orders', name='0141_orderpointstransferfundingrevision_and_more')
-                        with patch.object(connection.introspection, 'table_names', return_value=tables):
+                        with patch('common.db_schema.table_names', return_value=tables):
                             with self.assertRaises(DatabaseError):
                                 receipt_points_used_locked(receipt)
                         transaction.set_rollback(True)

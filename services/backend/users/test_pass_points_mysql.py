@@ -12,10 +12,12 @@ from club_accounts.tokens import issue_account_tokens
 from common.mysql_test_support import require_disposable_mysql
 from console.points_redemption_config import save_points_terms
 from engagement.models import MemberProfile, PointLedger
+from engagement.points_usage import lock_usage
 from engagement.services import config
 from orders.tests.factories import make_provider
 from users.models import ProviderPassPointRedemption, ProviderPassPurchase
 from wallet.models import Transaction, get_platform_wallet
+from stores.db import transaction as store_transaction
 from wallet.services import get_wallet
 
 
@@ -38,6 +40,8 @@ class PassPointsPurchaseMySQLTest(TransactionTestCase):
         save_points_terms(group_point_hundredths=10000, group_coin_units=10,
                           max_ratio_basis_points=5000, version=0, audit=lambda *_: None)
         get_platform_wallet()
+        with store_transaction.atomic():
+            lock_usage()
         token = issue_account_tokens(account)[0]
         client = APIClient(HTTP_HOST='sl.esports.club', HTTP_AUTHORIZATION='Bearer ' + token)
         quoted = client.post('/api/users/provider-pass/points-quote/',

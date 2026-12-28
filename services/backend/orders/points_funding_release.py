@@ -21,6 +21,7 @@ from .points_checkout import require_isolated_checkout
 from .points_funding_allocation import PointsFundingAllocationError, plan_release
 from .points_negotiation_execution import verify_posting_locked
 from .points_negotiation_preview import funding_after_refund
+from common import db_schema
 
 
 def _paged(query):
@@ -44,7 +45,7 @@ def _chunks(ids):
 
 def release_tables_exist():
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     required = {OrderPointsFundingRelease._meta.db_table, OrderPointsFundingReleaseEvidence._meta.db_table}
     if required.issubset(tables):
         return True
@@ -416,6 +417,19 @@ def receipt_points_used_locked(receipt, *, pending_followup_posting_id=None):
 
 
 def _receipt_points_used(receipt, pending_followup_posting_id):
+    from .points_followup_context import _active
+    from .verification_cache import verification_scope
+    key = ('receipt_points_used_value', receipt.pk, pending_followup_posting_id, _active.get())
+    with verification_scope() as vrun:
+        if vrun is not None and vrun.active() and receipt._state.db == vrun.alias and key in vrun.cache:
+            return vrun.cache[key]
+        result = _receipt_points_used_impl(receipt, pending_followup_posting_id)
+        if vrun is not None and vrun.active() and receipt._state.db == vrun.alias:
+            vrun.cache[key] = result
+        return result
+
+
+def _receipt_points_used_impl(receipt, pending_followup_posting_id):
     gross = sum(receipt.points_funding_allocations.values_list('amount', flat=True))
     verified_transfer_followups = set()
 
@@ -483,7 +497,7 @@ def _receipt_points_used(receipt, pending_followup_posting_id):
         transfer_followups = []
         if other_missing:
             with connection.cursor() as cursor:
-                tables = set(connection.introspection.table_names(cursor))
+                tables = set(db_schema.table_names(connection, cursor))
             if OrderPointsTransferFollowupFundingRevision._meta.db_table in tables:
                 transfer_followups = [item for ids in _chunks(other_missing) for item in _paged(
                     OrderPointsTransferFollowupFundingRevision.objects.filter(

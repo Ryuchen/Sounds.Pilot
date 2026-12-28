@@ -131,6 +131,18 @@ def plan_points_funding(**kwargs):
 
 
 def plan_verified_order(order_id, *, allow_finalized=False):
+    from .verification_cache import verification_scope
+    key = (plan_verified_order, order_id, allow_finalized)
+    with verification_scope() as vrun:
+        if vrun is not None and vrun.active() and key in vrun.cache:
+            return vrun.cache[key]
+        result = _plan_verified_order(order_id, allow_finalized=allow_finalized)
+        if vrun is not None and vrun.active():
+            vrun.cache[key] = result
+        return result
+
+
+def _plan_verified_order(order_id, *, allow_finalized=False):
     """Recompute an untransferred points order from locked, persisted facts.
 
     This is a read-only funding plan, not an allocation or payout. Caller must

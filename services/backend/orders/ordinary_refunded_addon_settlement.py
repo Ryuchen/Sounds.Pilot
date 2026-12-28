@@ -15,6 +15,7 @@ from .points_checkout import require_order_funding_access, ordinary_refund_produ
 from .points_funding_plan import PointsFundingPlanError
 from .settlement import SettlementError
 from .addon_settlement import check_refund_recovery, settle_refunded_person
+from .verification_cache import with_verification_scope
 
 
 def retained_addon_contribution(economics):
@@ -680,6 +681,7 @@ def _verify_paid_people(order, settlement, execution, economics, *, segment_ids=
     return people
 
 
+@with_verification_scope
 def verify_recorded_locked(order, *, allow_unfunded_followup=False):
     """Read a reservation and posted people without modifying settlement state."""
     from .ordinary_refunded_addon_funding import plan_locked

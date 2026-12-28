@@ -3,6 +3,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 from stores.db import transaction
+from common import db_schema
 
 
 def closed_provider_accounts(order):
@@ -35,7 +36,7 @@ def closed_provider_accounts(order):
         from .models import PointsNegotiationPosting
         connection = transaction.get_connection()
         with connection.cursor() as cursor:
-            tables = set(connection.introspection.table_names(cursor))
+            tables = set(db_schema.table_names(connection, cursor))
         if PointsNegotiationPosting._meta.db_table not in tables:
             raise ValidationError('积分协商凭证缺失，请联系客服核对')
         from .financial_lock import lock_existing_order_money
@@ -72,7 +73,7 @@ def closed_provider_accounts(order):
     from .settlement import SettlementError
     connection = transaction.get_connection()
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
         columns = ({item.name for item in connection.introspection.get_table_description(
             cursor, NegotiationExecution._meta.db_table)}
             if NegotiationExecution._meta.db_table in tables else set())

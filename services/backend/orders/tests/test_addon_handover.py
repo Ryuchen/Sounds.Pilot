@@ -129,7 +129,7 @@ class RefundedSameSeatHandoverReadTest(TestCase):
             second = sign(target, later, 200, 'same-seat-handover-second')
 
         def read_only(execute, sql, params, many, context):
-            self.assertIn(sql.lstrip().split(maxsplit=1)[0].upper(), {'SELECT', 'SAVEPOINT', 'RELEASE'}, sql)
+            self.assertIn(sql.lstrip(' (\t\r\n').split(maxsplit=1)[0].upper(), {'SELECT', 'SAVEPOINT', 'RELEASE'}, sql)
             self.assertNotIn('FOR UPDATE', sql.upper())
             return execute(sql, params, many, context)
 

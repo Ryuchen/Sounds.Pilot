@@ -19,6 +19,7 @@ from orders.negotiation_proposals import create, decide, serialize
 from orders.tests.factories import make_console_user
 from orders.tests.test_safebox_settlement_clocks import SafeBoxSettlementFixture
 from wallet.models import Transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 class SubsidyAgreementFixture(SafeBoxSettlementFixture):
@@ -222,6 +223,7 @@ class SubsidyAgreementRaceTest(SubsidyAgreementFixture, TransactionTestCase):
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_NEGOTIATION_ENABLED=True,
                    NEGOTIATION_PROPOSAL_ENABLED=True, LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'],
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@align_store_pks_case
 class SubsidyAgreementStoresTest(SubsidyAgreementFixture, TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

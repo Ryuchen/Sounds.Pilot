@@ -267,9 +267,9 @@ class WalletSplitTests(APITransactionTestCase):
         for table in ('engagement_orderpointallocation', 'engagement_defaultpaymentsource',
                       'orders_aftersaleincomeadjustment', 'orders_orderprovider', 'orders_orderrefund',
                       'orders_refundrecoveryline'):
-            self.assertEqual(sum(f' FROM "{table}"' in row['sql'] for row in queries), 2, table)
-        self.assertFalse(any(' FROM "orders_orderpointsrefund"' in row['sql'] for row in queries))
-        wallet_reads = [row['sql'] for row in queries if ' FROM "wallet_transaction"' in row['sql']]
+            self.assertEqual(sum(f' FROM "{table}"' in row['sql'].replace('`', '"') for row in queries), 2, table)
+        self.assertFalse(any(' FROM "orders_orderpointsrefund"' in row['sql'].replace('`', '"') for row in queries))
+        wallet_reads = [row['sql'] for row in queries if ' FROM "wallet_transaction"' in row['sql'].replace('`', '"')]
         # 普通明细的 SELECT 列也含 reversal_of_id，冲正取证查询以 first_reversal 子查询别名标明。
         reversal_reads = [sql for sql in wallet_reads if 'first_reversal' in sql]
         self.assertEqual(len(reversal_reads), 2)

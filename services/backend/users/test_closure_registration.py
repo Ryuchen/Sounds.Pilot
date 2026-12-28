@@ -21,6 +21,7 @@ from stores.models import PlatformAccount, StoreClosureEvent, StoreClosureNotice
 from stores.tests_hosts import xinan_store
 from users.models import BossRegistrationChallenge, EscortLevel, ProviderRegistration
 from wallet.models import Transaction
+from common.test_pk_alignment import align_store_pks_method
 
 
 @override_settings(
@@ -375,6 +376,7 @@ class ClosurePublicAccountTests(APITestCase):
             self.assertEqual((row.status, row.account_id), ('PENDING', None))
             self.assertFalse(ClubAccount.objects.filter(username=row.username).exists())
 
+    @align_store_pks_method
     def test_closure_does_not_cross_stores_with_same_registration_id_and_phone(self):
         first_row = self.submit_provider(self.first)
         second_row = self.submit_provider(self.second, self.second_client)

@@ -55,7 +55,7 @@ class ProviderFeedModerationTests(TestCase):
             )
             cls.stores[key] = store
             with store_context(store):
-                role = AdminRole.objects.create(code='super_admin', name='门店超管', permissions=['admin:edit'])
+                role, _ = AdminRole.objects.get_or_create(code='super_admin', defaults={'name': '门店超管', 'permissions': ['admin:edit']})
                 editor = AdminRole.objects.create(code='editor', name='编辑', permissions=['engagement:edit', 'content:view'])
                 for pk, name, assigned_role in ((FIRST_ADMIN, 'first-admin', role), (MODERATOR, 'editor', editor),
                                                  (OTHER_ADMIN, 'other-admin', role)):

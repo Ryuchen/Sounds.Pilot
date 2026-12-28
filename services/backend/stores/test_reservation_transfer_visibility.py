@@ -11,9 +11,11 @@ from orders.models import Order, OrderProvider, Reservation
 from orders.tests.factories import make_order, make_provider, make_service, make_user
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(ALLOWED_HOSTS=['*'], LEGACY_FORCE_AUTH_COMPAT=False)
+@align_store_pks_case
 class ReservationTransferVisibilityIsolationTest(TestCase):
     databases = {'default', 'store_b'}
 

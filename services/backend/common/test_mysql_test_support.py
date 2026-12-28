@@ -35,10 +35,11 @@ class ThreadStoreContextBridgeTests(SimpleTestCase):
         self.addCleanup(setattr, ThreadPoolExecutor, 'submit', original_submit)
         install_thread_store_context_bridge()
 
-        with store_context(store):
+        with store_context(None):
+            with store_context(store):
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    seen = pool.submit(lambda: current_store()).result()
+            self.assertIs(seen, store)
+            self.assertIsNone(current_store())
             with ThreadPoolExecutor(max_workers=1) as pool:
-                seen = pool.submit(lambda: current_store()).result()
-        self.assertIs(seen, store)
-        self.assertIsNone(current_store())
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            self.assertIsNone(pool.submit(lambda: current_store()).result())
+                self.assertIsNone(pool.submit(lambda: current_store()).result())

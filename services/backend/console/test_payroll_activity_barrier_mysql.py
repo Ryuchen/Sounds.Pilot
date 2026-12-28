@@ -16,6 +16,7 @@ from orders.tests import test_negotiation_execution
 from stores.context import resolve_store, store_context
 from stores.db import transaction
 from wallet.models import Transaction
+from common.mysql_test_support import skip_unless_django_test_module
 
 
 @skipUnless(connection.vendor == 'mysql', 'Requires an independently isolated MySQL server')
@@ -23,6 +24,7 @@ from wallet.models import Transaction
     NEGOTIATION_PROPOSAL_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
     LICENSE_ACCOUNT_ADMISSION_ENABLED=False, LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'],
     KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+@skip_unless_django_test_module('console.test_platform_payroll_mysql_settings')
 class PayrollLateDispatchRefundBarrierMySQLTest(TransactionTestCase):
     databases = {'default'}
 

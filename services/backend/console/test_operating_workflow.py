@@ -48,6 +48,7 @@ def seed_payroll_fixture():
                    SERVICE_POINTS_REPORT_TESTING=True, SERVICE_POINTS_SETTLEMENT_TESTING=True,
                    SERVICE_POINTS_FUNDING_TESTING=True, SERVICE_ORDINARY_FUNDING_TESTING=True,
                    ORIGINAL_ATTRIBUTION_ENABLED=True, SEGMENT_ECONOMICS_CAPTURE_ENABLED=True,
+                   PAYROLL_REFUND_ACCOUNTING_ENABLED=True, PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED=True,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class OperatingWorkflowTest(APITransactionTestCase):
     def setUp(self):
@@ -115,7 +116,7 @@ class OperatingWorkflowTest(APITransactionTestCase):
         from orders.grab_single_flow import resolve
         from wallet.models import SystemConfig
 
-        save_grab_window(1, 0, lambda *args: None)
+        save_grab_window(30, 0, lambda *args: None)
         save_capacity(3, 0, lambda *args: None)
         for tier in ('BLACK', 'GOLD', 'SILVER', 'BRONZE', 'NONE'):
             SystemConfig.objects.update_or_create(key='provider_pass_delay_seconds_' + tier, defaults={'value': '0'})
@@ -153,8 +154,11 @@ class OperatingWorkflowTest(APITransactionTestCase):
         self.login(self.provider)
         grab = self.post(f'orders/orders/{order.pk}/grab/', {'team_size': 1, 'client_request_id': 'operating-flow-grab'})
         self.assertEqual(grab['status'], 'PENDING')
-        time.sleep(1.05)
-        self.assertEqual(resolve(order.pk), 'ASSIGNED')
+        from orders.models import OrderGrabRound
+        from common.mysql_test_support import mysql_session_time
+        round_row = OrderGrabRound.objects.filter(pool__order_id=order.pk).first()
+        with mysql_session_time(round_row.deadline + timedelta(seconds=2)):
+            self.assertEqual(resolve(order.pk), 'ASSIGNED')
         order.refresh_from_db()
         self.assertEqual((order.status, order.provider_account_id), ('GRABBED', account.pk))
         self.login(self.boss)

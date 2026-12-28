@@ -15,6 +15,7 @@ from .points_business_access import scoped_refund_case_operation
 from .models import AfterSale, NegotiationDecision, NegotiationProposal, Order
 from .notifier import notify_order_update
 from common.api_envelope import error_from_status
+from common import db_schema
 
 
 class NegotiationProposalConflict(APIException):
@@ -397,7 +398,7 @@ def assert_case_can_resolve(case):
     if not connection.in_atomic_block:
         raise RuntimeError('售后收口核对必须在门店事务内执行')
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     required = {NegotiationProposal._meta.db_table, NegotiationDecision._meta.db_table}
     if not required.issubset(tables):
         if enabled() or tables.intersection(required):

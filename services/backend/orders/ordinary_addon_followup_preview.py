@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError
 
 from stores.db import transaction
 from .settlement import SettlementError
+from .verification_cache import with_verification_scope
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,7 @@ def followup_cash(order, sources, returned, history, *, retained, provider, reco
                                recovered=recovered, reserved=rounding, allocated=allocated)
 
 
+@with_verification_scope
 def preview_locked(order_id, *, account_id, refund_units):
     """Reconcile a proposed B refund without changing paid A or moving funds."""
     from .ordinary_followup_capability import require_access, stage_enabled

@@ -1,5 +1,10 @@
 from io import StringIO
 import os
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from functools import wraps
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -350,8 +355,79 @@ class StoreTransactionTests(TransactionTestCase):
         self.assertEqual(bare(), 'default')
 
 
+def _with_isolated_store_b(method):
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._isolated_store_b_database():
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class StoreProvisionTests(TransactionTestCase):
     databases = {'default', 'store_b'}
+
+    @contextmanager
+    def _isolated_store_b_database(self):
+        from django.conf import settings
+        from django.db import connections
+        from stores.provision_claim import MARKER
+        from .provisioning import initialize_store as real_initialize_store
+
+        connection = connections['store_b']
+        if connection.vendor != 'mysql':
+            yield
+            return
+
+        original_settings_name = settings.DATABASES['store_b']['NAME']
+        original_conn_name = connection.settings_dict['NAME']
+        temp_name = f'test_pilot_test_prov_{uuid.uuid4().hex[:10]}'
+        clone_lock = threading.Lock()
+        cloned_once = []
+
+        def clone_template_ddl():
+            with clone_lock:
+                if cloned_once:
+                    return
+                from django.db import connections as db_connections
+                with connections['default'].cursor() as cursor:
+                    cursor.execute(
+                        "SELECT TABLE_NAME FROM information_schema.TABLES "
+                        "WHERE TABLE_SCHEMA=%s AND TABLE_TYPE='BASE TABLE'", [original_conn_name])
+                    tables = [row[0] for row in cursor.fetchall() if row[0] != MARKER]
+
+                def create_one(table):
+                    worker_conn = db_connections.create_connection('default')
+                    try:
+                        with worker_conn.cursor() as cursor:
+                            cursor.execute(f'CREATE TABLE IF NOT EXISTS `{temp_name}`.`{table}` LIKE `{original_conn_name}`.`{table}`')
+                    finally:
+                        worker_conn.close()
+
+                with ThreadPoolExecutor(max_workers=12) as pool:
+                    list(pool.map(create_one, tables))
+                with connections['default'].cursor() as cursor:
+                    cursor.execute(
+                        f'INSERT IGNORE INTO `{temp_name}`.django_migrations (app, name, applied) '
+                        f'SELECT app, name, applied FROM `{original_conn_name}`.django_migrations')
+                cloned_once.append(True)
+
+        def initialize_with_template_schema(*args, **kwargs):
+            clone_template_ddl()
+            return real_initialize_store(*args, **kwargs)
+
+        settings.DATABASES['store_b']['NAME'] = temp_name
+        connection.settings_dict['NAME'] = temp_name
+        connection.close()
+        try:
+            with patch('stores.management.commands.provision_store.initialize_store',
+                       side_effect=initialize_with_template_schema):
+                yield
+        finally:
+            connection.close()
+            settings.DATABASES['store_b']['NAME'] = original_settings_name
+            connection.settings_dict['NAME'] = original_conn_name
+            with connections['default'].cursor() as cursor:
+                cursor.execute(f'DROP DATABASE IF EXISTS `{temp_name}`')
 
     def test_upgrade_preserves_disabled_store_and_leaves_uninitialized_registration_unavailable(self):
         branch = store_b()
@@ -367,6 +443,7 @@ class StoreProvisionTests(TransactionTestCase):
         self.assertIsNone(pending.initialized_at)
 
     @override_settings(STORE_DATABASE_ALIASES=('store_b',))
+    @_with_isolated_store_b
     def test_real_provision_creates_independent_staff_login_and_requires_separate_platform_grant(self):
         with patch.dict(os.environ, {'PILOT_TEST_STORE_ADMIN_PASSWORD': 'isolation-test-Passphrase-2026'}):
             call_command('provision_store', slug='provisioned-b', name='新建电竞门店', database='store_b',
@@ -392,6 +469,7 @@ class StoreProvisionTests(TransactionTestCase):
         self.assertFalse(client.get('/api/stores/current/').data['data']['can_manage_stores'])
 
     @override_settings(STORE_DATABASE_ALIASES=('store_b',))
+    @_with_isolated_store_b
     def test_new_store_without_staff_is_not_marked_open(self):
         with self.assertRaisesMessage(CommandError, '尚无可登录后台管理员'):
             call_command('provision_store', slug='no-staff-b', name='等待人员初始化',

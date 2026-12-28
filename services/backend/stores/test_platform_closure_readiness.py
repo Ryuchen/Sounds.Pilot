@@ -17,6 +17,7 @@ from stores.models import PlatformAccount, PlatformAuditEvent, PlatformRoleGrant
 from stores.platform_auth import issue_tokens
 from stores.tests_hosts import xinan_store
 from wallet.models import ClosureReturnOutbox, Wallet, WithdrawRequest
+from common.test_pk_alignment import align_store_pks_method
 
 
 OBLIGATION_CODES = (
@@ -650,6 +651,7 @@ class PlatformClosureReadinessTests(TransactionTestCase):
             self.assertEqual(ClosureReturnOutbox.objects.count(), outboxes)
 
     @override_settings(PAYROLL_REFUND_ACCOUNTING_ENABLED=True, PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED=True)
+    @align_store_pks_method
     def test_payroll_separation_requires_the_original_same_store_payment_audit(self):
         from contextlib import nullcontext
 

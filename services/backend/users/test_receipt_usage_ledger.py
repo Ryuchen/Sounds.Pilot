@@ -14,6 +14,7 @@ from users.models import (PassReceiptUsageEvent, PassReceiptUsageState, PassRefu
 from users.pass_repayment import allocate, verify_receipt
 from users.receipt_usage_ledger import append_locked, initialize_empty_locked, verify_locked
 from users import test_pass_repayment as pass_tests
+from common.test_pk_alignment import align_store_pks_method
 
 
 @override_settings(RECEIPT_USAGE_LEDGER_INTERNAL_TESTING=True, SERVICE_POINTS_CHECKOUT_TESTING=True,
@@ -242,6 +243,7 @@ class ReceiptUsageLedgerTests(TestCase):
 class ReceiptUsageTwoStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
+    @align_store_pks_method
     def test_equal_receipt_ids_have_independent_versions_and_amounts(self):
         from django.utils import timezone
         from users.pass_repayment import register_receipt
@@ -261,6 +263,7 @@ class ReceiptUsageTwoStoreTests(TestCase):
         self.assertEqual([row[2] for row in seen], [100, 200])
         self.assertNotEqual(seen[0][3], seen[1][3])
 
+    @align_store_pks_method
     def test_allocation_object_cannot_cross_stores_even_when_ids_match(self):
         from django.utils import timezone
         from users.pass_repayment import register_receipt

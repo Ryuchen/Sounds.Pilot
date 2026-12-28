@@ -11,8 +11,10 @@ from users.management.commands.audit_pending_provider_passes import audit_pendin
 from users.models import ProviderPassPurchase
 from wallet.models import Transaction
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
+@align_store_pks_case
 class PendingPassAuditStoreTests(TestCase):
     databases = {'default', 'store_b'}
 

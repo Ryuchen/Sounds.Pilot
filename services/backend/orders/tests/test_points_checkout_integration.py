@@ -36,6 +36,7 @@ from stores.tests_hosts import xinan_store
 from users.models import EscortLevel, EscortProfile
 from wallet.models import Transaction
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(POINTS_REDEMPTION_PREVIEW_ENABLED=True, DISCOUNT_OPTIONS_PREVIEW_ENABLED=True,
@@ -767,6 +768,7 @@ class PointsCheckoutIntegrationTests(TestCase):
                    CELERY_TASK_ALWAYS_EAGER=False, GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
                    GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, GRAB_TEAM_WINDOW_ENABLED=True)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class PointsCheckoutTwoStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
@@ -818,6 +820,7 @@ class PointsCheckoutTwoStoreTests(TestCase):
                    GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
                    GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, GRAB_TEAM_WINDOW_ENABLED=True)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class PointsReportTwoStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     payload = quote_tests.PointsServiceQuoteTest.payload
@@ -1219,7 +1222,7 @@ class PointsFundingPlatformRecoveryTests(TestCase):
             complete = verify_order_funding(self.order.pk)
             self.assertEqual((complete.allocated, complete.remaining, complete.fully_funded), (800, 0, True))
             self.assertFalse(Transaction.objects.filter(order=self.order, tx_type='INCOME').exists())
-            OrderPointsFundingAction.objects.filter(pk__in=OrderPointsFundingAction.objects.values('pk')[:1]).update(result={})
+            OrderPointsFundingAction.objects.filter(pk=OrderPointsFundingAction.objects.values_list('pk', flat=True).first()).update(result={})
             with self.assertRaises(PointsFundingPlanError):
                 verify_order_funding(self.order.pk)
 

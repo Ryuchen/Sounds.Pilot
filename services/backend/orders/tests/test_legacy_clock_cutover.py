@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from common import integration_gates
+from common.test_pk_alignment import align_store_pks_case
 from orders.models import LegacyClockCutover, Order
 from orders.tests import test_negotiation_termination as fixture
 from wallet.club_rules import DEPOSIT_PERCENT_KEY
@@ -227,7 +228,7 @@ class LegacyClockCutoverMoneyFlowTest(APITestCase):
 
     def test_completed_cutover_then_report_settles_after_both_clocks(self):
         from engagement.confirmation import process_order
-        from orders.tests.test_release_flow import screenshot
+        from orders.tests.test_release_flow import screenshot, settlement_time
         role = self.admin.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'support:edit', 'deposit_rule:edit']
         role.save(update_fields=['permissions'])
@@ -257,10 +258,10 @@ class LegacyClockCutoverMoneyFlowTest(APITestCase):
         from orders.models import AfterSale
         case=AfterSale.objects.create(order=order, account=self.accounts[self.boss.pk],
                                       reason='旧期限内已登记的售后', status='OPEN')
-        with patch('django.utils.timezone.now', return_value=report.submitted_at+timedelta(hours=33)):
+        with settlement_time(report.submitted_at+timedelta(hours=33)):
             self.assertFalse(process_order(order.pk))
         self.assertEqual(Wallet.objects.get(user=self.provider).balance, 0)
-        with patch('django.utils.timezone.now', return_value=report.submitted_at+timedelta(hours=49)):
+        with settlement_time(report.submitted_at+timedelta(hours=49)):
             self.assertFalse(process_order(order.pk))
             self.assertEqual(Wallet.objects.get(user=self.provider).balance, 0)
             case.status='RESOLVED'; case.save(update_fields=['status'])
@@ -271,7 +272,7 @@ class LegacyClockCutoverMoneyFlowTest(APITestCase):
 
     def test_cutover_then_legacy_completion_waits_before_releasing_income(self):
         from engagement.confirmation import process_order
-        from orders.tests.test_release_flow import screenshot
+        from orders.tests.test_release_flow import screenshot, settlement_time
         role = self.admin.admin_membership.roles.get()
         role.permissions = [*role.permissions, 'support:edit', 'deposit_rule:edit']
         role.save(update_fields=['permissions'])
@@ -304,10 +305,10 @@ class LegacyClockCutoverMoneyFlowTest(APITestCase):
         self.login(self.admin)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/'))
         report.refresh_from_db(); order.refresh_from_db()
-        with patch('django.utils.timezone.now', return_value=report.submitted_at+timedelta(hours=47)):
+        with settlement_time(report.submitted_at+timedelta(hours=47)):
             self.assertFalse(process_order(order.pk))
         self.assertEqual(Wallet.objects.get(user=self.provider).balance, 0)
-        with patch('django.utils.timezone.now', return_value=report.submitted_at+timedelta(hours=49)):
+        with settlement_time(report.submitted_at+timedelta(hours=49)):
             self.assertTrue(process_order(order.pk))
             self.assertFalse(process_order(order.pk))
         self.assertEqual(Wallet.objects.get(user=self.provider).balance, 8000)
@@ -315,6 +316,7 @@ class LegacyClockCutoverMoneyFlowTest(APITestCase):
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
+@align_store_pks_case
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], ORIGINAL_ATTRIBUTION_ENABLED=False,
                    KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
 class LegacyClockCutoverStoresTest(APITestCase):

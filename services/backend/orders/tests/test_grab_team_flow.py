@@ -574,6 +574,7 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.service.fulfillment_provider_count = 2
         self.service.save(update_fields=['fulfillment_provider_count'])
         self.prepare()
+        self._widen_team_round_window(15)
         # SQLite cannot take the MySQL shared lifecycle lock. Keep the real
         # invitation, confirmation and receipt writes for this cutoff test.
         with patch('club_accounts.provider_lifecycle.lock_provider_operations'):
@@ -820,6 +821,18 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.order = Order.objects.get(pk=response.data['data']['id'])
         time.sleep(0.01)
 
+    def _widen_team_round_window(self, window_seconds=15):
+        from orders.models import OrderGrabPoolSnapshot, OrderGrabRound
+        pool = OrderGrabPoolSnapshot.objects.get(order_id=self.order.pk)
+        first_deadline = pool.opened_at + timedelta(seconds=window_seconds)
+        total_deadline = max(pool.original_total_deadline, first_deadline)
+        OrderGrabPoolSnapshot.objects.filter(pk=pool.pk).update(
+            window_seconds=window_seconds, first_deadline=first_deadline, total_deadline=total_deadline)
+        OrderGrabRound.objects.filter(pool=pool, number=1).update(
+            deadline=first_deadline, total_deadline=total_deadline)
+
+
+
     def invite(self):
         self.auth(self.accounts[0])
         result = self.client.post(f'/api/orders/orders/{self.order.pk}/grab-team/',
@@ -874,13 +887,17 @@ class GrabTeamFlowTest(APITransactionTestCase):
         self.store = resolve_store()
         PlatformServiceFeeTests.authorize_store(self)
         order = self.prepare_precise_public_team()
+        self._widen_team_round_window(15)
         payment = order.transactions.get(tx_type='PAY')
         self.assertEqual((payment.amount, payment.coin_units_per_coin), (-3000, 100))
         self.assertFalse(OrderPreciseSettlement.objects.filter(order=order).exists())
 
         team_id = self.confirm_precise_public_team()
-        time.sleep(1.05)
-        self.assertEqual(resolve(order.pk), 'ASSIGNED')
+        from common.mysql_test_support import mysql_session_time
+        from orders.models import OrderGrabPoolSnapshot
+        round_deadline = OrderGrabPoolSnapshot.objects.get(order_id=order.pk).first_deadline
+        with mysql_session_time(round_deadline + timedelta(seconds=2)):
+            self.assertEqual(resolve(order.pk), 'ASSIGNED')
         self.assertEqual(OrderGrabTeamRoundState.objects.get(round__pool__order=order).winner_id, team_id)
         plan = OrderPreciseSettlement.objects.get(order=order)
         self.assertEqual((plan.payment_id, plan.shop_income), (payment.pk, 210))
@@ -927,11 +944,15 @@ class GrabTeamFlowTest(APITransactionTestCase):
         from orders.precise_settlement_models import OrderPreciseSettlement
 
         order = self.prepare_precise_public_team()
+        self._widen_team_round_window(15)
         self.confirm_precise_public_team()
         source = DefaultPaymentSource.objects.get(snapshot__order=order)
         DefaultPaymentSource.objects.filter(pk=source.pk).update(refunded_amount=1)
-        time.sleep(1.05)
-        self.assertEqual(resolve(order.pk), 'REVIEW')
+        from common.mysql_test_support import mysql_session_time
+        from orders.models import OrderGrabPoolSnapshot
+        round_deadline = OrderGrabPoolSnapshot.objects.get(order_id=order.pk).first_deadline
+        with mysql_session_time(round_deadline + timedelta(seconds=2)):
+            self.assertEqual(resolve(order.pk), 'REVIEW')
         order.refresh_from_db()
         self.assertEqual((order.status, order.payment_status, order.provider_account_id), ('PENDING', 'PAID', None))
         state = OrderGrabTeamRoundState.objects.get(round__pool__order=order)
@@ -959,11 +980,15 @@ class GrabTeamFlowTest(APITransactionTestCase):
         }, format='json')
         self.assertEqual(result.data['code'], 0, result.data)
         self.order = Order.objects.get(pk=result.data['data']['id'])
+        self._widen_team_round_window(15)
         self.assertEqual((self.order.dispatch_route, self.order.required_provider_count), ('STAFF', 2))
         self.assertFalse(self.order.providers.exists())
         self.confirm_precise_public_team()
-        time.sleep(1.05)
-        self.assertEqual(resolve(self.order.pk), 'ASSIGNED')
+        from common.mysql_test_support import mysql_session_time
+        from orders.models import OrderGrabPoolSnapshot
+        round_deadline = OrderGrabPoolSnapshot.objects.get(order_id=self.order.pk).first_deadline
+        with mysql_session_time(round_deadline + timedelta(seconds=2)):
+            self.assertEqual(resolve(self.order.pk), 'ASSIGNED')
         plan = OrderPreciseSettlement.objects.get(order=self.order)
         self.assertEqual((plan.paid_amount, plan.shop_income), (3000, 210))
         self.assertEqual(dict(plan.shares.values_list('provider_account_id', 'provider_income')),

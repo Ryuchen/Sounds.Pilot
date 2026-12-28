@@ -75,7 +75,8 @@ class GiftBasketTests(APITestCase):
                 (-income, 'EARNINGS_FREEZE', self.recipient.pk),
             ]
             if retained:
-                entries.append((retained, 'SHOP_INCOME', None))
+                from wallet.models import get_platform_wallet
+                entries.append((retained, 'SHOP_INCOME', get_platform_wallet().account_id))
             self.assertCountEqual(
                 Transaction.objects.filter(order=order).values_list('amount', 'tx_type', 'wallet__account_id'),
                 entries,

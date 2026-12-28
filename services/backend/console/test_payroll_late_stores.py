@@ -10,7 +10,8 @@ from orders.tests.factories import make_user
 from orders.tests.test_addon_configuration import staff_client
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
-from wallet.models import RechargeRecord
+from wallet.models import RechargeRecord, Transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 @skipUnless(connection.vendor == 'mysql',
@@ -18,6 +19,7 @@ from wallet.models import RechargeRecord
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], REQUIRE_RECHARGE_PROOF=False,
                    PAYROLL_REFUND_ACCOUNTING_ENABLED=True, PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED=True)
+@align_store_pks_case
 class LatePayrollStoresTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 
@@ -41,6 +43,7 @@ class LatePayrollStoresTest(TestCase):
                 self.assertEqual(response.data['code'], 0, response.data)
                 receipt = RechargeRecord.objects.get(trade_no='same-store-local-trade')
                 RechargeRecord.objects.filter(pk=receipt.pk).update(created_at=salary.original_time)
+                Transaction.objects.filter(pk=receipt.recharge_tx_id).update(created_at=salary.original_time)
                 result = salary.client.post('/api/admin/salary-activities/', {'kind': 'RECHARGE',
                     'account': salary.worker.pk, 'source_id': receipt.pk, 'reason': '核实本店原月充值',
                     'client_request_id': 'same-late-activity'}, format='json')

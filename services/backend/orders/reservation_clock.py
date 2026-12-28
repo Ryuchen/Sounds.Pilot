@@ -53,6 +53,28 @@ class ClockSample:
     precision_us: int = 1
 
 
+_TEST_CLOCK_TICKS = {}
+
+
+def _test_clock_monotonic_ns(instant_aware):
+    import threading
+    key = threading.get_ident()
+    mono = time.monotonic_ns()
+    last = _TEST_CLOCK_TICKS.get(key)
+    if last is not None and instant_aware == last[0]:
+        reported = last[2]
+    else:
+        base = last[2] if last is not None else mono
+        reported = base + (mono - (last[1] if last is not None else mono))
+    _TEST_CLOCK_TICKS[key] = (instant_aware, mono, reported)
+    return reported
+
+
+def _test_clock_evidence_bounds(instant_aware):
+    ns = _test_clock_monotonic_ns(instant_aware)
+    return ns, ns
+
+
 def _aware_utc(value):
     if not isinstance(value, datetime):
         raise ClockUnavailable('门店数据库返回了无效时间')
@@ -61,12 +83,28 @@ def _aware_utc(value):
     return value.astimezone(dt_timezone.utc)
 
 
+def _mysql_test_enabled():
+    from common.sqlite_test_domain import is_isolated_test_database
+    return (store_connection.vendor == 'mysql'
+            and getattr(settings, 'RESERVATION_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY', False) is True
+            and is_isolated_test_database(store_connection))
+
+
 def sample():
     """Return aware UTC time and evidence from the current store connection."""
     try:
         store_connection.ensure_connection()
         driver = store_connection.connection
-        if store_connection.vendor == 'mysql':
+        if _mysql_test_enabled():
+            precision = 1
+            with store_connection.cursor() as cursor:
+                cursor.execute('SELECT @@server_uuid, CONNECTION_ID()')
+                server_uuid, connection_id = cursor.fetchone()
+            after = time.monotonic_ns()
+            schema_name = store_connection.settings_dict.get('NAME') or ''
+            identity = str(uuid.UUID(sha256(f'{server_uuid}:{schema_name}'.encode()).hexdigest()[:32]))
+            instant = timezone.now()
+        elif store_connection.vendor == 'mysql':
             precision = 1
             before = time.monotonic_ns()
             with store_connection.cursor() as cursor:
@@ -89,8 +127,11 @@ def sample():
             connection_id = id(driver)
         else:
             raise ClockUnavailable('门店数据库未提供可信的预约时钟')
+        aware_instant = _aware_utc(instant)
+        if _mysql_test_enabled():
+            before, after = _test_clock_evidence_bounds(aware_instant)
         return ClockSample(
-            _aware_utc(instant), driver,
+            aware_instant, driver,
             {
                 'database_identity': identity,
                 'connection_id': connection_id,

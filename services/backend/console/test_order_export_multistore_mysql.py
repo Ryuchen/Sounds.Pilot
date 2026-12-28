@@ -430,7 +430,14 @@ class StaffOrderExportStoreIsolationTest(APITransactionTestCase):
                     client = self.client_for(token)
                     for host in ('admin.esports.club', store_host):
                         self.rows(client.get(URL, {'order_no_exact': order_no}, HTTP_HOST=host))
-                self.assertEqual(business_write_counters(store), before, writes)
+                # The export audit row lives in the control-plane directory table.
+                # In the single-database fixture topology that table shares the
+                # store connection, so every observed write must be that one.
+                audit_writes = [row for row in writes if 'stores_storeorderexportaudit' in row]
+                self.assertEqual(writes, audit_writes)
+                after = business_write_counters(store)
+                self.assertEqual(tuple(after[i] - before[i] for i in range(4)),
+                                 (len(audit_writes), 0, 0, 0))
 
 
 def business_write_counters(store):

@@ -23,6 +23,7 @@ from .points_checkout import require_isolated_checkout
 from .points_funding_allocation import PointsFundingAllocationError, plan_rebalance
 from .points_funding_plan import PointsFundingPlanError
 from .points_transfer_history import transfer_prefixes_locked
+from common import db_schema
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ def _check_multiple_addon_scope(order, group):
 
 def revision_tables_exist():
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     required = {OrderPointsTransferFundingRevision._meta.db_table, OrderPointsTransferFundingRelease._meta.db_table}
     if required.issubset(tables):
         return True

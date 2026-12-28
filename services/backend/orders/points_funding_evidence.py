@@ -20,6 +20,7 @@ from .ordinary_funding_continuation import finalized_read_active
 from .models import Order, OrderPointsFundingAction, OrderPointsFundingAllocation
 from .points_checkout import require_order_funding_access, ordinary_refund_production_order
 from .points_funding_plan import PointsFundingPlanError, plan_verified_order
+from .verification_cache import with_verification_scope
 
 if TYPE_CHECKING:
     from .addon_funding import CombinedAddonFunding
@@ -240,6 +241,20 @@ def funding_operation_id(key):
 
 
 def legacy_allocation_records(allocation, order_id, *, action=None):
+    from copy import deepcopy
+    from .verification_cache import verification_scope
+    key = (legacy_allocation_records, allocation.pk, allocation.receipt_id, allocation.amount,
+           allocation.request_key, order_id, action.pk if action is not None else None)
+    with verification_scope() as vrun:
+        if vrun is not None and vrun.active() and key in vrun.cache:
+            return deepcopy(vrun.cache[key])
+        result = _legacy_allocation_records(allocation, order_id, action=action)
+        if vrun is not None and vrun.active():
+            vrun.cache[key] = deepcopy(result)
+        return result
+
+
+def _legacy_allocation_records(allocation, order_id, *, action=None):
     """只核对平台操作与本店回执，不取额外锁。到账、撤销和时限由调用方按场景复核。"""
     from stores.models import PlatformPointsFundingOperation
 
@@ -266,6 +281,7 @@ def legacy_allocation_records(allocation, order_id, *, action=None):
     return operation, action
 
 
+@with_verification_scope
 def _verified_allocations_for_locked_order(order, *, pending_followup_posting_id=None, allocation_ids=None,
                                            _reservation_usage=False, _main_refund_usage=False, _addon_refund_usage=False,
                                            _transfer_refund_usage=False, ordinary_pending_handover_id=None,
@@ -530,6 +546,7 @@ def _verified_prestart_cancel_funding(order):
     return VerifiedOrderFunding(required=0, allocated=0, remaining=0, fully_funded=True)
 
 
+@with_verification_scope
 def verify_order_funding(order_id, *, allow_finalized=False, allow_unstarted=False, allow_followup_recorded=False,
                          include_prestart_cancelled=False, include_net_allocations=False,
                          _reservation_usage=False, _main_refund_usage=False, _transfer_refund_usage=False,

@@ -25,19 +25,30 @@ class LegacyTeamEnableMySQLRaceTest(TransactionTestCase):
     def test_report_creation_waits_for_staff_workflow_change(self):
         media = tempfile.TemporaryDirectory(); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
+        from engagement.models import ClubOperationConfig
+        ClubOperationConfig.objects.get_or_create(pk=1)
         boss, staff, first, second = make_user(), make_console_user(['order:view', 'order:dispatch']), make_provider(), make_provider()
         accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, staff, first, second)]
         for user, account in zip((boss, staff, first, second), accounts):
             link_legacy_relations(user, account)
         staff.admin_membership.account = accounts[1]; staff.admin_membership.save(update_fields=['account'])
         for user, account in zip((first, second), accounts[2:]):
-            user.escort_profile.account = account; user.escort_profile.save(update_fields=['account'])
-        make_wallet(boss, balance=100000)
-        service = make_service(price=10000, billing_provider_count=2)
+            user.escort_profile.account = account
+            user.escort_profile.deposit_mode = 'CASH'
+            user.escort_profile.deposit_paid = user.escort_profile.effective_deposit_required
+            user.escort_profile.save(update_fields=['account', 'deposit_mode', 'deposit_paid'])
+        w = make_wallet(boss, balance=100000)
+        w.account = accounts[0]
+        w.save(update_fields=['account'])
+        from engagement.models import PointFundingLot
+        PointFundingLot.objects.get_or_create(account=accounts[0], source_key='legacy-team-opening-lot',
+            defaults={'kind': PointFundingLot.Kind.PREPAID, 'remaining': w.balance})
+        service = make_service(price=10000, billing_provider_count=2, fulfillment_provider_count=2)
         tokens = [issue_account_tokens(account)[0] for account in accounts]
+        boss_client = APIClient(); boss_client.credentials(HTTP_AUTHORIZATION='Bearer ' + tokens[0])
         staff_client = APIClient(); staff_client.credentials(HTTP_AUTHORIZATION='Bearer ' + tokens[1])
-        created = staff_client.post('/api/admin/orders/dispatch/', {'customer_id': accounts[0].pk, 'service_id': service.pk,
-            'escort_mode': 'DOUBLE', 'providers': [{'provider_id': account.pk} for account in accounts[2:]],
+        created = boss_client.post('/api/orders/create/', {'service_id': service.pk,
+            'provider_ids': [account.pk for account in accounts[2:]],
             'client_request_id': 'legacy-team-report-lock'}, format='json').data
         self.assertEqual(created['code'], 0, created)
         order_id = created['data']['id']
@@ -85,19 +96,30 @@ class LegacyTeamEnableMySQLRaceTest(TransactionTestCase):
     def test_start_waiting_on_lock_observes_enabled_team_workflow(self):
         media = tempfile.TemporaryDirectory(); self.addCleanup(media.cleanup)
         self.enterContext(override_settings(MEDIA_ROOT=media.name))
+        from engagement.models import ClubOperationConfig
+        ClubOperationConfig.objects.get_or_create(pk=1)
         boss, staff, first, second = make_user(), make_console_user(['order:view', 'order:dispatch']), make_provider(), make_provider()
         accounts = [get_or_create_account_for_legacy_user(user) for user in (boss, staff, first, second)]
         for user, account in zip((boss, staff, first, second), accounts):
             link_legacy_relations(user, account)
         staff.admin_membership.account = accounts[1]; staff.admin_membership.save(update_fields=['account'])
         for user, account in zip((first, second), accounts[2:]):
-            user.escort_profile.account = account; user.escort_profile.save(update_fields=['account'])
-        make_wallet(boss, balance=100000)
-        service = make_service(price=10000, billing_provider_count=2)
+            user.escort_profile.account = account
+            user.escort_profile.deposit_mode = 'CASH'
+            user.escort_profile.deposit_paid = user.escort_profile.effective_deposit_required
+            user.escort_profile.save(update_fields=['account', 'deposit_mode', 'deposit_paid'])
+        w = make_wallet(boss, balance=100000)
+        w.account = accounts[0]
+        w.save(update_fields=['account'])
+        from engagement.models import PointFundingLot
+        PointFundingLot.objects.get_or_create(account=accounts[0], source_key='legacy-team-opening-lot',
+            defaults={'kind': PointFundingLot.Kind.PREPAID, 'remaining': w.balance})
+        service = make_service(price=10000, billing_provider_count=2, fulfillment_provider_count=2)
         tokens = [issue_account_tokens(account)[0] for account in accounts]
+        boss_client = APIClient(); boss_client.credentials(HTTP_AUTHORIZATION='Bearer ' + tokens[0])
         staff_client = APIClient(); staff_client.credentials(HTTP_AUTHORIZATION='Bearer ' + tokens[1])
-        created = staff_client.post('/api/admin/orders/dispatch/', {'customer_id': accounts[0].pk, 'service_id': service.pk,
-            'escort_mode': 'DOUBLE', 'providers': [{'provider_id': account.pk} for account in accounts[2:]],
+        created = boss_client.post('/api/orders/create/', {'service_id': service.pk,
+            'provider_ids': [account.pk for account in accounts[2:]],
             'client_request_id': 'legacy-team-row-lock'}, format='json').data
         self.assertEqual(created['code'], 0, created)
         order_id = created['data']['id']

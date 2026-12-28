@@ -20,6 +20,7 @@ from wallet.models import RefundDepositRecoveryPermit, Transaction, get_platform
 from wallet.refund_recovery_order import cancel_unstarted
 from wallet.services import get_wallet
 from wallet.settlement_clocks import ClockUnavailable
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(
@@ -181,6 +182,7 @@ class CancelUnstartedClockTests(APITransactionTestCase):
     SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True,
     LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
 )
+@align_store_pks_case
 class CancelUnstartedMultiStoreClockTests(TestCase):
     databases = {'default', 'store_b'}
 

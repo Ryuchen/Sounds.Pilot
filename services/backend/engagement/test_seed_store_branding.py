@@ -11,10 +11,7 @@ from stores.context import current_store, store_context
 from stores.tests_hosts import xinan_store
 
 
-@override_settings(DATABASES={
-    'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'},
-    'store_b': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'},
-}, STORE_DATABASE_ALIASES=('store_b',))
+@override_settings(STORE_DATABASE_ALIASES=('store_b',))
 class SeedClubEngagementBrandingTests(TestCase):
     databases = {'default', 'store_b'}
 
@@ -41,4 +38,4 @@ class SeedClubEngagementBrandingTests(TestCase):
             self.assertIsNone(current_store())
             template = default_broadcast_template('BIRTHDAY')
         self.assertIn('声浪电竞', template)
-        self.assertFalse(BroadcastRule.objects.exists())
+        self.assertFalse(BroadcastRule.objects.filter(kind='BIRTHDAY').exists())

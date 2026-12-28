@@ -12,6 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from club_accounts.services import get_or_create_account_for_legacy_user
+from common.test_pk_alignment import align_store_pks_case
 from club_accounts.tokens import issue_account_tokens
 from console.grab_config import save_grab_window
 from orders.grab_pool_snapshot import create_initial_snapshot
@@ -169,6 +170,7 @@ class GrabPoolVisibilityTest(TransactionTestCase):
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated databases')
+@align_store_pks_case
 class GrabPoolVisibilityMultiStoreTest(TransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     reset_sequences = True

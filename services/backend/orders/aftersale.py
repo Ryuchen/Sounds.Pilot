@@ -25,6 +25,7 @@ from .notifier import notify_order_update
 from engagement.confirmation import aftersale_deadline
 from .refunds import can_request_aftersale, RefundError
 from .aftersale_scope import applies_to, normalize_scope, validate_scope
+from common import db_schema
 
 
 def append_history(row):
@@ -1047,7 +1048,7 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             from .models import NegotiationDecision, NegotiationExecution, NegotiationExecutionShare, NegotiationProposal
             connection = transaction.get_connection()
             with connection.cursor() as cursor:
-                tables = set(connection.introspection.table_names(cursor))
+                tables = set(db_schema.table_names(connection, cursor))
             if not {NegotiationExecution._meta.db_table, NegotiationExecutionShare._meta.db_table,
                     NegotiationProposal._meta.db_table, NegotiationDecision._meta.db_table}.issubset(tables):
                 return error_from_status(404, '协商退款暂未开放')
@@ -1228,7 +1229,7 @@ class AfterSaleViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             from .models import PointsNegotiationPosting
             connection = transaction.get_connection()
             with connection.cursor() as cursor:
-                tables = set(connection.introspection.table_names(cursor))
+                tables = set(db_schema.table_names(connection, cursor))
             if PointsNegotiationPosting._meta.db_table in tables:
                 points_readback = PointsNegotiationPosting.objects.filter(proposal_id=proposal_id,
                     proposal__case=initial).exists()

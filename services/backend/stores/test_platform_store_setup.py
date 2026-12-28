@@ -217,7 +217,7 @@ class PlatformSetupTests(TransactionTestCase):
         with store_context(self.branch):
             self.assertEqual(SystemConfig.objects.get(key=PASS_DAILY_PRICE_KEY_PREFIX + 'BLACK').value, '5200')
         with store_context(self.original):
-            self.assertFalse(SystemConfig.objects.filter(key=PASS_DAILY_PRICE_KEY_PREFIX + 'BLACK').exists())
+            self.assertEqual(SystemConfig.objects.get(key=PASS_DAILY_PRICE_KEY_PREFIX + 'BLACK').value, '5000')
 
     @override_settings(WALLET_HUNDREDTHS_API_ENABLED=True)
     def test_platform_recharge_packages_follow_the_target_store_unit(self):

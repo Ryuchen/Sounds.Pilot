@@ -11,6 +11,7 @@ from orders.tests import test_negotiated_transfer_refund as old
 from orders.tests import test_release_flow as flow
 from orders.tests.factories import make_order, make_provider
 from wallet.models import Transaction, Wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(ORDER_SETTLEMENT_MODE='COMPLETION', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
@@ -113,6 +114,7 @@ class LegacyNegotiationGuardTest(APITestCase):
 
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False)
+@align_store_pks_case
 class LegacyNegotiationGuardStoresTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

@@ -11,6 +11,7 @@ from stores.db import transaction
 
 from common.canonical_json import digest
 from .models import SubsidyTransferAgreementTerms
+from common import db_schema
 
 
 def enabled():
@@ -21,7 +22,7 @@ def enabled():
 def _tables_ready():
     connection = transaction.get_connection()
     with connection.cursor() as cursor:
-        return SubsidyTransferAgreementTerms._meta.db_table in connection.introspection.table_names(cursor)
+        return SubsidyTransferAgreementTerms._meta.db_table in db_schema.table_names(connection, cursor)
 
 
 def _hash(payload):

@@ -14,6 +14,7 @@ from orders.settlement import SettlementError
 from orders.tests.test_release_flow import settlement_time
 from wallet.models import ProviderReport, Transaction, get_platform_wallet
 from wallet.settlement_clocks import ClockUnavailable, record, sample
+from common.mysql_test_support import unavailable_settlement_clock
 
 
 @override_settings(
@@ -64,7 +65,7 @@ class LegacyServiceTrustedClockTest(TestCase):
     def test_store_clock_outage_cannot_settle_or_confirm_with_application_time(self):
         order = self.modern(self.order())
         self.attest_report(order)
-        with override_settings(SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=False):
+        with unavailable_settlement_clock():
             with self.assertRaises(ClockUnavailable):
                 process_order(order.pk)
         self.assert_no_money_or_confirmation(order)

@@ -106,7 +106,7 @@ class ProviderRegistrationApprovalComplianceTests(APITestCase):
         version = created.data['data']['version']
         published = client.post(f'/api/admin/platform/compliance-rules/{version}/publish', {}, format='json')
         self.assertEqual(published.status_code, 200, published.content)
-        self.assertEqual(ComplianceRuleState.objects.get(pk=1).current_version_id, version)
+        self.assertEqual(ComplianceRuleState.objects.get(pk=1).current_version.version, version)
         return version
 
     def approve(self, row):
@@ -162,7 +162,7 @@ class ProviderRegistrationApprovalComplianceTests(APITestCase):
         self.assertEqual(ContentComplianceReceipt.objects.count(), 1)
         submission_receipt.refresh_from_db()
         self.assertEqual(submission_receipt.rule_version, 1)
-        self.assertEqual(ComplianceRuleState.objects.get(pk=1).current_version_id, version)
+        self.assertEqual(ComplianceRuleState.objects.get(pk=1).current_version.version, version)
 
     def test_legal_approval_records_current_profile_receipt_and_replay_is_idempotent(self):
         row = self.submit()

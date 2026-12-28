@@ -18,11 +18,12 @@ from .models import (Order, OrderOriginalAttribution, OrderOriginalShareTransfer
     OrderRefund, OrderSegmentFinancialSnapshot, Reservation, ReservationPointsCancelFundingEvidence,
     ReservationPointsCancelFundingRelease)
 from .points_checkout import require_isolated_checkout
+from common import db_schema
 
 
 def tables_exist():
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     required = {ReservationPointsCancelFundingEvidence._meta.db_table,
                 ReservationPointsCancelFundingRelease._meta.db_table}
     if required.issubset(tables):

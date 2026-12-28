@@ -13,10 +13,12 @@ from stores.tests_hosts import xinan_store
 
 from .models import Broadcast, BroadcastRule
 from .tasks import drain_broadcast_outbox, publish_broadcast
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(ALLOWED_HOSTS=['sl.esports.club', 'xa.esports.club', 'admin.esports.club'],
                    LEGACY_FORCE_AUTH_COMPAT=False)
+@align_store_pks_case
 class BroadcastReviewStoreTests(TestCase):
     databases = {'default', 'store_b'}
 
@@ -62,8 +64,8 @@ class BroadcastReviewStoreTests(TestCase):
             self.assertIsNone(row.notified_at)
             user = make_user(role='ADMIN')
             account, admin = self.client_for(user, 'admin.esports.club')
-            role = AdminRole.objects.create(code='super_admin', name='门店超级管理员',
-                                            permissions=['engagement:view', 'engagement:edit'])
+            role, _ = AdminRole.objects.get_or_create(code='super_admin', defaults={'name': '门店超级管理员',
+                                            'permissions': ['engagement:view', 'engagement:edit']})
             AdminMembership.objects.create(user=user, account=account).roles.add(role)
 
         path = f'/api/admin/broadcast-rules/{first_rule.pk}/'

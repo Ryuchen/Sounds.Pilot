@@ -110,9 +110,11 @@ class GrabEvaluationFactsTest(DjangoTestCase):
 
 from unittest import skipUnless
 from django.conf import settings
+from common.test_pk_alignment import align_store_pks_case
 
 
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class GrabEvaluationStoreTest(DjangoTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

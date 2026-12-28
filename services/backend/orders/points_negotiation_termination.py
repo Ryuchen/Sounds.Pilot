@@ -14,6 +14,7 @@ from .models import (AfterSale, Order, OrderParticipationSegment, OrderPointsFun
 from .negotiation_proposals import _lock_case, enabled as proposals_enabled
 from .points_checkout import require_isolated_checkout
 from .points_negotiation_execution import post_locked, require_execution, verify_posting_locked
+from common import db_schema
 
 
 def enabled():
@@ -79,7 +80,7 @@ def transfer_endpoint_enabled():
     if not is_isolated_test_database(directory):
         return False
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     required_models = (TransferRefundPointsConsumptionEvidence, ClubOperationConfig, ConsumptionConfirmation,
         MemberProfile, OrderFundingAllocation, PointFundingLot, PointLedger, EscortProfile, PassRefundRepaymentReceipt,
         Transaction, Wallet, AdminAuditLog, RefundDepositDeficit, RefundDepositIncomeApplication, RefundDepositRecoveryPermit,
@@ -100,7 +101,7 @@ def transfer_endpoint_enabled():
     from stores.models import (PlatformAccount, PlatformAuditEvent, PlatformPassRepaymentClaim,
                                PlatformPassRepaymentOperation, PlatformPointsFundingOperation, PlatformRoleGrant)
     with directory.cursor() as cursor:
-        directory_tables = set(directory.introspection.table_names(cursor))
+        directory_tables = set(db_schema.table_names(directory, cursor))
     return {model._meta.db_table for model in (PlatformAccount, PlatformAuditEvent, PlatformPassRepaymentClaim,
             PlatformPassRepaymentOperation, PlatformPointsFundingOperation, PlatformRoleGrant)}.issubset(directory_tables)
 

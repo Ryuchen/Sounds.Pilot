@@ -167,8 +167,10 @@ class ComplianceSnapshotTests(TestCase):
 
     def test_missing_unpublished_corrupt_and_digest_mismatch_fail_closed(self):
         state = ComplianceRuleState.objects.create(pk=1, current_version=None)
+        from django.db import connection
         state.current_version_id = 999
-        state.save(update_fields=['current_version'])
+        with connection.constraint_checks_disabled():
+            state.save(update_fields=['current_version'])
         with self.assertRaises(ComplianceUnavailable):
             current_rules()
         row = ComplianceRuleVersion.objects.create(

@@ -136,7 +136,7 @@ class NegotiationTerminationTests(APITestCase):
         from stores.db import transaction
         OrderRefund.objects.create(order=self.order, amount=1000, reason='旧订单普通退款')
         connection = transaction.get_connection()
-        with patch.object(connection.introspection, 'table_names', return_value=[]):
+        with patch('common.db_schema.table_names', return_value=[]):
             reject_additional_negotiation_refund(self.order)
 
     def test_staff_legacy_refund_endpoints_do_not_post_additional_refund(self):
@@ -395,15 +395,19 @@ class NegotiationTerminationTests(APITestCase):
         self.assertEqual(receipt.shares.get(account=self.a_account).wallet_deduction, 1000)
 
     def test_conflicting_legacy_wallet_cannot_be_backfilled_or_refunded(self):
+        from orders.tests.factories import make_user
+        from club_accounts.services import get_or_create_account_for_legacy_user
         wallet = get_wallet(user=self.a, account=self.a_account)
-        wallet.account = self.viewer; wallet.balance = 1000
+        other_account = get_or_create_account_for_legacy_user(make_user())
+        wallet.account = other_account; wallet.balance = 1000
         wallet.save(update_fields=['account', 'balance'])
         case, proposal = self.accepted(amount=5000)
         with self.assertRaisesMessage(ValidationError, '钱包或押金归属不完整'):
             self.execute(case, proposal)
         wallet.refresh_from_db(); case.refresh_from_db()
-        self.assertEqual((wallet.account_id, wallet.balance, case.status), (self.viewer.pk, 1000, 'OPEN'))
-        self.assertFalse(self.order.refund_records.exists())
+        self.assertEqual((wallet.account_id, wallet.user_id, wallet.balance),
+                         (other_account.pk, self.a.pk, 1000))
+        self.assertEqual((case.status, self.order.refund_records.exists()), ('OPEN', False))
 
     def test_wallet_identity_backfill_rolls_back_with_failed_refund(self):
         wallet = get_wallet(user=self.a, account=self.a_account)

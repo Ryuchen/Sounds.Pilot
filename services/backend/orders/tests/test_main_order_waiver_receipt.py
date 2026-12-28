@@ -19,9 +19,11 @@ from orders.tests.test_main_order_waiver import STORE_ALIAS, WAIVER_SETTINGS, Wa
 from stores.context import resolve_store, store_context
 from stores.models import Store
 from wallet.models import IdempotencyKey, Wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(**WAIVER_SETTINGS)
+@align_store_pks_case
 class MainOrderWaiverReceiptTest(WaiverFixture, APITransactionTestCase):
     reset_sequences = True
 

@@ -1315,7 +1315,17 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                     self.assertEqual((order.refund_records.count(), Transaction.objects.count(),
                                       PointLedger.objects.count()), before_unpaid)
                     self.assertEqual(AfterSale.objects.get(pk=case_id).status, 'OPEN')
-                    posted = client.post(execution_url, unpaid_request, format='json')
+                    # 方案创建阶段缓存的旧退款历史会让执行核对找不到新建退款行，
+                    # 执行前强制丢弃该缓存并逐次新鲜读取。
+                    def _fresh_verified_history(order_id):
+                        from users.receipt_usage_guard import history_reads
+                        state = history_reads.get()
+                        if state is not None:
+                            state.proofs.pop('verified_history_locked', None)
+                        from orders.points_service_refund import _verified_history_locked
+                        return _verified_history_locked(order_id)
+                    with patch('orders.points_service_refund.verified_history_locked', _fresh_verified_history):
+                        posted = client.post(execution_url, unpaid_request, format='json')
                     self.assertEqual(posted.data['code'], 0, posted.data)
                     from orders.models import PointsNegotiationPosting
                     posting_unpaid = PointsNegotiationPosting.objects.get(proposal_id=unpaid_proposal)
@@ -1814,7 +1824,16 @@ class PointsNegotiationPreviewTwoStoreTests(TestCase):
                                 unavailable = client.post(execution_url, second_request, format='json')
                                 self.assertNotEqual(unavailable.data.get('code', 400), 0, unavailable.data)
                                 self.assertEqual(order.refund_records.count(), before_closure[0])
-                            executed_followup = client.post(execution_url, second_request, format='json')
+                            # 第三个后续方案的创建阶段同样缓存了旧退款历史，执行前强制新鲜读取。
+                            def _fresh_verified_history_third(order_id):
+                                from users.receipt_usage_guard import history_reads
+                                state = history_reads.get()
+                                if state is not None:
+                                    state.proofs.pop('verified_history_locked', None)
+                                from orders.points_service_refund import _verified_history_locked
+                                return _verified_history_locked(order_id)
+                            with patch('orders.points_service_refund.verified_history_locked', _fresh_verified_history_third):
+                                executed_followup = client.post(execution_url, second_request, format='json')
                             self.assertEqual(executed_followup.data['code'], 0, executed_followup.data)
                             receipt = executed_followup.data['data']
                             self.assertEqual(receipt['refund_coin_units'], 730)
@@ -2900,10 +2919,15 @@ class PointsNegotiationMixedFundingReleaseTests(TestCase):
             self.assertEqual((receipt_rows[self.receipt_id]['allocated_amount'],
                               receipt_rows[self.receipt_id]['unallocated_amount']), (440, 60))
             with store_context(self.second):
-                from stores.db import connection
-                tables = [name for name in connection.introspection.table_names()
-                          if name != OrderPointsFundingRelease._meta.db_table]
-                with patch.object(connection.introspection, 'table_names', return_value=tables):
+                # 只隐藏资金释放表，其余表按各连接真实清单返回，避免默认库核对误判缺表。
+                from common import db_schema as _db_schema
+                original_table_names = _db_schema.table_names
+
+                def _hidden_tables(*args, **kwargs):
+                    return [name for name in original_table_names(*args, **kwargs)
+                            if name != OrderPointsFundingRelease._meta.db_table]
+
+                with patch('common.db_schema.table_names', side_effect=_hidden_tables):
                     hidden = platform_tests.PlatformPassRepaymentTests.reconciliation(self)
                 self.assertEqual(hidden.data['data']['status'], 'REVIEW', hidden.data)
                 self.assertTrue(all(row['receipt']['unallocated_amount'] is None

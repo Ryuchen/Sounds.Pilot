@@ -31,6 +31,7 @@ from .financial_lock import lock_order_money, lock_payroll_if_enabled
 from .models import Order, OrderAddonFundingAllocation, OrderAddonIntent, OrderAddonPayment, OrderFinancialLock
 from .points_funding_plan import PointsFundingPlanError, plan_service_funding
 from .settlement import ProviderShare
+from common import db_schema
 
 
 class AddonWalletUnitChanged(APIException):
@@ -43,7 +44,7 @@ def payment_table_exists():
     """A persisted payment must remain visible after a feature is disabled."""
     connection = transaction.get_connection()
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     if OrderAddonPayment._meta.db_table in tables:
         return True
     if ('django_migrations' not in tables or MigrationRecorder.Migration.objects.using(connection.alias)
@@ -430,6 +431,24 @@ def verify_receipt(payment, *, through_refund=None, mixed_refund_cutoff=None, re
 
 
 def verified_receipt_rows(payment, *, through_refund=None, mixed_refund_cutoff=None, refund_as_of=None):
+    """返回本次核验使用的原付款分配和实退，避免上层再次取数。"""
+    from .verification_cache import verification_scope
+    key = (verified_receipt_rows, payment.pk, payment._state.db,
+           through_refund.pk if through_refund is not None else None,
+           mixed_refund_cutoff, refund_as_of)
+    with verification_scope() as run:
+        if run is not None and run.active() and payment._state.db == run.alias and key in run.cache:
+            cached_rows, cached_refunds = run.cache[key]
+            return list(cached_rows), list(cached_refunds)
+        rows, refunds = _verified_receipt_rows(
+            payment, through_refund=through_refund,
+            mixed_refund_cutoff=mixed_refund_cutoff, refund_as_of=refund_as_of)
+        if run is not None and run.active() and payment._state.db == run.alias:
+            run.cache[key] = (tuple(rows), tuple(refunds))
+        return rows, refunds
+
+
+def _verified_receipt_rows(payment, *, through_refund=None, mixed_refund_cutoff=None, refund_as_of=None):
     """返回本次核验使用的原付款分配和实退，避免上层再次取数。"""
     from django.db.models import Prefetch
     from .points_receipt_usage import addon_rows
@@ -915,7 +934,7 @@ def payment_available(intent, *, actor):
             if (store is None or store.database_alias != current_database() or connection.alias != current_database()
                     or (getattr(settings, 'ISOLATED_CONTROL_PLANE', False) and connection.alias == 'default')
                     or connection.vendor != 'mysql'
-                    or PayrollEventBarrier._meta.db_table not in connection.introspection.table_names()
+                    or PayrollEventBarrier._meta.db_table not in db_schema.table_names(connection)
                     or not PayrollEventBarrier.objects.filter(pk=1).exists()):
                 return False
         # get_wallet() may backfill identity. Preview never writes, and fails

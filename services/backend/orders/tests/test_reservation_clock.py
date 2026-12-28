@@ -27,6 +27,8 @@ from orders.tests.factories import make_provider, make_service
 from orders.tests.test_reservation_api import ReservationApiTestBase, prepare_reservation_payment, slot
 from users.models import EscortProfile
 from wallet.models import IdempotencyKey, Transaction, Wallet
+from unittest import skipUnless
+from django.db import connection
 
 
 CLOCK_SETTINGS = dict(
@@ -57,6 +59,7 @@ def client_for(account):
 
 class ReservationClockContractTest(TransactionTestCase):
     @override_settings(RESERVATION_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=False)
+    @skipUnless(connection.vendor == 'sqlite', 'SQLite vendor rejection contract')
     def test_sqlite_is_rejected_by_default_and_never_falls_back_to_application_time(self):
         with patch('django.utils.timezone.now', side_effect=AssertionError('application clock fallback')):
             with self.assertRaises(ClockUnavailable):

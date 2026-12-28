@@ -18,6 +18,7 @@ from orders.models import AfterSale, Order, OrderProvider, OrderRefund
 from orders.tests.factories import make_order, make_provider, make_user
 from wallet.models import IncomeHold, Transaction
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 class DepositClearanceEvidenceTest(TestCase):
@@ -526,6 +527,7 @@ class DepositClearanceRefundRaceTest(TransactionTestCase):
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires isolated two-store databases')
+@align_store_pks_case
 class DepositClearanceStoresTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

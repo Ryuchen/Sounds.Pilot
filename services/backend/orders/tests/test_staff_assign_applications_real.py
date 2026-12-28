@@ -27,6 +27,25 @@ class StaffAssignApplicationsRealTest(APITransactionTestCase):
     ok = release_flow.ReleaseFlowTest.ok
     recharge = release_flow.ReleaseFlowTest.recharge
 
+    def _recording_payload(self):
+        import tempfile
+        from uuid import uuid4
+        from pathlib import Path
+        from stores.media import media_root
+        from users.models import VoiceRecording
+        folder = tempfile.TemporaryDirectory(prefix='staff-assign-voice-')
+        self.addCleanup(folder.cleanup)
+        self.enterContext(override_settings(MEDIA_ROOT=folder.name))
+        rel = f'private/audition-recordings/{uuid4().hex}.wav'
+        path = Path(media_root()) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = b'audition-wav-payload'
+        path.write_bytes(data)
+        recording = VoiceRecording.objects.create(
+            owner=self.accounts[self.provider.pk], audio=rel, title='本人试音录音',
+            content_type='audio/wav', duration_ms=1000, size=len(data))
+        return {'recording_id': recording.pk}
+
     def _assignment_then_reject(self, use_legacy_endpoint=False, assign_applicant=False):
         applicant = self.provider if assign_applicant else make_provider(deposit_paid=40000, wechat_avatar_legacy_exempt=True)
         applicant_account = get_or_create_account_for_legacy_user(applicant)
@@ -46,7 +65,7 @@ class StaffAssignApplicationsRealTest(APITransactionTestCase):
         }, format='json'))
         order_id = data['id']
         self.login(applicant)
-        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {}, format='json'))
+        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', self._recording_payload(), format='json'))
         application = OrderApplication.objects.get(order_id=order_id, applicant=applicant_account)
         self.login(self.admin)
         endpoint = (f'/api/orders/orders/{order_id}/assign/' if use_legacy_endpoint
@@ -112,7 +131,7 @@ class StaffAssignApplicationsRealTest(APITransactionTestCase):
             'support_contact_id': self.card.pk, 'client_request_id': 'selection-round-replay',
         }, format='json'))['id']
         self.login(self.provider)
-        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {}, format='json'))
+        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', self._recording_payload(), format='json'))
         first = OrderApplication.objects.get(order_id=order_id, status='PENDING')
         first_select = f'/api/orders/orders/{order_id}/applications/{first.pk}/select/'
         self.login(self.boss)
@@ -149,7 +168,7 @@ class StaffAssignApplicationsRealTest(APITransactionTestCase):
             'support_contact_id': self.card.pk, 'client_request_id': 'selection-withdraw-race',
         }, format='json'))['id']
         self.login(self.provider)
-        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {}, format='json'))
+        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', self._recording_payload(), format='json'))
         application = OrderApplication.objects.get(order_id=order_id)
         barrier = Barrier(2)
 
@@ -197,7 +216,7 @@ class StaffAssignApplicationsRealTest(APITransactionTestCase):
             'support_contact_id': self.card.pk, 'client_request_id': 'selection-staff-race',
         }, format='json'))['id']
         self.login(self.provider)
-        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', {}, format='json'))
+        self.ok(self.client.post(f'/api/orders/orders/{order_id}/grab/', self._recording_payload(), format='json'))
         application = OrderApplication.objects.get(order_id=order_id)
         barrier = Barrier(2)
 

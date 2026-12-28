@@ -16,6 +16,7 @@ from orders.tests.factories import make_service, make_user
 from stores.db import transaction
 from wallet.models import Transaction
 from wallet.services import get_wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True)
@@ -259,6 +260,7 @@ class ServicePointsReceiptTests(TestCase):
 
 @override_settings(SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True)
 @skipUnless('store_b' in settings.DATABASES, 'Requires two isolated store databases')
+@align_store_pks_case
 class ServicePointsReceiptStoreTests(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

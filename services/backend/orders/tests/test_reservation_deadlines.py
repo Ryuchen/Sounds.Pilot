@@ -21,6 +21,7 @@ from stores.context import resolve_store, store_context
 from stores.db import transaction
 from stores.tests_hosts import xinan_store
 from wallet.models import Transaction, Wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, CELERY_TASK_ALWAYS_EAGER=False)
@@ -224,6 +225,7 @@ class ReservationDeadlineWorkflowTest(ReservationApiTestBase):
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated stores')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], CELERY_TASK_ALWAYS_EAGER=False)
+@align_store_pks_case
 class ReservationDeadlineStoreTest(TransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     reset_sequences = True

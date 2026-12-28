@@ -15,11 +15,13 @@ from stores.context import resolve_store, store_context
 from stores.models import Store
 from stores.tests_hosts import xinan_store
 from users.models import EscortProfile
+from common.test_pk_alignment import align_store_pks_case
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated stores')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, PROVIDER_WECHAT_GATE_ENABLED=False,
                    ALLOWED_HOSTS=['*'], CELERY_TASK_ALWAYS_EAGER=False)
+@align_store_pks_case
 class TeamReservationStoreTest(TransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     if settings.ISOLATED_CONTROL_PLANE:

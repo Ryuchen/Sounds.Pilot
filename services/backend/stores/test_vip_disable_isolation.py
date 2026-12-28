@@ -13,10 +13,12 @@ from engagement.services import config
 from orders.tests.factories import make_boss_type, make_console_user, make_service, make_user
 from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(VIP_TERMS_FREEZE_ENABLED=True, VIP_MONTHLY_DECISIONS_ENABLED=True,
                    LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'])
+@align_store_pks_case
 class VipDisableIsolationTest(TestCase):
     databases = {'default', 'store_b'}
 

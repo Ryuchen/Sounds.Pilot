@@ -347,7 +347,9 @@ class StoreRuntimeDatabaseTest(TestCase):
             self.assertIs(current_store(), self.original)
 
     def test_unrouted_record_delivery_cannot_adopt_ambient_store(self):
+        from config.celery import app
         task = StoreTask()
+        task.bind(app)
         task.name = 'stores.tests_runtime.single_record'
         task.run = Mock()
         with store_context(self.original):

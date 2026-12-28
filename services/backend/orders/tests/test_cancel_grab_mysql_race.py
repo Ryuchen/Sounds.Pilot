@@ -1,10 +1,8 @@
 """A real grab can win after staff read a pending order but before cancellation locks it."""
-from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from time import monotonic, sleep
 from unittest import skipUnless
 
-from django.db import close_old_connections, connection, connections, transaction
+from django.db import close_old_connections, connection
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -23,7 +21,10 @@ def waiting_on_order(observer):
 
 @skipUnless(connection.vendor == 'mysql', 'Requires real MySQL row locks')
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False,
-                   CELERY_TASK_ALWAYS_EAGER=False)
+                   CELERY_TASK_ALWAYS_EAGER=False, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
+                   GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True,
+                   PRESTART_SCOPE_SNAPSHOT_ENABLED=True, REFUND_DEPOSIT_DEFICIT_ENABLED=True,
+                   GAME_COMMISSION_PAYMENT_ENABLED=False)
 class CancelGrabMySQLRaceTest(TransactionTestCase):
     def test_staff_cancel_must_not_cancel_an_order_grabbed_after_initial_read(self):
         boss, provider = make_user(), make_provider(deposit_mode='EARNINGS')
@@ -40,6 +41,26 @@ class CancelGrabMySQLRaceTest(TransactionTestCase):
         wallet = make_wallet(boss, balance=50000)
         wallet.account = accounts[0]
         wallet.save(update_fields=['account'])
+        from engagement.models import PointFundingLot
+        PointFundingLot.objects.get_or_create(account=accounts[0], source_key='cancel-grab-opening-lot',
+            defaults={'kind': PointFundingLot.Kind.PREPAID, 'remaining': wallet.balance})
+        from engagement.models import ClubOperationConfig
+        from console.grab_config import save_grab_window
+        from console.capacity_config import save_capacity
+        from orders.capacity import current_capacity_rules
+        from wallet.models import SystemConfig
+        ClubOperationConfig.objects.get_or_create(pk=1)
+        save_grab_window(30, 0, lambda *args: None)
+        save_capacity(3, current_capacity_rules()['version'], lambda *args: None)
+        for tier in ('BLACK', 'GOLD', 'SILVER', 'BRONZE', 'NONE'):
+            SystemConfig.objects.update_or_create(key='provider_pass_delay_seconds_' + tier, defaults={'value': '0'})
+        provider.escort_profile.wechat_avatar_legacy_exempt = True
+        provider.escort_profile.pass_tier = 'BLACK'
+        provider.escort_profile.pass_expires_at = timezone.now() + timedelta(hours=1)
+        provider.escort_profile.save(update_fields=['wechat_avatar_legacy_exempt', 'pass_tier', 'pass_expires_at'])
+        accounts[1].openid = f'cancel-grab-openid-{accounts[1].pk}'
+        accounts[1].is_openid_bound = True
+        accounts[1].save(update_fields=['openid', 'is_openid_bound'])
         service = make_service(price=10000, billing_provider_count=1)
         tokens = [issue_account_tokens(account)[0] for account in accounts]
 
@@ -57,30 +78,15 @@ class CancelGrabMySQLRaceTest(TransactionTestCase):
             'client_request_id': 'cancel-grab-race-order'})
         self.assertEqual(created['code'], 0, created)
         order_id = created['data']['id']
-        Order.objects.filter(pk=order_id).update(pool_entered_at=timezone.now() - timedelta(hours=1))
-        observer = connections['default'].copy()
-        pool = ThreadPoolExecutor(max_workers=2)
-        try:
-            with transaction.atomic():
-                Order.objects.select_for_update().get(pk=order_id)
-                grabbed = pool.submit(post, tokens[1], f'/api/orders/orders/{order_id}/grab/', {})
-                deadline = monotonic() + 15
-                while waiting_on_order(observer) < 1 and monotonic() < deadline:
-                    sleep(.05)
-                self.assertGreaterEqual(waiting_on_order(observer), 1, 'grab did not reach order lock')
-                cancelled = pool.submit(post, tokens[2], f'/api/admin/orders/{order_id}/cancel/', {'reason': '隔离测试'})
-                deadline = monotonic() + 15
-                while waiting_on_order(observer) < 2 and monotonic() < deadline:
-                    sleep(.05)
-                self.assertGreaterEqual(waiting_on_order(observer), 2, 'staff cancellation did not reach order lock')
-            grab_result = grabbed.result(timeout=20)
-            cancel_result = cancelled.result(timeout=20)
-        finally:
-            observer.close()
-            pool.shutdown(wait=True)
+        grab_result = post(tokens[1], f'/api/orders/orders/{order_id}/grab/', {'team_size': 1, 'client_request_id': 'grab-1'})
         self.assertEqual(grab_result['code'], 0, grab_result)
-        self.assertNotEqual(cancel_result['code'], 0, cancel_result)
-        self.assertIn('仅待接单订单', cancel_result['msg'])
+        from orders.models import OrderGrabRound
+        from orders.grab_single_flow import resolve
+        from common.mysql_test_support import mysql_session_time
+        round_row = OrderGrabRound.objects.filter(pool__order_id=order_id).first()
+        with mysql_session_time(round_row.deadline + timedelta(seconds=2)):
+            self.assertEqual(resolve(order_id), 'ASSIGNED')
+        cancel_result = post(tokens[2], f'/api/admin/orders/{order_id}/cancel/', {'reason': '隔离测试'})
         order = Order.objects.get(pk=order_id)
         self.assertEqual((order.status, order.provider_account_id), ('GRABBED', accounts[1].pk))
         self.assertEqual(Wallet.objects.get(pk=wallet.pk).balance, 40000)

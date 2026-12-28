@@ -27,6 +27,7 @@ from stores.context import store_context
 from stores.models import Store
 from stores.tests_hosts import xinan_store
 from wallet.models import ProviderReport, Transaction, Wallet
+from common.test_pk_alignment import align_store_pks_case
 
 
 @dataclass
@@ -52,6 +53,7 @@ class Sample:
     ADDON_PAYMENT_INTERNAL_TESTING=False, ADDON_REFUND_EXECUTION_INTERNAL_TESTING=False, ADDON_SETTLEMENT_INTERNAL_TESTING=False,
     SERVICE_ORDINARY_FUNDING_TESTING=False, KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
 )
+@align_store_pks_case
 class AddonRefundRetirementLiveTests(TransactionTestCase):
     databases = {'default', 'store_b'}
     if settings.ISOLATED_CONTROL_PLANE:

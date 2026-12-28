@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from common import integration_gates
+from common.test_pk_alignment import align_store_pks_case
 from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.tokens import issue_account_tokens
 from integrations.kook import KookDeliveryUnknown, KookMessageResult
@@ -21,7 +22,7 @@ from integrations.wecom import WecomClient, WecomDeliveryUnknown, WecomError, va
 from orders.dispatching import build_dispatch_text, channel_config, deliver_dispatch, queue_dispatch
 from orders.kook_dispatch import build_order_card
 from orders.models import KookDispatchRecord, Order, WecomDispatchRecord
-from orders.tests.factories import make_console_user, make_order, make_promotion, make_service, make_user, make_wallet
+from orders.tests.factories import configure_isolated_wecom, make_console_user, make_order, make_promotion, make_service, make_user, make_wallet
 from wallet.models import Transaction, Wallet
 
 TEST_WEBHOOK = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test-only-key'
@@ -33,9 +34,14 @@ class GroupDispatchConcurrencyTest(TransactionTestCase):
     @skipUnlessDBFeature('has_select_for_update')
     @patch('integrations.wecom.WecomClient.send_text')
     def test_duplicate_worker_skips_while_first_external_send_is_in_progress(self, send_mock):
-        order = make_order(make_user(), amount=10000, provider_income=8000, payment_status='PAID')
+        from stores.context import resolve_store, store_context
+        self.enterContext(store_context(resolve_store()))
+        configure_isolated_wecom()
+        order = make_order(make_user(), amount=10000, original_amount=10000, provider_income=8000,
+                           payment_status='PAID')
         record = WecomDispatchRecord.objects.create(
             order=order, trigger='NEW_ORDER', channel_id=channel_config('WECOM')[1],
+            content_contract_version=1,
         )
         started, release = Event(), Event()
 
@@ -66,6 +72,7 @@ class GroupDispatchConcurrencyTest(TransactionTestCase):
 
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated databases')
+@align_store_pks_case
 class GroupDispatchStoreIsolationTest(TransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     reset_sequences = True

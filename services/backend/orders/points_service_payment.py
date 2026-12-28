@@ -26,6 +26,7 @@ from .models import Order, OrderPointsRedemption
 from .points_redemption_config import CONFIG_KEY, current_rules, parse_rules
 from .points_redemption_math import PointsRedemptionError, quote_points_redemption
 from .purchase_benefits import is_experience
+from common import db_schema
 
 SALT = 'orders.service-points-receipt.v1'
 PRICE_FIELDS = ('original_amount', 'boss_discount', 'promo_discount', 'coupon_discount')
@@ -187,7 +188,7 @@ def points_receipt_table_exists():
     """Distinguish an older schema from loss of a previously migrated table."""
     connection = transaction.get_connection()
     with connection.cursor() as cursor:
-        tables = connection.introspection.table_names(cursor)
+        tables = db_schema.table_names(connection, cursor)
     if OrderPointsRedemption._meta.db_table in tables:
         return True
     from django.db.migrations.recorder import MigrationRecorder
@@ -229,6 +230,18 @@ def display_has_points(order):
 
 def needs_integrated_processing(order):
     """Fail closed if any independent points-payment evidence exists."""
+    from .verification_cache import verification_scope
+    with verification_scope() as run:
+        if (order.pk and run is not None and run.active() and order._state.db == run.alias
+                and (needs_integrated_processing, order.pk) in run.cache):
+            return run.cache[(needs_integrated_processing, order.pk)]
+        result = _needs_integrated_processing(order)
+        if order.pk and run is not None and run.active() and order._state.db == run.alias:
+            run.cache[(needs_integrated_processing, order.pk)] = result
+        return result
+
+
+def _needs_integrated_processing(order):
     if isinstance(order.funding_terms, dict) and MARKER in order.funding_terms:
         return True
     if not order.pk:

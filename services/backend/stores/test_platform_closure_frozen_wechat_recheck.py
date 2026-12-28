@@ -20,6 +20,7 @@ from . import test_platform_closure_returns as closure_fixtures
 from .context import current_database, store_context
 from .db import transaction
 from .models import PlatformAuditEvent
+from common.mysql_test_support import skip_unless_isolated_store_topology
 
 
 @override_settings(
@@ -32,6 +33,7 @@ from .models import PlatformAuditEvent
         'testserver': 'shenglang',
     },
 )
+@skip_unless_isolated_store_topology()
 class FrozenWeChatSourceRecheckTest(TransactionTestCase):
     _fixtures = closure_fixtures.PlatformClosureReturnTests
     databases = _fixtures.databases

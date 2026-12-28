@@ -19,7 +19,10 @@ from wallet.models import IdempotencyKey
 
 
 @override_settings(LEGACY_FORCE_AUTH_COMPAT=False, REQUIRE_RECHARGE_PROOF=True,
-                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+                   KOOK_ENABLED=False, WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False,
+                   GRAB_SINGLE_WINDOW_ENABLED=True, GRAB_POOL_ENTRY_SNAPSHOT_ENABLED=True,
+                   GRAB_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=True, PRESTART_SCOPE_SNAPSHOT_ENABLED=True,
+                   REFUND_DEPOSIT_DEFICIT_ENABLED=True)
 class GrabReceiptTest(APITransactionTestCase):
     setUp = flow.ReleaseFlowTest.setUp
     login = flow.ReleaseFlowTest.login
@@ -42,6 +45,11 @@ class GrabReceiptTest(APITransactionTestCase):
         if team:
             self.service.billing_provider_count = 2
             self.service.save(update_fields=['billing_provider_count'])
+        from console.grab_config import save_grab_window
+        from console.capacity_config import save_capacity
+        from orders.capacity import current_capacity_rules
+        save_grab_window(30, 0, lambda *args: None)
+        save_capacity(3, current_capacity_rules()['version'], lambda *args: None)
         self.ok(self.recharge())
         self.login(self.boss)
         data = self.ok(self.client.post('/api/orders/create/', {'service_id': self.service.pk,
@@ -106,19 +114,76 @@ class GrabReceiptTest(APITransactionTestCase):
         order, other = self.prepare()
         tokens = [issue_account_tokens(self.accounts[user.pk])[0] for user in (self.provider, other)]
         barrier = Barrier(3)
-        def send(index):
+
+        def send(item):
+            barrier.wait(timeout=30)
             close_old_connections()
             try:
                 client = APIClient()
-                client.credentials(HTTP_AUTHORIZATION='Bearer ' + tokens[0 if index < 2 else 1])
-                barrier.wait(timeout=10)
+                client.credentials(HTTP_AUTHORIZATION='Bearer ' + tokens[0 if item < 2 else 1])
+                request_key = 'same-grab' if item < 2 else 'competitor-grab'
                 response = client.post(f'/api/orders/orders/{order.pk}/grab/',
-                    {'team_size': 1, 'client_request_id': 'same-grab' if index < 2 else 'competitor-grab'}, format='json')
-                return response.data['code']
+                    {'team_size': 1, 'client_request_id': request_key}, format='json')
+                return response.data
             finally:
                 close_old_connections()
+
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(send, range(3)))
-        self.assertIn(results, ([0, 0, 400], [400, 400, 0]))
+        same = results[:2]
+        competitor = results[2]
+        # A concurrent request sharing the same key may observe the other
+        # request's post-commit timing evidence as still pending. Any non-409
+        # retry must resolve to the same durable receipt.
+        for row in same:
+            if row['code'] != 0:
+                self.assertEqual(row['code'], 409, row)
+                self.assertIn('抢单登记时间待核对', row['msg'])
+        self.assertTrue(any(row['code'] == 0 for row in same), results)
+        same_receipts = {row['data']['receipt_id'] for row in same if row['code'] == 0}
+        self.assertEqual(len(same_receipts), 1, results)
+        receipt_id = same_receipts.pop()
+        self.assertEqual(competitor['code'], 0, competitor)
+        self.assertEqual(competitor['data']['status'], 'PENDING')
+        self.assertNotEqual(competitor['data']['receipt_id'], receipt_id)
+
+        from orders.models import (OrderGrabPoolSnapshot, OrderGrabReceiptProbe, OrderGrabRound,
+                                   OrderGrabSingleAdmission, OrderGrabSingleRoundState)
+        from orders.grab_single_flow import resolve
+        from django.db.models import F
+        round_row = OrderGrabRound.objects.filter(pool__order_id=order.pk).first()
+        self.assertEqual(OrderGrabReceiptProbe.objects.filter(
+            round_id=round_row.pk, request_key__in=('same-grab', 'competitor-grab')).count(), 2)
+        provider_account = self.accounts[self.provider.pk]
+        admissions = OrderGrabSingleAdmission.objects.filter(
+            round_id=round_row.pk, account=provider_account, phase='OPEN', status='ACTIVE')
+        self.assertEqual(admissions.count(), 1)
+        self.assertEqual(admissions.get().receipt.request_key, 'same-grab')
+
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + tokens[0])
+        replay = self.client.post(f'/api/orders/orders/{order.pk}/grab/',
+            {'team_size': 1, 'client_request_id': 'same-grab'}, format='json')
+        self.assertEqual(replay.data['code'], 0, replay.data)
+        self.assertEqual(replay.data['data']['receipt_id'], receipt_id)
+
+        shift = round_row.deadline - timezone.now() + timedelta(seconds=5)
+        OrderGrabPoolSnapshot.objects.filter(pk=round_row.pool_id).update(
+            opened_at=F('opened_at') - shift, original_total_deadline=F('original_total_deadline') - shift,
+            first_deadline=F('first_deadline') - shift, total_deadline=F('total_deadline') - shift)
+        OrderGrabRound.objects.filter(pk=round_row.pk).update(
+            opened_at=F('opened_at') - shift, deadline=F('deadline') - shift,
+            total_deadline=F('total_deadline') - shift)
+        OrderGrabReceiptProbe.objects.filter(round_id=round_row.pk).update(
+            lower_at=F('lower_at') - shift, upper_observed_at=F('upper_observed_at') - shift,
+            cutoff_at=F('cutoff_at') - shift)
+        self.assertEqual(resolve(order.pk), 'ASSIGNED')
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.GRABBED)
+        self.assertIn(order.provider_account_id, (provider_account.pk, self.accounts[other.pk].pk))
+        state = OrderGrabSingleRoundState.objects.get(round_id=round_row.pk)
+        self.assertEqual(state.status, 'ASSIGNED')
+        self.assertEqual(state.winner.single_admission.account_id, order.provider_account_id)
         self.assertEqual(order.status_logs.filter(action='GRAB').count(), 1)
-        self.assertEqual(Message.objects.filter(recipient_account=self.accounts[self.boss.pk], related_order_id=order.pk, title='大神已接单').count(), 1)
+        self.assertEqual(Message.objects.filter(
+            recipient_account=self.accounts[self.boss.pk], related_order_id=order.pk,
+            title='陪玩已接单').count(), 1)

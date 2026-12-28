@@ -14,6 +14,7 @@ from orders.tests import test_main_order_waiver as fixture
 from stores.context import store_context
 from stores.db import transaction
 from wallet.models import IdempotencyKey, ProviderReport, Wallet, get_platform_wallet
+from common.test_pk_alignment import align_store_pks_method
 
 
 @override_settings(**fixture.WAIVER_SETTINGS)
@@ -444,6 +445,7 @@ class MixedPartialMainOrderWaiverTest(fixture.WaiverFixture, APITransactionTestC
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.completed_order_count, 0)
 
+    @align_store_pks_method
     def test_mixed_partial_waiver_settles_only_the_remaining_personal_income_in_neighbor_store(self):
         first_order, first_refund, *_ = self.ordinary_refunded_order()
         first_client = self.client

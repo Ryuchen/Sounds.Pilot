@@ -21,6 +21,10 @@ DEPOSIT_RECOVERY_SETTINGS = dict(
     REFUND_DEPOSIT_RECOVERY_GRAB_ENABLED=False,
     BOSS_FUNDING_SELECTION_ENABLED=False,
 )
+DEPOSIT_PRIORITY_CLOCK_SETTINGS = dict(
+    DEPOSIT_RECOVERY_SETTINGS,
+    SETTLEMENT_DB_CLOCK_TRUSTED_FOR_TESTS_ONLY=False,
+)
 
 
 @override_settings(NEGOTIATION_PROPOSAL_ENABLED=True, NEGOTIATION_REFUND_EXECUTION_ENABLED=True,
@@ -434,26 +438,26 @@ class RoiPaymentEventsTest(APITransactionTestCase):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         service_worker_first=True)
 
-    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
+    @override_settings(**DEPOSIT_PRIORITY_CLOCK_SETTINGS)
     def test_earlier_timed_gift_repays_first_only_with_its_original_debit_intact(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90))
 
-    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
+    @override_settings(**DEPOSIT_PRIORITY_CLOCK_SETTINGS)
     def test_partially_refunded_gift_repays_before_later_service(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         service_worker_first=True, partial_gift_case='early')
 
-    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
+    @override_settings(**DEPOSIT_PRIORITY_CLOCK_SETTINGS)
     def test_late_gift_case_closure_yields_to_already_mature_service(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         service_worker_first=False, partial_gift_case='late')
 
-    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
+    @override_settings(**DEPOSIT_PRIORITY_CLOCK_SETTINGS)
     def test_overlapping_gift_and_service_maturity_does_not_reorder_by_worker_time(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         partial_gift_case='overlap')
 
-    @override_settings(**DEPOSIT_RECOVERY_SETTINGS)
+    @override_settings(**DEPOSIT_PRIORITY_CLOCK_SETTINGS)
     def test_reopened_partially_refunded_gift_yields_to_the_first_ready_gift(self):
         self.exercise_native_cash_debit(available=0, gift_after_maturity=timedelta(minutes=-90),
                                         partial_gift_case='reopened')
@@ -1055,8 +1059,8 @@ class RoiPaymentEventsTest(APITransactionTestCase):
         self.login(self.staff)
         self.ok(self.client.post(f'/api/admin/reports/{report.pk}/approve/', {}, format='json'))
         report.refresh_from_db()
-        from stores.context import resolve_store, store_context
-        with store_context(resolve_store()), patch('django.utils.timezone.now', return_value=report.submitted_at + timedelta(hours=73)):
+        from stores.context import current_store, resolve_store, store_context
+        with store_context(current_store() or resolve_store()), patch('django.utils.timezone.now', return_value=report.submitted_at + timedelta(hours=73)):
             self.assertTrue(process_order(order_id))
         prior_after_settlement = self.ok(self.client.get('/api/admin/operating-roi/', {
             'start_date': previous_day.isoformat(), 'end_date': previous_day.isoformat()}))

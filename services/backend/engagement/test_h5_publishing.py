@@ -22,6 +22,7 @@ from stores.tests_foundation import store_b
 from wallet.models import IdempotencyKey
 
 from .models import ClubContent, H5Page, H5PageVersion
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(
@@ -34,6 +35,7 @@ from .models import ClubContent, H5Page, H5PageVersion
         'testserver': 'shenglang',
     },
 )
+@align_store_pks_case
 class H5PublishingTests(APITestCase):
     databases = {'default', 'store_b'}
 

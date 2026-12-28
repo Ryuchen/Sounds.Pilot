@@ -3,6 +3,7 @@ from stores.db import transaction
 
 from .models import OrderParticipationSegment, OrderTransferSeat, OrderTransferSeatEvent
 from .state_machine import IllegalTransitionError
+from common import db_schema
 
 
 def verified_terminated_segment(order, execution):
@@ -59,7 +60,7 @@ def record_locked(order, commands, *, terminated_segment=None):
         raise RuntimeError('转单上限必须在订单事务内核对')
     connection = transaction.get_connection()
     with connection.cursor() as cursor:
-        tables = set(connection.introspection.table_names(cursor))
+        tables = set(db_schema.table_names(connection, cursor))
     if not {OrderTransferSeat._meta.db_table, OrderTransferSeatEvent._meta.db_table} <= tables:
         raise IllegalTransitionError('转单次数记录尚未就绪，请联系管理员')
     from .team_rules import required_team_size

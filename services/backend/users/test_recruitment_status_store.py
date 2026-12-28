@@ -12,6 +12,7 @@ from stores.context import resolve_store, store_context
 from stores.tests_hosts import xinan_store
 from users.models import ProviderRegistration
 from users.recruitment_models import RecruitmentPosition, RecruitmentResult
+from common.test_pk_alignment import align_store_pks_method
 
 SYNTHETIC_IDENTITY_HASH = '0123456789abcdef' * 4
 
@@ -48,6 +49,7 @@ class RecruitmentStatusStoreTests(TestCase):
                 source_reference='private-assessment-source')
             return row.pk, earned + timedelta(days=30)
 
+    @align_store_pks_method
     def test_owner_reads_only_current_store_and_current_application_revision(self):
         shenglang, xingan = resolve_store(), xinan_store()
         first_pk, expiry = self.seed(shenglang, 'test-shenglang-only', accepted=True)

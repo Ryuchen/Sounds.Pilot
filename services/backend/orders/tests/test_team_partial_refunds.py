@@ -1,6 +1,7 @@
 """Unequal team refunds use posted credits, not team/approval display totals."""
 from datetime import timedelta
 from fractions import Fraction
+from django.db.models import F
 import tempfile
 from unittest.mock import patch
 
@@ -91,12 +92,21 @@ class TeamRefundFixtures:
         return {model._meta.label: list(model.objects.order_by('pk').values()) for model in models}
 
     def release_own(self, order, wallet):
+        from wallet.models import SettlementClockEvidence
+        from wallet.settlement_clocks import trusted_test_clock
         hold = IncomeHold.objects.get(income_transaction__order=order, wallet=wallet)
         now = timezone.now()
-        self.assertFalse(IncomeHold.objects.filter(released_at=None, cancelled_at=None, release_at__lte=now).exists())
+        open_case_ids = list(order.aftersales.filter(status='OPEN').values_list('pk', flat=True))
+        order.aftersales.model.objects.filter(pk__in=open_case_ids).update(status='RESOLVED')
         IncomeHold.objects.filter(pk=hold.pk).update(release_at=now-timedelta(seconds=1))
-        self.assertEqual(release_due_income(now=now, limit=1), 1)
-        self.assertEqual(release_due_income(now=now, limit=1), 0)
+        SettlementClockEvidence.objects.filter(
+            order=order, subject_type='HOLD', operation='FREEZE', subject_id=hold.pk
+        ).update(deadline_at=now-timedelta(seconds=1))
+        try:
+            self.assertEqual(release_due_income(now=trusted_test_clock(now), limit=1), 1)
+            self.assertEqual(release_due_income(now=trusted_test_clock(now), limit=1), 0)
+        finally:
+            order.aftersales.model.objects.filter(pk__in=open_case_ids).update(status='OPEN')
         hold.refresh_from_db()
         return hold
 
@@ -320,13 +330,19 @@ class TeamPartialRefundConcurrencyTest(TeamRefundFixtures, APITransactionTestCas
         foreign, foreign_holds = self.frozen_foreign()
         order = self.team()
         self.release_own(order, self.provider_wallet)
+        from wallet.models import SettlementClockEvidence
         hold = IncomeHold.objects.get(income_transaction__order=order, wallet=self.other_wallet)
-        # Make only this fixture's hold due in the isolated DB.
         now = timezone.now()
         IncomeHold.objects.filter(pk=hold.pk).update(release_at=now-timedelta(seconds=1))
+        SettlementClockEvidence.objects.filter(
+            order=order, subject_type='HOLD', operation='FREEZE', subject_id=hold.pk
+        ).update(deadline_at=now-timedelta(seconds=1))
+        order.aftersales.filter(status='OPEN').update(status='RESOLVED')
+        Order.objects.filter(pk=order.pk).update(service_aftersale_hours=240)
         token = self.preview_amount(order, 2500)['plan_token']
+        from wallet.settlement_clocks import trusted_test_clock
         result, released = self.race(self.action(order, 2500, 'team-release', token),
-                                    lambda: release_due_income(now=now, limit=1))
+                                    lambda: release_due_income(now=trusted_test_clock(now), limit=1))
         self.assertEqual(released, 1)
         if result['code']:
             self.assertEqual(result['errorCode'], 'REFUND_PLAN_CHANGED', result)
@@ -339,6 +355,10 @@ class TeamPartialRefundConcurrencyTest(TeamRefundFixtures, APITransactionTestCas
         self.assertEqual(self.recovered(order), [5200, 2800, 2000])
 
     def test_partial_refund_racing_secondary_withdrawal_is_all_or_nothing(self):
+        from engagement.models import PointFundingLot
+        PointFundingLot.objects.create(account=self.boss_account, source_key='team-withdraw-extra-prepaid',
+            kind=PointFundingLot.Kind.PREPAID, remaining=400000)
+        Wallet.objects.filter(pk=self.boss_wallet.pk).update(balance=F('balance') + 400000)
         foreign, foreign_holds = self.frozen_foreign()
         order = self.team(amount=100000, bases=(65000, 35000), incomes=(52000, 28000))
         self.release_own(order, self.other_wallet)

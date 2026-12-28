@@ -17,6 +17,7 @@ from stores.db import connection, transaction
 from wallet.models import Transaction
 from wallet.money import COIN_HUNDREDTHS, COIN_HUNDREDTHS_PER_FEN, LEGACY_COIN_UNITS, convert_coin_units
 from .models import PassRefundRepaymentAllocation, PassRefundRepaymentReceipt, ProviderPassRefund
+from common import db_schema
 
 
 PRECISE_REFUND_FUNDING = (Q(provider_transaction__coin_units_per_coin=COIN_HUNDREDTHS)
@@ -86,7 +87,7 @@ def points_funding_table_exists():
     # must propagate rather than silently making its allocations disappear.
     from orders.models import OrderPointsFundingAllocation
     with connection.cursor() as cursor:
-        tables = connection.introspection.table_names(cursor)
+        tables = db_schema.table_names(connection, cursor)
     if OrderPointsFundingAllocation._meta.db_table in tables:
         return True
     # A missing table is only compatible with databases that have not applied

@@ -13,9 +13,11 @@ from engagement.tasks import drain_broadcast_outbox, publish_birthdays, publish_
 from stores.channels import StoreChannelLayer
 from stores.context import current_store, resolve_store, store_context
 from stores.tests_hosts import xinan_store
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(ALLOWED_HOSTS=['sl.esports.club', 'xa.esports.club'])
+@align_store_pks_case
 class BirthdayBroadcastStoreTests(TestCase):
     databases = {'default', 'store_b'}
 

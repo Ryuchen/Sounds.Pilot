@@ -14,6 +14,7 @@ from orders.models import (Order, OrderOriginalAttribution, OrderOriginalShareTr
 from orders.tests import test_original_attribution as fixture
 from orders.tests import test_release_flow as flow
 from orders.tests.factories import make_order, make_provider, make_user
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(ORIGINAL_ATTRIBUTION_ENABLED=True, PRESTART_HANDOFF_ENABLED=True,
@@ -207,6 +208,7 @@ class GrabOriginalFactsFlowTest(APITransactionTestCase):
 
 
 @skipUnless('store_b' in settings.DATABASES, '需要两套隔离测试数据库')
+@align_store_pks_case
 class GrabOriginalFactsStoreTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
 

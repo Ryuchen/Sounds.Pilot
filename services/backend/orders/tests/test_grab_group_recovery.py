@@ -19,6 +19,7 @@ from orders.models import OrderGrabTeamRoundState
 from orders.tests.factories import configure_isolated_wecom, make_order, make_service, make_user
 from stores.context import resolve_store, store_context
 from stores.db import transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 def setup_order():
@@ -177,6 +178,7 @@ class GrabGroupRecoveryTest(TransactionTestCase):
 
 @skipUnless('store_b' in settings.DATABASES, 'requires two isolated databases')
 @override_settings(GRAB_POOL_GROUP_DISPATCH_ENABLED=True, FIRST_RELEASE_EXTERNAL_CHANNELS_ENABLED=True)
+@align_store_pks_case
 class GrabGroupRecoveryStoreTest(TransactionTestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     reset_sequences = True

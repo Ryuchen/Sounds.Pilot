@@ -11,6 +11,7 @@ from orders.models import (Order, OrderParticipationSegment, OrderSegmentFinanci
 from orders.tests.test_release_flow import screenshot
 from orders.tests import test_safebox_segment_capture as capture_fixture
 from wallet.models import Transaction
+from common.test_pk_alignment import align_store_pks_case
 
 
 @override_settings(VIP_SAFE_BOX_SUBSIDY_ENABLED=True, VIP_SAFE_BOX_NEGOTIATION_ENABLED=True,
@@ -116,6 +117,7 @@ class SafeBoxTransferNegotiationPreviewTest(TestCase):
     ORDER_SETTLEMENT_MODE='REPORT_APPROVAL', REQUIRE_ORDER_EVIDENCE_IMAGES=True,
     LEGACY_FORCE_AUTH_COMPAT=False, ALLOWED_HOSTS=['*'], KOOK_ENABLED=False,
     WECOM_DISPATCH_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
+@align_store_pks_case
 class SafeBoxTransferNegotiationStoresTest(TestCase):
     databases = {'default', 'store_b'} if 'store_b' in settings.DATABASES else {'default'}
     client_for = staticmethod(capture_fixture.SafeBoxSegmentCaptureStoresTest.client_for)

@@ -20,6 +20,8 @@ from .order_funds import OrderFunds
 from .models import Order, OrderRefund, RefundRecoveryLine
 from .refund_math import RefundError, proportional_targets
 from .settlement import SettlementError
+from common import db_schema
+from .verification_cache import with_verification_scope
 
 PLAN_SALT = 'orders.partial-refund.v2'
 
@@ -331,7 +333,7 @@ def reject_additional_negotiation_refund(order):
         from .models import NegotiationExecution
         connection = transaction.get_connection()
         with connection.cursor() as cursor:
-            has_table = NegotiationExecution._meta.db_table in connection.introspection.table_names(cursor)
+            has_table = NegotiationExecution._meta.db_table in db_schema.table_names(connection, cursor)
         # exists() selects no new zero-refund columns, so this also works on
         # stores with the original execution table but without migration 0121.
         marked = has_table and NegotiationExecution.objects.filter(refund_id__in=[pk for pk, _ in rows]).exists()
@@ -1315,6 +1317,7 @@ def _dual_hourly_summary_credits(order, rows):
     return credits
 
 
+@with_verification_scope
 def refund_summary(order,*,detailed=False,account=None,customer_owner=False,provider_owner=False,include_coupon_results=False,shared_cache=None):
     rows = sorted(order.refund_records.all(), key=lambda row: (row.created_at, row.pk), reverse=True)
     dual_hourly_credits = _dual_hourly_summary_credits(order, rows)
@@ -1342,7 +1345,7 @@ def refund_summary(order,*,detailed=False,account=None,customer_owner=False,prov
             from .models import PointsNegotiationPosting, PointsNegotiationPostingShare
             from stores.db import connection
             with connection.cursor() as cursor:
-                tables = set(connection.introspection.table_names(cursor))
+                tables = set(db_schema.table_names(connection, cursor))
             required = {PointsNegotiationPosting._meta.db_table, PointsNegotiationPostingShare._meta.db_table}
             own = set()
             if required.issubset(tables):

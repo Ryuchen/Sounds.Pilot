@@ -153,12 +153,10 @@ def monthly_payment_refund_events(month, *, cutoff=None, period_end=None):
         journal_cutoff = min(journal_cutoff, cutoff)
     if unlinked_mixed_refund_orders(start, journal_end, cutoff=journal_cutoff):
         raise ValidationError('混合加购退款流水缺少原凭证，不能计算月度业绩')
-    payments = Transaction.objects.filter(tx_type='PAY', status='SUCCESS', amount__lt=0,
-        order__isnull=False, order__direct_payment__isnull=True, order__is_gift_snapshot=False,
-        created_at__gte=start, created_at__lt=end).select_related('order', 'wallet')
+    payments = Transaction.objects.filter(tx_type='PAY', status='SUCCESS', amount__lt=0, order__isnull=False, order__is_gift_snapshot=False, created_at__gte=start, created_at__lt=end).select_related('order', 'wallet')
     window = (start, journal_cutoff)
     paid_creation_during_period = Exists(card_buyer_checkout_log().filter(created_at__range=window))
-    card_order_ids = set(Order.objects.filter(direct_payment__isnull=True, is_gift_snapshot=False).filter(
+    card_order_ids = set(Order.objects.filter(is_gift_snapshot=False).filter(
         Q(store_card_payment__created_at__range=window)
         | (Q(funding_confirmation__source='CARD_PRINCIPAL', store_card_payment__isnull=True,
              payment_status__in=(Order.PaymentStatus.PAID, Order.PaymentStatus.PARTIALLY_REFUNDED,
@@ -170,18 +168,15 @@ def monthly_payment_refund_events(month, *, cutoff=None, period_end=None):
     # Keep contradictory card dates visible in every affected period.
     approval_during_period = Exists(OrderStatusLog.objects.filter(
         order_id=OuterRef('order_id'), action=OrderStatusLog.Action.REFUND, created_at__range=window))
-    refunds = refund_event_queryset(OrderRefund.objects.filter(amount__gt=0,
-        order__direct_payment__isnull=True, order__is_gift_snapshot=False)).filter(
+    refunds = refund_event_queryset(OrderRefund.objects.filter(amount__gt=0, order__is_gift_snapshot=False)).filter(
         Q(payroll_refund_time__range=window)
         | (_CARD_ORDER & (Q(created_at__range=window) | Q(approval_during_period)
                           | Q(negotiation_execution__created_at__range=window)
                           | Q(negotiation_execution__termination_processed_at__range=window)))
     ).select_related('order')
-    addons = OrderAddonPayment.objects.filter(paid_at__gte=start, paid_at__lt=end,
-        intent__order__direct_payment__isnull=True, intent__order__is_gift_snapshot=False)
+    addons = OrderAddonPayment.objects.filter(paid_at__gte=start, paid_at__lt=end, intent__order__is_gift_snapshot=False)
     addons = addons.select_related('intent__order', 'buyer_transaction__wallet')
-    addon_refunds = refund_event_queryset(OrderAddonRefund.objects.filter(
-        order__direct_payment__isnull=True, order__is_gift_snapshot=False), addon=True).filter(
+    addon_refunds = refund_event_queryset(OrderAddonRefund.objects.filter(order__is_gift_snapshot=False), addon=True).filter(
             payroll_refund_time__gte=start, payroll_refund_time__lt=end).select_related('payment__intent', 'payment__buyer_transaction__wallet', 'buyer_transaction')
     if cutoff is not None:
         payments = payments.filter(created_at__lte=cutoff)

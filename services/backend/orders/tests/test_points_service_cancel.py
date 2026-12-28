@@ -208,15 +208,6 @@ class PointsServiceOwnerCancelTests(TestCase):
         self.assertTrue(OrderGrabReviewCancellation.objects.filter(order=self.order, customer=self.account, status='PENDING').exists())
         self.unchanged()
 
-    def test_conflicting_direct_payment_evidence_blocks_cancellation(self):
-        from orders.direct_payment_models import DirectPaymentIntent
-        DirectPaymentIntent.objects.create(order=self.order, account=self.account,
-            client_request_id='conflict', request_fingerprint='test', merchant_order_no='cancel-conflict',
-            appid='test', mchid='test', openid='test', amount_fen=97)
-        self.assertEqual(self.client.get(f'/api/orders/orders/{self.order.pk}/').data['data']['points_payment'],
-                         {'state':'REVIEW'})
-        self.assertNotEqual(self.client.post(self.url, {}, format='json').data.get('code'), 0)
-        self.unchanged()
 
 
 @override_settings(SERVICE_ORDER_POINTS_RECEIPT_ENABLED=True, POINTS_USAGE_SWITCHES_ENABLED=True,
@@ -252,4 +243,3 @@ class PointsServiceOwnerCancelStoreTests(TestCase):
                     self.assertEqual((Order.objects.get(pk=order_id).status, Wallet.objects.get(account_id=account_id).balance,
                                       MemberProfile.objects.get(account_id=account_id).points_balance),
                                      ('PENDING', 1030, 5000))
-

@@ -45,7 +45,7 @@ def supports_receipt(order, state, application):
         and order.amount > 0 and order.funding_terms is None and snapshot and not order.is_gift_snapshot
         and not order.source_order_id and not order.requires_boss_selection and not order.provider_account_id
         and not order.provider_id and not order.providers.exists() and not hasattr(order, 'reservation')
-        and not hasattr(order, 'points_redemption') and not hasattr(order, 'direct_payment')
+        and not hasattr(order, 'points_redemption')
         and not hasattr(order, 'platform_subsidy') and snapshot.sources.exists()
         and not snapshot.sources.exclude(kind='PREPAID').exists())
 

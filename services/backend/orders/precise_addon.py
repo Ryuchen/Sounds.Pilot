@@ -504,7 +504,7 @@ def unlinked_mixed_refund_orders(start, end, *, cutoff=None):
     if not credits and not debits and not cash_order_ids:
         return set()
     scope = (Q(intent__order__order_no__in={row[-1] for row in credits | debits}) | Q(intent__order_id__in=cash_order_ids))
-    payments = OrderAddonPayment.objects.filter(intent__order__direct_payment__isnull=True).filter(scope)
+    payments = OrderAddonPayment.objects.all().filter(scope)
     mixed = payments.filter(
         (Q(intent__confirmation_coin_units_per_coin=COIN_HUNDREDTHS)
          & (Q(intent__gift__gt=0) | Q(intent__compensation__gt=0)))

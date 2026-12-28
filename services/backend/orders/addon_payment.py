@@ -130,7 +130,7 @@ def unlinked_addon_debit_orders(start, end, *, coin_units_per_coin=None):
     owners = defaultdict(set)
     for remark, account, user in debits.values_list('remark', 'wallet__account_id', 'wallet__user_id'):
         owners[remark.removeprefix(prefix).removesuffix(suffix)].add((account, user))
-    orders = Order.objects.filter(order_no__in=owners, direct_payment__isnull=True).values_list(
+    orders = Order.objects.filter(order_no__in=owners).values_list(
         'pk', 'order_no', 'customer_account_id', 'customer_id')
     return {pk for pk, number, account, user in orders if any(
         (wallet_account == account if account else wallet_user == user)

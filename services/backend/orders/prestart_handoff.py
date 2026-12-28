@@ -258,7 +258,7 @@ def _replacement_commission(order, service, profile, locked_game_profile, *, sub
 def prestart_handoff_error(order):
     if order.status != Order.Status.GRABBED or order.in_service_at or order.payment_status != Order.PaymentStatus.PAID:
         return '订单已开始、取消或付款状态变化，请刷新后核对'
-    if order.is_gift_snapshot or order.settled_at or getattr(order, 'direct_payment', None):
+    if order.is_gift_snapshot or order.settled_at:
         return '该订单暂不支持开始前改派，请先核对'
     from .points_service_payment import uses_native_payment
     if uses_native_payment(order):

@@ -54,7 +54,6 @@ def _verify_locked(order, *, operator_account):
     persisted = Order.objects.select_for_update().get(pk=order.pk)
     from engagement.models import ConsumptionConfirmation, PointLedger
     from wallet.models import ProviderReport, Transaction
-    from .direct_payment_models import DirectPaymentIntent
     attribution = OrderOriginalAttribution.objects.select_for_update().filter(order=persisted, status='ACTIVE').first()
     if (persisted.status != Order.Status.GRABBED or persisted.payment_status != Order.PaymentStatus.PAID
             or persisted.is_gift_snapshot or persisted.source_order_id or not persisted.customer_account_id
@@ -66,7 +65,6 @@ def _verify_locked(order, *, operator_account):
             or ProviderReport.objects.filter(order=persisted).exists()
             or ConsumptionConfirmation.objects.filter(order=persisted).exists()
             or PointLedger.objects.filter(order=persisted, event_key=f'order:{persisted.pk}:points').exists()
-            or DirectPaymentIntent.objects.filter(order=persisted).exists()
             or OrderPointsSettlement.objects.filter(order=persisted).exists()
             or Transaction.objects.filter(order=persisted, status='SUCCESS',
                 tx_type__in=['INCOME', 'GIFT', 'SHOP_INCOME'], amount__gt=0).exists()):

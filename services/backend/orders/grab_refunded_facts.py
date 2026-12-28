@@ -13,7 +13,6 @@ from rest_framework.exceptions import ValidationError
 
 from wallet.models import Transaction
 from wallet.money import LEGACY_COIN_UNITS, convert_coin_units
-from .direct_payment_models import DirectPaymentIntent
 from .models import OrderRefund
 from .points_service_payment import needs_integrated_processing
 from .settlement import SettlementError
@@ -101,7 +100,7 @@ def verified_coin_refund(order, *, as_of):
             or order.payment_status not in ('PARTIALLY_REFUNDED', 'REFUNDED')):
         return None
     try:
-        if DirectPaymentIntent.objects.filter(order_id=order.pk).exists() or needs_integrated_processing(order):
+        if needs_integrated_processing(order):
             return None
         payments = list(Transaction.objects.filter(order_id=order.pk, tx_type='PAY', status='SUCCESS')
                         .select_related('wallet').order_by('pk'))

@@ -43,15 +43,10 @@ class DashboardView(APIView):
             return error_from_status(403, "无操作权限")
         if "order:view" in permissions:
             expire_due_reservations()
-        # The direct-payment domain is currently simulation-only and cannot
-        # represent real customer payment. Keep its test orders out of the
-        # operational snapshot until a distinct live payment source exists.
-        orders = Order.objects.filter(direct_payment__isnull=True)
+        orders = Order.objects.all()
         order_units = order_amount_units()
         snapshot_at = timezone.now()
-        operational_reports = ProviderReport.objects.filter(
-            Q(order__isnull=True) | Q(order__direct_payment__isnull=True)
-        )
+        operational_reports = ProviderReport.objects.all()
         paid = with_net_amount(orders.filter(payment_status__in=Order.PAID_STATES)).aggregate(
             amount=Sum("_net_paid_amount"),
             count=Count("id"),
@@ -117,7 +112,6 @@ class DashboardView(APIView):
         if "wallet:view" in permissions and getattr(settings, "VIP_SAFE_BOX_SUBSIDY_ENABLED", False):
             subsidy_rows = list(
                 Transaction.objects.filter(
-                    Q(order__isnull=True) | Q(order__direct_payment__isnull=True),
                     wallet__user__username=settings.PLATFORM_SYSTEM_USERNAME,
                     tx_type=Transaction.TxType.SUBSIDY_EXPENSE,
                     status=Transaction.Status.SUCCESS,
@@ -145,12 +139,7 @@ class DashboardView(APIView):
                     for field in ("paid", "recovered")
                 },
             }
-        today_refunds = OrderRefund.objects.filter(
-            order__direct_payment__isnull=True,
-            created_at__gte=today_start,
-            created_at__lte=snapshot_at,
-            amount__gt=0,
-        ).aggregate(amount=Sum("amount"), operations=Count("id"), orders=Count("order_id", distinct=True))
+        today_refunds = OrderRefund.objects.filter(created_at__gte=today_start, created_at__lte=snapshot_at, amount__gt=0).aggregate(amount=Sum("amount"), operations=Count("id"), orders=Count("order_id", distinct=True))
         today_orders = orders.filter(created_at__date=today)
         today_counts = today_orders.aggregate(total=Count("id"), gifts=Count("id", filter=Q(is_gift_snapshot=True)))
 
@@ -233,9 +222,7 @@ class DashboardView(APIView):
                     ).count()
                     if "report:view" in permissions
                     else None,
-                    "unreplied_evaluation_total": Evaluation.objects.filter(
-                        reply_content="", voided_at__isnull=True, order__direct_payment__isnull=True
-                    ).count()
+                    "unreplied_evaluation_total": Evaluation.objects.filter(reply_content="", voided_at__isnull=True).count()
                     if "evaluation:view" in permissions
                     else None,
                     "pending_withdraw_total": pending_withdrawals["total"] if pending_withdrawals is not None else None,
@@ -323,7 +310,7 @@ class PlayerDashboardView(APIView):
             return error_from_status(403, "无操作权限")
 
         snapshot_at = timezone.now()
-        order_qs = Order.objects.filter(payment_status__in=Order.PAID_STATES, direct_payment__isnull=True)
+        order_qs = Order.objects.filter(payment_status__in=Order.PAID_STATES)
         date_range = DashboardRangeSerializer(data=request.query_params)
         date_range.is_valid(raise_exception=True)
         start_date = date_range.validated_data.get("start_date")

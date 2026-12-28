@@ -55,15 +55,6 @@ export function OrderDetailAside({
                 启用双方凭证流程
               </Button>
             )}
-          {hasPerm("order:dispatch") && (
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => onOperation("message", row)}
-            >
-              一键发单
-            </Button>
-          )}
           {hasPerm("order:dispatch") && row.dispatch_assignment_allowed && (
             <Button size="sm" onClick={() => onOperation("assign", row)}>
               指派陪玩

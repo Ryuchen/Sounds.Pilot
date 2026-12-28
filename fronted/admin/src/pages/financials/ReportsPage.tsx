@@ -167,12 +167,6 @@ export function ReportsPage() {
                           type: "select",
                           options: [["1", "只看待核对"]],
                         },
-                        {
-                          key: "exclude_direct_test",
-                          label: "直接支付测试单",
-                          type: "select",
-                          options: [["1", "排除测试单"]],
-                        },
                       ]}
                       value={draft}
                       onChange={setDraft}

@@ -27,9 +27,6 @@ PERMISSION_GROUPS = [
         ('content:view', '查看内容合规回执'),
         ('content:official_name', '使用官方职能昵称'),
     ]},
-    {'group': 'payment_fee', 'label': '手续费试算', 'permissions': [
-        ('payment_fee:view', '查看试算费率配置'), ('payment_fee:edit', '修改试算费率配置'),
-    ]},
     {'group': 'order_traffic', 'label': '订单峰谷限流', 'permissions': [('order:traffic', '配置限流与自主下单开关')]},
     {'group': 'order_timeout', 'label': '待接单时限', 'permissions': [('order:timeout', '配置待接单时限')]},
     {'group': 'deposit_rule', 'label': '押金与结款规则', 'permissions': [

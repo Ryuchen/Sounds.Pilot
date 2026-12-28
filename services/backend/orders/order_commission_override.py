@@ -13,7 +13,6 @@ from stores.db import transaction
 from wallet.models import IdempotencyKey, Transaction
 from wallet.services import DERIVED_KEY_PREFIX, claim_idempotency_key, normalize_request_id
 
-from .direct_payment_models import DirectPaymentIntent
 from .models import Order, OrderCommissionApplication, OrderCommissionRule, OrderProvider
 from common.api_envelope import error_from_status
 
@@ -35,7 +34,6 @@ def _eligible(order):
                  or order.commission_allocation_pending
                  or order.commission_policy == 'EXPERIENCE' or order.commission_source == 'promotion')
         and getattr(order, 'grab_pool_snapshot', None) is not None
-        and not DirectPaymentIntent.objects.filter(order=order).exists()
         and not order.refund_records.exists()
         and not order.funding_allocations.exclude(kind='PREPAID').exists()
     )

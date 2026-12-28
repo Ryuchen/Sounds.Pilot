@@ -59,9 +59,7 @@ def _charge_for_order(funds, fees, start, end):
 
 
 def _settled_service_orders():
-    return Order.objects.filter(
-        settled_at__isnull=False, amount__gt=0, is_gift_snapshot=False, direct_payment__isnull=True,
-    )
+    return Order.objects.filter(settled_at__isnull=False, amount__gt=0, is_gift_snapshot=False)
 
 
 def _late_return_events(service, start, end):

@@ -923,9 +923,6 @@ def _settle_order(order, *, operator=None, operator_account=None, trace_id=None)
         if enabled():
             return settle_due_segment_people(order, operator=operator, operator_account=operator_account, trace_id=trace_id)
         return []
-    from .direct_payment_models import DirectPaymentIntent
-    if DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-        raise SettlementError('微信支付订单的渠道结算尚未开放')
     from .service_settlement import supports_partial_service_settlement, settle_due_service_shares
     if supports_partial_service_settlement(order):
         return settle_due_service_shares(order, operator=operator, operator_account=operator_account, trace_id=trace_id)
@@ -1360,8 +1357,6 @@ def _approve_order_report(report_id, *, operator, operator_account, lifecycle=No
     # Direct payment has no trusted channel settlement integration yet. Keep
     # the verified report even when the normal settlement window has passed;
     # the isolated payment path must not credit wallets or promise payout.
-    from .direct_payment_models import DirectPaymentIntent
-    is_direct_payment = DirectPaymentIntent.objects.filter(order_id=order.pk).exists()
     settlement_failed = False
     if not order.is_gift_snapshot and not order.settled_at:
         provider_ids = required_report_providers(order)
@@ -1391,7 +1386,7 @@ def _approve_order_report(report_id, *, operator, operator_account, lifecycle=No
                 except (SettlementError, WalletAddressingError, ValueError):
                     settlement_failed = True
                     order.refresh_from_db()
-        if (wallet_pause is None and not points_order and not is_direct_payment and order.customer_account_id
+        if (wallet_pause is None and not points_order and order.customer_account_id
                 and ((aftersale_wait_elapsed(order, clock=clock) or negotiated_partial) if partial
                      else settlement_ready(order, clock=clock))
                 and (partial or (provider_ids.issubset(approved_ids)
@@ -1411,7 +1406,7 @@ def _approve_order_report(report_id, *, operator, operator_account, lifecycle=No
             if (paid or order.settled_at) and previous_clock == (order.report_ready_at, order.consumption_ready_at):
                 notify_committed_order(order.pk)
     from wallet.settlement_display import legacy_customer_settlement_reason
-    needs_review = points_order or is_direct_payment or settlement_failed or bool(legacy_customer_settlement_reason(order))
+    needs_review = ((((((points_order or settlement_failed or bool(legacy_customer_settlement_reason(order))))))))
     own_share_settled = bool(order.settled_at or order.providers.filter(
         provider_id=report.provider_id, settled_at__isnull=False).exists())
     from site_messages.order_cycle import recipient_cycle
@@ -1479,9 +1474,6 @@ def refund_to_customer(order, reason='订单退款', *, trace_id=None, operator=
         return None
     # Direct-payment refunds need a distinct channel state machine. Until that
     # exists, no legacy route may credit a WeChat payment to a local wallet.
-    from .direct_payment_models import DirectPaymentIntent
-    if DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-        raise SettlementError('微信支付订单暂不支持此退款入口，请联系客服核对')
     lock_order_money()
     # A competing negotiated operation may have committed while this request
     # was waiting for the shared money lock.  Never reuse a pre-lock snapshot.

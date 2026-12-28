@@ -1472,7 +1472,7 @@ class PointsSettlementTwoStoreTests(TestCase):
 
                 def review_queue():
                     rows = reviewer.get('/api/admin/reports/', {
-                        'status': 'PENDING', 'order_blocked': 1, 'exclude_direct_test': 1,
+                        'status': 'PENDING', 'order_blocked': 1,
                     }).data['data']['list']
                     stats = reviewer.get('/api/admin/dashboard/stats').data['data']
                     return [row['id'] for row in rows], stats['pending_report_order_blocked_total']

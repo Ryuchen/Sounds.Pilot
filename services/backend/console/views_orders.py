@@ -91,9 +91,6 @@ from orders.delta_personal_commission import lock_providers
 from orders.delta_personal_commission import mixed_funding_unavailable
 from orders.delta_personal_commission import points_funding_available
 from orders.delta_personal_commission import verify_formal_points_checkout
-from orders.direct_payment import DirectPaymentCancellationUnconfirmed
-from orders.direct_payment import require_cancel_channel_confirmation
-from orders.direct_payment_models import DirectPaymentIntent
 from orders.discount_recommendation import service_discount_options
 from orders.discount_selection import lock_selected_discount
 from orders.discount_selection import preview_selected_discount
@@ -209,7 +206,7 @@ from orders.segment_settlement import enabled as segment_settlement_enabled
 from orders.segment_transfer_commission import lock_standard_transfer_plans
 from orders.staff_audition_checkout import EXECUTION_SCOPE
 from orders.staff_auditions import notice
-from orders.staff_dispatch_readiness import DIRECT_ASSIGNMENT_BLOCK, staff_queue_ready
+from orders.staff_dispatch_readiness import DIRECT_ASSIGNMENT_BLOCK
 from orders.staff_dispatch_readiness import staff_dispatch_filters
 from orders.staff_grab_funding import capture_dispatch_payment, quoted_shortfall
 from orders.staff_grab_funding import required_principal
@@ -336,9 +333,6 @@ def _capacity_reject_reason(account_id, *, display_name="", exclude_order_ids=()
     return f"{who}已达同时进行 {capacity_limit} 单上限（当前在途 {others} 单）"
 
 
-STAFF_DIRECT_VERIFY_LIMIT = 500
-
-
 class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
     serializer_class = AdminOrderSerializer
     default_perm = "order:view"
@@ -451,15 +445,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
 
     def get_queryset(self):
         qs = (
-            Order.objects.select_related(
-                "customer",
-                "customer_account",
-                "provider__escort_profile",
-                "provider_account__escort_profile",
-                "service__service_category",
-                "direct_payment__fee_quote",
-                "source_order",
-            )
+            Order.objects.select_related("customer", "customer_account", "provider__escort_profile", "provider_account__escort_profile", "service__service_category", "source_order")
             .prefetch_related(
                 "providers__provider__escort_profile", "providers__provider_account__escort_profile", "aftersales"
             )
@@ -486,8 +472,6 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     pending.filter(partner__isnull=False, partner_confirmed=False)
                 ),
             )
-        if self.request.query_params.get("exclude_direct_test") == "1":
-            qs = qs.filter(direct_payment__isnull=True)
         kind = self.request.query_params.get("order_kind")
         if kind:
             if kind not in ("SERVICE", "GIFT"):
@@ -609,40 +593,9 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         if customer_phone:
             qs = qs.filter(customer_field_match("phone", customer_phone))
         if actionable_staff:
-            # Verify a bounded set of direct-payment candidates *before*
-            # pagination and COUNT. Balance orders do not go through this
-            # scan and remain visible even if the direct-payment bound is hit.
-            now = timezone.now()
-            base_q, candidate_q = staff_dispatch_filters(now=now)
-            base = qs.filter(base_q)
-            # Check the earliest deadlines first before applying the bounded
-            # direct-payment verification, then use the same order for pages.
+            _base_q, candidate_q = staff_dispatch_filters(now=timezone.now())
             queue_order = (F("auto_cancel_at").asc(nulls_last=True), "created_at", "pk")
-            candidates = qs.filter(candidate_q).order_by(*queue_order)
-            needs_review = base.filter(direct_payment__isnull=False).exclude(candidate_q).exists()
-            direct_rows = list(
-                candidates.filter(direct_payment__isnull=False).select_related("direct_payment__fee_quote")[
-                    : STAFF_DIRECT_VERIFY_LIMIT + 1
-                ]
-            )
-            if len(direct_rows) > STAFF_DIRECT_VERIFY_LIMIT:
-                needs_review = True
-                direct_rows = direct_rows[:STAFF_DIRECT_VERIFY_LIMIT]
-            valid_ids = []
-            for order in direct_rows:
-                try:
-                    if staff_queue_ready(order, now=now):
-                        valid_ids.append(order.pk)
-                    else:
-                        needs_review = True
-                except DatabaseError:
-                    raise
-                except Exception:
-                    # Do not leak or silently count malformed financial data.
-                    logging.getLogger(__name__).warning("待派订单校验失败: order_id=%s", order.pk)
-                    needs_review = True
-            self._staff_queue_needs_review = needs_review
-            qs = candidates.filter(Q(direct_payment__isnull=True) | Q(pk__in=valid_ids)).order_by(*queue_order)
+            qs = qs.filter(candidate_q).order_by(*queue_order)
         elif (
             self.request.query_params.get("overdue_pending") == "1"
             and self.request.query_params.get("aftersale_open") != "1"
@@ -657,8 +610,6 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         response = super().list(request, *args, **kwargs)
         if request.query_params.get("order_kind") in ("SERVICE", "GIFT") and response.data.get("code") == 0:
             response.data["data"]["order_kind_applied"] = request.query_params["order_kind"]
-        if request.query_params.get("exclude_direct_test") == "1" and response.data.get("code") == 0:
-            response.data["data"]["exclude_direct_test_applied"] = True
         if request.query_params.get("legacy_team") == "1" and response.data.get("code") == 0:
             response.data["data"]["legacy_team_applied"] = True
         if request.query_params.get("overdue_pending") == "1" and response.data.get("code") == 0:
@@ -684,7 +635,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             response.data["data"]["refund_day_applied"] = getattr(self, "_refund_day_applied", None)
             response.data["data"]["refund_day_order"] = getattr(self, "_refund_day_order", None)
         if request.query_params.get("actionable_staff") == "1" and response.data.get("code") == 0:
-            response.data["data"]["staff_queue_needs_review"] = bool(getattr(self, "_staff_queue_needs_review", True))
+            response.data["data"]["staff_queue_needs_review"] = False
             response.data["data"]["staff_queue_order"] = "deadline_asc"
         return response
 
@@ -3325,8 +3276,6 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                     response = fund_success(request, SCOPE, msg="已取消", data=data)
                     request._request._business_audit_recorded = True
                     return response
-        except DirectPaymentCancellationUnconfirmed as exc:
-            return error_response(409, "DIRECT_PAYMENT_CANCELLATION_UNCONFIRMED", str(exc))
         except GrabRoundReviewRequired as exc:
             return error_response(409, "GRAB_ROUND_REVIEW", str(exc))
         except PendingGrabCancellationReview as exc:
@@ -3377,8 +3326,7 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
             return order
 
         book_enabled = settings.WALLET_BOOK_WRITE_GATE_ENABLED
-        external = book_enabled and DirectPaymentIntent.objects.filter(order_id=order_id).exists()
-        if book_enabled and not external:
+        if book_enabled:
             admit_wallet_write()
         if getattr(settings, "PAYROLL_EVENT_BARRIER_INTEGRATION_ENABLED", False):
             lock_payment_refund_events()
@@ -3386,8 +3334,6 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         def pre_check(order):
             if book_enabled:
                 current_staff(operator_account)
-            if external and not DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-                raise IllegalTransitionError("订单原付款渠道待核对")
             # The initial view lookup is not locked: a provider may have
             # accepted the order before transition acquired its row lock.
             if action == OrderStatusLog.Action.CANCEL and order.status != Order.Status.PENDING:
@@ -3397,7 +3343,6 @@ class OrderViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
                 require_no_pending_review(order.pk)
             if order.status == Order.Status.CANCELLED:
                 raise IllegalTransitionError("订单已是终态，无法退款")
-            require_cancel_channel_confirmation(order)
 
         def side_effect(order):
             record_receipt = bool(client_request_id)

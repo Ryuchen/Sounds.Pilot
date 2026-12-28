@@ -6,7 +6,6 @@ from stores.db import connection
 def eligible(order, *, allow_pending=False):
     from .ordinary_followup_capability import production_enabled
     from .points_service_payment import needs_integrated_processing
-    from .direct_payment_models import DirectPaymentIntent
     from .models import (Order, OrderAddonPayment, OrderAddonHandover, OrderOriginalShareTransfer,
                          OrderPlatformSubsidy, OrderPrestartHandoff, OrderStatusLog)
     if not order:
@@ -20,7 +19,6 @@ def eligible(order, *, allow_pending=False):
         and not Order.objects.filter(source_order_id=order.pk, is_gift_snapshot=False).exists()
         and order.required_provider_count == 2 and order.customer_account_id and order.funding_terms is not None
         and order.funding_allocations.exists() and not needs_integrated_processing(order)
-        and not DirectPaymentIntent.objects.filter(order=order).exists()
         and not order.status_logs.filter(action=OrderStatusLog.Action.TRANSFER).exists()
         and not OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
         and not OrderPrestartHandoff.objects.filter(order=order).exists()

@@ -75,7 +75,6 @@ import {
   DepositRulesPage,
   MembersPage,
   PassesPage,
-  PaymentFeePage,
   RolesPage,
 } from "@/pages/Settings"
 import {
@@ -85,7 +84,6 @@ import {
   MessagesPage,
 } from "@/pages/Support"
 import ClubOperationsPage, { CheckinPage, OperationPage } from "@/pages/Operations"
-import KookDispatchPage from "@/pages/KookDispatch"
 import DictionariesPage from "@/pages/Dictionaries"
 import {
   PayrollPage,
@@ -132,7 +130,6 @@ const pages: Record<string, ComponentType> = {
   admins: MembersPage,
   roles: RolesPage,
   "audit-logs": AuditPage,
-  "payment-fee": PaymentFeePage,
   "service-items": ServicesPage,
   promotions: PromotionsPage,
   coupons: CouponsPage,
@@ -146,7 +143,6 @@ const pages: Record<string, ComponentType> = {
   "audition-signups": () => <AuditionsPage signups />,
   "club-operations": ClubOperationsPage,
   checkin: CheckinPage,
-  "kook-dispatch": KookDispatchPage,
   dictionaries: DictionariesPage,
   "salary-plans": SalaryPlansPage,
   "salary-assignments": SalaryAssignmentsPage,
@@ -173,8 +169,6 @@ const permissions: Record<string, string | string[]> = {
   "player-dashboard": "player_dashboard:view",
   orders: "order:view",
   reservations: "order:view",
-  "payment-fee": "payment_fee:view",
-  "kook-dispatch": ["dispatch_config:view", "dispatch_config:edit"],
   reports: "report:view",
   withdrawals: "withdraw:view",
   evaluations: "evaluation:view",

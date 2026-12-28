@@ -8,7 +8,6 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from club_accounts.services import get_or_create_account_for_legacy_user
-from orders.direct_payment_models import DirectPaymentIntent
 from orders.models import Order, OrderRefund
 from orders.tests.factories import make_order, make_service, make_service_category, make_user, make_wallet
 from wallet.models import Transaction
@@ -53,21 +52,16 @@ class AuditPendingPaymentSourcesTest(TestCase):
         original = self.pay(reversed_order)
         Transaction.objects.create(order=reversed_order, wallet=self.wallet, tx_type='PAY', amount=100,
                                    balance_before=900, balance_after=1000, reversal_of=original)
-        direct = self.order()
-        DirectPaymentIntent.objects.create(order=direct, account=self.account, client_request_id='audit',
-            request_fingerprint='x', merchant_order_no='audit', appid='app', mchid='merchant',
-            openid='open', amount_fen=100)
         gift = self.order(service=make_service(service_category=make_service_category(is_gift=True)))
         self.assertTrue(gift.is_gift_snapshot)
         with CaptureQueriesContext(connection) as captured:
             result = self.run_audit()
         self.assertTrue(all(q['sql'].lstrip().upper().startswith('SELECT') for q in captured.captured_queries))
-        self.assertEqual(result['scanned'], 9)
+        self.assertEqual(result['scanned'], 8)
         self.assertEqual(result['counts']['balance_candidates'], 7)
         self.assertEqual(result['counts']['zero_amount'], 1)
         self.assertEqual(result['counts']['no_issue_detected'], 2)
         self.assertEqual(result['counts']['needs_review'], 5)
-        self.assertEqual(result['counts']['direct_excluded'], 1)
         self.assertEqual(result['counts']['gift_excluded'], 1)
         for reason in ('missing_pay', 'multiple_pay', 'amount_mismatch', 'wallet_user_mismatch', 'pay_reversal'):
             self.assertGreaterEqual(result['review_reasons'].get(reason, 0), 1)

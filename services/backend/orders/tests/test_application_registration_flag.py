@@ -5,7 +5,6 @@
 """
 import types
 from datetime import timedelta
-from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -73,20 +72,12 @@ class ApplicationRegistrationFlagTest(TestCase):
                     check_application_intake(order)
                 self.assertEqual(str(caught.exception), ENDED)
 
-    def test_pending_direct_payment_evidence_shares_one_source(self):
-        with patch('orders.applications._direct_payment_evidence_pending', return_value=True):
-            self.assertFalse(application_intake_open(self.order))
-            self.assertTrue(self.flag())
-            with self.assertRaises(ApplicationError) as caught:
-                check_application_intake(self.order)
-            self.assertEqual(str(caught.exception), PAYMENT_PENDING)
 
-    def test_own_application_list_carries_the_flag_without_repeating_lookups(self):
+
+    def test_own_application_list_carries_the_flag(self):
         request = types.SimpleNamespace(account=self.account)
-        with patch('orders.applications._direct_payment_evidence_pending', return_value=False) as lookup:
-            rows = my_applications_data(self.order, request)
-            self.assertEqual([row['registration_ended'] for row in rows], [False])
-            self.assertEqual(lookup.call_count, 1)
+        rows = my_applications_data(self.order, request)
+        self.assertEqual([row['registration_ended'] for row in rows], [False])
         self.reload(status=Order.Status.CANCELLED)
         rows = my_applications_data(self.order, request)
         self.assertEqual([row['registration_ended'] for row in rows], [True])

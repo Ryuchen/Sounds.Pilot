@@ -153,8 +153,7 @@ def today_dispatch_totals(*, as_of):
     addons = list(OrderAddonPayment.objects.filter(paid_at__gte=start,
         paid_at__lte=as_of).select_related('intent__order', 'buyer_transaction__wallet'))
     order_ids = log_order_ids | {row.intent.order_id for row in addons}
-    orders = {row.pk: row for row in Order.objects.filter(pk__in=order_ids, is_gift_snapshot=False,
-                                                           direct_payment__isnull=True)}
+    orders = {row.pk: row for row in Order.objects.filter(pk__in=order_ids, is_gift_snapshot=False)}
     addons_by_order = defaultdict(list)
     for addon in addons:
         if addon.intent.order_id in orders:

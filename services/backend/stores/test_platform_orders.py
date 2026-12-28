@@ -7,7 +7,6 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from club_accounts.models import ClubAccount
-from orders.direct_payment_models import DirectPaymentIntent
 from orders.models import AfterSale, Order, OrderProvider, OrderStatusLog
 from orders.tests.factories import make_provider, make_service, make_service_category
 from wallet.models import Transaction, Wallet
@@ -380,20 +379,3 @@ class PlatformOrdersTests(TestCase):
                 )
                 self.assertEqual(response.status_code, 405)
         self.assertEqual(self._snapshot(), before)
-
-    def test_direct_payment_display_exposes_no_channel_or_amount_fields(self):
-        with store_context(self.first):
-            intent = DirectPaymentIntent.objects.create(
-                order=self.first_order, account=self.first_order.customer_account,
-                client_request_id='platform-order-projection', request_fingerprint='f' * 64,
-                merchant_order_no='SECRET-MERCHANT', appid='SECRET-APP', mchid='SECRET-MCH',
-                openid='SECRET-OPENID', amount_fen=10000,
-            )
-        response = self._detail(self.first.slug, self.first_order.pk)
-        self.assertEqual(response.status_code, 200, response.data)
-        row = response.data['data']
-        self.assertEqual(row['payment_display'], {'kind': 'DIRECT_TEST'})
-        self.assertEqual(row['allowed_actions'], [])
-        serialized = response.content.decode()
-        for secret in (intent.merchant_order_no, intent.openid, intent.appid, intent.mchid, 'amount_fen'):
-            self.assertNotIn(secret, serialized)

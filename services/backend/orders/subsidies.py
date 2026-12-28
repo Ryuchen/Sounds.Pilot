@@ -236,8 +236,7 @@ def pending_subsidy_shares():
     from .models import OrderRefund
     terminated = OrderRefund.objects.filter(order_id=OuterRef('subsidy__order_id'),
                                              benefit_effects__subsidy_negotiated=True)
-    return (OrderPlatformSubsidyShare.objects.filter(paid_at__isnull=True, amount__gt=0,
-            subsidy__order__direct_payment__isnull=True).annotate(_negotiated=Exists(terminated)).filter(
+    return (OrderPlatformSubsidyShare.objects.filter(paid_at__isnull=True, amount__gt=0).annotate(_negotiated=Exists(terminated)).filter(
         Q(subsidy__order__status='COMPLETED', subsidy__order__payment_status='PAID', subsidy__order__settled_at__isnull=True)
         | Q(subsidy__order__status='IN_SERVICE', subsidy__order__payment_status='PAID',
             subsidy__order__settlement_mode='COMPLETION', assignment__released_at__isnull=False)
@@ -443,13 +442,10 @@ def settle_due_subsidy_order(order):
 
 
 def _settle_direct_locked(order):
-    from .direct_payment_models import DirectPaymentIntent
     # 完单状态可能仅在内存里，补贴要等订单落库后才能支付。
     if not Order.objects.select_for_update().filter(
             pk=order.pk, status=Order.Status.COMPLETED, payment_status=Order.PaymentStatus.PAID,
             settled_at__isnull=True).exists():
-        return []
-    if DirectPaymentIntent.objects.filter(order=order).exists():
         return []
     lock_order_money()
     shares = _locked_subsidy_shares(order)

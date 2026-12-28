@@ -37,7 +37,7 @@ def _supported_order(order):
     return (order.status == order.Status.CANCELLED and order.payment_status == order.PaymentStatus.REFUNDED
             and not order.in_service_at and not order.settled_at and order.amount > 0
             and not order.is_gift_snapshot and not order.experience_kind and not order.source_order_id
-            and not hasattr(order, 'reservation') and not hasattr(order, 'direct_payment')
+            and not hasattr(order, 'reservation')
             and not hasattr(order, 'platform_subsidy') and not hasattr(order, 'points_redemption')
             and (default_principal or selected_discount or marked(order))
             and not order.addon_intents.filter(payment__isnull=False).exists())

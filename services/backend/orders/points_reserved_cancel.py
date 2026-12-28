@@ -39,7 +39,6 @@ def _verify_locked(order, *, operator_account, preview=False):
         raise RefundError('预约订单状态或售后记录需要核对')
     from engagement.models import ConsumptionConfirmation, PointLedger
     from wallet.models import ProviderReport, Transaction
-    from .direct_payment_models import DirectPaymentIntent
     from .grab_pool_models import OrderGrabPoolSnapshot
     attribution = OrderOriginalAttribution.objects.select_for_update().filter(order=persisted, status='ACTIVE').first()
     if (not attribution or OrderParticipationSegment.objects.filter(attribution=attribution, started_at__isnull=False).exists()
@@ -47,7 +46,6 @@ def _verify_locked(order, *, operator_account, preview=False):
             or ProviderReport.objects.filter(order=persisted).exists()
             or ConsumptionConfirmation.objects.filter(order=persisted).exists()
             or PointLedger.objects.filter(order=persisted, event_key=f'order:{persisted.pk}:points').exists()
-            or DirectPaymentIntent.objects.filter(order=persisted).exists()
             or OrderGrabPoolSnapshot.objects.filter(order=persisted).exists()
             or OrderPointsSettlement.objects.filter(order=persisted).exists()
             or Transaction.objects.filter(order=persisted, status='SUCCESS',

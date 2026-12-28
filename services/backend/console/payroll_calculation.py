@@ -215,8 +215,7 @@ def unassigned_sources(assignments, activities, start, end):
                                          Subquery(first_assign, output_field=DateTimeField()))).filter(
                 payroll_event_at__isnull=False)
         else:
-            orders = with_net_amount(Order.objects.filter(payment_status__in=Order.PAID_STATES,
-                direct_payment__isnull=True, is_gift_snapshot=False)).annotate(
+            orders = with_net_amount(Order.objects.filter(payment_status__in=Order.PAID_STATES, is_gift_snapshot=False)).annotate(
                 payroll_event_at=Coalesce(Subquery(first_create, output_field=DateTimeField()),
                                          Subquery(first_assign, output_field=DateTimeField()))).filter(
                 payroll_event_at__gte=start, payroll_event_at__lt=end, _net_paid_amount__gt=0)
@@ -228,7 +227,7 @@ def unassigned_sources(assignments, activities, start, end):
             if f'RECHARGE:{row.pk}' not in source_keys:
                 result['recharge'].append({'id': row.pk})
     if any(plan['aftersale_fee_fen'] for plan in plans):
-        for row in AfterSale.objects.filter(order__direct_payment__isnull=True):
+        for row in AfterSale.objects.all():
             for cycle in aftersale_cycles(row):
                 moment = serializers.DateTimeField().run_validation(cycle['performed_at'])
                 key = f'AFTERSALE:{row.pk}:{cycle["cycle_key"]}'
@@ -286,10 +285,8 @@ def calculate_payroll(month):
     else:
         order_ids = [row.order_id for row in activities if row.kind == 'DISPATCH']
         amounts = {row.pk: raw_to_fen(row._net_paid_amount) for row in with_net_amount(
-            Order.objects.filter(pk__in=order_ids, payment_status__in=Order.PAID_STATES, direct_payment__isnull=True))}
-        store_orders = list(with_net_amount(Order.objects.filter(
-            created_at__gte=start, created_at__lt=end, payment_status__in=Order.PAID_STATES,
-            direct_payment__isnull=True, is_gift_snapshot=False)))
+            Order.objects.filter(pk__in=order_ids, payment_status__in=Order.PAID_STATES))}
+        store_orders = list(with_net_amount(Order.objects.filter(created_at__gte=start, created_at__lt=end, payment_status__in=Order.PAID_STATES, is_gift_snapshot=False)))
         for order in store_orders:
             store_by_day[timezone.localdate(order.created_at).isoformat()] += raw_to_fen(order._net_paid_amount)
     by_person = defaultdict(list)
@@ -718,7 +715,7 @@ def operating_roi(first, last, *, include_platform_service_fees=False):
     roas_consumption = net_consumption
     # Include newly paid orders in the liability review even before completion.
     # Their captured provider terms can already establish the expected cost.
-    settled_or_refunded = Order.objects.filter(payment_status__in=Order.PAYMENT_HISTORY_STATES, direct_payment__isnull=True)
+    settled_or_refunded = Order.objects.filter(payment_status__in=Order.PAYMENT_HISTORY_STATES)
     cohort = with_net_amount(settled_or_refunded.annotate(recognition_at=Coalesce('completed_at', 'settled_at')).filter(
         recognition_at__gte=start, recognition_at__lt=end).filter(Q(status='COMPLETED') | Q(settled_at__isnull=False)))
     rows = list(cohort.prefetch_related('providers'))
@@ -732,9 +729,7 @@ def operating_roi(first, last, *, include_platform_service_fees=False):
     from orders.points_service_payment import NATIVE_WALLET_MARKER
 
     period_transactions = Transaction.objects.filter(created_at__gte=start, created_at__lt=end)
-    shop_transactions = period_transactions.filter(
-        wallet__user__username=settings.PLATFORM_SYSTEM_USERNAME, tx_type='SHOP_INCOME', status='SUCCESS',
-        order__direct_payment__isnull=True)
+    shop_transactions = period_transactions.filter(wallet__user__username=settings.PLATFORM_SYSTEM_USERNAME, tx_type='SHOP_INCOME', status='SUCCESS')
     # A damaged type or status must still trigger review before reporting the period's income.
     credit_path = f'benefit_effects__{GIFT_REFUND_CUTOVER}__{ROUNDING}__credit_id'
     rounding_receipt = OrderRefund.objects.filter(order_id=OuterRef('order_id')).alias(

@@ -414,10 +414,10 @@ test("Operations.tsx preserves exact public export identities for ClubOperations
   assert.equal(operationsMod.CheckinPage, checkinPageMod.CheckinPage)
 })
 
-test("Operations preserves all 14 unique operationPages destinations, legacy tab redirects, and independent feed grant boundary", async () => {
-  assert.equal(opNavMod.operationPages.length, 14)
-  assert.equal(new Set(opNavMod.operationPages.map((p: { path: string }) => p.path)).size, 14)
-  assert.equal(new Set(opNavMod.operationPages.map((p: { section: string }) => p.section)).size, 14)
+test("Operations preserves all 12 unique operationPages destinations, legacy tab redirects, and independent feed grant boundary", async () => {
+  assert.equal(opNavMod.operationPages.length, 12)
+  assert.equal(new Set(opNavMod.operationPages.map((p: { path: string }) => p.path)).size, 12)
+  assert.equal(new Set(opNavMod.operationPages.map((p: { section: string }) => p.section)).size, 12)
 
   const requestedUrls: string[] = []
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -447,7 +447,7 @@ test("Operations preserves all 14 unique operationPages destinations, legacy tab
     return jsonResponse({ items: [], list: [], total: 0, page: 1, page_size: 10 })
   }) as typeof fetch
 
-  // Verify every one of the 14 unique destinations mounts through ClubOperationsPage -> OperationPage
+  // Verify every one of the 12 unique destinations mounts through ClubOperationsPage -> OperationPage
   loginAdmin(["engagement:view", "engagement:edit", "engagement:fulfill", "engagement:points", "store_follow:view"])
   for (const page of opNavMod.operationPages as Array<{ path: string; section: string }>) {
     const mount = await fixture.mount(renderAllOperationRoutes(`/club-operations?tab=${page.section}`), 8)
@@ -610,7 +610,7 @@ test("ClaimsPage preserves prefill, draft continuity across detail reloads, expe
   })
 })
 
-test("MutationInline caller parity: ExternalPointsPage, OperationConfigPage, and CheckinPage", async () => {
+test("MutationInline caller parity: OperationConfigPage and CheckinPage", async () => {
   loginAdmin(["engagement:points", "engagement:view", "engagement:edit", "checkin:view", "checkin:edit"])
 
   const mutations: Array<{ method: string; url: string; body: Record<string, unknown> }> = []
@@ -619,10 +619,6 @@ test("MutationInline caller parity: ExternalPointsPage, OperationConfigPage, and
     const method = (init?.method || "GET").toUpperCase()
     if (method === "GET" && url.includes("/admin/users/")) {
       return jsonResponse({ list: [{ id: 88, username: "boss88", nickname: "老板88" }], total: 1 })
-    }
-    if (method === "POST" && url.includes("/admin/external-points/")) {
-      mutations.push({ method, url, body: JSON.parse(String(init?.body || "{}")) })
-      return jsonResponse({ points: 30 })
     }
     if (method === "GET" && url.includes("/admin/club-config/")) {
       return jsonResponse({
@@ -660,21 +656,6 @@ test("MutationInline caller parity: ExternalPointsPage, OperationConfigPage, and
     throw new Error(`unexpected fetch: ${method} ${url}`)
   }) as typeof fetch
 
-  // 1) ExternalPointsPage caller
-  const extMount = await fixture.mount(renderAllOperationRoutes("/external-points"), 8)
-  await click(findButton("请选择老板账号"))
-  await click(findButton("老板88"))
-  await triggerChange(findById("field-source_id"), { value: "kook-evt-1" })
-  const extCheck = allElements(doc.body).find(isCheckbox)!
-  await triggerChange(extCheck, { checked: true })
-  await click(findButton("登记外部积分"))
-  const extDialog = allElements(doc.body).find((el) => el.getAttribute("role") === "dialog")!
-  await submitDialogForm(extDialog)
-  assert.equal(mutations.length, 1)
-  assert.equal(mutations[0].body.account_id, 88)
-  assert.equal(mutations[0].body.source_id, "kook-evt-1")
-  await extMount.close()
-
   // 2) OperationConfigPage caller: snapshot-bound draft updates rendered value and enables save
   const cfgMount = await fixture.mount(renderAllOperationRoutes("/member-settings"), 8)
   assert.ok(nodeText(doc.body).includes("配置已与读取快照一致"))
@@ -692,11 +673,11 @@ test("MutationInline caller parity: ExternalPointsPage, OperationConfigPage, and
   await click(findButton("保存签到规则"))
   const checkinDialog = allElements(doc.body).find((el) => el.getAttribute("role") === "dialog")!
   await submitDialogForm(checkinDialog)
-  assert.equal(mutations.length, 2)
-  assert.equal(mutations[1].body.daily_spend_required, 150)
-  assert.equal(mutations[1].body.makeup_card_spend_required, 200)
-  assert.equal("daily_coin" in mutations[1].body, false)
-  assert.equal("makeup_coin" in mutations[1].body, false)
+  assert.equal(mutations.length, 1)
+  assert.equal(mutations[0].body.daily_spend_required, 150)
+  assert.equal(mutations[0].body.makeup_card_spend_required, 200)
+  assert.equal("daily_coin" in mutations[0].body, false)
+  assert.equal("makeup_coin" in mutations[0].body, false)
 
   await click(findButton("月度进度"))
   assert.ok(nodeText(doc.body).includes("月度签到进度"))

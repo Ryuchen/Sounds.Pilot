@@ -199,7 +199,6 @@ def build_segment_settlement_plan(order, *, now=None, allow_recorded=False, _all
     from .aftersale_scope import applies_to
     from engagement.confirmation import aftersale_deadline
     from .models import OrderPlatformSubsidy
-    from .direct_payment_models import DirectPaymentIntent
     from wallet.models import Transaction
     from .dual_hourly_transfer_refund import is_transferred_refund
 
@@ -277,8 +276,7 @@ def build_segment_settlement_plan(order, *, now=None, allow_recorded=False, _all
             or (order.payment_status != order.PaymentStatus.PAID and not sa08_gross and not native_refund and not (_allow_recorded_refunds
                 and order.payment_status in (order.PaymentStatus.PARTIALLY_REFUNDED, order.PaymentStatus.REFUNDED)))
             or (order.refund_records.exists() and not (_allow_recorded_refunds or native_refund or sa08_gross)) or order.is_gift_snapshot
-            or (not subsidy_internal and OrderPlatformSubsidy.objects.filter(order=order).exists())
-            or DirectPaymentIntent.objects.filter(order=order).exists()):
+            or (not subsidy_internal and OrderPlatformSubsidy.objects.filter(order=order).exists())):
         _fail('订单成交、退款或资金来源待核对，不能生成逐段收益')
     if subsidy_internal:
         from .subsidy_agreement import verify_coupon

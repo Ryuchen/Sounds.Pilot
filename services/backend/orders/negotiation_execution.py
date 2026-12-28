@@ -550,9 +550,6 @@ def apply_refund(case_id, proposal_id, *, operator, legacy_operator, request_id)
         raise ValidationError('零退款的协商终止处理尚未接通')
     if order.consumption_confirmed_at:
         raise ValidationError('订单实销已确认，请先核对')
-    from .direct_payment_models import DirectPaymentIntent
-    if DirectPaymentIntent.objects.filter(order=order).exists():
-        raise ValidationError('微信直付订单的协商退款尚未接通')
     from .models import OrderPlatformSubsidy
     if OrderPlatformSubsidy.objects.filter(order=order).exists():
         raise ValidationError('平台补贴订单的协商退款尚未接通')

@@ -309,7 +309,6 @@ def preview_locked(case_id, *, refund_equivalent_units):
     if (order.customer_id is not None and not LegacyAccountMap.objects.filter(
             account_id=order.customer_account_id, legacy_user_id=order.customer_id).exists()):
         raise ValidationError('老板账号归属待核对')
-    from .direct_payment_models import DirectPaymentIntent
     from .models import OrderPlatformSubsidy
     settlement = OrderPointsSettlement.objects.select_for_update().filter(order=order).first()
     paid_people = (list(settlement.persons.select_for_update().select_related(
@@ -330,10 +329,9 @@ def preview_locked(case_id, *, refund_equivalent_units):
         except DjangoValidationError as exc:
             raise ValidationError('首退前已付加购或收益流水待核对') from exc
         paid_ids.update(row.income_transaction_id for row in addon_rows if row.income_transaction_id)
-    if (DirectPaymentIntent.objects.filter(order=order).exists() or OrderPlatformSubsidy.objects.filter(order=order).exists()
-            or order.transactions.filter(status=Transaction.Status.SUCCESS,
+    if ((OrderPlatformSubsidy.objects.filter(order=order).exists() or order.transactions.filter(status=Transaction.Status.SUCCESS,
                 tx_type__in=[Transaction.TxType.INCOME, Transaction.TxType.SHOP_INCOME, Transaction.TxType.GIFT])
-                .exclude(pk__in=paid_ids).exists()):
+                .exclude(pk__in=paid_ids).exists())):
         raise ValidationError('订单已有补贴、收益或结算凭证，请先核对')
     try:
         original = plan_verified_order(order.pk)

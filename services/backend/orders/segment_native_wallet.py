@@ -38,7 +38,6 @@ def requires_transfer_proof(order):
 def _original_terms(order, plan, share):
     from engagement.models import OrderPointAllocation
     from wallet.models import Transaction
-    from .direct_payment_models import DirectPaymentIntent
     from .negotiation_zero import marked_execution_id
     from .order_commission_override import OVERRIDE_SOURCE
 
@@ -57,7 +56,6 @@ def _original_terms(order, plan, share):
             or order.addon_intents.filter(payment__isnull=False).exists()
             or Reservation.objects.filter(order=order).exists()
             or OrderPlatformSubsidy.objects.filter(order=order).exists()
-            or DirectPaymentIntent.objects.filter(order=order).exists()
             or plan.finalized_at or plan.shop_transaction_id or plan.vip_discount_terms is not None
             or plan.discount_terms is not None
             or units != COIN_HUNDREDTHS or plan.paid_amount != paid

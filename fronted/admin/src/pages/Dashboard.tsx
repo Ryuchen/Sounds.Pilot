@@ -71,7 +71,7 @@ const queues: Array<{ title: string; icon: typeof Banknote; items: Queue[] }> =
         {
           label: "待审核报单",
           field: "pending_report_total",
-          path: "/reports?status=PENDING&exclude_direct_test=1",
+          path: "/reports?status=PENDING",
           permission: "report:view",
           detail: (data) =>
             `订单状态待核对 ${numberText(data.pending_report_order_blocked_total)}`,
@@ -93,7 +93,7 @@ const queues: Array<{ title: string; icon: typeof Banknote; items: Queue[] }> =
         {
           label: "已支付待接单",
           field: "pending_paid_total",
-          path: "/orders?queue=paid_pending&exclude_direct_test=1",
+          path: "/orders?queue=paid_pending",
           permission: "order:view",
           detail: (data) =>
             `客服派单 ${numberText(data.pending_paid_routes?.staff)} · 公开接单 ${numberText(data.pending_paid_routes?.public)}`,
@@ -125,7 +125,7 @@ const queues: Array<{ title: string; icon: typeof Banknote; items: Queue[] }> =
         {
           label: "处理中售后",
           field: "open_aftersale_order_total",
-          path: "/orders?aftersale_status=OPEN&exclude_direct_test=1",
+          path: "/orders?aftersale_status=OPEN",
           permission: "order:view",
         },
         {
@@ -169,19 +169,19 @@ export default function DashboardPage() {
     profile?.is_superuser ||
     roles.includes("finance") ||
     roles.includes("super_admin")
-  const paid = { label: "已支付待接单", icon: CreditCard, value: numberText(data.pending_paid_total), unit: "单", note: "客服与公开接单队列", path: "/orders?queue=paid_pending&exclude_direct_test=1", permission: "order:view" }
-  const unpaid = { label: "未支付待接单", icon: Clock, value: numberText(data.pending_unpaid_total), unit: "单", note: "支付完成后才可派单", path: "/orders?queue=unpaid_pending&exclude_direct_test=1", permission: "order:view" }
-  const inService = { label: "服务中", icon: Headphones, value: numberText(data.order_status?.IN_SERVICE ?? (data.order_status ? 0 : null)), unit: "单", note: "当前履约中的服务订单", path: "/orders?order_status=IN_SERVICE&exclude_direct_test=1", permission: "order:view" }
+  const paid = { label: "已支付待接单", icon: CreditCard, value: numberText(data.pending_paid_total), unit: "单", note: "客服与公开接单队列", path: "/orders?queue=paid_pending", permission: "order:view" }
+  const unpaid = { label: "未支付待接单", icon: Clock, value: numberText(data.pending_unpaid_total), unit: "单", note: "支付完成后才可派单", path: "/orders?queue=unpaid_pending", permission: "order:view" }
+  const inService = { label: "服务中", icon: Headphones, value: numberText(data.order_status?.IN_SERVICE ?? (data.order_status ? 0 : null)), unit: "单", note: "当前履约中的服务订单", path: "/orders?order_status=IN_SERVICE", permission: "order:view" }
   const metricGroups = {
     all: [
-      { label: "今日新增订单", icon: ClipboardPlus, value: numberText(data.today_order_total), unit: "单", note: `服务 ${numberText(data.today_service_order_total)} · 礼物 ${numberText(data.today_gift_order_total)} · 含未支付及取消`, path: today ? `/orders?created_day=${today}&exclude_direct_test=1` : "", permission: "order:view" },
+      { label: "今日新增订单", icon: ClipboardPlus, value: numberText(data.today_order_total), unit: "单", note: `服务 ${numberText(data.today_service_order_total)} · 礼物 ${numberText(data.today_gift_order_total)} · 含未支付及取消`, path: today ? `/orders?created_day=${today}` : "", permission: "order:view" },
       paid, inService,
-      { label: "累计订单净额", icon: ReceiptText, value: money(data.order_amount_total, data.order_coin_units_per_coin), unit: coinUnit(), note: "已扣退款 · 非平台利润", path: "/orders?exclude_direct_test=1", permission: "order:view" },
+      { label: "累计订单净额", icon: ReceiptText, value: money(data.order_amount_total, data.order_coin_units_per_coin), unit: coinUnit(), note: "已扣退款 · 非平台利润", path: "/orders", permission: "order:view" },
     ],
-    support: [paid, unpaid, inService, { label: "待审核报单", icon: ClipboardCheck, value: numberText(data.pending_report_total), unit: "条", note: "包含订单状态待核对记录", path: "/reports?status=PENDING&exclude_direct_test=1", permission: "report:view" }],
+    support: [paid, unpaid, inService, { label: "待审核报单", icon: ClipboardCheck, value: numberText(data.pending_report_total), unit: "条", note: "包含订单状态待核对记录", path: "/reports?status=PENDING", permission: "report:view" }],
     finance: [
       { label: "待审核提现", icon: Wallet, value: numberText(data.pending_withdraw_total), unit: "笔", note: `未领取 ${numberText(data.pending_withdraw_unclaimed)} · 我已领取 ${numberText(data.pending_withdraw_mine)}`, path: "/withdrawals?status=PENDING", permission: "withdraw:view" },
-      { label: "今日订单退款", icon: RotateCcw, value: money(data.today_refund_amount, data.order_coin_units_per_coin), unit: coinUnit(), note: `${numberText(data.today_refund_orders)} 单 / ${numberText(data.today_refund_operations)} 次 · 退回老板余额`, path: today ? `/orders?refund_day=${today}&exclude_direct_test=1` : "", permission: "order:view" },
+      { label: "今日订单退款", icon: RotateCcw, value: money(data.today_refund_amount, data.order_coin_units_per_coin), unit: coinUnit(), note: `${numberText(data.today_refund_orders)} 单 / ${numberText(data.today_refund_operations)} 次 · 退回老板余额`, path: today ? `/orders?refund_day=${today}` : "", permission: "order:view" },
       { label: "平台补贴净支出", icon: HandCoins, value: Number.isFinite(data.today_subsidy_paid) && Number.isFinite(data.today_subsidy_recovered) ? amountToPilotCoin(data.today_subsidy_paid - data.today_subsidy_recovered, data.today_subsidy_coin_units_per_coin) : "—", unit: coinUnit(), note: "已支付减已追回 · 非平台利润", path: "/wallets", permission: "wallet:view" },
       { label: "待结算平台补贴", icon: Hourglass, value: numberText(data.pending_subsidy_total), unit: "单", note: `${money(data.pending_subsidy_amount, data.pending_subsidy_coin_units_per_coin)} ${coinUnit()} · 等待审核或售后期`, path: "/wallets", permission: "wallet:view" },
     ],
@@ -201,7 +201,7 @@ export default function DashboardPage() {
       >
         {hasPerm("roi:view") && <Button variant="outline" onClick={() => navigate("/operating-roi")}>经营 ROI<ArrowUpRight className="size-4" /></Button>}
         <RefreshButton loading={result.loading} reload={result.reload} />
-        {hasPerm("order:view") && <Button onClick={() => navigate("/orders?queue=paid_pending&exclude_direct_test=1")}><Headphones className="size-4" />客服待派<Badge variant="secondary" className="ml-1 px-2">{numberText(data.pending_paid_total)}</Badge></Button>}
+        {hasPerm("order:view") && <Button onClick={() => navigate("/orders?queue=paid_pending")}><Headphones className="size-4" />客服待派<Badge variant="secondary" className="ml-1 px-2">{numberText(data.pending_paid_total)}</Badge></Button>}
       </PageHeader>
       <Feedback variant="inline" message={result.error} retry={result.reload} />
       {<>
@@ -362,7 +362,7 @@ export default function DashboardPage() {
                       type="button"
                       key={day.date}
                       disabled={!hasPerm("order:view")}
-                      onClick={() => navigate(`/orders?created_day=${day.date}&exclude_direct_test=1`)}
+                      onClick={() => navigate(`/orders?created_day=${day.date}`)}
                       className="min-w-0 rounded-md border px-1 py-2 text-center transition-colors duration-[160ms] hover:border-primary/40 disabled:opacity-50 motion-reduce:transition-none"
                     >
                       <span className="block text-xs text-muted-foreground">{String(day.date).slice(5)}</span>
@@ -392,7 +392,7 @@ export default function DashboardPage() {
                   type="button"
                   key={status}
                   disabled={!hasPerm("order:view")}
-                  onClick={() => navigate(`/orders?order_status=${status}&exclude_direct_test=1`)}
+                  onClick={() => navigate(`/orders?order_status=${status}`)}
                   className="grid min-h-8 w-full grid-cols-[72px_minmax(60px,1fr)_36px_42px] items-center gap-2 text-left transition-colors duration-[160ms] hover:text-foreground disabled:opacity-50 motion-reduce:transition-none"
                 >
                   <Status value={status} label={orderStatusText(status, "admin")} />

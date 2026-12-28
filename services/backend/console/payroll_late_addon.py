@@ -35,8 +35,7 @@ def _counts_performance(source, plan):
 def derive_late_addons(month, cutoff):
     """Return outstanding add-on compensation at its first open payroll period."""
     _, end = month_bounds(month)
-    payments = list(OrderAddonPayment.objects.filter(paid_at__lt=end, paid_at__lte=cutoff,
-        intent__order__direct_payment__isnull=True, intent__order__is_gift_snapshot=False)
+    payments = list(OrderAddonPayment.objects.filter(paid_at__lt=end, paid_at__lte=cutoff, intent__order__is_gift_snapshot=False)
         .select_related('intent', 'buyer_transaction__wallet').order_by('paid_at', 'pk'))
     from .payroll_refund_performance import addon_payment_time, verify_addon_refund_wallet_event, refund_event_queryset
     payment_times = {item.pk: addon_payment_time(item) for item in payments}

@@ -11,13 +11,32 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING
 
 from .wechatpay_gateway import WeChatPayGateway, WeChatPayInputError, WeChatPayOutcomeUnknown
 from .wechatpay_v3 import VerifiedNotification
 
-if TYPE_CHECKING:
-    from orders.direct_refund import VerifiedRefund
+
+@dataclass(frozen=True)
+class VerifiedRefund:
+    """Construct only from an authenticated provider response or notification."""
+    mchid: str
+    merchant_order_no: str
+    transaction_id: str
+    merchant_refund_no: str
+    channel_refund_id: str
+    amount_fen: int
+    total_fen: int
+    currency: str
+    payer_total_fen: int
+    payer_refund_fen: int
+    settlement_total_fen: int
+    settlement_refund_fen: int
+    discount_refund_fen: int
+    status: str
+    success_at: datetime | None = None
+
+
+
 
 
 # datetime stores microseconds; reject greater precision instead of silently
@@ -158,7 +177,6 @@ def _response_evidence(gateway, intent_mchid, intent_appid, response):
             and settlement['settlement_refund_fen'] > settlement['settlement_total_fen']):
         raise WeChatPayOutcomeUnknown('Invalid authenticated refund settlement amounts')
     # Imported lazily: this module does not register or write domain models.
-    from orders.direct_refund import VerifiedRefund
     evidence = VerifiedRefund(
         mchid=intent_mchid, merchant_order_no=_field(response, 'out_trade_no', 32),
         transaction_id=_field(response, 'transaction_id', 32),

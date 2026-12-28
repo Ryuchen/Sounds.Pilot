@@ -10,15 +10,13 @@ def verified_amounts(account_ids, *, since, as_of):
     order_ids = set(OrderWorkOriginalShare.objects.filter(stint__account_id__in=account_ids,
         accepted_at__lte=as_of).values_list('stint__order_id', flat=True))
     values, recognized = defaultdict(int), set()
-    from .direct_payment_models import DirectPaymentIntent
     from .points_service_payment import needs_integrated_processing
     from .grab_refunded_facts import verified_coin_refund
     for order in Order.objects.filter(pk__in=order_ids):
         if (order.is_gift_snapshot or order.escort_mode != Order.EscortMode.SINGLE or order.source_order_id
                 or order.required_provider_count != 1 or not order.unit_price_snapshot or not order.game_rounds
                 or order.original_amount != order.unit_price_snapshot * order.game_rounds
-                or not order.grabbed_at or order.original_amount < order.amount or order.original_amount % 10
-                or DirectPaymentIntent.objects.filter(order=order).exists() or needs_integrated_processing(order)
+                or not order.grabbed_at or order.original_amount < order.amount or order.original_amount % 10 or needs_integrated_processing(order)
                 or OrderAddonPayment.objects.filter(intent__order=order).exists()
                 or Order.objects.filter(source_order=order, is_gift_snapshot=False, created_at__lte=as_of).exists()):
             continue

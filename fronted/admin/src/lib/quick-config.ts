@@ -48,7 +48,6 @@ export function quickConfigGroups(catalog: QuickCatalog | null, setup: boolean, 
     reservationDeadlines && { title: "预约确认和付款时限", description: "设置预约确认、付款时限与预约时长粒度规则。", editor: "reservation-deadlines" },
     dispatch && { title: "峰谷限流", description: "按时段调整派单与接单配额。", editor: "traffic" },
     !setup && permitted("provider-pass") && { title: "接单通行证", description: "维护通行证价格、时长和接单延迟。", to: "/provider-passes" },
-    !setup && permitted("kook-dispatch") && { title: "KOOK 群派单", description: "配置机器人和接收派单的频道。", to: "/kook-dispatch" },
   ])
   const memberSettings = !setup && permitted("club-config")
   group("会员与陪玩", [
@@ -61,7 +60,6 @@ export function quickConfigGroups(catalog: QuickCatalog | null, setup: boolean, 
   group("资金与结算", [
     (setup ? hasPerm("deposit_rule:view") : permitted("deposit-rules")) && { title: "押金与结款规则", description: "核对押金目标、单抵比例和收益冻结时限。", to: "/deposit-rules" },
     (setup || permitted("withdraw")) && hasPerm("withdraw:config") && { title: "提现规则", description: "设置单笔最低额、余额门槛和扣除比例。", editor: "withdraw" },
-    !setup && permitted("payment-fee") && { title: "支付手续费试算", description: "维护自填费率假设并试算，不影响微信实际费率。", to: "/payment-fee" },
     !setup && hasPerm("order:payment_rules") && { title: "资金规则", description: "设置赔偿比例和推荐佣金，按责任席位试算退款。", editor: "payment-rules" },
     !setup && permitted("commission") && hasPerm("report:audit") && { title: "订单默认抽成", description: "维护报单使用的默认分账规则。", editor: "commission" },
     !setup && { title: "游戏抽成草稿", description: "按游戏维护抽成草稿并核对服务覆盖。", editor: "game-commission" },

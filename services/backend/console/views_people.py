@@ -965,8 +965,6 @@ class EvaluationViewSet(EnvelopeViewSetMixin, ReadOnlyModelViewSet):
         only_unreplied = self.request.query_params.get("only_unreplied")
         if truthy(only_unreplied):
             qs = qs.filter(reply_content="", voided_at__isnull=True)
-        if self.request.query_params.get("exclude_direct_test") == "1":
-            qs = qs.filter(order__direct_payment__isnull=True)
         keyword = self.request.query_params.get("keyword")
         if keyword:
             qs = qs.filter(

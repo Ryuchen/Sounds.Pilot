@@ -63,10 +63,7 @@ def record_timeout_notice(order, *, refund=None, refunded_to_wallet=None, refund
 def expired_order_candidates(now=None):
     from .models import Order
     # REVIEW remains visible to operations but is not re-enqueued forever.
-    return Order.objects.filter(status=Order.Status.PENDING, auto_cancel_at__lte=now or timezone.now()).exclude(
-        direct_payment__status='REVIEW',
-        direct_payment__review_reason__in=['FEE_REFUND_POLICY_PENDING', 'FEE_QUOTE_SNAPSHOT_CONFLICT'],
-    )
+    return Order.objects.filter(status=Order.Status.PENDING, auto_cancel_at__lte=now or timezone.now())
 
 
 def current_timeout_config(*, lock=False):
@@ -87,7 +84,6 @@ def order_timeout_minutes(order):
 def cancel_expired_wallet_order(order_id):
     """Cancel an expired order whose funds are handled by the store wallet."""
     from wallet.book_write_gate import admit_wallet_write
-    from .direct_payment_models import DirectPaymentIntent
     from .grab_round_facts import pool_exists
     from .models import Order, OrderGrabPoolOpeningIntent, OrderStatusLog
     from .notifier import notify_order_update
@@ -101,8 +97,6 @@ def cancel_expired_wallet_order(order_id):
             raise IllegalTransitionError('订单已离开待接单池')
         if pool_exists(order.pk) or OrderGrabPoolOpeningIntent.objects.filter(order=order).exists():
             raise IllegalTransitionError('订单须由当前抢单轮次处理')
-        if DirectPaymentIntent.objects.filter(order=order).exists():
-            raise IllegalTransitionError('订单须按原渠道处理退款')
         if not order.auto_cancel_at or order.auto_cancel_at > timezone.now():
             raise IllegalTransitionError('当前接单期限尚未到达')
 
@@ -127,64 +121,3 @@ def cancel_expired_wallet_order(order_id):
         return None
     transaction.on_commit(lambda: notify_order_update(order))
     return order
-
-
-def reserve_expired_direct_refund(order_id):
-    """Test-only: cancel an expired direct order and reserve its refund, no network.
-
-    The scanner's read is only a hint. Recheck the current deadline and all
-    assignment facts while holding the same order lock used by grabs. Repeated
-    scans cannot create another refund: only the first locked pending round
-    is eligible. The existing refund service additionally enforces the test
-    gate, identity, full-refund constraints and stable merchant refund ID.
-    """
-    # A disabled test domain is not evidence of a conflicting quote. Check
-    # the gate before classifying the quote or mutating its payment intent.
-    from .direct_payment import _require_test_domain
-    _require_test_domain()
-    from .direct_payment_models import DirectPaymentIntent
-    from .direct_refund import reserve_full_refund
-    from .grab_round_facts import pool_exists
-    from .models import Order, OrderGrabPoolOpeningIntent
-    from club_accounts.models import ClubAccount
-    from wallet.models import Wallet
-
-    with transaction.atomic():
-        order = Order.objects.select_for_update().get(pk=order_id)
-        if (order.status != Order.Status.PENDING or not order.auto_cancel_at
-                or order.auto_cancel_at > timezone.now()
-                or order.payment_status != Order.PaymentStatus.PAID
-                or order.provider_id or order.provider_account_id or order.providers.exists()):
-            return None
-        if pool_exists(order.pk) or OrderGrabPoolOpeningIntent.objects.filter(order=order).exists():
-            return None
-        intent = DirectPaymentIntent.objects.select_for_update().filter(order=order).first()
-        if intent is None:
-            return None
-        from .direct_payment_quote_models import DirectPaymentQuote
-        from .direct_payment_quote import quote_matches_intent
-        fee_quote = DirectPaymentQuote.objects.filter(intent=intent).first()
-        quote_valid = quote_matches_intent(intent, order)
-        if not quote_valid or (fee_quote and fee_quote.fee_fen):
-            # No guessed refund of the surcharge. Persist a review item and
-            # stop new dispatch while retaining the real paid/order facts.
-            intent.status = DirectPaymentIntent.Status.REVIEW
-            intent.review_reason = 'FEE_REFUND_POLICY_PENDING' if quote_valid else 'FEE_QUOTE_SNAPSHOT_CONFLICT'
-            intent.save(update_fields=['status', 'review_reason', 'updated_at'])
-            return None
-        if intent.account_id != order.customer_account_id:
-            logger.error('超时直付订单付款账号不一致，需人工核对 order_id=%s', order.pk)
-            return None
-        # Account retirement takes wallet then account; preserve the same
-        # order -> intent -> wallet -> account lock order as payment confirm.
-        wallet = Wallet.objects.select_for_update().filter(account_id=intent.account_id, user_id=order.customer_id).first()
-        if wallet is None:
-            logger.error('超时直付订单钱包身份不完整，需人工核对 order_id=%s', order.pk)
-            return None
-        account = ClubAccount.objects.select_for_update().get(pk=intent.account_id)
-        if account.business_cycle != order.business_cycle:
-            logger.error('超时直付订单账号周期已变化，需人工核对 order_id=%s', order.pk)
-            return None
-        reserve_full_refund(order.pk, request_id=f'timeout-{order.pk}', reason='超时未接单自动退款')
-        order.refresh_from_db()
-        return order

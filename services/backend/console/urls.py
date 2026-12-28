@@ -221,8 +221,6 @@ router.register('bans', BanViewSet, basename='admin-ban')
 
 from orders.traffic_views import TrafficConfigView
 from orders.timeout_views import OrderTimeoutConfigView, OrderTimeoutConfigHistoryView
-from orders.payment_fee_policy_views import PaymentFeePolicyView, PaymentFeePolicyHistoryView, PaymentFeePolicyPreviewView
-from .referral_config import ReferralConfigView
 from .order_export_view import StaffOrderExportView
 from .order_export_audit import PlatformOrderExportAuditView, StaffOrderExportAuditView
 from .order_settlement_breakdown import StaffOrderSettlementBreakdownView
@@ -252,7 +250,6 @@ urlpatterns = [
     path('staff-auditions/', StaffAuditionView.as_view()),
     path('staff-auditions/<int:audition_id>/', StaffAuditionView.as_view()),
     path('staff-auditions/<int:audition_id>/<str:action>/', StaffAuditionActionView.as_view()),
-    path('config/referral-draft/', ReferralConfigView.as_view()),
     path('providers/<int:account_id>/retirement/', ProviderRetirementView.as_view()),
     path('continuations/', ContinuationReviewView.as_view()),
     path('orders/<int:order_id>/continuation/', StaffContinuationClaimView.as_view()),
@@ -284,9 +281,6 @@ urlpatterns = [
     path('order-traffic/', TrafficConfigView.as_view()),
     path('config/order-timeout/', OrderTimeoutConfigView.as_view()),
     path('config/order-timeout/history/', OrderTimeoutConfigHistoryView.as_view()),
-    path('config/payment-fee/', PaymentFeePolicyView.as_view()),
-    path('config/payment-fee/history/', PaymentFeePolicyHistoryView.as_view()),
-    path('config/payment-fee/preview/', PaymentFeePolicyPreviewView.as_view()),
     path('kook-points-status/',KookPointsStatusView.as_view()),
     path('config/kook-points/', KookPointsConfigView.as_view()),
     path('config/kook-dispatch/', KookConfigView.as_view()),

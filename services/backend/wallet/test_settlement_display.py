@@ -1,6 +1,6 @@
 from django.db import connection
 from types import SimpleNamespace
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -9,47 +9,52 @@ from club_accounts.services import get_or_create_account_for_legacy_user
 from club_accounts.models import LegacyAccountMap
 from club_accounts.tokens import issue_account_tokens
 from console.serializers import AdminProviderReportSerializer
-from orders.direct_clearing import post_test_clearing
 from orders.models import Order, OrderProvider, OrderRefund
 from orders.serializers import OrderSerializer
-from orders.tests.factories import make_console_user, make_order, make_provider, make_user, make_wallet
-from orders.tests.test_direct_clearing import ClearingFixture
+from orders.tests.factories import make_console_user, make_order, make_provider, make_service, make_user, make_wallet
 from wallet.reporting import ReportRead
 from wallet.models import ProviderReport, Transaction
 from wallet.serializers import ReportSerializer
 from wallet.settlement_display import order_settlement_status, prepare_order_settlement_display
 
 
-@override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
-class SettlementDisplayTest(ClearingFixture, TestCase):
+class SettlementDisplayTest(TestCase):
+    def make_completed(self, *, count=1):
+        from orders.settlement import aggregate_order_split, build_provider_shares
+        from wallet.models import ProviderReportImage
+        boss = make_user()
+        service = make_service(price=1000, billing_provider_count=count, fulfillment_provider_count=count)
+        participants = [make_provider() for _ in range(count)]
+        accounts = [get_or_create_account_for_legacy_user(u) for u in participants]
+        staff = make_console_user(['report:audit'])
+        staff_account = get_or_create_account_for_legacy_user(staff)
+        specs = [{'commission_type': 'PERCENT', 'commission_rate': 20} for _ in range(count)]
+        shares = build_provider_shares(1000 * count, specs)
+        split = aggregate_order_split(1000 * count, shares)
+        now = timezone.now()
+        order = make_order(boss, service=service, amount=1000 * count,
+                           status=Order.Status.COMPLETED, payment_status=Order.PaymentStatus.PAID,
+                           provider=participants[0], provider_account=accounts[0],
+                           provider_income=split.provider_income, shop_income=split.shop_income,
+                           completed_at=now, settled_at=None)
+        for user, account, share in zip(participants, accounts, shares):
+            OrderProvider.objects.create(order=order, provider=user, provider_account=account,
+                settlement_base=share.settlement_base, provider_income=share.provider_income,
+                commission_type=share.commission_type, commission_rate=share.commission_rate,
+                commission_fixed=share.commission_fixed, provider_business_cycle=account.business_cycle)
+            report = ProviderReport.objects.create(order=order, provider=user, provider_account=account,
+                game_name='结算展示测试', amount=share.settlement_base, payout_amount=share.provider_income,
+                commission_rate=share.commission_rate, status='APPROVED', auditor=staff, auditor_account=staff_account)
+            ProviderReportImage.objects.create(report=report, image='test/result.png')
+        order.refresh_from_db()
+        return order, None, participants
+
     def fund(self, order):
         wallet = make_wallet(order.customer, balance=0)
         return Transaction.objects.create(wallet=wallet, order=order, amount=-order.amount,
                                           tx_type='PAY', balance_before=order.amount, balance_after=0)
 
-    def test_simulation_never_becomes_wallet_income_or_exposes_channel_credentials(self):
-        order, intent, _ = self.make_completed(count=1)
-        report = order.provider_reports.first()
-        post_test_clearing(order.pk)
-        self.assertIsNone(order.settled_at)
-        self.assertEqual(order_settlement_status(order), 'REVIEW')
-        for data in (OrderSerializer(order).data, ReportSerializer(report).data,
-                     AdminProviderReportSerializer(report).data):
-            self.assertEqual(data['settlement_status'], 'REVIEW')
-            for private in ('mchid', 'appid', 'openid', 'transaction_id', 'merchant_order_no'):
-                self.assertNotIn(private, data)
-        self.assertEqual(OrderSerializer([order], many=True).data[0]['settlement_status'], 'REVIEW')
-        self.assertFalse(Transaction.objects.filter(order=order).exists())
 
-    def test_bulk_display_preserves_direct_payment_with_or_without_related_cache(self):
-        direct, _, _ = self.make_completed(count=1)
-        balance = make_order(make_user(), provider=make_provider())
-        for queryset in (Order.objects.filter(pk__in=[direct.pk, balance.pk]),
-                         Order.objects.filter(pk__in=[direct.pk, balance.pk]).select_related('direct_payment')):
-            rows = list(queryset.order_by('pk'))
-            prepare_order_settlement_display(rows)
-            facts = {row.pk: row._display_has_direct for row in rows}
-            self.assertEqual(facts, {direct.pk: True, balance.pk: False})
 
     def test_balance_requires_matching_successful_income(self):
         customer, provider = make_user(), make_provider()

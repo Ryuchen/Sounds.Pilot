@@ -9,8 +9,6 @@ import {
 import { ResourcePage } from "@/pages/Catalog"
 import StoreFollowersPage from "@/pages/StoreFollowers"
 import { ClaimsPage } from "./ClaimsPage"
-import { ExternalPointsPage } from "./ExternalPointsPage"
-import { KookStatusPage } from "./KookStatusPage"
 import { LotteriesPage } from "./LotteriesPage"
 import {
   OperationConfigPage,
@@ -52,10 +50,6 @@ export function OperationPage({ section }: { section: OperationSection }) {
         <LotteriesPage />
       ) : section === "namings" ? (
         <VisibilityRecords kind={section} />
-      ) : section === "external" ? (
-        <ExternalPointsPage />
-      ) : section === "kook" ? (
-        <KookStatusPage />
       ) : (
         <>
           <OperationConfigPage />

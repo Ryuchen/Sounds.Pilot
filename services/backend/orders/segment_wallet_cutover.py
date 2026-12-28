@@ -17,7 +17,6 @@ POINTS_ADDON_CUTOVER = 3
 
 
 def _original_principal(order):
-    from .direct_payment_models import DirectPaymentIntent
     from .negotiation_zero import marked_execution_id
     from .points_service_payment import needs_integrated_processing
     from .principal_segments import enabled_for_order
@@ -32,7 +31,6 @@ def _original_principal(order):
                              Transaction.TxType.EARNINGS_RELEASE)).exists()
             or order.addon_intents.filter(payment__isnull=False).exists()
             or OrderPlatformSubsidy.objects.filter(order=order).exists()
-            or DirectPaymentIntent.objects.filter(order=order).exists()
             or not OrderSegmentFinancialCoverage.objects.filter(attribution__order=order,
                 source='WALLET_NO_POINTS', deal_amount=order.amount).exists()):
         return None

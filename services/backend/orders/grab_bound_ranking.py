@@ -185,9 +185,6 @@ def preview(round_id, candidate_ids):
             or order.requires_boss_selection or order.is_gift_snapshot or order.source_order_id
             or Reservation.objects.filter(order=order).exists()):
         raise ValueError('订单或抢单轮次事实待核对')
-    from .direct_payment_models import DirectPaymentIntent
-    if DirectPaymentIntent.objects.filter(order_id=order.pk).exists():
-        raise ValueError('网页直付订单尚未接入自动抢单')
     from .grab_receipt_probe import _db_clock
     database_now, precision_us, _ = _db_clock()
     if production_enabled():

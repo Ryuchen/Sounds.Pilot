@@ -12,7 +12,6 @@ def subsidy_postings(order):
 def _direct_subsidy_source(order, share):
     """Identify the original zero payment and funded seat before using a share."""
     from coupons.benefits import used_safety_box
-    from .direct_payment_models import DirectPaymentIntent
     from .models import (OrderOriginalShareTransfer, OrderPrestartHandoff, OrderSegmentFinancialCoverage,
                          OrderSegmentFinancialSnapshot, Reservation)
     from .settlement import SettlementError
@@ -30,8 +29,7 @@ def _direct_subsidy_source(order, share):
             or order.providers.exclude(pk=assignment.pk).exists() or order.refund_records.exists()
             or OrderPrestartHandoff.objects.filter(order=order).exists()
             or OrderOriginalShareTransfer.objects.filter(previous_segment__attribution__order=order).exists()
-            or Reservation.objects.filter(order=order).exists()
-            or DirectPaymentIntent.objects.filter(order=order).exists()):
+            or Reservation.objects.filter(order=order).exists()):
         return None
     if not OrderSegmentFinancialCoverage.objects.filter(attribution__order=order, source='PLATFORM_SUBSIDY').exists():
         return None

@@ -23,9 +23,8 @@ def initial(order, stint):
         return
     if OrderTransferSeatEvent.objects.filter(seat__order=order).exists():
         return
-    from .direct_payment_models import DirectPaymentIntent
     from .points_service_payment import needs_integrated_processing
-    if DirectPaymentIntent.objects.filter(order=order).exists() or needs_integrated_processing(order):
+    if needs_integrated_processing(order):
         return
     OrderWorkOriginalShare.objects.create(stint=stint, accepted_at=order.grabbed_at, amount=order.original_amount)
 

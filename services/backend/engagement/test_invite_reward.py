@@ -1,5 +1,4 @@
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from datetime import timedelta
 from threading import Barrier, Event
 from types import SimpleNamespace
@@ -9,7 +8,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, close_old_connections, connection, connections, transaction
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
 from club_accounts.services import get_or_create_account_for_legacy_user
@@ -21,7 +20,6 @@ from console.test_invite_referral_binding import (
 )
 from orders.models import Order
 from orders.tests.factories import make_provider, make_service
-from orders.tests.test_direct_payment_fee_contract import FeeFixture
 from orders.tests import test_store_card_order_payment as card_fixture
 from orders.tests.test_release_flow import screenshot, settlement_time
 from stores.context import store_context
@@ -942,37 +940,6 @@ class InviteRewardTests(LookupFixture, TransactionTestCase):
             self.assertEqual(PointLedger.objects.filter(kind=POINT_KIND).count(), 1)
 
 
-@override_settings(WECHAT_DIRECT_DOMAIN_TESTING=True)
-class InviteRewardChannelOrderingTests(FeeFixture, TestCase):
-    def setUp(self):
-        from orders.direct_payment import test_domain_available
-
-        if not test_domain_available():
-            self.skipTest('Requires the isolated order-payment simulator')
-        super().setUp()
-
-    def test_channel_receipt_is_only_an_ordering_barrier(self):
-        from orders.direct_payment import confirm_verified_payment
-
-        intent = self.prepare()
-
-        def candidates(registered_at=None):
-            order = Order.objects.get(pk=intent.order_id)
-            return [(at, payment) for at, _, _, payment in _payment_candidates([order], registered_at=registered_at)]
-
-        self.assertEqual(candidates(), [])
-        with transaction.atomic():
-            evidence = replace(self.evidence(intent), paid_at=timezone.now() + timedelta(days=1))
-            review = confirm_verified_payment(intent.order_id, evidence)
-            self.assertEqual((review.status, review.order.payment_status), ('REVIEW', 'UNPAID'))
-            self.assertEqual(candidates(), [(review.order.created_at, None)])
-            transaction.set_rollback(True)
-        paid = confirm_verified_payment(intent.order_id, self.evidence(intent))
-        self.assertEqual(paid.status, 'PAID')
-        self.assertLess(intent.created_at, paid.paid_at)
-        self.assertEqual(candidates(), [(paid.paid_at, None)])
-        self.assertEqual(candidates(intent.created_at), [(paid.paid_at, None)])
-        self.assertEqual(candidates(paid.paid_at + timedelta(microseconds=1)), [])
 
 
 @skipUnless(settings.ISOLATED_CONTROL_PLANE, 'Requires two isolated store databases')

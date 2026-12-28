@@ -76,7 +76,7 @@ export function EvaluationsPage() {
                   setQuery({ ...draft })
                 }}
               >
-                <AdminFilters activeCount={["order_no", "customer_username", "customer_nickname", "provider_username", "provider_nickname", "exclude_direct_test"].filter((key) => !!draft[key]).length} primary={<>
+                <AdminFilters activeCount={["order_no", "customer_username", "customer_nickname", "provider_username", "provider_nickname"].filter((key) => !!draft[key]).length} primary={<>
                 <div className="w-80 space-y-2">
                   <Label htmlFor="evaluation-keyword">订单 / 老板 / 陪玩</Label>
                   <Input
@@ -116,12 +116,6 @@ export function EvaluationsPage() {
                     { key: "customer_nickname", label: "老板昵称" },
                     { key: "provider_username", label: "陪玩账号" },
                     { key: "provider_nickname", label: "陪玩昵称" },
-                    {
-                      key: "exclude_direct_test",
-                      label: "测试单范围",
-                      type: "select",
-                      options: [["1", "排除直接支付测试单"]],
-                    },
                   ].map((field) => <Field key={field.key} field={field as FormField} value={draft[field.key]} onChange={(value) => setDraft((old) => ({ ...old, [field.key]: value }))} />)}
                 </AdminFilters>
               </form>

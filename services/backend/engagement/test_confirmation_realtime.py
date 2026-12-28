@@ -13,7 +13,6 @@ from engagement.models import (ConsumptionConfirmation, DefaultPaymentSource, Li
                                PointFundingLot, PointLedger)
 from engagement.services import allocate_order_points
 from orders.models import AfterSale, Order, OrderProvider
-from orders.direct_payment_models import DirectPaymentIntent
 from orders.tests.factories import make_order, make_provider, make_service, make_user
 from wallet.models import ProviderReport, ProviderReportImage, Transaction
 from wallet.services import get_wallet
@@ -226,32 +225,6 @@ class ConfirmationRealtimeTest(TransactionTestCase):
                     notify.assert_not_called()
                 self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
 
-    def test_direct_completion_never_confirms_consumption_before_supported_settlement(self):
-        for index, (status, settled) in enumerate((('PAID', False), ('REVIEW', False), ('PAID', True))):
-            with self.subTest(status=status, settled=settled):
-                order = self.order(wallet_payment=False)
-                self.assertFalse(order.transactions.filter(tx_type='PAY').exists())
-                Order.objects.filter(pk=order.pk).update(settlement_mode='COMPLETION',
-                    settled_at=self.now if settled else None)
-                DirectPaymentIntent.objects.create(order=order, account=self.boss_account,
-                    client_request_id=f'direct-realtime-{index}', request_fingerprint='x'*64,
-                    merchant_order_no=f'PILOT-realtime-{index}', appid='wx-test', mchid='mch-test',
-                    openid='test-openid', amount_fen=order.amount, status=status,
-                    transaction_id=f'tx-realtime-{index}', paid_at=self.now,
-                    payer_total_fen=order.amount, payer_currency='CNY')
-                with patch('engagement.confirmation.notify_order_update') as notify, \
-                     patch('engagement.confirmation._effective_reports') as clock, \
-                     patch('engagement.services.update_vip') as vip, \
-                     patch('coupons.benefits.grant_periodic') as benefits:
-                    self.assertFalse(process_order(order.pk))
-                    notify.assert_not_called()
-                    clock.assert_not_called()
-                    vip.assert_not_called()
-                    benefits.assert_not_called()
-                order.refresh_from_db()
-                self.assertIsNone(order.consumption_confirmed_at)
-                self.assertFalse(ConsumptionConfirmation.objects.filter(order=order).exists())
-                self.assertFalse(order.transactions.filter(tx_type='INCOME').exists())
 
     def test_settled_legacy_completion_still_confirms(self):
         order = self.order()

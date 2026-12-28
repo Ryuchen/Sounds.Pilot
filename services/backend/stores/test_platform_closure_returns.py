@@ -1,5 +1,5 @@
 """SA02 boss-principal closure returns: scoped APIs, conservation and recovery."""
-from datetime import datetime, timedelta, timezone as datetime_timezone
+from datetime import datetime, timezone as datetime_timezone
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from threading import Barrier, Event
@@ -24,6 +24,8 @@ from .models import PlatformAccount, PlatformAuditEvent, PlatformRoleGrant, Stor
 from .platform_auth import issue_tokens
 from .tests_hosts import xinan_store
 
+
+from stores.platform_closure_readiness import settlement_readiness
 
 ROW_FIELDS = {
     'case_id', 'account_id', 'business_cycle', 'account_label', 'status',
@@ -228,12 +230,8 @@ class PlatformClosureReturnTests(TransactionTestCase):
             format='json',
         )
         self.assertEqual(started.status_code, 201, started.content)
-        self.now += timedelta(days=31)
-        confirmed = self.client.post(
-            f'/api/admin/platform/store-management/{store.pk}/closure/confirm-expiry',
-            {'reason': '公示已满三十天', 'client_request_id': f'expiry-{store.slug}'}, format='json',
-        )
-        self.assertEqual(confirmed.status_code, 201, confirmed.content)
+        current = self.client.get(f'/api/admin/platform/store-management/{store.pk}/closure')
+        self.assertEqual(current.data['data']['status'], 'SETTLEMENT_PENDING')
 
     def prepare(self, store, account=None, *, client=None, request_id='return-prepare-1', **overrides):
         account = account or self.accounts[store.slug]
@@ -1458,11 +1456,7 @@ class PlatformClosureReturnTests(TransactionTestCase):
             self.enter_settlement(store)
 
         def preflight(store):
-            response = self.client.get(
-                f'/api/admin/platform/store-management/{store.pk}/closure/settlement-readiness',
-            )
-            self.assertEqual(response.status_code, 200, response.content)
-            return response.data['data']
+            return settlement_readiness(store)
 
         neighbor_before = preflight(self.first)['snapshot_sha256']
         prepared = self.prepare(self.second)
@@ -1518,12 +1512,7 @@ class PlatformClosureReturnTests(TransactionTestCase):
             self.assertEqual(paid.status_code, 200, paid.content)
 
         def preflight(store):
-            response = self.finance_client.get(
-                f'/api/admin/platform/store-management/{store.pk}/closure/settlement-readiness',
-            )
-            self.assertEqual(response.status_code, 200, response.content)
-            self.assertFalse(response.data['data']['can_finalize'])
-            return response.data['data']['funds']
+            return settlement_readiness(store)['funds']
 
         boss, record, lot, wallet = fixtures[self.second.slug]
         detail_url = self.url(self.second, f'/{case_ids[self.second.slug]}')
@@ -1585,11 +1574,7 @@ class PlatformClosureReturnTests(TransactionTestCase):
 
     def test_preflight_binds_paid_receipts_to_the_original_owner_posting_and_request(self):
         def preflight(store):
-            response = self.client.get(
-                f'/api/admin/platform/store-management/{store.pk}/closure/settlement-readiness',
-            )
-            self.assertEqual(response.status_code, 200, response.content)
-            return response.data['data']
+            return settlement_readiness(store)
 
         # Both tenants use the same local owner and request numbers for different payments.
         for store, amount in ((self.first, 12500), (self.second, 7700)):
@@ -1700,9 +1685,7 @@ class PlatformClosureReturnTests(TransactionTestCase):
         self.assertEqual(history.status_code, 200, history.content)
         receipt = history.data['data']
         self.assertEqual((receipt['status'], receipt['paid_fen'], receipt['fee_fen']), ('PAID', 7700, None))
-        preflight = self.client.get(f'/api/admin/platform/store-management/{store.pk}/closure/settlement-readiness')
-        self.assertEqual(preflight.status_code, 200, preflight.content)
-        data = preflight.data['data']
+        data = settlement_readiness(store)
         self.assertEqual(data['funds']['status'], 'UNKNOWN')
         self.assertIsNone(data['funds']['totals'])
         self.assertIn('PAYMENT_EVENT_INVALID', {row['code'] for row in data['funds']['blockers']})

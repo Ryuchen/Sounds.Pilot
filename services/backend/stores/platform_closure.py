@@ -7,9 +7,12 @@ from rest_framework.views import APIView
 
 from common.api_envelope import error_from, json_response
 from .closure import (
-    ClosureError, confirm_expiry, event_summary, initiate_closure,
-    public_announcement, read_platform_closure, withdraw_closure, withdrawal_summary,
+    ClosureError, _reason, _request_id, initiate_closure, public_announcement, read_platform_closure,
+    withdraw_closure, withdrawal_summary,
 )
+from .closure_simple import auto_clear_noncash, require_open_closure
+from .context import store_context
+from .db import transaction as store_transaction
 from .context import current_store
 from .hosts import is_admin_host
 from .models import Store
@@ -52,15 +55,19 @@ class PlatformStoreClosureView(PlatformClosureBase):
         try:
             store = self.authorized_store(request, pk, 'closure:manage')
             required = {'reason_category', 'reason', 'client_request_id'}
-            if not isinstance(request.data, Mapping) or set(request.data) != required:
-                raise ClosureError('请填写闭店原因类别、原因和请求编号')
+            if (not isinstance(request.data, Mapping)
+                    or not required.issubset(set(request.data))
+                    or set(request.data) - required - {'notice_days'}):
+                raise ClosureError('请填写停业原因类别、原因和请求编号')
             notice, outcome = initiate_closure(
                 request.platform_account, store_id=store.pk,
                 reason_category=request.data['reason_category'], reason=request.data['reason'],
                 client_request_id=request.data['client_request_id'],
+                notice_days=request.data.get('notice_days', 0),
             )
             return json_response({
-                'code': 0, 'msg': '闭店公示已登记，原倒计时保持不变',
+                'code': 0, 'msg': ('门店已停业，新增业务已停止' if notice.notice_days == 0
+                                  else '停业公示已登记，新增业务已停止，公示期满后进入余额结清'),
                 'data': {
                     'closure_id': str(notice.pk), 'started_at': notice.started_at.isoformat(),
                     'notice_policy_version': notice.notice_policy_version,
@@ -68,30 +75,6 @@ class PlatformStoreClosureView(PlatformClosureBase):
                     'earliest_settlement_at': notice.earliest_settlement_at.isoformat(),
                     'outcome': outcome, 'replayed': outcome == 'REPLAY',
                     'already_started': outcome == 'EXISTING',
-                },
-            }, 201 if outcome == 'CREATED' else 200)
-        except ClosureError as error:
-            return error_from(error)
-        except (DatabaseError, InterfaceError):
-            return _unavailable()
-
-
-class PlatformStoreClosureExpiryView(PlatformClosureBase):
-    def post(self, request, pk):
-        try:
-            store = self.authorized_store(request, pk, 'closure:manage')
-            if not isinstance(request.data, Mapping) or set(request.data) != {'reason', 'client_request_id'}:
-                raise ClosureError('请填写到期确认原因和请求编号')
-            event, outcome = confirm_expiry(
-                request.platform_account, store_id=store.pk, reason=request.data['reason'],
-                client_request_id=request.data['client_request_id'],
-            )
-            return json_response({
-                'code': 0, 'msg': '公示到期已确认；门店仅进入待结清，未自动停用',
-                'data': {
-                    **event_summary(event), 'status': 'SETTLEMENT_PENDING',
-                    'store_status': store.status, 'outcome': outcome,
-                    'replayed': outcome == 'REPLAY', 'already_confirmed': outcome == 'EXISTING',
                 },
             }, 201 if outcome == 'CREATED' else 200)
         except ClosureError as error:
@@ -111,7 +94,7 @@ class PlatformStoreClosureWithdrawView(PlatformClosureBase):
                 client_request_id=request.data['client_request_id'],
             )
             return json_response({
-                'code': 0, 'msg': '闭店公示已撤回；门店新增业务门禁已恢复，原公示记录保留',
+                'code': 0, 'msg': '停业已撤销，门店恢复新增业务；原记录保留',
                 'data': {
                     **withdrawal_summary(withdrawal), 'status': 'WITHDRAWN',
                     'store_status': store.status, 'outcome': outcome,
@@ -134,5 +117,28 @@ class PublicStoreClosureView(APIView):
             return json_response({'code': 404, 'errorCode': 'STORE_NOT_FOUND', 'msg': '门店不存在'}, 404)
         try:
             return json_response({'code': 0, 'data': public_announcement(store)})
+        except (DatabaseError, InterfaceError):
+            return _unavailable()
+
+
+class PlatformStoreClosureClearNonCashView(PlatformClosureBase):
+    def post(self, request, pk):
+        try:
+            store = self.authorized_store(request, pk, 'closure:manage')
+            if (not isinstance(request.data, Mapping)
+                    or set(request.data) != {'reason', 'client_request_id'}):
+                raise ClosureError('请填写清理原因和请求编号')
+            require_open_closure(store)
+            reason = _reason(request.data['reason'])
+            request_id = _request_id(request.data['client_request_id'])
+            with store_context(store), store_transaction.atomic():
+                summary = auto_clear_noncash(request.platform_account, store, reason, request_id)
+            return json_response({
+                'code': 0,
+                'msg': f"已自动作废清理 {summary['accounts_cleared']} 个账号的非现金余额并核销 {summary['grants_written_off']} 项会员权益",
+                'data': summary,
+            })
+        except ClosureError as error:
+            return error_from(error)
         except (DatabaseError, InterfaceError):
             return _unavailable()

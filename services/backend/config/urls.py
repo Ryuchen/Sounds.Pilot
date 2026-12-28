@@ -6,7 +6,7 @@ from engagement.h5_brand_views import store_urlpatterns as h5_brand_urlpatterns
 from engagement.h5_public import PublicH5HTMLView
 from stores.platform_guarantee import PlatformStoreGuaranteeEventView, PlatformStoreGuaranteeView
 from stores.platform_closure import (
-    PlatformStoreClosureExpiryView, PlatformStoreClosureView, PlatformStoreClosureWithdrawView,
+    PlatformStoreClosureView, PlatformStoreClosureWithdrawView,
 )
 from stores.platform_closure_readiness import PlatformStoreClosureReadinessView
 from stores.urls import closure_return_urlpatterns
@@ -15,14 +15,12 @@ urlpatterns = [
     *closure_return_urlpatterns,
     path('h5/pages/<uuid:token>/', PublicH5HTMLView.as_view()),
     path('api/admin/platform/store-management/<int:pk>/closure', PlatformStoreClosureView.as_view()),
-    path('api/admin/platform/store-management/<int:pk>/closure/confirm-expiry', PlatformStoreClosureExpiryView.as_view()),
     path('api/admin/platform/store-management/<int:pk>/closure/withdraw', PlatformStoreClosureWithdrawView.as_view()),
     path('api/admin/platform/store-management/<int:pk>/closure/settlement-readiness', PlatformStoreClosureReadinessView.as_view()),
     path('api/admin/platform/store-management/<int:pk>/guarantee', PlatformStoreGuaranteeView.as_view()),
     path('api/admin/platform/store-management/<int:pk>/guarantee/events', PlatformStoreGuaranteeEventView.as_view()),
     path('api/health/', readiness),
     path('api/stores/', include('stores.urls')),
-    path('api/closure-history/', include('stores.closure_history_urls')),
     path('api/saas/modules/', include(h5_brand_urlpatterns)),
     path('api/media/renew/', RenewPrivateMediaView.as_view()),
     path('api/media/private/<str:ticket>/', private_media, name='private-media'),

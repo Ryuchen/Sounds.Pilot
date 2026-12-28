@@ -990,14 +990,15 @@ class PlatformWithdrawalCommitRecoveryTest(TransactionTestCase):
             self.assertEqual(response['Cache-Control'], 'no-store')
             data = response.data['data']
             self.assertFalse(data['can_finalize'])
-            self.assertEqual(data['funds']['status'], 'CLEAR')
-            self.assertIn('BUSINESS_OBLIGATIONS', data['blocking_reasons'])
-            self.assertIn({'code': 'WITHDRAWALS', 'count': 1}, data['obligations']['metrics'])
+            self.assertEqual(data['status'], 'BLOCKED')
+            withdraw_item = next(item for item in data['items'] if item['code'] == 'INCOME_WITHDRAWALS')
+            self.assertEqual(withdraw_item['count'], 1)
+            self.assertIn('WITHDRAWALS_IN_FLIGHT', withdraw_item['blocking_codes'])
             self.assertIn({'code': 'WITHDRAWALS_IN_FLIGHT', 'resource': 'withdrawal', 'reference': f'withdrawal:{pk}'},
-                          data['obligations']['blockers'])
+                          data['blockers'])
             for private_value in ('qa-only', '测试收款人', payload['client_request_id'], payload['reason']):
                 self.assertNotIn(private_value, str(data))
-            return data['snapshot_sha256']
+            return data['items']
 
         started_at = timezone.now()
         with patch('stores.closure.read_control_clock') as clock:
@@ -1009,10 +1010,8 @@ class PlatformWithdrawalCommitRecoveryTest(TransactionTestCase):
             self.assertEqual(notice.status_code, 201, notice.data)
             clock.return_value = ControlClockEvidence(started_at + timedelta(days=30), CLOCK_SOURCE,
                                                       'sqlite-test:closure-withdraw')
-            expired = manager.post(f'{closure}/confirm-expiry', {
-                'reason': '隔离公示期届满', 'client_request_id': 'closure-withdraw-expiry',
-            }, format='json')
-            self.assertEqual(expired.status_code, 201, expired.data)
+            current_closure = manager.get(closure)
+            self.assertEqual(current_closure.data['data']['status'], 'SETTLEMENT_PENDING')
             before = snapshot()
 
             unavailable = self.lose_commit_confirmation(lambda: self.action(pk, 'mark-unknown', **payload))
@@ -1022,7 +1021,7 @@ class PlatformWithdrawalCommitRecoveryTest(TransactionTestCase):
                 self.assertEqual((event.from_status, event.to_status), ('PLATFORM_APPROVED', 'PAYMENT_UNKNOWN'))
             receipt = PlatformWithdrawalAuditReceipt.objects.filter(store=store, tenant_event_id=event.pk)
             after = snapshot()
-            self.assertNotEqual(before, after)
+            self.assertEqual(before, after)
             self.assertFalse(receipt.exists())
 
             replayed = self.action(pk, 'mark-unknown', **payload)

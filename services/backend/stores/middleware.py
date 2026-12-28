@@ -96,14 +96,16 @@ class StoreMiddleware:
                     if not StoreClosureFinalization.objects.filter(store_id=store.pk).exists():
                         # Ordinary disabled stores keep their exact legacy refusal.
                         raise
-                    history_path = request.path.startswith('/api/closure-history/')
-                    history_allowed = history_path and (
-                        request.method in ('GET', 'HEAD')
-                        or (request.method == 'POST' and request.path == '/api/closure-history/session')
+                    closed_login_paths = {
+                        '/api/users/password-login', '/api/users/account-login',
+                        '/api/users/refresh',
+                    }
+                    read_or_login = request.method in ('GET', 'HEAD', 'OPTIONS') or (
+                        request.method == 'POST' and request.path.rstrip('/') in closed_login_paths
                     )
-                    if not history_allowed:
+                    if not read_or_login:
                         response = django_error_response(
-                            410, 'STORE_FINALIZED', '门店已完成闭店结清，常规业务入口已关闭',
+                            410, 'STORE_FINALIZED', '本店已完成停业结清，仅可查看历史记录',
                         )
                         response['X-Store-Slug'] = store.slug
                         return response

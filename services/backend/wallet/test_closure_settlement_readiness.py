@@ -1,5 +1,5 @@
 """E3 store-local, read-only funds settlement readiness."""
-from datetime import datetime, timedelta, timezone as datetime_timezone
+from datetime import datetime, timezone as datetime_timezone
 import hashlib
 import json
 from unittest.mock import patch
@@ -110,12 +110,8 @@ class ClosureSettlementReadinessTests(TransactionTestCase):
              'client_request_id': f'readiness-closure-{store.slug}'}, format='json',
         )
         self.assertEqual(started.status_code, 201, started.content)
-        self.now += timedelta(days=31)
-        confirmed = self.client.post(
-            f'/api/admin/platform/store-management/{store.pk}/closure/confirm-expiry',
-            {'reason': '公示到期', 'client_request_id': f'readiness-expiry-{store.slug}'}, format='json',
-        )
-        self.assertEqual(confirmed.status_code, 201, confirmed.content)
+        current = self.client.get(f'/api/admin/platform/store-management/{store.pk}/closure')
+        self.assertEqual(current.data['data']['status'], 'SETTLEMENT_PENDING')
 
     def prepare(self, store, account, amount, request_id):
         response = self.client.post(
@@ -190,7 +186,7 @@ class ClosureSettlementReadinessTests(TransactionTestCase):
         self.verified_recharge(self.first, mixed, 600, gift=400)
         compensation = self.account(self.first, 910003)
         with store_context(self.first):
-            wallet = Wallet.objects.create(account=compensation, balance=50)
+            Wallet.objects.create(account=compensation, balance=50)
             PointFundingLot.objects.create(
                 account=compensation, source_key='readiness-compensation', kind='COMPENSATION', remaining=50,
             )

@@ -183,10 +183,9 @@ class ClosureCardReadinessTests(StoreCardIssuanceFixtures, TransactionTestCase):
         self.assertEqual(response.status_code, 201, response.content)
 
     def confirm_closure_expiry(self, store):
-        response = self.platform_client().post(self.closure_path(store) + '/confirm-expiry', {
-            'reason': '隔离验收公示到期', 'client_request_id': f'card-preflight-expiry-{store.slug}',
-        }, format='json')
-        self.assertEqual(response.status_code, 201, response.content)
+        response = self.platform_client().get(self.closure_path(store))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['data']['status'], 'SETTLEMENT_PENDING')
 
     def get_preflight(self, store, *, include_cards=True):
         url = self.closure_path(store) + '/settlement-readiness'

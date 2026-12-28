@@ -35,8 +35,16 @@ def _active_store(slug, *, require_control=False):
     if store.initialized_at is None:
         raise StoreUnavailable('门店尚未完成初始化')
     if store.status not in (Store.Status.ACTIVE, Store.Status.CONFIGURING):
-        raise StoreUnavailable('门店尚未开放或已停用')
+        if not _is_closed_readonly(store):
+            raise StoreUnavailable('门店尚未开放或已停用')
     return store
+
+
+def _is_closed_readonly(store):
+    from .models import StoreClosureFinalization
+    return store.status == store.Status.DISABLED and StoreClosureFinalization.objects.filter(
+        store_id=store.pk,
+    ).exists()
 
 
 def _account(store, username, password):
@@ -94,7 +102,12 @@ def login_context(username, password, data):
             except ValueError as exc:
                 raise AdminLoginError('账号或密码错误，或所属门店不可用') from exc
         else:
-            stores = Store.objects.filter(status__in=[Store.Status.ACTIVE, Store.Status.CONFIGURING], initialized_at__isnull=False)
+            from django.db.models import Q
+            stores = Store.objects.filter(
+                Q(status__in=[Store.Status.ACTIVE, Store.Status.CONFIGURING])
+                | Q(status=Store.Status.DISABLED, closure_finalization__isnull=False),
+                initialized_at__isnull=False,
+            )
         matches = []
         for store in stores:
             if prefix is None:
@@ -200,6 +213,8 @@ def neutral_admin_request(request, get_response):
             elif data.get('bindToken'):
                 claim = signing.loads(data['bindToken'], salt='pilot.console.wechat-bind.v1', max_age=900)
                 store = _active_store(claim['store_slug'])
+            if store is not None and _is_closed_readonly(store):
+                return django_error_response(410, 'STORE_FINALIZED', '本店已完成停业结清，请使用账号密码登录查看历史')
             request.store = store
             with store_context(store):
                 response = get_response(request)
@@ -248,6 +263,8 @@ def neutral_admin_request(request, get_response):
                 if not is_console_account(account):
                     raise TokenError('后台访问权限已停用，请重新登录')
             request.store = store
+            if _is_closed_readonly(store) and path != REFRESH_PATH and request.method not in ('GET', 'HEAD', 'OPTIONS'):
+                return django_error_response(410, 'STORE_FINALIZED', '本店已完成停业结清，后台仅可查看历史记录')
             if (getattr(settings, 'STORE_FIRST_OPEN_ENABLED', False)
                     and store.status == store.Status.CONFIGURING
                     and request.method not in ('GET', 'HEAD', 'OPTIONS')

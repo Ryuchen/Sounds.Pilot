@@ -1,29 +1,25 @@
-"""SA02 final settlement stop transaction and its platform endpoint."""
+"""Simplified closure finalization: clear non-cash balances and stop the store in one transaction."""
 from __future__ import annotations
 
 import hmac
 from collections.abc import Mapping
-from datetime import timedelta
 
 from django.conf import settings
-from django.db import DatabaseError, IntegrityError, InterfaceError
+from django.db import DatabaseError, InterfaceError, IntegrityError
 from django.db import transaction as control_transaction
 from django.utils import timezone
 
 from common.api_envelope import error_from, json_response
 from common.canonical_json import digest
 from .closure import ClosureError, _reason, _request_id, _sample_clock, read_platform_closure
+from .closure_simple import auto_clear_noncash, noncash_overview, simple_settlement_check
 from .context import store_context
 from .db import transaction as store_transaction
-from .models import (
-    PlatformAuditEvent, Store, StoreClosureFinalization, StoreClosureNotice,
-)
+from .models import PlatformAuditEvent, Store, StoreClosureFinalization, StoreClosureNotice
 from .platform_closure import PlatformClosureBase
-from .platform_closure_readiness import settlement_readiness
 from .platform_permissions import platform_may
 
-SELF_SERVICE_WINDOW_DAYS = 90
-FINALIZE_VERSION = 'SA02_FINALIZE_V1'
+FINALIZE_VERSION = 'PILOT_CLOSURE_SIMPLE_V1'
 
 
 def _fingerprint(store_id, actor_id, reason):
@@ -35,23 +31,16 @@ def _fingerprint(store_id, actor_id, reason):
     }, ascii_safe=False)
 
 
-def self_service_expires_at(finalized_at):
-    return finalized_at + timedelta(days=SELF_SERVICE_WINDOW_DAYS)
-
-
 def finalization_summary(finalization, *, replayed):
     return {
         'id': str(finalization.pk),
         'status': 'FINALIZED',
         'store_status': Store.Status.DISABLED,
         'finalized_at': finalization.finalized_at.isoformat(),
-        'self_service_expires_at': self_service_expires_at(finalization.finalized_at).isoformat(),
         'snapshot_sha256': finalization.snapshot_sha256,
         'notice_id': str(finalization.notice_id),
         'client_request_id': finalization.client_request_id,
         'reason': finalization.reason,
-        'clock_source': finalization.clock_source,
-        'clock_identity': finalization.clock_identity,
         'replayed': replayed,
     }
 
@@ -65,7 +54,6 @@ def _publish_disabled_route(store):
     revision, _ = StoreRoutingRevision.objects.select_for_update().get_or_create(store=store)
     revision.version = max(revision.version, latest_revision(store)) + 1
     revision.save(update_fields=['version'])
-    # The durable tombstone must be committed with the control-plane disable.
     publish(capture(store, revision.version), require_current=True)
 
 
@@ -77,10 +65,6 @@ def _locked_store(store_id):
 
 
 def _lock_store_writes():
-    # Lock order: control Store row -> store wallet book gate -> order money
-    # mutex -> wallet/account rows. Existing wallet writers acquire the shared
-    # gate before the order mutex, so an exclusive gate here never reverses that
-    # order and drains in-flight store money writes before finalization commits.
     if settings.WALLET_BOOK_WRITE_GATE_ENABLED:
         from wallet.book_write_gate import WalletBookGateUnavailable, lock_wallet_book_gate
         try:
@@ -98,40 +82,31 @@ def _lock_store_writes():
 def _create_finalization(actor, store, reason, request_id, fingerprint):
     state = read_platform_closure(store)
     if state['status'] != 'SETTLEMENT_PENDING':
-        raise ClosureError('门店尚未进入待结清状态', 409, 'CLOSURE_NOT_SETTLEMENT_PENDING')
-    readiness = settlement_readiness(store)
-    reasons = list(readiness.get('blocking_reasons') or [])
-    if not readiness.get('can_finalize') or reasons:
+        raise ClosureError('门店尚未进入停业结清阶段，不能完成停业', 409, 'CLOSURE_NOT_IN_CLOSURE')
+    cleared = auto_clear_noncash(actor, store, reason, request_id)
+    readiness = simple_settlement_check(store)
+    if not readiness['can_finalize']:
         raise ClosureError(
-            '门店仍有未清事项或客观未知项，不能最终结清停用', 409, 'CLOSURE_NOT_READY',
-            data={'blocking_reasons': reasons, 'status': readiness.get('status')},
+            '门店仍有未清事项，不能完成停业', 409, 'CLOSURE_NOT_READY',
+            data={'items': readiness['items'], 'blockers': readiness['blockers'],
+                  'total_blockers': readiness['total_blockers'], 'status': readiness['status']},
         )
+    remaining_noncash = noncash_overview(store)
+    if remaining_noncash['pending_accounts'] or remaining_noncash['undisposed_grants']:
+        raise ClosureError('非现金权益清理未完成，请重试', 409, 'CLOSURE_NONCASH_NOT_CLEAR')
     notice = StoreClosureNotice.objects.filter(store=store).first()
     if notice is None:
-        raise ClosureError('门店闭店公示记录缺失', 409, 'CLOSURE_NOT_STARTED')
+        raise ClosureError('门店停业记录缺失', 409, 'CLOSURE_NOT_STARTED')
     clock = _sample_clock()
-    funds = readiness['funds']
-    obligations = readiness['obligations']
     snapshot = {
         'version': FINALIZE_VERSION,
         'store': {'id': store.pk, 'slug': store.slug, 'status_before': store.status},
         'notice_id': str(notice.pk),
         'finalized_at': clock.instant.isoformat(),
-        'policy': readiness['policy'],
-        'funds': funds,
-        'obligations': obligations,
-        'readiness_snapshot_sha256': readiness['snapshot_sha256'],
+        'cleared_noncash': cleared,
+        'readiness_items': readiness['items'],
     }
-    snapshot_sha256 = digest({
-        'domain': 'closure_finalization',
-        'store_id': store.pk,
-        'notice_id': str(notice.pk),
-        'finalized_at': clock.instant.isoformat(),
-        'funds_sha256': funds['facts_sha256'],
-        'obligations_sha256': obligations['facts_sha256'],
-        'policy': readiness['policy'],
-        'readiness_sha256': readiness['snapshot_sha256'],
-    }, ascii_safe=False)
+    snapshot_sha256 = digest({'domain': 'closure_finalization', 'snapshot': snapshot}, ascii_safe=False)
     finalization = StoreClosureFinalization.objects.create(
         store=store, notice=notice, finalized_at=clock.instant,
         clock_source=clock.source, clock_identity=clock.identity,
@@ -160,7 +135,7 @@ def _create_finalization(actor, store, reason, request_id, fingerprint):
             'notice_id': str(notice.pk), 'finalized_at': clock.instant.isoformat(),
             'snapshot_sha256': snapshot_sha256, 'clock_source': clock.source,
             'clock_identity': clock.identity, 'store_status': Store.Status.DISABLED,
-            'self_service_expires_at': self_service_expires_at(clock.instant).isoformat(),
+            'cleared_noncash': cleared,
         },
     )
     return finalization
@@ -181,9 +156,7 @@ def finalize_closure(actor, *, store_id, reason, client_request_id):
                     if not hmac.compare_digest(existing.request_fingerprint, fingerprint):
                         raise ClosureError('请求编号已用于其他闭店最终结清内容', 409, 'REQUEST_ID_CONFLICT')
                     return existing, False
-                raise ClosureError(
-                    '门店已完成闭店最终停用，不能再次结清', 409, 'CLOSURE_ALREADY_FINALIZED',
-                )
+                raise ClosureError('门店已完成停业，不能重复结清', 409, 'CLOSURE_ALREADY_FINALIZED')
             with store_context(store):
                 with store_transaction.atomic():
                     _lock_store_writes()
@@ -194,9 +167,7 @@ def finalize_closure(actor, *, store_id, reason, client_request_id):
                                 raise ClosureError('请求编号已用于其他闭店最终结清内容', 409,
                                                    'REQUEST_ID_CONFLICT')
                             return existing, False
-                        raise ClosureError(
-                            '门店已完成闭店最终停用，不能再次结清', 409, 'CLOSURE_ALREADY_FINALIZED',
-                        )
+                        raise ClosureError('门店已完成停业，不能重复结清', 409, 'CLOSURE_ALREADY_FINALIZED')
                     finalization = _create_finalization(actor, store, reason, request_id, fingerprint)
                     return finalization, True
     except IntegrityError as exc:
@@ -210,7 +181,7 @@ class PlatformStoreClosureFinalizeView(PlatformClosureBase):
             store = self.authorized_store(request, pk, 'closure:manage')
             if (not isinstance(request.data, Mapping)
                     or set(request.data) != {'reason', 'client_request_id'}):
-                raise ClosureError('请填写最终结清原因和请求编号')
+                raise ClosureError('请填写完成停业原因和请求编号')
             finalization, created = finalize_closure(
                 request.platform_account, store_id=store.pk,
                 reason=request.data['reason'],
@@ -218,7 +189,7 @@ class PlatformStoreClosureFinalizeView(PlatformClosureBase):
             )
             return json_response({
                 'code': 0,
-                'msg': '门店已完成最终结清停用；常规业务入口已关闭，本人历史查询保留 90 天',
+                'msg': '门店已完成停业结清；用户可用原账号登录查看历史记录，业务写操作已关闭',
                 'data': finalization_summary(finalization, replayed=not created),
             }, 201 if created else 200)
         except ClosureError as error:

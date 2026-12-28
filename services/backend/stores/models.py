@@ -967,9 +967,9 @@ class StoreClosureNotice(DirectoryModel):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=['store', 'client_request_id'], name='closure_store_request_unique'),
-            models.CheckConstraint(condition=models.Q(notice_days__gte=30), name='closure_notice_at_least_30_days'),
-            models.CheckConstraint(condition=models.Q(earliest_settlement_at__gt=models.F('started_at')),
-                                   name='closure_deadline_after_start'),
+            models.CheckConstraint(condition=models.Q(notice_days__gte=0), name='closure_notice_days_nonnegative'),
+            models.CheckConstraint(condition=models.Q(earliest_settlement_at__gte=models.F('started_at')),
+                                   name='closure_deadline_after_or_equal_start'),
             models.CheckConstraint(condition=models.Q(reason_category__in=[
                 'OPERATOR_REQUEST', 'LICENSE_TERMINATION', 'PLATFORM_DIRECTED', 'OTHER',
             ]), name='closure_reason_category_valid'),
@@ -980,7 +980,11 @@ class StoreClosureNotice(DirectoryModel):
         from django.core.exceptions import ValidationError
         if not self._state.adding:
             raise ValidationError('闭店公示申请不可修改或重置倒计时')
-        if self.notice_days < 30 or self.earliest_settlement_at != self.started_at + timedelta(days=self.notice_days):
+        policy_ok = (
+            (self.notice_policy_version == 'SA02_NOTICE_30D_V1' and 30 <= self.notice_days <= 365)
+            or (self.notice_policy_version == 'PILOT_CLOSURE_SIMPLE_V1' and 0 <= self.notice_days <= 30)
+        )
+        if not policy_ok or self.earliest_settlement_at != self.started_at + timedelta(days=self.notice_days):
             raise ValidationError('闭店公示时长或最早结清时点无效')
         return super().save(*args, **kwargs)
 

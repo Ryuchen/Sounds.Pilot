@@ -1,5 +1,4 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
 from threading import Barrier
 from unittest import skipUnless
 from unittest.mock import patch
@@ -66,11 +65,9 @@ class StoreCardRefundTestCase(StoreCardIssuanceFixtures, TransactionTestCase):
         self.assertEqual(response.status_code, 201, response.content)
 
     def confirm_expiry(self, store=None):
-        self.now += timedelta(days=31)
-        response = self.platform_client().post(self.closure_url(store, '/confirm-expiry'), {
-            'reason': '公示已满三十天', 'client_request_id': f'pc04-expiry-{uuid4().hex[:12]}',
-        }, format='json')
-        self.assertEqual(response.status_code, 201, response.content)
+        response = self.platform_client().get(self.closure_url(store))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['data']['status'], 'SETTLEMENT_PENDING')
 
     def withdraw_notice(self, store=None):
         response = self.platform_client().post(self.closure_url(store, '/withdraw'), {
@@ -120,6 +117,32 @@ class StoreCardRefundTestCase(StoreCardIssuanceFixtures, TransactionTestCase):
             {'reason': reason, 'client_request_id': request_id or f'pc04-release-{uuid4().hex[:12]}'},
             format='json',
         )
+
+    def test_simplified_card_list_and_confirm_offline_idempotent(self):
+        _sale, _credit, card = self.open_card()
+        self.start_notice()
+        listing = self.platform_client().get(self.closure_url(suffix='/cards'))
+        self.assertEqual(listing.status_code, 200, listing.content)
+        row = next(r for r in listing.data['data']['list'] if r['card_id'] == card.pk)
+        self.assertEqual((row['status'], row['principal_hundredths']), ('READY_TO_REFUND', card.principal_hundredths))
+        body = {
+            'card_id': card.pk, 'external_reference': 'BANK-PC04-SIMPLE-001',
+            'client_request_id': 'pc04-simple-confirm-1',
+        }
+        paid = self.platform_client().post(self.closure_url(suffix='/cards/confirm-offline'), body, format='json')
+        self.assertEqual(paid.status_code, 200, paid.content)
+        self.assertEqual(paid.data['data']['status'], 'PAID')
+        replay = self.platform_client().post(self.closure_url(suffix='/cards/confirm-offline'), body, format='json')
+        self.assertEqual(replay.status_code, 200, replay.content)
+        self.assertTrue(replay.data['data']['replayed'])
+        with store_context(self.store):
+            card.refresh_from_db()
+            self.assertEqual((card.status, card.principal_hundredths), (BossCard.Status.CLOSED, 0))
+        conflicts = self.platform_client().post(self.closure_url(suffix='/cards/confirm-offline'), {
+            **body, 'external_reference': 'BANK-PC04-SIMPLE-OTHER',
+        }, format='json')
+        self.assertEqual(conflicts.status_code, 409)
+        self.assertEqual(conflicts.data['errorCode'], 'CARD_REFUND_REQUEST_CONFLICT')
 
     def card_facts(self, card):
         with store_context(self.store):
@@ -353,11 +376,11 @@ class StoreCardRefundTestCase(StoreCardIssuanceFixtures, TransactionTestCase):
         second = self.prepared_case(card, request_id='pc04-release-prepare-2')
         self.assertNotEqual(second['case_id'], case['case_id'])
         self.withdraw_notice()
-        released_after_withdraw = self.release(
-            self.case_obj(second['case_id']), request_id='pc04-release-after-withdraw',
-        )
-        self.assertEqual(released_after_withdraw.status_code, 201, released_after_withdraw.content)
         with store_context(self.store):
+            self.assertEqual(
+                StoreCardRefundCase.objects.get(pk=second['case_id']).status,
+                StoreCardRefundCase.Status.RELEASED,
+            )
             card.refresh_from_db()
             self.assertEqual((card.status, card.principal_hundredths), ('ACTIVE', 3_500_000))
             self.assertEqual(StoreCardRefundCase.objects.count(), 2)

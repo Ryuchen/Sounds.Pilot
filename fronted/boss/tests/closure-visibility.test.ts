@@ -14,8 +14,8 @@ import {
 } from "../src/business/closure.ts"
 
 const scope = "shenglang:1:1"
-const activeText = "本店正在进行闭店公示。既有订单、售后与权益查询仍按原入口办理。"
-const pendingText = "本店闭店公示期已届满，待平台完成后续结清核对；本状态不代表余额已返还。"
+const activeText = "本店已发布停业公示，不再接受新增业务。既有订单、售后与权益查询仍按原入口办理。"
+const pendingText = "本店已停业，正在办理余额退还与结清；本状态不代表余额已退还完成。"
 const unknownText = "本店闭店公示状态暂时待核，请以平台后续公告为准。"
 const disabledText = "本店已停用，不再接受新增业务。既有订单、售后与余额返还情况需另行核对；停用不代表已完成退款或结清。"
 const notStarted = { status: "NOT_STARTED", announcement_visible: false }
@@ -64,9 +64,9 @@ test("visible statuses keep the full card and its contract checks", () => {
   const disabled = {
     status: "DISABLED", announcement_visible: true, clock_status: "NOT_REQUIRED", announcement: disabledText,
   }
-  assert.match(html(ready(notice)), /闭店公示中/)
+  assert.match(html(ready(notice)), /停业公示中/)
   assert.match(html(ready(notice)), /最早结清时间/)
-  assert.match(html(ready(pending)), /待结清，尚未完成余额返还或最终停用/)
+  assert.match(html(ready(pending)), /正在办理余额退还与结清/)
   assert.match(html(ready(unknown)), /不能按未公示处理/)
   assert.match(html(ready(disabled)), /门店已停用/)
   assert.match(html(ready(disabled)), /data-status="DISABLED"/)

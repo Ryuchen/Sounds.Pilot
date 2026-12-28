@@ -12,12 +12,16 @@ from common.canonical_json import digest
 from common.errors import DomainError
 from .closure_clock import CLOCK_SOURCE, ControlClockEvidence, read_control_clock
 from .models import (
-    PlatformAuditEvent, Store, StoreClosureEvent, StoreClosureNotice, StoreClosureWithdrawal,
+    PlatformAuditEvent, Store, StoreClosureEvent, StoreClosureFinalization, StoreClosureNotice,
+    StoreClosureWithdrawal,
 )
 from .platform_permissions import platform_may
 
 NOTICE_POLICY_VERSION = 'SA02_NOTICE_30D_V1'
-NOTICE_DAYS = 30
+SIMPLE_POLICY_VERSION = 'PILOT_CLOSURE_SIMPLE_V1'
+DEFAULT_NOTICE_DAYS = 0
+MAX_NOTICE_DAYS = 30
+NOTICE_DAYS = DEFAULT_NOTICE_DAYS
 _REQUEST_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,63}')
 
 
@@ -87,9 +91,14 @@ def _actor_data(actor):
 
 
 def _notice_valid(notice):
+    policy_days_ok = (
+        (notice.notice_policy_version == NOTICE_POLICY_VERSION and type(notice.notice_days) is int
+         and 30 <= notice.notice_days <= 365)
+        or (notice.notice_policy_version == SIMPLE_POLICY_VERSION and type(notice.notice_days) is int
+            and 0 <= notice.notice_days <= MAX_NOTICE_DAYS)
+    )
     return bool(
-        notice.notice_policy_version == NOTICE_POLICY_VERSION
-        and type(notice.notice_days) is int and notice.notice_days >= 30
+        policy_days_ok
         and isinstance(notice.started_at, datetime) and notice.started_at.utcoffset() is not None
         and isinstance(notice.earliest_settlement_at, datetime)
         and notice.earliest_settlement_at.utcoffset() is not None
@@ -166,6 +175,17 @@ def _withdrawal(notice, *, lock=False):
 
 
 def read_platform_closure(store):
+    finalization = StoreClosureFinalization.objects.filter(store=store).first()
+    if finalization is not None:
+        notice = StoreClosureNotice.objects.filter(store=store).select_related('store', 'applicant').first()
+        withdrawal = _withdrawal(notice) if notice is not None else None
+        return {
+            'status': 'FINALIZED',
+            'notice': notice_summary(notice, 'FINALIZED') if notice is not None else None,
+            'expiry_event': None, 'withdrawal': withdrawal_summary(withdrawal) if withdrawal else None,
+            'new_activity_allowed': False, 'store_status': store.status,
+            'finalized_at': finalization.finalized_at.isoformat(),
+        }
     notice = StoreClosureNotice.objects.filter(store=store).select_related('store', 'applicant').first()
     if notice is None:
         return {
@@ -191,14 +211,17 @@ def read_platform_closure(store):
     }
 
 
-def initiate_closure(actor, *, store_id, reason_category, reason, client_request_id):
+def initiate_closure(actor, *, store_id, reason_category, reason, client_request_id,
+                     notice_days=DEFAULT_NOTICE_DAYS):
     client_request_id = _request_id(client_request_id)
     reason = _reason(reason)
+    if type(notice_days) is not int or not 0 <= notice_days <= MAX_NOTICE_DAYS:
+        raise ClosureError('停业公示等待天数须为 0–30 的整数')
     if reason_category not in StoreClosureNotice.ReasonCategory.values:
-        raise ClosureError('闭店原因类别无效')
+        raise ClosureError('停业原因类别无效')
     fingerprint = _fingerprint(
         store_id, 'NOTICE_STARTED', reason_category=reason_category, reason=reason,
-        notice_policy_version=NOTICE_POLICY_VERSION, notice_days=NOTICE_DAYS,
+        notice_policy_version=SIMPLE_POLICY_VERSION, notice_days=notice_days,
     )
     with transaction.atomic(using='default'):
         store = _locked_store(store_id)
@@ -220,13 +243,13 @@ def initiate_closure(actor, *, store_id, reason_category, reason, client_request
                 return notice, 'REPLAY'
             return notice, 'EXISTING'
         if store.status != Store.Status.ACTIVE:
-            raise ClosureError('仅营业中门店可发起闭店公示', 409, 'STORE_CLOSURE_STATE_INVALID')
+            raise ClosureError('仅营业中门店可发起停业', 409, 'STORE_CLOSURE_STATE_INVALID')
         clock = _sample_clock()
-        earliest = clock.instant + timedelta(days=NOTICE_DAYS)
+        earliest = clock.instant + timedelta(days=notice_days)
         notice = StoreClosureNotice.objects.create(
             store=store, reason_category=reason_category, reason=reason, applicant=actor,
-            started_at=clock.instant, notice_policy_version=NOTICE_POLICY_VERSION,
-            notice_days=NOTICE_DAYS, earliest_settlement_at=earliest,
+            started_at=clock.instant, notice_policy_version=SIMPLE_POLICY_VERSION,
+            notice_days=notice_days, earliest_settlement_at=earliest,
             client_request_id=client_request_id, request_fingerprint=fingerprint,
             clock_source=clock.source, clock_identity=clock.identity,
         )
@@ -236,61 +259,12 @@ def initiate_closure(actor, *, store_id, reason_category, reason, client_request
             detail={
                 'reason_category': reason_category, 'reason': reason,
                 'client_request_id': client_request_id, 'started_at': clock.instant.isoformat(),
-                'notice_policy_version': NOTICE_POLICY_VERSION, 'notice_days': NOTICE_DAYS,
+                'notice_policy_version': SIMPLE_POLICY_VERSION, 'notice_days': notice_days,
                 'earliest_settlement_at': earliest.isoformat(), 'clock_source': clock.source,
                 'clock_identity': clock.identity,
             },
         )
         return notice, 'CREATED'
-
-
-def confirm_expiry(actor, *, store_id, reason, client_request_id):
-    client_request_id = _request_id(client_request_id)
-    reason = _reason(reason)
-    fingerprint = _fingerprint(store_id, 'NOTICE_EXPIRED', reason=reason)
-    with transaction.atomic(using='default'):
-        store = _locked_store(store_id)
-        _authorize(actor, 'closure:manage', store)
-        notice = StoreClosureNotice.objects.select_for_update().filter(store=store).select_related(
-            'store', 'applicant',
-        ).first()
-        if notice is None:
-            raise ClosureError('门店尚未发起闭店公示', 409, 'CLOSURE_NOT_STARTED')
-        if notice.client_request_id == client_request_id:
-            raise ClosureError('请求编号已用于闭店申请', 409, 'REQUEST_ID_CONFLICT')
-        event = _expiry(notice, lock=True)
-        if event is not None:
-            if event.client_request_id == client_request_id:
-                if not hmac.compare_digest(event.request_fingerprint, fingerprint):
-                    raise ClosureError('请求编号已用于其他到期确认内容', 409, 'REQUEST_ID_CONFLICT')
-                return event, 'REPLAY'
-            return event, 'EXISTING'
-        clock = _sample_clock()
-        status = _state_at(notice, clock.instant)
-        if status == 'EVIDENCE_REVIEW':
-            raise ClosureError('闭店公示原始证据需核对', 409, 'CLOSURE_EVIDENCE_REVIEW')
-        if status == 'CLOCK_REVIEW':
-            raise ClosureError('控制库时钟早于公示启动时点', 409, 'CLOSURE_CLOCK_REVIEW')
-        if status != 'SETTLEMENT_PENDING':
-            raise ClosureError('30 天公示期尚未届满', 409, 'CLOSURE_NOTICE_ACTIVE')
-        event = StoreClosureEvent.objects.create(
-            store=store, notice=notice, kind=StoreClosureEvent.Kind.NOTICE_EXPIRED,
-            reason=reason, actor=actor, occurred_at=clock.instant,
-            client_request_id=client_request_id, request_fingerprint=fingerprint,
-            clock_source=clock.source, clock_identity=clock.identity,
-        )
-        PlatformAuditEvent.objects.create(
-            account=actor, action='closure.notice_expiry_confirmed', target_store_slug=store.slug,
-            target_type='closure_event', target_id=str(event.pk),
-            detail={
-                'notice_id': str(notice.pk), 'reason': reason,
-                'client_request_id': client_request_id, 'started_at': notice.started_at.isoformat(),
-                'earliest_settlement_at': notice.earliest_settlement_at.isoformat(),
-                'occurred_at': clock.instant.isoformat(), 'clock_source': clock.source,
-                'clock_identity': clock.identity, 'result': 'SETTLEMENT_PENDING',
-            },
-        )
-        return event, 'CREATED'
 
 
 def withdraw_closure(actor, *, store_id, reason, client_request_id):
@@ -313,19 +287,11 @@ def withdraw_closure(actor, *, store_id, reason, client_request_id):
                     raise ClosureError('请求编号已用于其他撤回内容', 409, 'REQUEST_ID_CONFLICT')
                 return existing, 'REPLAY'
             return existing, 'EXISTING'
-        if store.status != Store.Status.ACTIVE:
-            raise ClosureError('仅营业中门店可撤回闭店公示', 409, 'STORE_CLOSURE_STATE_INVALID')
-        event = _expiry(notice, lock=True)
-        if event is not None:
-            raise ClosureError('公示到期已确认，不能撤回闭店公示', 409, 'CLOSURE_EXPIRY_CONFIRMED')
+        if store.status != Store.Status.ACTIVE or StoreClosureFinalization.objects.filter(store=store).exists():
+            raise ClosureError('已完成停业的门店不能撤销停业', 409, 'CLOSURE_ALREADY_FINALIZED')
+        from .closure_simple import release_open_freezes_for_withdraw
+        release_open_freezes_for_withdraw(actor, store, reason, client_request_id)
         clock = _sample_clock()
-        status = _state_at(notice, clock.instant, event)
-        if status == 'EVIDENCE_REVIEW':
-            raise ClosureError('闭店公示原始证据需核对', 409, 'CLOSURE_EVIDENCE_REVIEW')
-        if status == 'CLOCK_REVIEW':
-            raise ClosureError('控制库时钟早于公示启动时点', 409, 'CLOSURE_CLOCK_REVIEW')
-        if status != 'NOTICE_ACTIVE':
-            raise ClosureError('30 天公示期已届满，不能撤回闭店公示', 409, 'CLOSURE_NOTICE_EXPIRED')
         withdrawal = StoreClosureWithdrawal.objects.create(
             store=store, notice=notice, reason=reason, actor=actor, occurred_at=clock.instant,
             client_request_id=client_request_id, request_fingerprint=fingerprint,
@@ -397,9 +363,14 @@ def _public_times(notice):
 
 def public_announcement(store):
     if store.status == Store.Status.DISABLED:
+        finalized = StoreClosureFinalization.objects.filter(store=store).exists()
         return {
             'status': 'DISABLED', 'announcement_visible': True, 'clock_status': 'NOT_REQUIRED',
-            'announcement': '本店已停用，不再接受新增业务。既有订单、售后与余额返还情况需另行核对；停用不代表已完成退款或结清。',
+            'announcement': (
+                '本店已完成停业结清，不再接受新增业务。历史订单、钱包流水与退款记录可用原账号登录查看。'
+                if finalized else
+                '本店已停用，不再接受新增业务。既有订单、售后与余额返还情况需另行核对；停用不代表已完成退款或结清。'
+            ),
         }
     notice = StoreClosureNotice.objects.filter(store=store).first()
     if notice is None:
@@ -427,9 +398,9 @@ def public_announcement(store):
             **_public_times(notice),
         }
     announcement = (
-        '本店正在进行闭店公示。既有订单、售后与权益查询仍按原入口办理。'
+        '本店已发布停业公示，不再接受新增业务。既有订单、售后与权益查询仍按原入口办理。'
         if state == 'NOTICE_ACTIVE' else
-        '本店闭店公示期已届满，待平台完成后续结清核对；本状态不代表余额已返还。'
+        '本店已停业，正在办理余额退还与结清；本状态不代表余额已退还完成。'
     )
     return {
         'status': state, 'announcement_visible': True, 'clock_status': 'VERIFIED',

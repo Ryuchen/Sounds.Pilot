@@ -78,10 +78,11 @@ const noticeFields = [
   "earliest_settlement_at",
   "notice_days",
 ]
-const activeText = "本店正在进行闭店公示。既有订单、售后与权益查询仍按原入口办理。"
-const pendingText = "本店闭店公示期已届满，待平台完成后续结清核对；本状态不代表余额已返还。"
+const activeText = "本店已发布停业公示，不再接受新增业务。既有订单、售后与权益查询仍按原入口办理。"
+const pendingText = "本店已停业，正在办理余额退还与结清；本状态不代表余额已退还完成。"
 const unknownText = "本店闭店公示状态暂时待核，请以平台后续公告为准。"
 const disabledText = "本店已停用，不再接受新增业务。既有订单、售后与余额返还情况需另行核对；停用不代表已完成退款或结清。"
+const disabledFinalizedText = "本店已完成停业结清，不再接受新增业务。历史订单、钱包流水与退款记录可用原账号登录查看。"
 const isoWithZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -107,7 +108,7 @@ function validTime(value: unknown): value is string {
 }
 
 function validNoticeDays(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 30
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 30
 }
 
 function emptyAnnouncement(
@@ -145,11 +146,11 @@ export function parseStoreClosure(payload: unknown): StoreClosureAnnouncement {
     return emptyAnnouncement(status, false, null)
   }
   if (status === "DISABLED") {
-    if (!exactKeys(payload, disabledFields) || visible !== true ||
-        payload.clock_status !== "NOT_REQUIRED" || payload.announcement !== disabledText) {
+    if (!exactKeys(payload, disabledFields) || visible !== true || payload.clock_status !== "NOT_REQUIRED" ||
+        (payload.announcement !== disabledText && payload.announcement !== disabledFinalizedText)) {
       invalid("门店停用响应不符合公开契约")
     }
-    return { ...emptyAnnouncement(status, true, "NOT_REQUIRED"), announcement: disabledText }
+    return { ...emptyAnnouncement(status, true, "NOT_REQUIRED"), announcement: payload.announcement === disabledFinalizedText ? disabledFinalizedText : disabledText }
   }
   if (status === "UNKNOWN" && visible === false) {
     if (!exactKeys(payload, evidenceReviewFields) || payload.clock_status !== "EVIDENCE_REVIEW") {
@@ -165,8 +166,8 @@ export function parseStoreClosure(payload: unknown): StoreClosureAnnouncement {
   const startedAt = payload.started_at
   const earliestSettlementAt = payload.earliest_settlement_at
   const noticeDays = payload.notice_days
-  if (visible !== true || !validTime(startedAt) || !validTime(earliestSettlementAt) ||
-      !validNoticeDays(noticeDays) || Date.parse(earliestSettlementAt) <= Date.parse(startedAt) ||
+  if (visible !== true || !validTime(startedAt) || !validTime(earliestSettlementAt) || !validNoticeDays(noticeDays) ||
+      (noticeDays === 0 ? Date.parse(earliestSettlementAt) !== Date.parse(startedAt) : Date.parse(earliestSettlementAt) <= Date.parse(startedAt)) ||
       typeof announcement !== "string") {
     invalid()
   }
@@ -203,12 +204,12 @@ export function storeClosurePresentation(data: StoreClosureAnnouncement): {
     description: "当前未发布闭店公示。",
   }
   if (data.status === "NOTICE_ACTIVE") return {
-    label: "闭店公示中",
+    label: "停业公示中",
     description: data.announcement || activeText,
   }
   if (data.status === "SETTLEMENT_PENDING") return {
-    label: "待结清",
-    description: "待结清，尚未完成余额返还或最终停用。" + (data.announcement || pendingText),
+    label: "停业结清中",
+    description: data.announcement || pendingText,
   }
   if (data.status === "DISABLED") return {
     label: "门店已停用",

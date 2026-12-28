@@ -39,8 +39,8 @@ after(async () => {
 
 const scope = "shenglang:1:1"
 const notStarted = { status: "NOT_STARTED", announcement_visible: false }
-const activeText = "本店正在进行闭店公示。既有订单、售后与权益查询仍按原入口办理。"
-const pendingText = "本店闭店公示期已届满，待平台完成后续结清核对；本状态不代表余额已返还。"
+const activeText = "本店已发布停业公示，不再接受新增业务。既有订单、售后与权益查询仍按原入口办理。"
+const pendingText = "本店已停业，正在办理余额退还与结清；本状态不代表余额已退还完成。"
 const unknownText = "本店闭店公示状态暂时待核，请以平台后续公告为准。"
 const active = {
   status: "NOTICE_ACTIVE",
@@ -83,7 +83,7 @@ test("NOTICE_ACTIVE uses snake_case public fields and the actual earliest settle
   const parsed = parseStoreClosure(active)
   assert.equal(parsed.earliestSettlementAt, active.earliest_settlement_at)
   const markup = html(ready(active))
-  assert.match(markup, /闭店公示中/)
+  assert.match(markup, /停业公示中/)
   assert.match(markup, /最早结清时间/)
   assert.match(markup, /2026\/12\/01/)
   assert.match(markup, /此时点直接来自后端公示记录/)
@@ -94,7 +94,7 @@ test("NOTICE_ACTIVE uses snake_case public fields and the actual earliest settle
 test("SETTLEMENT_PENDING explicitly says refunds and final disablement are incomplete", () => {
   const raw = payload({ status: "SETTLEMENT_PENDING", announcement: pendingText })
   const markup = html(ready(raw))
-  assert.match(markup, /待结清，尚未完成余额返还或最终停用/)
+  assert.match(markup, /正在办理余额退还与结清/)
   assert.match(markup, /原公示最早结清时间/)
   assert.match(markup, /不代表余额已返还或门店已最终停用/)
   assert.doesNotMatch(markup, /自动 DISABLED|余额返还已经完成|门店已经停用/)
@@ -158,7 +158,8 @@ test("rejects invalid visibility, clock states, announcements, timestamps and no
     payload({ started_at: "2026-11-01 04:00:00" }),
     payload({ earliest_settlement_at: "not-a-date" }),
     payload({ earliest_settlement_at: active.started_at }),
-    payload({ notice_days: 29 }),
+    payload({ notice_days: -1 }),
+    payload({ notice_days: 31 }),
     payload({ notice_days: 30.5 }),
     payload({ status: "UNKNOWN", clock_status: "VERIFIED", announcement: unknownText }),
     { status: "UNKNOWN", announcement_visible: false, clock_status: "UNAVAILABLE" },
@@ -173,7 +174,7 @@ test("frontend never infers a new status from browser time or the thirty-day bou
     earliest_settlement_at: "2020-01-31T00:00:00+00:00",
   })
   assert.equal(parseStoreClosure(pastActive).status, "NOTICE_ACTIVE")
-  assert.match(html(ready(pastActive)), /闭店公示中/)
+  assert.match(html(ready(pastActive)), /停业公示中/)
   const futurePending = payload({
     status: "SETTLEMENT_PENDING",
     announcement: pendingText,
@@ -181,7 +182,7 @@ test("frontend never infers a new status from browser time or the thirty-day bou
     earliest_settlement_at: "2099-01-31T00:00:00+00:00",
   })
   assert.equal(parseStoreClosure(futurePending).status, "SETTLEMENT_PENDING")
-  assert.match(html(ready(futurePending)), /待结清，尚未完成余额返还或最终停用/)
+  assert.match(html(ready(futurePending)), /正在办理余额退还与结清/)
   assert.equal(formatStoreClosureTime(null), "待核")
 })
 
@@ -204,7 +205,7 @@ test("refresh failure retains the same-store notice only as an expired snapshot"
   assert.match(markup, /data-stale="true"/)
   assert.match(markup, /上次快照已过期/)
   assert.match(markup, /不能视为当前状态/)
-  assert.match(markup, /闭店公示中/)
+  assert.match(markup, /停业公示中/)
   assert.match(markup, /2026\/12\/01/)
   const recovered = completeStoreClosureLoad(failed, scope, notStarted)
   assert.equal(recovered.stale, false)
@@ -256,7 +257,7 @@ test("refresh in progress retains the old notice, marks it as a snapshot and blo
   assert.match(markup, /正在刷新/)
   assert.match(markup, /上次成功读取的闭店公告快照/)
   assert.match(markup, /disabled=""/)
-  assert.match(markup, /闭店公示中/)
+  assert.match(markup, /停业公示中/)
 })
 
 test("closure card reads on mount, refresh and session/store changes without stranding StrictMode or stale responses", async () => {
@@ -349,7 +350,7 @@ test("closure card reads on mount, refresh and session/store changes without str
       createElement(StoreGate, { role: "boss" }, createElement(StoreClosureCard)),
     ))
     assert.ok(closureReads > 0, "mount must actually read the closure announcement")
-    assert.match(mount.container.textContent, /闭店公示中/)
+    assert.match(mount.container.textContent, /停业公示中/)
     assert.doesNotMatch(mount.container.textContent, /状态待核/)
 
     holdClosure = true
@@ -357,21 +358,21 @@ test("closure card reads on mount, refresh and session/store changes without str
     await clickRefresh()
     assert.equal(closureReads, beforeRefresh + 1)
     assert.match(mount.container.textContent, /正在刷新/)
-    assert.match(mount.container.textContent, /闭店公示中/)
+    assert.match(mount.container.textContent, /停业公示中/)
     const releaseRefresh = waiting.shift()
     assert.ok(releaseRefresh)
     await act(async () => {
       releaseRefresh()
     })
     await fixture.flush(3)
-    assert.match(mount.container.textContent, /闭店公示中/)
+    assert.match(mount.container.textContent, /停业公示中/)
 
     holdClosure = false
     closureStatus = 503
     await clickRefresh()
     assert.match(mount.container.textContent, /上次快照已过期/)
     assert.match(mount.container.textContent, /不能视为当前状态/)
-    assert.match(mount.container.textContent, /闭店公示中/)
+    assert.match(mount.container.textContent, /停业公示中/)
 
     closureStatus = 200
     holdClosure = true
@@ -391,12 +392,12 @@ test("closure card reads on mount, refresh and session/store changes without str
     })
     await fixture.flush(3)
     assert.equal(mount.container.textContent.includes("闭店公告"), false)
-    assert.doesNotMatch(mount.container.textContent, /闭店公示中/)
+    assert.doesNotMatch(mount.container.textContent, /停业公示中/)
     await act(async () => {
       for (const release of waiting.splice(0)) release()
     })
     await fixture.flush(3)
-    assert.match(mount.container.textContent, /闭店公示中/)
+    assert.match(mount.container.textContent, /停业公示中/)
     assert.equal(waiting.length, 0, "old session responses must be released before switching stores")
     holdClosure = false
 
@@ -414,7 +415,7 @@ test("closure card reads on mount, refresh and session/store changes without str
     ))
     assert.ok(closureReads > beforeSwitch, "store switch must read the new store closure")
     assert.match(mount.container.textContent, /兴安电竞/)
-    assert.match(mount.container.textContent, /闭店公示中/)
+    assert.match(mount.container.textContent, /停业公示中/)
     assert.doesNotMatch(mount.container.textContent, /声浪电竞/)
   } finally {
     globalThis.fetch = originalFetch

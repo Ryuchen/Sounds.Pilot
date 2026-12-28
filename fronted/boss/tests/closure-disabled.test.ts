@@ -26,7 +26,7 @@ const active = {
   status: "NOTICE_ACTIVE",
   announcement_visible: true,
   clock_status: "VERIFIED",
-  announcement: "本店正在进行闭店公示。既有订单、售后与权益查询仍按原入口办理。",
+  announcement: "本店已发布停业公示，不再接受新增业务。既有订单、售后与权益查询仍按原入口办理。",
   started_at: "2026-11-01T04:00:00+00:00",
   earliest_settlement_at: "2026-12-01T04:00:00+00:00",
   notice_days: 30,

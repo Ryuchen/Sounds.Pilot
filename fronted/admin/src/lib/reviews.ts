@@ -193,7 +193,7 @@ export function reviewDescriptor(
   const config = path.match(/\/config\/([^/]+)\/?$/)
   if (config && method === "PUT")
     return {
-      description: `${({ commission: "默认抽成", withdraw: "提现规则", "deposit-rules": "押金规则", "provider-pass": "通行证", checkin: "签到规则", "order-timeout": "待接单时限", "payment-fee": "支付费率", "kook-dispatch": "群派单配置", "reservation-deadlines": "预约时限" } as Record<string, string>)[config[1] ?? ""] || "后台配置"}保存`,
+      description: `${({ commission: "默认抽成", withdraw: "提现规则", "deposit-rules": "押金规则", "provider-pass": "通行证", checkin: "签到规则", "order-timeout": "待接单时限", "payment-fee": "试算费率", "kook-dispatch": "群派单配置", "reservation-deadlines": "预约时限" } as Record<string, string>)[config[1] ?? ""] || "后台配置"}保存`,
       path:
         (
           {

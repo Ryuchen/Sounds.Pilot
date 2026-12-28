@@ -444,7 +444,7 @@ const prototypeLayouts = {
       role="status"
       data-admin-skeleton="payment-fee-config"
       className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(320px,2fr)]"
-      aria-label="正在读取支付费率配置"
+      aria-label="正在读取试算费率配置"
     >
       <Skeleton className="h-[440px] rounded-xl" />
       <Skeleton className="h-[440px] rounded-xl" />

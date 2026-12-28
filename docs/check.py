@@ -67,10 +67,6 @@ def check_links():
                 problems.append(f'{path.relative_to(repo)} -> {target}')
     if problems:
         raise ValueError('本地 Markdown 链接或锚点失效：' + '；'.join(problems))
-    license_path = ROOT / 'licenses' / 'shadcn-vue' / 'LICENSE'
-    for relative in set(re.findall(r'(?:\.\./)+LICENSE', license_path.read_text())):
-        if not (license_path.parent / relative).resolve().exists():
-            raise ValueError(f'许可正文相对路径失效：{relative}')
 
 
 def check():

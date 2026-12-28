@@ -60,7 +60,3 @@
 | [ops/deployment/MANAGED_MYSQL_DEPLOYMENT.md](ops/deployment/MANAGED_MYSQL_DEPLOYMENT.md) | 托管 MySQL 部署 |
 | [ops/integrations/README.md](ops/integrations/README.md) | 外部接入目录 |
 | [ops/integrations/INTEGRATION_CREDENTIALS.md](ops/integrations/INTEGRATION_CREDENTIALS.md) | 上线对接凭证与配置位置 |
-| [licenses/README.md](licenses/README.md) | 许可文件目录 |
-| [licenses/shadcn-vue/README.md](licenses/shadcn-vue/README.md) | shadcn-vue 许可说明 |
-| [licenses/shadcn-vue/LICENSE](licenses/shadcn-vue/LICENSE) | 适配包许可说明 |
-| [licenses/shadcn-vue/UPSTREAM-LICENSE](licenses/shadcn-vue/UPSTREAM-LICENSE) | 上游 MIT 许可原文 |

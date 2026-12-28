@@ -46,7 +46,7 @@ export const pageIntroductions: Record<string, { title: string; description: str
   "recharge-records": { title: "充值记录", description: "按老板账户、收款流水和凭证核对充值记录，区分实收人民币与到账店币。" },
   transactions: { title: "资金流水", description: "追溯账户收支、冻结与解冻及关联订单，按原流水核对冲正和余额变化。" },
   withdrawals: { title: "提现审核", description: "领取并核对本店提现申请，初审后跟进平台处理；审核通过不代表已经打款。" },
-  "payment-fee": { title: "微信支付费率", description: "维护支付手续费的计算口径与版本，试算结果不发起真实支付。" },
+  "payment-fee": { title: "支付手续费试算", description: "维护自填费率假设并试算手续费；仅作估算参考，不改变微信实际费率，也不发起真实支付。" },
   "recharge-packages": { title: "充值档位", description: "维护预存档位与赠送配置，核对启用状态；充值记录和到账结果另行追踪。" },
   "salary-plans": { title: "岗位薪资方案", description: "配置岗位底薪、绩效与提成，供员工月度安排使用；薪资岗位独立于权限角色。" },
   "salary-assignments": { title: "员工月度薪资安排", description: "为员工安排当月岗位与薪资方案，核对人员范围并保留方案快照。" },

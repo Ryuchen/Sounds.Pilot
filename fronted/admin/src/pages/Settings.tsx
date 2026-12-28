@@ -1361,7 +1361,7 @@ export function PaymentFeePage() {
   const fields: FormField[] = [
     { key: "merchant_id", label: "微信商户号", required: true, maxLength: 32, hint: "仅保存商户标识，不保存支付密钥" },
     { key: "appid", label: "应用 AppID", required: true, maxLength: 32 },
-    { key: "rate_percent", label: "商户费率（%）", required: true, maxLength: 8, hint: "填写 0–100 的签约费率百分数，最多四位小数，例如 0.6 表示 0.6%" },
+    { key: "rate_percent", label: "商户费率（%）", required: true, maxLength: 8, hint: "填写自填费率假设（0–100，最多四位小数），仅用于试算，不修改微信签约费率" },
     {
       key: "fee_basis",
       label: "手续费计算基数",
@@ -1402,8 +1402,8 @@ export function PaymentFeePage() {
               { label: "商户费率", value: configured === false ? "未配置" : configured === true && config.data?.rate_percent != null ? `${config.data.rate_percent}%` : "—" },
               { label: "取整方式", value: <span className="fin-fee-rounding">{config.data?.configured ? ({ DOWN: "舍去不足一分", UP: "进一分", HALF_UP: "四舍五入" } as Row)[config.data.rounding] || config.data.rounding : "—"}</span> },
             ]}
-            title="微信支付费率"
-            description="配置手续费计算口径并保留版本历史，试算不发起真实支付。"
+            title="支付手续费试算"
+            description="记录自填费率假设并试算手续费；仅作估算参考，不改变微信商户实际费率，也不发起真实支付。"
           >
             <RefreshButton loading={config.loading} reload={config.reload} />
           </PageHeader>
